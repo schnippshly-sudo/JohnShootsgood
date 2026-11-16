@@ -14,12 +14,6 @@
 #include <database/db_t4_oat_adapter.h>
 #include <stringed/stringed_hooks.h>
 
-static bool CG_IsT4ZombiesNacht(int localClientNum)
-{
-    (void)localClientNum;
-    return DB_IsT4CoopSession("nazi_zombie_prototype");
-}
-
 const dvar_t *hud_fade_sprint;
 const dvar_t *hud_health_pulserate_injured;
 const dvar_t *hud_health_startpulse_critical;
@@ -260,13 +254,6 @@ void __cdecl CG_OwnerDraw(
     int32_t textStyle,
     char textAlignMode)
 {
-    // Nacht has no authentic minimap image. Suppress the inherited CoD4 partial
-    // compass owner-draws for this Zombies map while retaining them in CoD4 MP.
-    if (CG_IsT4ZombiesNacht(localClientNum)
-        && ((ownerDraw >= 145 && ownerDraw <= 146)
-            || (ownerDraw >= 150 && ownerDraw <= 163)
-            || ownerDraw == 170))
-        return;
     OffhandClass offSecond; // [esp+20h] [ebp-24h]
     rectDef_s rect; // [esp+28h] [ebp-1Ch] BYREF
     const playerState_s *ps; // [esp+40h] [ebp-4h]

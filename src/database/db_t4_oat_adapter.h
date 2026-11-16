@@ -339,6 +339,7 @@ struct T4OatGfxWorldView
 
 bool DB_T4OatLoadZone(const std::string &fastfilePath, const std::string &worldAssetName, std::string &error);
 bool DB_T4OatLoadFrontend(const std::string &wawInstallPath, std::string &error);
+bool DB_T4OatLoadMultiplayerHudAssets(const std::string &wawInstallPath, std::string &error);
 bool DB_T4OatFrontendLoaded();
 const T4::MenuList *DB_T4OatFindFrontendMenuList(const char *name);
 struct MenuList;

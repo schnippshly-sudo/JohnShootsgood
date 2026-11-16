@@ -24,12 +24,15 @@ set(KISAK_OPENAL OFF)
 # Set the gloabl directory variables
 set(SRC_DIR ${CMAKE_CURRENT_SOURCE_DIR}/src)
 set(DEPS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/deps)
-set(BIN_DIR ${CMAKE_CURRENT_SOURCE_DIR}/bin)
+set(BUILD_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
+set(BIN_DIR "${CMAKE_BINARY_DIR}/bin")
 set(SCRIPTS_DIR ${CMAKE_CURRENT_SOURCE_DIR}/scripts)
 set(PLATFORM_DIR ${SCRIPTS_DIR}/platform)
 
 # Set the output directories
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${BIN_DIR})
+file(MAKE_DIRECTORY "${BUILD_GENERATED_DIR}")
+include_directories("${BUILD_GENERATED_DIR}")
 
 # Include global scripts/tricks
 include(${SCRIPTS_DIR}/extern/increment_build.cmake)

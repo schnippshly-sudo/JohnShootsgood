@@ -432,3 +432,23 @@ KisakCOD/.idea/*
 build-radiant/
 KisakCOD/
 radiant_artifacts/
+
+# JohnShootsgood local outputs and machine-specific dependency checkout.
+# Builds are configured outside this repository under C:\CODmashup\Build\JohnShootsgood.
+/CMakeCache.txt
+/CMakeFiles/
+/cmake_install.cmake
+/Makefile
+/CMakeUserPresets.json
+/out/
+/deps/
+*.flt.orig
+*.exe
+*.dll
+*.lib
+*.exp
+*.flt
+*.dmp
+
+# The Miles EQ helper's source is maintained; its compiled plugin files are not.
+!/milesEq/

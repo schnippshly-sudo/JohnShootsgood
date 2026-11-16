@@ -1810,7 +1810,7 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
         Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: registering CoD4 multiplayer graphics and effects.\n");
     CG_RegisterGraphics(localClientNum, mapname);
     if (DB_IsT4WorldSession(cgs->mapname))
-        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: graphics registration complete; loading CoD4 HUD.\n");
+        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: graphics registration complete; loading the selected game HUD.\n");
     CG_LoadingString(localClientNum, "clients");
     CG_LoadHudMenu(localClientNum);
     if (DB_IsT4WorldSession(cgs->mapname))
@@ -1998,7 +1998,32 @@ void __cdecl CG_LoadHudMenu(int32_t localClientNum)
     MenuList *menuList; // [esp+8h] [ebp-8h]
     cgs_t *cgs;
 
-    menuList = UI_LoadMenus((char*)"ui_mp/hud.txt", 7);
+    if (DB_IsT4CoopSession())
+    {
+        if (!DB_T4OatFindFrontendMenuList("ui_mp/hud.txt"))
+        {
+            const char *wawPath = Dvar_GetString("fs_wawpath");
+            std::string error;
+            if (!DB_T4OatLoadMultiplayerHudAssets(wawPath ? wawPath : "", error))
+            {
+                Com_Error(ERR_DROP, "Could not load the World at War HUD assets: %s", error.c_str());
+                return;
+            }
+        }
+
+        menuList = DB_T4OatBuildFrontendMenuList("ui_mp/hud.txt");
+        if (!menuList)
+        {
+            Com_PrintWarning(CON_CHANNEL_CLIENT,
+                "World at War ui_mp.ff has no ui_mp/hud.txt menu list; continuing with script-created Zombies HUD elements.\n");
+            return;
+        }
+        Com_Printf(CON_CHANNEL_CLIENT, "T4 Zombies HUD configuration loaded from retail WaW ui_mp.ff.\n");
+    }
+    else
+    {
+        menuList = UI_LoadMenus((char*)"ui_mp/hud.txt", 7);
+    }
     UI_AddMenuList(&cgDC[localClientNum], menuList);
     if (CL_GetLocalClientActiveCount() == 1)
         menu = Menus_FindByName(&cgDC[localClientNum], "Compass");
