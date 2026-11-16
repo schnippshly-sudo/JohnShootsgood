@@ -168,6 +168,18 @@ foreach(_dll IN LISTS _mss_dlls)
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "$<TARGET_FILE_DIR:KisakCOD-Unified>"
         VERBATIM)
 endforeach()
+file(GLOB _mss_plugins CONFIGURE_DEPENDS
+    "${DEPS_DIR}/msslib/dlls/miles/*.asi"
+    "${DEPS_DIR}/msslib/dlls/miles/*.flt")
+if (NOT EXISTS "${DEPS_DIR}/msslib/dlls/miles/mssmp3.asi")
+    message(FATAL_ERROR "Miles runtime is missing its matching MP3 provider")
+endif()
+add_custom_target(KisakCOD-MilesProviders
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:KisakCOD-Unified>/miles"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${_mss_plugins} "$<TARGET_FILE_DIR:KisakCOD-Unified>/miles"
+    VERBATIM)
+add_dependencies(KisakCOD-Unified KisakCOD-MilesProviders)
 add_custom_command(TARGET KisakCOD-Unified POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${DEPS_DIR}/steamsdk/steam_api.dll" "$<TARGET_FILE_DIR:KisakCOD-Unified>"
