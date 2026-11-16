@@ -1,0 +1,410 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class Zone;
+class ZoneAssetPools;
+struct XAnimParts;
+struct XModel;
+struct GfxLightGrid;
+
+namespace T4
+{
+    struct GfxWorld;
+    struct GfxWorldVertex;
+    struct GfxSurface;
+    struct GfxLightDef;
+    struct cplane_s;
+    struct clipMap_t;
+    struct MapEnts;
+    struct PathData;
+    struct XModel;
+    struct WeaponDef;
+    struct Material;
+    struct GfxImage;
+    struct Font_s;
+    struct MenuList;
+    struct LocalizeEntry;
+    struct FxEffectDef;
+    struct MaterialTechniqueSet;
+    struct snd_alias_list_t;
+    struct SndDriverGlobals;
+}
+
+struct T4OatEffectPlacement
+{
+    std::string assetName;
+    float origin[3]{};
+    float angles[3]{};
+    float delay = 0.0f;
+    bool loop = false;
+};
+
+struct T4OatExplodableBarrelAssets
+{
+    std::vector<std::string> modelNames;
+    std::vector<std::string> effectNames;
+    std::vector<std::string> soundAliasNames;
+    std::string destroyedModelName;
+    std::string ignitionSoundAlias;
+    std::string explosionSoundAlias;
+    std::string fuseSoundAlias;
+};
+
+struct T4OatSpawnPoint
+{
+    std::string className;
+    std::string targetName;
+    std::string team;
+    std::string gameType;
+    size_t sourceEntityIndex = 0;
+    float origin[3]{};
+    float angles[3]{};
+};
+
+struct T4OatWeaponScriptMetadata
+{
+    std::string weaponType;
+    std::string weaponClass;
+    std::string inventoryType;
+    std::string fireType;
+    int clipType = 0;
+    int clipSize = 0;
+    int startAmmo = 0;
+    int maxAmmo = 0;
+    bool semiAuto = false;
+    bool boltAction = false;
+};
+
+// Layout-neutral gameplay values copied from a retained original T4 WeaponDef.
+// Asset-name pointers remain valid while the T4 map zones are retained. T4
+// model, material, sound and effect references remain in the T4 asset domain.
+struct T4OatWeaponGameplayData
+{
+    T4OatWeaponScriptMetadata script;
+    std::string sourceZoneName;
+    const char *internalName = nullptr;
+    const char *displayName = nullptr;
+    const char *ammoName = nullptr;
+    const char *clipName = nullptr;
+    const char *sharedAmmoCapName = nullptr;
+    const char *altWeaponName = nullptr;
+    const char *useHintString = nullptr;
+    const char *dropHintString = nullptr;
+    std::vector<const char *> viewModelNames;
+    const char *handModelName = nullptr;
+    std::vector<const char *> worldModelNames;
+    const char *viewFlashEffectName = nullptr;
+    const char *worldFlashEffectName = nullptr;
+    const char *viewShellEjectEffectName = nullptr;
+    const char *worldShellEjectEffectName = nullptr;
+    const char *viewLastShotEjectEffectName = nullptr;
+    const char *worldLastShotEjectEffectName = nullptr;
+    const char *fireSoundName = nullptr;
+    const char *fireSoundPlayerName = nullptr;
+    const char *lastShotSoundName = nullptr;
+    const char *lastShotSoundPlayerName = nullptr;
+    const char *emptyFireSoundName = nullptr;
+    const char *emptyFireSoundPlayerName = nullptr;
+    const char *reloadSoundName = nullptr;
+    const char *reloadSoundPlayerName = nullptr;
+    const char *reloadEmptySoundName = nullptr;
+    const char *reloadEmptySoundPlayerName = nullptr;
+    const char *reloadStartSoundName = nullptr;
+    const char *reloadStartSoundPlayerName = nullptr;
+    const char *reloadEndSoundName = nullptr;
+    const char *reloadEndSoundPlayerName = nullptr;
+    const char *raiseSoundName = nullptr;
+    const char *raiseSoundPlayerName = nullptr;
+    const char *firstRaiseSoundName = nullptr;
+    const char *firstRaiseSoundPlayerName = nullptr;
+    const char *putawaySoundName = nullptr;
+    const char *putawaySoundPlayerName = nullptr;
+    const char *meleeSwipeSoundName = nullptr;
+    const char *meleeSwipeSoundPlayerName = nullptr;
+    const char *meleeHitSoundName = nullptr;
+    const char *pickupSoundName = nullptr;
+    const char *pickupSoundPlayerName = nullptr;
+    const char *ammoPickupSoundName = nullptr;
+    const char *ammoPickupSoundPlayerName = nullptr;
+    const char *reticleCenterMaterialName = nullptr;
+    const char *reticleSideMaterialName = nullptr;
+    std::vector<const char *> animationNames;
+    std::vector<float> locationDamageMultipliers;
+    int playerAnimType = 0;
+    int penetrateType = 0;
+    int impactType = 0;
+    int offhandClass = 0;
+    int stance = 0;
+    int sharedAmmoCap = 0;
+    int shotCount = 0;
+    int damage = 0;
+    int playerDamage = 0;
+    int meleeDamage = 0;
+    int damageType = 0;
+    int fireDelay = 0;
+    int meleeDelay = 0;
+    int meleeChargeDelay = 0;
+    int fireTime = 0;
+    int rechamberTime = 0;
+    int rechamberBoltTime = 0;
+    int meleeTime = 0;
+    int meleeChargeTime = 0;
+    int reloadTime = 0;
+    int reloadEmptyTime = 0;
+    int reloadAddTime = 0;
+    int reloadStartTime = 0;
+    int reloadStartAddTime = 0;
+    int reloadEndTime = 0;
+    int dropTime = 0;
+    int raiseTime = 0;
+    int altDropTime = 0;
+    int altRaiseTime = 0;
+    int quickDropTime = 0;
+    int quickRaiseTime = 0;
+    int firstRaiseTime = 0;
+    int emptyRaiseTime = 0;
+    int emptyDropTime = 0;
+    int adsTransInTime = 0;
+    int adsTransOutTime = 0;
+    int reloadAmmoAdd = 0;
+    int reloadStartAdd = 0;
+    int dropAmmoMin = 0;
+    int dropAmmoMax = 0;
+    int minDamage = 0;
+    int minPlayerDamage = 0;
+    float maxDamageRange = 0.0f;
+    float minDamageRange = 0.0f;
+    float autoAimRange = 0.0f;
+    float aimAssistRange = 0.0f;
+    float aimAssistRangeAds = 0.0f;
+    float aimPadding = 0.0f;
+    float enemyCrosshairRange = 0.0f;
+    float moveSpeedScale = 0.0f;
+    float adsMoveSpeedScale = 0.0f;
+    float sprintDurationScale = 0.0f;
+    float adsZoomFov = 0.0f;
+    float adsZoomInFrac = 0.0f;
+    float adsZoomOutFrac = 0.0f;
+    float hipSpreadStandMin = 0.0f;
+    float hipSpreadDuckedMin = 0.0f;
+    float hipSpreadProneMin = 0.0f;
+    float hipSpreadStandMax = 0.0f;
+    float hipSpreadDuckedMax = 0.0f;
+    float hipSpreadProneMax = 0.0f;
+    float hipSpreadDecayRate = 0.0f;
+    float hipSpreadFireAdd = 0.0f;
+    float hipSpreadTurnAdd = 0.0f;
+    float hipSpreadMoveAdd = 0.0f;
+    float adsSpread = 0.0f;
+    float adsAimPitch = 0.0f;
+    float adsCrosshairInFrac = 0.0f;
+    float adsCrosshairOutFrac = 0.0f;
+    bool rifleBullet = false;
+    bool armorPiercing = false;
+    bool boltAction = false;
+    bool aimDownSight = false;
+    bool rechamberWhileAds = false;
+    bool noAdsWhenMagEmpty = false;
+    bool avoidDropCleanup = false;
+    bool cancelAutoHolsterWhenEmpty = false;
+    bool suppressAmmoReserveDisplay = false;
+    bool enhanced = false;
+    bool noPartialReload = false;
+    bool segmentedReload = false;
+    bool blocksProne = false;
+    bool silenced = false;
+};
+
+// A layout-neutral copy of a WaW primary-light record. WaW ComPrimaryLight
+// is larger than the CoD4 structure and has different field offsets, so code
+// shared with the IW3 game must read this view instead of casting the asset.
+struct T4OatPrimaryLight
+{
+    uint8_t type = 0;
+    uint8_t canUseShadowMap = 0;
+    uint8_t exponent = 0;
+    float color[3]{};
+    float dir[3]{};
+    float origin[3]{};
+    float radius = 0.0f;
+    float cosHalfFovOuter = 0.0f;
+    float cosHalfFovInner = 0.0f;
+    float cosHalfFovExpanded = 0.0f;
+    float rotationLimit = 1.0f;
+    float translationLimit = 0.0f;
+    std::string defName;
+};
+
+enum class T4OatPrimaryLightStatus : uint8_t
+{
+    NOT_FOUND,
+    VALID,
+    INVALID
+};
+
+enum class T4OatWeaponScriptMetadataStatus : uint8_t
+{
+    NOT_FOUND,
+    VALID,
+    INVALID
+};
+
+struct T4OatMapProviderView
+{
+    const T4::clipMap_t *clipMap = nullptr;
+    const T4::MapEnts *mapEnts = nullptr;
+    const void *pathNodes = nullptr;
+    const T4::PathData *pathData = nullptr;
+    const Zone *pathNodeScriptStringZone = nullptr;
+    std::string clipMapAssetName;
+    std::string mapEntsAssetName;
+    std::string gameWorldSpAssetName;
+    uint32_t pathNodeCount = 0;
+    uint32_t planeCount = 0;
+    uint32_t staticModelCount = 0;
+    uint32_t materialCount = 0;
+    uint32_t brushSideCount = 0;
+    uint32_t brushEdgeCount = 0;
+    uint32_t nodeCount = 0;
+    uint32_t leafCount = 0;
+    uint32_t leafBrushNodeCount = 0;
+    uint32_t leafBrushCount = 0;
+    uint32_t vertexCount = 0;
+    uint32_t brushVertexCount = 0;
+    uint32_t triangleIndexCount = 0;
+    uint32_t triangleCount = 0;
+    uint32_t borderCount = 0;
+    uint32_t partitionCount = 0;
+    uint32_t aabbTreeCount = 0;
+    uint32_t subModelCount = 0;
+    uint32_t brushCount = 0;
+    uint32_t entityTextLength = 0;
+    uint32_t selectedSpawnIndex = 0;
+    bool hasSelectedSpawnPoint = false;
+    bool hasWorldBounds = false;
+    bool selectedSpawnInsideWorldBounds = false;
+    float worldMins[3]{};
+    float worldMaxs[3]{};
+    std::vector<T4OatSpawnPoint> spawnPoints;
+};
+
+enum class MapWorldProvider : uint8_t
+{
+    IW3,
+    T4,
+};
+
+enum class MapGameplayProvider : uint8_t
+{
+    None,
+    IW3,
+    T4Coop,
+};
+
+struct MapSessionDescriptor
+{
+    bool active = false;
+    MapWorldProvider worldProvider = MapWorldProvider::IW3;
+    MapGameplayProvider gameplayProvider = MapGameplayProvider::None;
+    std::string mapName;
+    std::string gameplayAssetZone;
+    std::string savedGameplayGametype;
+};
+
+// This view points into the active OpenAssetTools Zone. The Zone owner is held
+// by the adapter and the view remains valid until another T4 Zone is loaded or
+// the adapter is explicitly shut down. T4 assets are not cast to or registered
+// as IW3 assets.
+struct T4OatGfxWorldView
+{
+    const Zone *zone;
+    const ZoneAssetPools *assetRegistry;
+    const T4::GfxWorld *world;
+    const T4::GfxWorldVertex *vertices;
+    const uint16_t *indices;
+    const T4::GfxSurface *surfaces;
+    const T4::cplane_s *planes;
+    const uint16_t *nodes;
+    uint32_t vertexCount;
+    uint32_t indexCount;
+    uint32_t surfaceCount;
+    uint32_t planeCount;
+    uint32_t nodeCount;
+    size_t assetCount;
+};
+
+bool DB_T4OatLoadZone(const std::string &fastfilePath, const std::string &worldAssetName, std::string &error);
+bool DB_T4OatLoadFrontend(const std::string &wawInstallPath, std::string &error);
+bool DB_T4OatFrontendLoaded();
+const T4::MenuList *DB_T4OatFindFrontendMenuList(const char *name);
+struct MenuList;
+void DB_T4OatResetFrontendUi();
+MenuList *DB_T4OatBuildFrontendMenuList(const char *name);
+const T4::Font_s *DB_T4OatFindFrontendFont(const char *name);
+const char *DB_T4OatFindFrontendLocalizeValue(const char *name);
+const T4::Material *DB_T4OatFindFrontendMaterial(const char *name);
+const T4::GfxImage *DB_T4OatFindFrontendImage(const char *name);
+const void *DB_T4OatFindFrontendRawFile(const char *name, size_t *length);
+const T4OatGfxWorldView *DB_T4OatGetWorldView();
+// Copy the layout-compatible T4 light-grid header without casting the T4
+// asset. Its arrays remain owned by the retained active Zone.
+bool DB_T4OatCopyLightGrid(GfxLightGrid *lightGrid);
+const T4::XModel *DB_T4OatFindXModel(const char *name);
+const T4::WeaponDef *DB_T4OatFindWeapon(const char *name);
+bool DB_T4OatGetWeaponImpactType(const char *name, int *impactType);
+bool DB_T4OatGetImpactEffectName(uint32_t row, uint32_t surfaceType, uint32_t fleshType,
+    const char **effectName);
+T4OatWeaponScriptMetadataStatus DB_T4OatGetWeaponScriptMetadata(
+    const char *name, T4OatWeaponScriptMetadata &metadata);
+bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &data);
+T4OatPrimaryLightStatus DB_T4OatGetPrimaryLight(uint32_t index, T4OatPrimaryLight &light,
+    uint32_t *primaryLightCount = nullptr);
+const T4::GfxLightDef *DB_T4OatFindLightDef(const char *name);
+void DB_T4OatCollectEntityModelNames(std::vector<std::string> &modelNames);
+bool DB_T4OatGetXModelBounds(const char *name, float mins[3], float maxs[3]);
+bool DB_T4OatGetXModelCollisionSurfaceFlags(const char *name, uint32_t *surfaceFlags);
+const T4::GfxImage *DB_T4OatFindImage(const char *name);
+const T4::Material *DB_T4OatFindMaterial(const char *name);
+bool DB_T4OatGetMinimap(std::string &imageName, float corners[2][2], float &range);
+bool DB_T4OatReadRawFile(const char *name, std::string &contents, std::string &source);
+bool DB_T4OatLookupStringTable(const char *name, int comparisonColumn, const char *searchValue,
+    int returnColumn, std::string &result);
+// Returns a runtime-owned, string-remapped animation clip from the currently
+// retained WaW zones. Missing or malformed clips are reported through error.
+XAnimParts *DB_T4OatAcquireXAnim(const char *name, std::string &error);
+// Runtime-owned IW3-layout skeleton/mesh data used by DObj. This does not
+// create native renderer materials or GPU surface buffers.
+XModel *DB_T4OatAcquireSkeletalXModel(const char *name, std::string &error);
+bool DB_T4OatIsSkeletalXModel(const XModel *model);
+bool DB_T4OatPrepareSkeletalXModelMaterials(const XModel *model, std::string &error);
+// Call after all server and client DObjs/anim trees using adapted assets are freed.
+void DB_T4OatClearRuntimeAssetCache();
+const T4::FxEffectDef *DB_T4OatFindEffect(const char *name);
+const T4::snd_alias_list_t *DB_T4OatFindSoundAlias(const char *name);
+const T4::SndDriverGlobals *DB_T4OatGetSoundDriverGlobals();
+bool DB_T4OatReadEffectPlacements(std::vector<T4OatEffectPlacement> &placements, std::string &error);
+bool DB_T4OatGetExplodableBarrelAssets(T4OatExplodableBarrelAssets &assets, std::string &error);
+const T4::Material *DB_T4OatResolveMaterial(const T4::Material *material);
+const T4::GfxImage *DB_T4OatResolveImage(const T4::GfxImage *image);
+const T4::MaterialTechniqueSet *DB_T4OatResolveTechniqueSet(const T4::MaterialTechniqueSet *techniqueSet);
+bool DB_T4OatGetSun(float color[3], float direction[3]);
+const T4OatMapProviderView *DB_T4OatGetMapProviderView();
+// The returned graph belongs to the active retained map zone and becomes
+// invalid when that map is replaced or released.
+const T4::PathData *DB_T4OatGetPathData();
+bool DB_T4OatGetPathNodeScriptString(uint16_t sourceString, const char **value);
+bool DB_T4OatBuildIW3GameplayEntityText(const T4OatSpawnPoint *selectedDmSpawn, const T4OatSpawnPoint *selectedIntermissionSpawn,
+    const std::vector<T4OatSpawnPoint> *validatedTdmSpawns,
+    std::string &entityText, std::string &diagnostics, std::string &error);
+bool DB_T4OatSelectIW3GameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error);
+bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error);
+const MapSessionDescriptor &DB_GetMapSessionDescriptor();
+bool DB_IsT4WorldSession(const char *mapName = nullptr);
+bool DB_IsT4WorldWithIW3Gameplay(const char *mapName = nullptr);
+bool DB_IsT4CoopSession(const char *mapName = nullptr);
+void DB_ClearMapSessionDescriptor();
+void DB_T4OatShutdown();
