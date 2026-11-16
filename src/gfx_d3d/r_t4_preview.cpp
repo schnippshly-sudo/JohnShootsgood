@@ -3343,8 +3343,9 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
             input && input->info.name ? input->info.name : "<missing>", reason);
         return nullptr;
     };
-    if ((!forModel && !DB_IsT4WorldWithIW3Gameplay()) || (forModel && !DB_IsT4CoopSession())
-        || !dx.device || !rgp.whiteImage
+    if (forModel ? !DB_IsT4CoopSession() : !DB_IsT4WorldSession())
+        return fail("material conversion is unavailable for this map session");
+    if (!dx.device || !rgp.whiteImage
         || r_glob.remoteScreenUpdateNesting != 0) return fail("renderer unavailable or remote loading is active");
     const T4::Material *source = DB_T4OatResolveMaterial(input);
     if (!source) return fail("source material could not be resolved from loaded T4 zones");
@@ -3812,11 +3813,13 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
         needsWind |= elem.windInfluence != 0.0f;
         const bool lightType = type == T4::FX_ELEM_TYPE_OMNI_LIGHT
             || type == T4::FX_ELEM_TYPE_SPOT_LIGHT;
+        const bool runnerType = type == T4::FX_ELEM_TYPE_RUNNER;
         const bool hasChildEffect = elem.effectOnImpact.handle || elem.effectOnDeath.handle
             || elem.effectEmitted.handle;
         const bool supportedType = type <= T4::FX_ELEM_TYPE_LINE
             || type == T4::FX_ELEM_TYPE_CLOUD || type == T4::FX_ELEM_TYPE_OMNI_LIGHT
-            || type == T4::FX_ELEM_TYPE_SPOT_LIGHT || type == T4::FX_ELEM_TYPE_DECAL;
+            || type == T4::FX_ELEM_TYPE_SPOT_LIGHT || type == T4::FX_ELEM_TYPE_DECAL
+            || runnerType;
         // Light elements use their sampled color and radius; unlike sprite,
         // cloud, and model elements, the renderer does not dereference a
         // material visual for them. T4 keeps a visual-count marker on these
@@ -3825,11 +3828,12 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
         // still need to survive conversion when their child-effect reference
         // is what gives them behavior; IW3's update path supports that shape.
         const bool missingVisuals = lightType ? !visuals
+            : runnerType ? (!visuals || (visuals > 1 && !elem.visuals.array))
             : type == T4::FX_ELEM_TYPE_DECAL ? (!visuals || !elem.visuals.markArray)
             : visuals == 0 ? !hasChildEffect : (visuals > 1 && !elem.visuals.array);
         if (!supportedType
             || elem.trailDef || missingVisuals
-            || !elem.velSamples || !elem.visSamples)
+            || (!runnerType && (!elem.velSamples || !elem.visSamples)))
         {
             Com_PrintWarning(CON_CHANNEL_GFX,
                 "T4 FX %s element %i unsupported: type=%u wind=%g visuals=%u velocity=%p visualState=%p impact=%p death=%p emitted=%p trail=%p.\n",
@@ -3892,8 +3896,10 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
         const size_t visCount = static_cast<uint8_t>(in.visStateIntervalCount) + 1u;
         auto velocity = std::make_unique<FxElemVelStateSample[]>(velCount);
         auto visual = std::make_unique<FxElemVisStateSample[]>(visCount);
-        std::memcpy(velocity.get(), in.velSamples, velCount * sizeof(FxElemVelStateSample));
-        std::memcpy(visual.get(), in.visSamples, visCount * sizeof(FxElemVisStateSample));
+        if (in.velSamples)
+            std::memcpy(velocity.get(), in.velSamples, velCount * sizeof(FxElemVelStateSample));
+        if (in.visSamples)
+            std::memcpy(visual.get(), in.visSamples, visCount * sizeof(FxElemVisStateSample));
         out.velSamples = velocity.get(); out.visSamples = visual.get();
         converted->velocities.push_back(std::move(velocity));
         converted->visualStates.push_back(std::move(visual));
@@ -3932,7 +3938,26 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
             if (!out.effectEmitted.handle) return nullptr;
         }
         const unsigned visualCount = static_cast<uint8_t>(in.visualCount);
-        if (sourceType == T4::FX_ELEM_TYPE_OMNI_LIGHT || sourceType == T4::FX_ELEM_TYPE_SPOT_LIGHT)
+        if (sourceType == T4::FX_ELEM_TYPE_RUNNER)
+        {
+            if (visualCount == 1)
+            {
+                out.visuals.instance.effectDef.handle = convertChildEffect(in.visuals.instance.effectDef.name, "runner");
+                if (!out.visuals.instance.effectDef.handle) return nullptr;
+            }
+            else
+            {
+                auto bindings = std::make_unique<FxElemVisuals[]>(visualCount);
+                for (unsigned n = 0; n < visualCount; ++n)
+                {
+                    bindings[n].effectDef.handle = convertChildEffect(in.visuals.array[n].effectDef.name, "runner");
+                    if (!bindings[n].effectDef.handle) return nullptr;
+                }
+                out.visuals.array = bindings.get();
+                converted->visuals.push_back(std::move(bindings));
+            }
+        }
+        else if (sourceType == T4::FX_ELEM_TYPE_OMNI_LIGHT || sourceType == T4::FX_ELEM_TYPE_SPOT_LIGHT)
         {
             // The native IW3 light draw handlers consume only the sampled
             // visual state. Do not reinterpret T4's light visuals union as a
