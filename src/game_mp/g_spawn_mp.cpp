@@ -1208,11 +1208,10 @@ void G_CallSpawn()
                 spawnFunc = G_FindSpawnFunc(classname, s_bspOrDynamicSpawns, ARRAY_COUNT(s_bspOrDynamicSpawns));
                 if (!spawnFunc)
                     spawnFunc = G_FindSpawnFunc(classname, s_bspOnlySpawns, ARRAY_COUNT(s_bspOnlySpawns));
-                // G_FindSpawnFunc returns nullptr for unsupported map classes.
-                // They must not consume a live entity slot: T4 BSPs include
-                // hundreds of node_pathnode records, whose runtime data is
-                // loaded from the retail path graph rather than g_entities.
-                if (!spawnFunc)
+                // T4 co-op path nodes live in the imported path graph. IW3
+                // gametypes (including imported competitive maps) query
+                // spawn entities by classname even without a native callback.
+                if (!spawnFunc && DB_IsT4CoopSession())
                 {
                     if (strcmp(classname, "node_pathnode"))
                         Com_PrintWarning(CON_CHANNEL_SERVER,

@@ -290,7 +290,7 @@ bool IsSafeMapName(const char *mapName)
 
 int ModeForMap(const char *mapName)
 {
-	if (_stricmp(mapName, "bog_a") == 0)
+	if (_stricmp(mapName, "bog_a") == 0 || _stricmp(mapName, "bog_b") == 0)
 		return KISAK_UNIFIED_MODE_SP;
 	if (_stricmp(mapName, "mp_crash") == 0)
 		return KISAK_UNIFIED_MODE_MP;

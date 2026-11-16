@@ -266,7 +266,7 @@ void AppendSharedSettings(std::string &commandLine)
 
 bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
 {
-	if (_stricmp(mapName.c_str(), "bog_a") == 0)
+	if (_stricmp(mapName.c_str(), "bog_a") == 0 || _stricmp(mapName.c_str(), "bog_b") == 0)
 	{
 		if (mode)
 			*mode = KISAK_UNIFIED_MODE_SP;

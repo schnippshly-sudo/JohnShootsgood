@@ -145,7 +145,12 @@ int timeClientFrame;
 int logfile;
 
 int com_numConsoleLines;
+#ifdef KISAK_UNIFIED_RUNTIME
+// The unified host supplies one startup command per shared setting.
+char *com_consoleLines[128];
+#else
 char *com_consoleLines[32];
+#endif
 
 #define WEAPMEMSOURCE_NONE 0
 int weaponInfoSource;
@@ -786,8 +791,11 @@ void __cdecl Com_ParseCommandLine(char* commandLine)
     {
         if (*commandLine == 43 || *commandLine == 10)
         {
-            if (com_numConsoleLines == 32)
+            if (com_numConsoleLines == ARRAYSIZE(com_consoleLines))
+            {
+                *commandLine = 0;
                 return;
+            }
             com_consoleLines[com_numConsoleLines++] = commandLine + 1;
             *commandLine = 0;
         }
