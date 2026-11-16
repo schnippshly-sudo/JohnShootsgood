@@ -20,6 +20,8 @@
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include <game_mp/actor_runtime/game/actor_fields.h>
 #include <game_mp/actor_runtime/game/sentient_fields.h>
+#endif
+#if defined(KISAK_UNIFIED_RUNTIME)
 #include <game_mp/t4_path_data.h>
 #endif
 

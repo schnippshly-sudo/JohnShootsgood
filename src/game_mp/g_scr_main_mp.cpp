@@ -118,10 +118,14 @@ namespace
 #endif
     } s_t4ExtraCallbacks;
 
-    // WaW and the native actor evaluator share one threat-bias registry. The
-    // actor system reads g_threatBias directly when it selects sentient targets.
+    // Keep a WaW threat-bias registry in the MP runtime. When the experimental
+    // actor port is enabled it shares the actor evaluator's global registry.
     constexpr int T4_COOP_THREAT_GROUP_LIMIT = 16;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
     threat_bias_t &s_t4ThreatBias = g_threatBias;
+#else
+    threat_bias_t s_t4ThreatBias{};
+#endif
     bool s_t4SaveUnavailableWarningIssued = false;
 
     int T4Coop_FindThreatBiasGroup(const uint32_t name)
@@ -354,6 +358,7 @@ namespace
     }
 #endif
 
+#if defined(KISAK_T4_ACTOR_RUNTIME)
     int T4Coop_GetActorTeamFlag(const char *teamName, const char *caller)
     {
         if (!I_stricmp(teamName, "axis"))
@@ -457,6 +462,12 @@ namespace
             Scr_AddArray();
         }
     }
+#else
+    void T4Coop_GetAISpeciesArray()
+    {
+        T4Coop_UnsupportedActorQuery();
+    }
+#endif
 
     void T4Coop_GetSpawnerArray()
     {
@@ -508,6 +519,7 @@ namespace
         Scr_MakeArray();
     }
 
+#if defined(KISAK_T4_ACTOR_RUNTIME)
     void T4Coop_GetAIArray()
     {
         int teamFlags = 0;
@@ -540,6 +552,12 @@ namespace
             Scr_AddArray();
         }
     }
+#else
+    void T4Coop_GetAIArray()
+    {
+        T4Coop_UnsupportedActorQuery();
+    }
+#endif
 
     void T4Coop_GetAllNodes()
     {
@@ -1521,6 +1539,7 @@ namespace
         T4Coop_FlagAnimForUpdate(ent);
     }
 
+#if defined(KISAK_T4_ACTOR_RUNTIME)
     void T4Coop_AnimScripted(scr_entref_t entref)
     {
         const unsigned int count = Scr_GetNumParam();
@@ -1642,6 +1661,22 @@ namespace
             Scr_ObjectError("T4 co-op stopanimscripted currently requires an actor");
         Actor_StopScriptedAnim(ent->actor);
     }
+#else
+    void T4Coop_AnimScripted(scr_entref_t)
+    {
+        Scr_Error("WaW actor scripted animation is unavailable until the co-op actor system is implemented");
+    }
+
+    void T4Coop_StartScriptedAnim(scr_entref_t)
+    {
+        Scr_Error("WaW actor scripted animation is unavailable until the co-op actor system is implemented");
+    }
+
+    void T4Coop_StopAnimScripted(scr_entref_t)
+    {
+        Scr_Error("WaW actor scripted animation is unavailable until the co-op actor system is implemented");
+    }
+#endif
 
     void T4Coop_UnsupportedScriptedAnim(scr_entref_t)
     {
@@ -1722,6 +1757,7 @@ namespace
     // BO1 SP stores these script fields in a per-actor extension because the
     // MP actor layout has no engagement-distance members. Keep that state in
     // a sidecar and preserve the original WaW argument ordering and checks.
+#if defined(KISAK_T4_ACTOR_RUNTIME)
     void T4Coop_SetEngagementMinDist(scr_entref_t entref)
     {
         T4ActorScriptExtension *state = T4Actor_GetScriptExtension(Actor_Get(entref));
@@ -1757,6 +1793,7 @@ namespace
         { "setengagementmaxdist", T4Coop_SetEngagementMaxDist },
         { "startscriptedanim", T4Coop_StartScriptedAnim },
     };
+#endif
 
     // These are SP actor method names actually referenced by the retail WaW
     // scripts inspected so far. They are NOT implementations: allowing the
@@ -1783,7 +1820,8 @@ namespace
     X(predictanim) X(gethitenttype) X(gethityaw) X(getgroundenttype) X(isdeflected) X(animcustom) \
     X(getnegotiationstartnode) X(getnegotiationendnode) X(checkprone) X(pushplayer) \
     X(setgoalvolume) X(setfixednodesafevolume) X(setruntopos) \
-    X(isknownenemyinradius) X(isknownenemyinvolume)
+    X(isknownenemyinradius) X(isknownenemyinvolume) \
+    X(setengagementmindist) X(setengagementmaxdist) X(startscriptedanim)
 #define T4_DECLARE_MISSING_ACTOR(name) \
     void T4Coop_MissingActor_##name(scr_entref_t) \
     { Scr_Error("WaW actor method '" #name "' is not implemented"); }
@@ -2355,7 +2393,12 @@ void G_T4Coop_InitThreatBiasGroups()
     G_T4Coop_ResetGrenadeSuicide();
     for (uint16_t &name : s_t4ThreatBias.groupName)
         Scr_SetString(&name, 0);
+#if defined(KISAK_T4_ACTOR_RUNTIME)
     Actor_InitThreatBiasGroups();
+#else
+    memset(&s_t4ThreatBias, 0, sizeof(s_t4ThreatBias));
+    s_t4ThreatBias.threatGroupCount = 1;
+#endif
 }
 
 #if defined(KISAK_T4_ACTOR_RUNTIME)
@@ -3976,7 +4019,7 @@ void Scr_GetWeaponModel()
 
 static void GScr_WeaponIsGasWeapon()
 {
-    const char *weaponName = Scr_GetString(0, SCRIPTINSTANCE_SERVER);
+    const char *weaponName = Scr_GetString(0);
     bool isGasWeapon = false;
 
     if (DB_IsT4CoopSession())
@@ -10436,9 +10479,11 @@ void(__cdecl *__cdecl Scr_GetMethod(const char **pName, int *type))(scr_entref_t
         for (const auto &entry : s_t4AnimMethods)
             if (!strcmp(*pName, entry.name))
                 return entry.method;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
         for (const T4ActorMethod &entry : s_t4ActorMethods)
             if (!strcmp(*pName, entry.name))
                 return entry.handler;
+#endif
 #if defined(KISAK_T4_ACTOR_RUNTIME)
         if (const auto actorMethod = Actor_GetMethod(pName))
             return actorMethod;

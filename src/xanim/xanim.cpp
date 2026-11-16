@@ -1971,8 +1971,10 @@ void __cdecl NotifyServerNotetrack(const DObj_s* obj, uint32_t notifyName, uint3
     {
         const char *scriptNotify = SL_ConvertToString(notifyName);
         const char *trackName = SL_ConvertToString(notetrackName);
+#if defined(KISAK_T4_ACTOR_RUNTIME)
         if (obj->entnum > 0 && obj->entnum <= MAX_GENTITIES)
             Actor_ScriptedAnim_Notify(&g_entities[obj->entnum - 1], notifyName, notetrackName);
+#endif
         if (!strcmp(scriptNotify, "tear_anim"))
             Com_Printf(CON_CHANNEL_ANIM, "T4 zombie server notetrack: entity %u notify %s track %s.\n",
                 obj->entnum - 1, scriptNotify, trackName);
