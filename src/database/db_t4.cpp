@@ -3,6 +3,7 @@
 #include "db_t4_oat_adapter.h"
 #include "db_t4_collision.h"
 #include <gfx_d3d/r_t4_preview.h>
+#include <gfx_d3d/r_rendercmds.h>
 #ifdef KISAK_MP
 #include <game_mp/g_public_mp.h>
 #endif
@@ -2198,12 +2199,14 @@ namespace
             mapName.push_back(static_cast<char>(*p >= 'A' && *p <= 'Z' ? *p + ('a' - 'A') : *p));
         }
         const MapSessionDescriptor &existingSession = DB_GetMapSessionDescriptor();
+#ifndef KISAK_MP
         if (existingSession.active && existingSession.mapName != mapName)
         {
             Com_PrintError(CON_CHANNEL_ERROR,
                 "wawmap: leave the active T4 session before selecting another T4 map.\n");
             return;
         }
+#endif
 
         std::string installPath;
         std::string fastfilePath;
@@ -2213,6 +2216,22 @@ namespace
             Com_PrintError(CON_CHANNEL_ERROR, "wawmap: %s\n", error.c_str());
             return;
         }
+#ifdef KISAK_MP
+        if (existingSession.active && existingSession.mapName != mapName)
+        {
+            const std::string savedGametype = existingSession.savedGameplayGametype;
+            Com_Printf(CON_CHANNEL_SYSTEM, "wawmap: switching from %s to %s\n",
+                existingSession.mapName.c_str(), mapName.c_str());
+            // The old map owns assets still referenced by the game and renderer.
+            Com_ShutdownInternal("EXE_SERVERQUIT");
+            R_SyncRenderThread();
+            R_T4Preview_Shutdown();
+            DB_T4OatReleaseNativeCollision();
+            DB_T4OatShutdown();
+            if (!savedGametype.empty())
+                Dvar_SetStringByName("g_gametype", savedGametype.c_str());
+        }
+#endif
         const std::string worldAssetName = "maps/mp/" + mapName + ".d3dbsp";
         Com_Printf(CON_CHANNEL_SYSTEM, "wawmap: resolved World at War asset root %s\n", installPath.c_str());
         Com_Printf(CON_CHANNEL_SYSTEM, "wawmap: loading T4 map provider from %s\n", fastfilePath.c_str());

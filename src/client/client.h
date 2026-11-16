@@ -463,7 +463,6 @@ void __cdecl ReplaceConsoleInputArgument(int32_t replaceCount, char *replacement
 void CompleteDvarArgument();
 void __cdecl UpdateMatches(bool searchCmds, int32_t *matchLenAfterCmds, int32_t *matchLenAfterDvars);
 void __cdecl FindMatches(char *s);
-bool __cdecl Console_IsRconCmd(const char *commandString);
 bool __cdecl Console_IsClientDisconnected();
 int32_t __cdecl Key_GetOverstrikeMode(int32_t localClientNum);
 void __cdecl Key_SetOverstrikeMode(int32_t localClientNum, int32_t state);

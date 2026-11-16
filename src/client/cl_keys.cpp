@@ -466,33 +466,15 @@ void __cdecl Console_Key(int32_t localClientNum, int32_t key)
         {
             Scr_AddDebugText(g_consoleField.buffer);
         }
-        else if (g_consoleField.buffer[0] == 92 || g_consoleField.buffer[0] == 47)
-        {
-            Cbuf_AddText(localClientNum, &g_consoleField.buffer[1]);
-            Cbuf_AddText(localClientNum, "\n");
-        }
-        else if (Console_IsClientDisconnected()
-            && I_strnicmp(g_consoleField.buffer, "quit", 4)
-            && I_strnicmp(g_consoleField.buffer, "kill", 4))
-        {
-            Cbuf_AddText(localClientNum, g_consoleField.buffer);
-            Cbuf_AddText(localClientNum, "\n");
-        }
         else
         {
-            if (!g_consoleField.buffer[0])
+            const char *command = g_consoleField.buffer;
+            if (*command == '/' || *command == '\\')
+                ++command;
+            if (!*command)
                 return;
-
-#ifdef KISAK_MP
-            if (!Console_IsRconCmd(g_consoleField.buffer))
-            {
-                Cbuf_AddText(localClientNum, "cmd say ");
-#endif
-                Cbuf_AddText(localClientNum, g_consoleField.buffer);
-#ifdef KISAK_MP
-                Cbuf_AddText(localClientNum, "\n");
-            }
-#endif
+            Cbuf_AddText(localClientNum, command);
+            Cbuf_AddText(localClientNum, "\n");
         }
         if (g_consoleField.buffer[0])
         {
@@ -1073,11 +1055,6 @@ void __cdecl FindMatches(char *s)
             I_strncpyz(s_shortestMatch, (char *)s_completionString, 1024);
         }
     }
-}
-
-bool __cdecl Console_IsRconCmd(const char *commandString)
-{
-    return I_strncmp(commandString, "rcon", strlen("rcon")) == 0;
 }
 
 bool __cdecl Console_IsClientDisconnected()
