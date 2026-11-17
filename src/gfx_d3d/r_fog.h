@@ -19,5 +19,6 @@ void __cdecl R_SetFogFromServer(float start, uint8_t r, uint8_t g, uint8_t b, fl
 void __cdecl R_SetT4VolumetricFog(float start, float density, float heightDensity, float baseHeight,
     float red, float green, float blue, float colorScale, float maxOpacity);
 bool __cdecl R_GetT4VolumetricFog(float *settings);
+void __cdecl R_ClearT4VolumetricFog();
 void __cdecl R_SwitchFog(uint32_t fogvar, int startTime, int transitionTime);
 void __cdecl R_ArchiveFogState(MemoryFile *memFile);

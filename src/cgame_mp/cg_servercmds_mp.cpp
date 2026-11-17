@@ -102,6 +102,7 @@ void __cdecl CG_ParseFog(int32_t localClientNum)
 
     if (fieldCount < 2 || fields[1] == 0.0f)
     {
+        R_ClearT4VolumetricFog();
         R_SwitchFog(0, time, fieldCount ? (int)fields[0] : 0);
         return;
     }
@@ -121,11 +122,12 @@ void __cdecl CG_ParseFog(int32_t localClientNum)
         R_SetT4VolumetricFog(fields[0], fields[1], fields[2], fields[3],
             fields[4], fields[5], fields[6], fields[8], fields[17]);
         Com_Printf(CON_CHANNEL_GFX,
-            "T4 volumetric fog received: start %.1f density %.6f heightDensity %.6f base %.1f color [%.3f %.3f %.3f] transition %d ms; using IW3 distance-fog fallback.\n",
+            "T4 volumetric fog received: start %.1f density %.6f heightDensity %.6f base %.1f color [%.3f %.3f %.3f] transition %d ms; native T4 shader fog inputs enabled.\n",
             fields[0], fields[1], fields[2], fields[3], fields[4] * fields[8], fields[5] * fields[8], fields[6] * fields[8], transitionTime);
     }
     else
     {
+        R_ClearT4VolumetricFog();
         // CoD4's six-field setExpFog payload retains its original layout.
         r = (uint8_t)SnapFloatToInt(fields[2] * 255.0f);
         g = (uint8_t)SnapFloatToInt(fields[3] * 255.0f);

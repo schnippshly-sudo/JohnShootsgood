@@ -39,17 +39,16 @@ void __cdecl R_SetT4FrameFog(GfxCmdBufInput *input, float viewHeight)
     if (!input || !r_fog->current.enabled || !R_GetT4VolumetricFog(fog))
         return;
 
-    // WaW/BO1's native fog shader uses two exponential height-fog vectors.
-    // Preserve the retail SetVolFog values and derive those vectors per view.
-    constexpr float ln2 = 0.6931471805599453f;
+    // Retail T4 fogConsts integrates exp2(-heightDensity * z) along the
+    // eye-relative ray, then applies exp2(-distanceDensity * integral + start).
+    // BO1's later logarithmic FOG/FOG2 layout is not compatible with this shader.
     const float density = fog[1];
-    const float maxDensity = 100.0f * density;
     const float viewerHeight = viewHeight - fog[3];
-    const float exponent = std::log(density / maxDensity) - fog[2] * viewerHeight * ln2;
-    float fogParms[4] = { exponent, -maxDensity, density * fog[0], -fog[2] * ln2 };
-    if (fog[2] > 0.0f)
-        fogParms[1] *= ln2;
-    const float fogColor[4] = { fog[4], fog[5], fog[6], fog[7] };
+    const float viewerDensity = std::exp2(-fog[2] * viewerHeight);
+    const float fogParms[4] = { fog[2], density, viewerDensity, density * fog[0] };
+    // T4's pixel shader blends fogColor.rgb directly; it does not multiply
+    // by fogColor.a. CS_FOGVARS stores normalized RGB and a separate scale.
+    const float fogColor[4] = { fog[4] * fog[7], fog[5] * fog[7], fog[6] * fog[7], 1.0f };
     R_SetInputCodeConstantFromVec4(input, CONST_SRC_CODE_FOG, fogParms);
     R_SetInputCodeConstantFromVec4(input, CONST_SRC_CODE_FOG_COLOR, fogColor);
 }

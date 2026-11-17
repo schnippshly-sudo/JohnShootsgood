@@ -14,6 +14,13 @@ void __cdecl R_ClearFogs()
 {
     memset(rg.fogSettings, 0, sizeof(rg.fogSettings));
     rg.fogIndex = 0;
+    R_ClearT4VolumetricFog();
+}
+
+void __cdecl R_ClearT4VolumetricFog()
+{
+    memset(s_t4VolumetricFog, 0, sizeof(s_t4VolumetricFog));
+    s_t4VolumetricFogActive = false;
 }
 
 void __cdecl R_SetFogFromServer(float start, uint8_t r, uint8_t g, uint8_t b, float density)
