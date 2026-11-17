@@ -1,5 +1,6 @@
 #include "unified_runtime_internal.h"
 #include "unified_shared_settings.h"
+#include "../database/t4_retail_maps.h"
 
 #include <client/client.h>
 #ifndef KISAK_SP
@@ -294,9 +295,10 @@ int ModeForMap(const char *mapName)
 		return KISAK_UNIFIED_MODE_SP;
 	if (_stricmp(mapName, "mp_crash") == 0)
 		return KISAK_UNIFIED_MODE_MP;
-	if (_stricmp(mapName, "mp_castle") == 0)
-		return KISAK_UNIFIED_MODE_MP;
-	if (_stricmp(mapName, "nazi_zombie_prototype") == 0)
+	const auto kind = T4ClassifyRetailMap(mapName);
+	if (kind == T4RetailMapKind::Campaign)
+		return KISAK_UNIFIED_MODE_SP;
+	if (kind != T4RetailMapKind::Unknown)
 		return KISAK_UNIFIED_MODE_MP;
 	return 0;
 }
@@ -361,8 +363,7 @@ void RouteMap(const char *mapName, bool devMap)
 
 	if (destinationMode == currentMode)
 	{
-		if (_stricmp(mapName, "mp_castle") == 0 ||
-			_stricmp(mapName, "nazi_zombie_prototype") == 0)
+		if (T4ClassifyRetailMap(mapName) != T4RetailMapKind::Unknown)
 		{
 			QueueT4MapCommand(mapName);
 			return;

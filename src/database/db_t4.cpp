@@ -2,6 +2,7 @@
 #include "db_t4_schema.h"
 #include "db_t4_oat_adapter.h"
 #include "db_t4_collision.h"
+#include "t4_retail_maps.h"
 #include <gfx_d3d/r_t4_preview.h>
 #include <gfx_d3d/r_rendercmds.h>
 #ifdef KISAK_MP
@@ -2198,6 +2199,12 @@ namespace
             }
             mapName.push_back(static_cast<char>(*p >= 'A' && *p <= 'Z' ? *p + ('a' - 'A') : *p));
         }
+        const auto mapKind = T4ClassifyRetailMap(mapName);
+        if (mapKind == T4RetailMapKind::Campaign)
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "wawmap: WaW campaign gameplay initialization is unavailable for '%s'.\n", mapName.c_str());
+            return;
+        }
         const MapSessionDescriptor &existingSession = DB_GetMapSessionDescriptor();
 #ifndef KISAK_MP
         if (existingSession.active && existingSession.mapName != mapName)
@@ -2248,8 +2255,6 @@ namespace
                 "wawmap: the selected T4 Zone is missing GfxWorld, clipMap, or MapEnts data.\n");
             return;
         }
-        // Nacht's SP runtime owns gameplay and actors. MP remains the source
-        // for competitive maps and reusable networking infrastructure.
 #ifdef KISAK_SP
         if (mapName != "nazi_zombie_prototype")
         {
@@ -2259,7 +2264,7 @@ namespace
         }
         const bool coop = true;
 #else
-        const bool coop = mapName == "nazi_zombie_prototype";
+        const bool coop = mapKind == T4RetailMapKind::Zombies;
 #endif
         if (!coop && mapView->clipMapAssetName.find("maps/mp/") != 0)
         {

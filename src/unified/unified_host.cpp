@@ -1,5 +1,6 @@
 #include "unified_runtime_api.h"
 #include "unified_shared_settings.h"
+#include "../database/t4_retail_maps.h"
 
 #include <shellapi.h>
 #include <filesystem>
@@ -278,16 +279,11 @@ bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
 			*mode = KISAK_UNIFIED_MODE_MP;
 		return true;
 	}
-	if (_stricmp(mapName.c_str(), "mp_castle") == 0)
+	const auto kind = T4ClassifyRetailMap(mapName);
+	if (kind != T4RetailMapKind::Unknown)
 	{
 		if (mode)
-			*mode = KISAK_UNIFIED_MODE_MP;
-		return true;
-	}
-	if (_stricmp(mapName.c_str(), "nazi_zombie_prototype") == 0)
-	{
-		if (mode)
-			*mode = KISAK_UNIFIED_MODE_MP;
+			*mode = kind == T4RetailMapKind::Campaign ? KISAK_UNIFIED_MODE_SP : KISAK_UNIFIED_MODE_MP;
 		return true;
 	}
 	return false;
