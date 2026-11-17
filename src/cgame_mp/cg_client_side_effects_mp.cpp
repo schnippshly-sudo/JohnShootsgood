@@ -39,7 +39,7 @@ void __cdecl CG_StartClientSideEffects(int32_t localClientNum)
         g_clientEntSoundCount = 0;
     if (cg_clientSideEffects->current.enabled)
     {
-        if (DB_IsT4WorldWithIW3Gameplay())
+        if (DB_IsT4WorldSession())
         {
             R_T4Preview_StartEffects(localClientNum);
             return;

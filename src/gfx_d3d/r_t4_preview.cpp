@@ -4019,54 +4019,10 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
     return result;
 }
 
-const FxEffectDef *R_T4Preview_GetEffect(const char *effectName)
+// Outdoor-aware particle shaders need the original lookup image in
+// both multiplayer and co-op, including deferred co-op registration.
+static void R_T4Preview_PrepareOutdoorImage()
 {
-    if (!effectName || !*effectName)
-        return nullptr;
-
-    // GSC effect names are indexed before the renderer has finished its load
-    // screen. Leave that transient miss retryable so the MP client can replace
-    // its placeholder configstring entries once the device is ready.
-    if (!R_T4Preview_CanConvertT4Effects())
-        return nullptr;
-
-    if (s_t4FailedEffectConversions.find(effectName) != s_t4FailedEffectConversions.end())
-        return nullptr;
-
-    const T4::FxEffectDef *source = DB_T4OatFindEffect(effectName);
-    if (!source)
-    {
-        Com_PrintWarning(CON_CHANNEL_GFX, "T4 weapon FX asset '%s' was not found in the active fastfiles.\n", effectName);
-        s_t4FailedEffectConversions.emplace(effectName);
-        return nullptr;
-    }
-
-    const FxEffectDef *converted = R_T4Preview_ConvertEffect(source);
-    if (!converted)
-        s_t4FailedEffectConversions.emplace(effectName);
-    return converted;
-}
-
-bool R_T4Preview_CanConvertT4Effects()
-{
-    return dx.device != nullptr && r_glob.remoteScreenUpdateNesting == 0;
-}
-
-bool R_T4Preview_IsLineEffectElement(const FxElemDef *element)
-{
-    return element && s_t4LineEffectElements.find(element) != s_t4LineEffectElements.end();
-}
-
-void R_T4Preview_PrepareEffects()
-{
-    // This is called from fastfile/world loading, which can still be on the
-    // remote loading screen. Defer all conversions until the D3D device and
-    // renderer state are ready; otherwise transient missing materials become
-    // permanently failed effect conversions.
-    if (!R_T4Preview_CanConvertT4Effects())
-        return;
-
-    const auto preparationStart = std::chrono::steady_clock::now();
     // Castle's original outdoor map is embedded in its GfxWorld, and is
     // sampled by original outdoor-aware particle shaders.
     const auto *worldView = DB_T4OatGetWorldView();
@@ -4097,6 +4053,59 @@ void R_T4Preview_PrepareEffects()
             else Com_PrintWarning(CON_CHANNEL_GFX, "T4 original outdoor map upload failed (0x%08X).\n", static_cast<unsigned>(failure));
         }
     }
+}
+
+const FxEffectDef *R_T4Preview_GetEffect(const char *effectName)
+{
+    if (!effectName || !*effectName)
+        return nullptr;
+
+    // GSC effect names are indexed before the renderer has finished its load
+    // screen. Leave that transient miss retryable so the MP client can replace
+    // its placeholder configstring entries once the device is ready.
+    if (!R_T4Preview_CanConvertT4Effects())
+        return nullptr;
+
+    R_T4Preview_PrepareOutdoorImage();
+
+    if (s_t4FailedEffectConversions.find(effectName) != s_t4FailedEffectConversions.end())
+        return nullptr;
+
+    const T4::FxEffectDef *source = DB_T4OatFindEffect(effectName);
+    if (!source)
+    {
+        Com_PrintWarning(CON_CHANNEL_GFX, "T4 FX asset '%s' was not found in the active fastfiles.\n", effectName);
+        s_t4FailedEffectConversions.emplace(effectName);
+        return nullptr;
+    }
+
+    const FxEffectDef *converted = R_T4Preview_ConvertEffect(source);
+    if (!converted)
+        s_t4FailedEffectConversions.emplace(effectName);
+    return converted;
+}
+
+bool R_T4Preview_CanConvertT4Effects()
+{
+    return dx.device != nullptr && r_glob.remoteScreenUpdateNesting == 0;
+}
+
+bool R_T4Preview_IsLineEffectElement(const FxElemDef *element)
+{
+    return element && s_t4LineEffectElements.find(element) != s_t4LineEffectElements.end();
+}
+
+void R_T4Preview_PrepareEffects()
+{
+    // This is called from fastfile/world loading, which can still be on the
+    // remote loading screen. Defer all conversions until the D3D device and
+    // renderer state are ready; otherwise transient missing materials become
+    // permanently failed effect conversions.
+    if (!R_T4Preview_CanConvertT4Effects())
+        return;
+
+    const auto preparationStart = std::chrono::steady_clock::now();
+    R_T4Preview_PrepareOutdoorImage();
     std::vector<T4OatEffectPlacement> placements;
     std::string error;
     T4OatExplodableBarrelAssets barrelAssets{};
@@ -4114,30 +4123,21 @@ void R_T4Preview_PrepareEffects()
     const bool haveBarrelAssets = DB_T4OatGetExplodableBarrelAssets(barrelAssets, barrelAssetError);
     if (haveBarrelAssets)
         s_t4DestroyedBarrelModelName = barrelAssets.destroyedModelName;
-    if (!DB_T4OatReadEffectPlacements(placements, error))
+    const bool havePlacements = DB_T4OatReadEffectPlacements(placements, error);
+    if (!havePlacements)
     {
         Com_PrintWarning(CON_CHANNEL_SYSTEM, "T4 CreateFX scripts unavailable after %.2f ms: %s.\n",
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparationStart).count(),
             error.c_str());
-        return;
     }
-    std::unordered_map<std::string, const FxEffectDef *> converted;
-    unsigned supported = 0;
     for (const auto &placement : placements)
     {
-        auto entry = converted.find(placement.assetName);
-        if (entry == converted.end())
-        {
-            const auto *definition = DB_T4OatFindEffect(placement.assetName.c_str());
-            if (!definition) Com_PrintWarning(CON_CHANNEL_GFX, "T4 FX asset '%s' not found in active fastfiles.\n", placement.assetName.c_str());
-            entry = converted.emplace(placement.assetName, R_T4Preview_ConvertEffect(definition)).first;
-        }
-        if (!entry->second) continue;
+        const auto *effect = R_T4Preview_GetEffect(placement.assetName.c_str());
+        if (!effect) continue;
         T4RunningPlacement running{};
         running.source = placement;
-        running.def = entry->second;
+        running.def = effect;
         s_t4RunningPlacements.push_back(std::move(running));
-        ++supported;
     }
 
     if (haveBarrelAssets)
@@ -4145,17 +4145,9 @@ void R_T4Preview_PrepareEffects()
         for (size_t i = 0; i < std::min<size_t>(3, barrelAssets.effectNames.size()); ++i)
         {
             const std::string &effectName = barrelAssets.effectNames[i];
-            auto entry = converted.find(effectName);
-            if (entry == converted.end())
-            {
-                const auto *definition = DB_T4OatFindEffect(effectName.c_str());
-                if (!definition)
-                    Com_PrintWarning(CON_CHANNEL_GFX, "T4 barrel FX asset '%s' was not found in the active fastfiles.\n", effectName.c_str());
-                entry = converted.emplace(effectName, R_T4Preview_ConvertEffect(definition)).first;
-            }
-            s_t4BarrelEffects[i] = entry->second;
+            s_t4BarrelEffects[i] = R_T4Preview_GetEffect(effectName.c_str());
             Com_Printf(CON_CHANNEL_GFX, "T4 barrel FX role %u '%s': %s.\n",
-                static_cast<unsigned>(i + 1), effectName.c_str(), entry->second ? "original effect converted" : "original effect conversion failed");
+                static_cast<unsigned>(i + 1), effectName.c_str(), s_t4BarrelEffects[i] ? "original effect converted" : "original effect conversion failed");
         }
         if (barrelAssets.effectNames.size() < 3)
             Com_PrintWarning(CON_CHANNEL_GFX, "T4 barrel FX bridge found %zu of 3 original barrel effects.\n", barrelAssets.effectNames.size());
@@ -4164,11 +4156,12 @@ void R_T4Preview_PrepareEffects()
     {
         Com_PrintWarning(CON_CHANNEL_GFX, "T4 barrel FX preparation unavailable: %s.\n", barrelAssetError.c_str());
     }
-    Com_Printf(CON_CHANNEL_SYSTEM, "T4 CreateFX prepared %u of %zu original placements in %.2f ms; %zu require unsupported features or materials.\n",
-        supported, placements.size(),
-        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparationStart).count(),
-        placements.size() - supported);
-    LogT4IwdArchiveIndexCounters("Castle effect preparation");
+    if (havePlacements)
+        Com_Printf(CON_CHANNEL_SYSTEM, "T4 CreateFX prepared %zu of %zu original placements in %.2f ms; %zu require unsupported features or materials.\n",
+            s_t4RunningPlacements.size(), placements.size(),
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - preparationStart).count(),
+            placements.size() - s_t4RunningPlacements.size());
+    LogT4IwdArchiveIndexCounters("effect preparation");
 }
 
 const GfxImage *R_T4Preview_GetOutdoorImage()
@@ -4190,7 +4183,7 @@ const char *R_T4Preview_GetDestroyedBarrelModelName()
 
 void R_T4Preview_StartEffects(int localClientNum)
 {
-    if (!DB_IsT4WorldWithIW3Gameplay()) return;
+    if (!DB_IsT4WorldSession()) return;
     for (const auto &effect : s_t4NativeEffects)
         FX_KillEffectDef(localClientNum, &effect->def);
     for (auto &placement : s_t4RunningPlacements) { placement.started = false; placement.effect = nullptr; }
@@ -4202,7 +4195,7 @@ void R_T4Preview_StartEffects(int localClientNum)
 
 void R_T4Preview_UpdateEffects(int localClientNum, int time)
 {
-    if (!s_t4EffectsArmed || !DB_IsT4WorldWithIW3Gameplay()) return;
+    if (!s_t4EffectsArmed || !DB_IsT4WorldSession()) return;
     for (auto &placement : s_t4RunningPlacements)
     {
         if (!placement.started)

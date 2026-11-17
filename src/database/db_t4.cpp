@@ -2307,8 +2307,7 @@ namespace
 
         // Effect materials and their original shaders must be prepared before
         // the loading-screen thread takes ownership of the renderer.
-        if (!coop)
-            R_T4Preview_PrepareEffects();
+        R_T4Preview_PrepareEffects();
 
         // Castle's native TDM spawn entities are installed in the IW3 gameplay
         // compatibility view, so start the CoD4 team-deathmatch gametype.

@@ -2486,14 +2486,20 @@ bool DB_T4OatReadEffectPlacements(std::vector<T4OatEffectPlacement> &placements,
 {
     placements.clear();
     error.clear();
-    if (!DB_IsT4WorldWithIW3Gameplay()) { error = "no active T4 map"; return false; }
-    const std::string prefix = "clientscripts/mp/";
+    if (!DB_IsT4WorldSession()) { error = "no active T4 map"; return false; }
     const std::string &map = DB_GetMapSessionDescriptor().mapName;
     std::string mapping, script, source;
-    if (!DB_T4OatReadRawFile((prefix + map + "_fx.csc").c_str(), mapping, source)
-        || !DB_T4OatReadRawFile((prefix + "createfx/" + map + "_fx.csc").c_str(), script, source))
+    const std::string csc = map + "_fx.csc";
+    const std::string gsc = map + "_fx.gsc";
+    const bool hasMapping = DB_T4OatReadRawFile(("clientscripts/mp/" + csc).c_str(), mapping, source)
+        || DB_T4OatReadRawFile(("clientscripts/" + csc).c_str(), mapping, source)
+        || DB_T4OatReadRawFile(("maps/" + gsc).c_str(), mapping, source);
+    const bool hasPlacements = DB_T4OatReadRawFile(("clientscripts/mp/createfx/" + csc).c_str(), script, source)
+        || DB_T4OatReadRawFile(("clientscripts/createfx/" + csc).c_str(), script, source)
+        || DB_T4OatReadRawFile(("maps/createfx/" + gsc).c_str(), script, source);
+    if (!hasMapping || !hasPlacements)
     {
-        error = "original client effect scripts are missing";
+        error = !hasMapping ? "original effect alias script is missing" : "original effect placement script is missing";
         return false;
     }
     // CreateFX output is line-oriented. Strip comments before matching so a
