@@ -4,6 +4,9 @@
 #include "cmd.h"
 #include "threads.h"
 #include "../win32/win_local.h"
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <unified/unified_runtime_internal.h>
+#endif
 
 #include <universal/com_memory.h>
 #include <client/client.h>
@@ -43,6 +46,9 @@
 #endif
 
 #include <setjmp.h>
+#include <deque>
+#include <mutex>
+#include "remote_log_buffer.h"
 
 
 #ifdef KISAK_SP
@@ -74,6 +80,87 @@ int com_frameNumber;
 int com_consoleLogOpenFailed;
 int com_missingAssetOpenFailed;
 int com_frameTime;
+
+namespace
+{
+struct RemoteLogLine
+{
+	uint64_t sequence;
+	std::string text;
+};
+std::mutex g_remoteLogMutex;
+std::deque<RemoteLogLine> g_remoteLogLines;
+uint64_t g_remoteLogSequence = 0;
+size_t g_remoteLogBytes = 0;
+constexpr size_t kRemoteLogMaxLines = 2048;
+constexpr size_t kRemoteLogMaxBytes = 512 * 1024;
+constexpr size_t kRemoteLogMaxLineBytes = 8192;
+}
+
+void Com_RemoteLogAppend(const char *message)
+{
+	if (!message || !message[0])
+		return;
+	std::string line(message, (std::min)(std::strlen(message), kRemoteLogMaxLineBytes));
+	std::lock_guard<std::mutex> lock(g_remoteLogMutex);
+	g_remoteLogBytes += line.size();
+	g_remoteLogLines.push_back({++g_remoteLogSequence, std::move(line)});
+	while (g_remoteLogLines.size() > kRemoteLogMaxLines || g_remoteLogBytes > kRemoteLogMaxBytes)
+	{
+		g_remoteLogBytes -= g_remoteLogLines.front().text.size();
+		g_remoteLogLines.pop_front();
+	}
+}
+
+void Com_RemoteLogCopy(uint64_t afterSequence, uint32_t lineLimit, char *output, uint32_t outputCapacity,
+	uint64_t *nextSequence, bool *truncated)
+{
+	if (output && outputCapacity)
+		output[0] = '\0';
+	if (nextSequence)
+		*nextSequence = afterSequence;
+	if (truncated)
+		*truncated = false;
+	if (!output || !outputCapacity)
+		return;
+	if (lineLimit < 1 || lineLimit > 200)
+		lineLimit = 100;
+	std::lock_guard<std::mutex> lock(g_remoteLogMutex);
+	if (!g_remoteLogLines.empty() && afterSequence < g_remoteLogLines.front().sequence - 1 && truncated)
+		*truncated = true;
+	if (afterSequence == 0 && g_remoteLogLines.size() > lineLimit)
+	{
+		afterSequence = g_remoteLogLines[g_remoteLogLines.size() - lineLimit - 1].sequence;
+		if (truncated)
+			*truncated = true;
+	}
+	uint32_t lines = 0;
+	size_t used = 0;
+	for (const RemoteLogLine &entry : g_remoteLogLines)
+	{
+		if (entry.sequence <= afterSequence)
+			continue;
+		if (lines >= lineLimit)
+			break;
+		const size_t available = outputCapacity - used - 1;
+		const size_t copyBytes = (std::min)(entry.text.size(), available);
+		if (copyBytes)
+		{
+			std::memcpy(output + used, entry.text.data(), copyBytes);
+			used += copyBytes;
+		}
+		if (nextSequence)
+			*nextSequence = entry.sequence;
+		++lines;
+		if (copyBytes < entry.text.size() || used + 1 >= outputCapacity)
+		{
+			if (truncated)
+				*truncated = true;
+			break;
+		}
+	}
+	output[used] = '\0';
+}
 
 #ifdef KISAK_MP
 const dvar_t *com_dedicated;
@@ -178,6 +265,7 @@ const char *noticeErrors[10] =
 
 void QDECL Com_PrintMessage(int channel, const char* msg, int error)
 {
+	Com_RemoteLogAppend(msg);
 	// LWSS: Punkbuster stuff
 	//PbCaptureConsoleOutput(msg, 4096);
 
@@ -1320,6 +1408,9 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
     uint32_t initStartTime; // [esp+18h] [ebp-4h]
 
     Com_Printf(CON_CHANNEL_SYSTEM, "%s %s build %s %s\n", "KisakCoD4", "1.0", CPUSTRING, __DATE__);
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: parsing startup command line");
+#endif
     Com_ParseCommandLine(commandLine);
     SL_Init();
     Swap_Init();
@@ -1327,6 +1418,9 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
     Cmd_Init();
     Com_StartupVariable(0);
     Com_InitDvars();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: core dvars initialized");
+#endif
     CCS_InitConstantConfigStrings();
     initStartTime = 0;
     if (IsFastFileLoad())
@@ -1339,16 +1433,35 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
     }
     if (IsFastFileLoad())
         Com_InitXAssets();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: fastfile database thread initialized");
+#endif
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: initializing client key commands");
+#endif
     CL_InitKeyCommands();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: client key commands initialized");
+    UnifiedRuntime_ReportStartupStage("Com_Init: filesystem initialization entered");
+#endif
     FS_InitFilesystem();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: filesystem initialized");
+#endif
     Con_InitChannels();
 #ifdef KISAK_MP
     LiveStorage_Init();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: live storage initialized");
+#endif
 #endif
     for (int localClientNum = 0; localClientNum < 1; ++localClientNum)
         Com_StartupConfigs(localClientNum);
     v1 = CL_ControllerIndexFromClientNum(0);
     Cbuf_Execute(0, v1);
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: startup configs executed");
+#endif
     if ((dvar_modifiedFlags & 0x20) != 0)
         Com_InitDvars();
     com_recommendedSet = Dvar_RegisterBool("com_recommendedSet", 0, DVAR_ARCHIVE, "Use recommended settings");
@@ -1369,6 +1482,9 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
         CL_InitDedicated();
 #endif
     Com_InitHunkMemory();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: hunk memory initialized");
+#endif
     Hunk_InitDebugMemory();
     dvar_modifiedFlags &= ~1u;
     com_codeTimeScale = 1.0;

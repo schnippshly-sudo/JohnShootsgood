@@ -8,21 +8,27 @@
 #endif
 #include <qcommon/cmd.h>
 #include <qcommon/qcommon.h>
+#include <qcommon/remote_log_buffer.h>
+#include <gfx_d3d/r_init.h>
+#include <gfx_d3d/r_screenshot.h>
 #include <sound/snd_local.h>
 #include <sound/snd_public.h>
 #include <ui/ui_shared.h>
 #include <win32/win_local.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstring>
+#include <deque>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace
 {
-constexpr int kRuntimeApiVersion = 6;
+constexpr int kRuntimeApiVersion = 11;
 
 #ifdef KISAK_SP
 constexpr int kRuntimeMode = KISAK_UNIFIED_MODE_SP;
@@ -38,9 +44,185 @@ bool g_audioActivationAttempt = false;
 bool g_audioActive = false;
 bool g_audioCoreInitialized = false;
 bool g_windowVisible = false;
+bool g_backgroundAutomation = false;
 std::string g_lastSharedSettings;
 cmd_function_s unifiedMapCommand;
 cmd_function_s unifiedDevMapCommand;
+cmd_function_s unifiedMcpCompleteCommand;
+struct RemoteCommand
+{
+	uint64_t id = 0;
+	std::string text;
+};
+std::mutex g_remoteCommandMutex;
+std::deque<RemoteCommand> g_remoteCommands;
+std::atomic<uint64_t> g_lastCompletedRemoteCommand{0};
+std::mutex g_frameCaptureMutex;
+uint64_t g_pendingFrameCapture = 0;
+uint64_t g_completedFrameCapture = 0;
+bool g_frameCaptureSucceeded = false;
+uint32_t g_frameCaptureWidth = 0;
+uint32_t g_frameCaptureHeight = 0;
+uint32_t g_frameCaptureNumber = 0;
+std::vector<uint8_t> g_frameCapturePixels;
+
+BOOL __cdecl RequestFrameCapture(uint64_t requestId)
+{
+	if (!g_initialized || !g_backgroundAutomation || !requestId)
+		return FALSE;
+	std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
+	if (g_pendingFrameCapture || g_completedFrameCapture)
+		return FALSE;
+	g_pendingFrameCapture = requestId;
+	return TRUE;
+}
+
+BOOL __cdecl GetFrameCapture(uint64_t requestId, uint8_t *pixels, uint32_t pixelCapacity,
+	uint32_t *requiredBytes, uint32_t *width, uint32_t *height, uint32_t *frameNumber, BOOL *succeeded)
+{
+	std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
+	if (!requestId || g_completedFrameCapture != requestId)
+		return FALSE;
+	if (requiredBytes)
+		*requiredBytes = static_cast<uint32_t>(g_frameCapturePixels.size());
+	if (width)
+		*width = g_frameCaptureWidth;
+	if (height)
+		*height = g_frameCaptureHeight;
+	if (frameNumber)
+		*frameNumber = g_frameCaptureNumber;
+	if (succeeded)
+		*succeeded = g_frameCaptureSucceeded ? TRUE : FALSE;
+	if (!g_frameCaptureSucceeded)
+	{
+		if (!pixels)
+			g_completedFrameCapture = 0;
+		return TRUE;
+	}
+	if (!pixels)
+		return TRUE;
+	if (pixelCapacity < g_frameCapturePixels.size())
+		return FALSE;
+	memcpy(pixels, g_frameCapturePixels.data(), g_frameCapturePixels.size());
+	g_frameCapturePixels.clear();
+	g_completedFrameCapture = 0;
+	return TRUE;
+}
+
+bool IsSafeRemoteCommand(const char *command)
+{
+	if (!command || !command[0] || std::strlen(command) > 1024)
+		return false;
+	bool hasToken = false;
+	for (const unsigned char character : std::string(command))
+	{
+		if (character < 32 || character > 126 || character == ';' || character == '"' || character == '\'')
+			return false;
+		if (!std::isspace(character))
+			hasToken = true;
+	}
+	return hasToken;
+}
+
+bool IsRemoteCommandAllowed(const std::string &command)
+{
+	const size_t separator = command.find_first_of(" \t");
+	const std::string name = command.substr(0, separator);
+	static const char *blocked[] = {"exec", "quit", "exit", "writeconfig", "writeconsole", "connect",
+		"disconnect", "openurl", "start", "vid_restart", "killserver"};
+	for (const char *blockedName : blocked)
+		if (_stricmp(name.c_str(), blockedName) == 0)
+			return false;
+	return Cmd_FindCommand(name.c_str()) != nullptr || Dvar_FindVar(name.c_str()) != nullptr;
+}
+
+void __cdecl Unified_McpCommandComplete_f()
+{
+	if (Cmd_Argc() != 2)
+		return;
+	const uint64_t commandId = _strtoui64(Cmd_Argv(1), nullptr, 10);
+	uint64_t previous = g_lastCompletedRemoteCommand.load(std::memory_order_relaxed);
+	while (commandId > previous && !g_lastCompletedRemoteCommand.compare_exchange_weak(
+		previous, commandId, std::memory_order_release, std::memory_order_relaxed))
+	{
+	}
+}
+
+void DrainRemoteConsoleCommands()
+{
+	std::deque<RemoteCommand> commands;
+	{
+		std::lock_guard<std::mutex> lock(g_remoteCommandMutex);
+		commands.swap(g_remoteCommands);
+	}
+	for (const RemoteCommand &remote : commands)
+	{
+		if (!IsRemoteCommandAllowed(remote.text))
+		{
+			Com_PrintWarning(CON_CHANNEL_SYSTEM, "MCP command rejected: command is unknown or blocked.\n");
+			continue;
+		}
+		char queued[1200]{};
+		_snprintf_s(queued, sizeof(queued), _TRUNCATE, "%s\n__jsg_mcp_complete %llu\n",
+			remote.text.c_str(), static_cast<unsigned long long>(remote.id));
+		Cbuf_AddText(0, queued);
+	}
+}
+
+BOOL __cdecl QueueConsoleCommand(uint64_t commandId, const char *command)
+{
+	if (!g_initialized || !commandId || !IsSafeRemoteCommand(command))
+		return FALSE;
+	std::lock_guard<std::mutex> lock(g_remoteCommandMutex);
+	if (g_remoteCommands.size() >= 32)
+		return FALSE;
+	g_remoteCommands.push_back({commandId, command});
+	return TRUE;
+}
+
+void __cdecl GetRemoteState(uint32_t *mode, uint32_t *frameNumber, uint64_t *lastCompletedCommandId,
+	BOOL *serverRunning, BOOL *clientActive, BOOL *d3dDeviceAvailable, uint32_t *d3dDeviceType,
+	char *mapName, uint32_t mapNameCapacity)
+{
+	if (mode)
+		*mode = static_cast<uint32_t>(kRuntimeMode);
+	if (frameNumber)
+		*frameNumber = static_cast<uint32_t>(com_frameNumber);
+	if (lastCompletedCommandId)
+		*lastCompletedCommandId = g_lastCompletedRemoteCommand.load(std::memory_order_acquire);
+	if (serverRunning)
+		*serverRunning = com_sv_running && com_sv_running->current.enabled ? TRUE : FALSE;
+	if (clientActive)
+		*clientActive = CL_GetLocalClientConnectionState(0) == CA_ACTIVE ? TRUE : FALSE;
+	if (d3dDeviceAvailable)
+		*d3dDeviceAvailable = dx.device != nullptr ? TRUE : FALSE;
+	if (d3dDeviceType)
+	{
+		*d3dDeviceType = 0;
+		if (dx.device)
+		{
+			D3DDEVICE_CREATION_PARAMETERS creationParameters{};
+			if (dx.device->GetCreationParameters(&creationParameters) >= 0)
+				*d3dDeviceType = static_cast<uint32_t>(creationParameters.DeviceType);
+		}
+	}
+	if (mapName && mapNameCapacity)
+	{
+		const char *currentMap = Dvar_GetString("sv_mapname");
+		if (!currentMap || !currentMap[0])
+			currentMap = Dvar_GetString("mapname");
+		strncpy_s(mapName, mapNameCapacity, currentMap ? currentMap : "", _TRUNCATE);
+	}
+}
+
+void __cdecl GetRemoteLogs(uint64_t afterSequence, uint32_t lineLimit, uint64_t *nextSequence,
+	BOOL *truncated, char *output, uint32_t outputCapacity)
+{
+	bool didTruncate = false;
+	Com_RemoteLogCopy(afterSequence, lineLimit, output, outputCapacity, nextSequence, &didTruncate);
+	if (truncated)
+		*truncated = didTruncate ? TRUE : FALSE;
+}
 
 std::string CaptureSharedSettings()
 {
@@ -421,7 +603,7 @@ void RegisterUnifiedMapCommands()
 }
 
 BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
-	KisakUnifiedHostCallback callback, HWND sharedWindow, BOOL initializeAudio)
+	KisakUnifiedHostCallback callback, HWND sharedWindow, BOOL initializeAudio, BOOL backgroundAutomation)
 {
 	if (g_initialized)
 		return TRUE;
@@ -434,9 +616,13 @@ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
 	g_audioActive = false;
 	g_audioCoreInitialized = false;
 	g_windowVisible = false;
+	g_backgroundAutomation = backgroundAutomation != FALSE;
+	UnifiedRuntime_ReportStartupStage("runtime initialize entered");
 	Win_SetUnifiedSharedWindow(sharedWindow);
+	UnifiedRuntime_ReportStartupStage("calling Win_InitializeUnifiedRuntime");
 	if (!Win_InitializeUnifiedRuntime(hostInstance, engineCommandLine))
 		return FALSE;
+	UnifiedRuntime_ReportStartupStage("Win_InitializeUnifiedRuntime returned");
 	g_lastSharedSettings = CaptureSharedSettings();
 
 	if (!Cmd_FindCommand("map") || !Cmd_FindCommand("devmap"))
@@ -446,9 +632,11 @@ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
 		return FALSE;
 	}
 	RegisterUnifiedMapCommands();
+	Cmd_AddCommandInternal("__jsg_mcp_complete", Unified_McpCommandComplete_f, &unifiedMcpCompleteCommand);
 	if (g_wv.hWnd != g_sharedWindow)
 		ShowWindow(g_wv.hWnd, SW_HIDE);
 	g_initialized = true;
+	UnifiedRuntime_ReportStartupStage("runtime initialize completed");
 	return TRUE;
 }
 
@@ -458,6 +646,7 @@ void __cdecl Frame()
 		return;
 	if (g_wv.isMinimized)
 		Sleep(5);
+	DrainRemoteConsoleCommands();
 	Com_Frame();
 	RegisterUnifiedMapCommands();
 	NotifyHostOfSharedSettingsChange();
@@ -468,6 +657,18 @@ void __cdecl SetVisible(BOOL visible)
 	if (!g_initialized || !g_wv.hWnd)
 		return;
 	g_windowVisible = visible != FALSE;
+	if (g_backgroundAutomation)
+	{
+		if (visible)
+		{
+			ShowWindow(g_wv.hWnd, SW_SHOWNOACTIVATE);
+			SetWindowPos(g_wv.hWnd, HWND_BOTTOM, 0, 0, 0, 0,
+				SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+		}
+		else
+			ShowWindow(g_wv.hWnd, SW_HIDE);
+		return;
+	}
 	ShowWindow(g_wv.hWnd, visible ? SW_SHOW : SW_HIDE);
 	if (visible)
 	{
@@ -513,8 +714,9 @@ void __cdecl SetInputActive(BOOL active)
 {
 	if (!g_initialized)
 		return;
-	g_wv.activeApp = active ? TRUE : FALSE;
-	IN_Activate(active ? qtrue : qfalse);
+	g_wv.activeApp = !g_backgroundAutomation && active ? TRUE : FALSE;
+	if (!g_backgroundAutomation)
+		IN_Activate(g_wv.activeApp ? qtrue : qfalse);
 }
 
 void __cdecl QueueMap(const char *mapName, BOOL devMap)
@@ -587,7 +789,12 @@ const KisakUnifiedRuntimeApi runtimeApi = {
 	GetWindowProc,
 	GetDisplaySettings,
 	GetSharedSettings,
-	ApplySharedSettings
+	ApplySharedSettings,
+	QueueConsoleCommand,
+	GetRemoteState,
+	GetRemoteLogs,
+	RequestFrameCapture,
+	GetFrameCapture
 };
 }
 
@@ -604,6 +811,55 @@ BOOL UnifiedRuntime_ShouldInitializeAudioAtStartup()
 BOOL UnifiedRuntime_IsWindowVisible()
 {
 	return g_windowVisible ? TRUE : FALSE;
+}
+
+BOOL UnifiedRuntime_IsBackgroundAutomation()
+{
+	return g_backgroundAutomation ? TRUE : FALSE;
+}
+
+void UnifiedRuntime_ReportStartupStage(const char *stage)
+{
+	if (g_backgroundAutomation && g_hostCallback && stage)
+		g_hostCallback(KISAK_UNIFIED_REQUEST_STARTUP_STAGE, kRuntimeMode, stage, FALSE);
+}
+
+void UnifiedRuntime_CaptureFrameIfRequested()
+{
+	uint64_t requestId = 0;
+	{
+		std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
+		requestId = g_pendingFrameCapture;
+		if (!requestId)
+			return;
+		g_pendingFrameCapture = 0;
+	}
+
+	const int width = vidConfig.displayWidth;
+	const int height = vidConfig.displayHeight;
+	std::vector<uint8_t> pixels;
+	bool succeeded = width > 0 && height > 0 && width <= 1920 && height <= 1080;
+	char captureStage[128]{};
+	_snprintf_s(captureStage, sizeof(captureStage), _TRUNCATE,
+		"frame capture %llu: backbuffer readback begin %dx%d", static_cast<unsigned long long>(requestId), width, height);
+	UnifiedRuntime_ReportStartupStage(captureStage);
+	if (succeeded)
+	{
+		pixels.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+		succeeded = R_GetBackBufferData(0, 0, width, height, 4, pixels.data()) != 0;
+	}
+	_snprintf_s(captureStage, sizeof(captureStage), _TRUNCATE,
+		"frame capture %llu: backbuffer readback complete success=%d", static_cast<unsigned long long>(requestId), succeeded ? 1 : 0);
+	UnifiedRuntime_ReportStartupStage(captureStage);
+	{
+		std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
+		g_frameCaptureSucceeded = succeeded;
+		g_frameCaptureWidth = succeeded ? static_cast<uint32_t>(width) : 0;
+		g_frameCaptureHeight = succeeded ? static_cast<uint32_t>(height) : 0;
+		g_frameCaptureNumber = static_cast<uint32_t>(com_frameNumber);
+		g_frameCapturePixels = std::move(pixels);
+		g_completedFrameCapture = requestId;
+	}
 }
 
 void UnifiedRuntime_RecordAudioDriverInitialization(BOOL initialized)

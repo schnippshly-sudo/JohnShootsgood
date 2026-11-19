@@ -8,6 +8,9 @@
 #include "win_local.h"
 #include "win_input.h"
 #include <gfx_d3d/r_dvars.h>
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <unified/unified_runtime_internal.h>
+#endif
 
 #ifdef KISAK_MP
 #include <client_mp/client_mp.h>
@@ -117,6 +120,10 @@ IN_ActivateWin32Mouse
 ================
 */
 void IN_ActivateWin32Mouse( void ) {
+	#ifdef KISAK_UNIFIED_RUNTIME
+	if (UnifiedRuntime_IsBackgroundAutomation())
+		return;
+	#endif
 	int			width, height;
 	RECT		window_rect;
 
@@ -242,6 +249,10 @@ bool __cdecl IN_IsForegroundWindow()
 
 void __cdecl IN_SetForegroundWindow()
 {
+	#ifdef KISAK_UNIFIED_RUNTIME
+	if (UnifiedRuntime_IsBackgroundAutomation())
+		return;
+	#endif
 	SetForegroundWindow(g_wv.hWnd);
 	SetFocus(g_wv.hWnd);
 }
@@ -491,6 +502,13 @@ between a deactivate and an activate.
 */
 // LWSS: Done
 void IN_Activate (qboolean active) {
+	#ifdef KISAK_UNIFIED_RUNTIME
+	if (UnifiedRuntime_IsBackgroundAutomation())
+	{
+		in_appactive = qfalse;
+		return;
+	}
+	#endif
 	in_appactive = active;
 
 	if (active)
@@ -552,6 +570,10 @@ void __cdecl IN_RecenterMouse()
 }
 void __cdecl IN_SetCursorPos(tagPOINT x)
 {
+	#ifdef KISAK_UNIFIED_RUNTIME
+	if (UnifiedRuntime_IsBackgroundAutomation())
+		return;
+	#endif
 	tagPOINT curPos; // [esp+0h] [ebp-8h] BYREF
 
 	curPos = x;

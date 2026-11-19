@@ -7,18 +7,31 @@
 #include <fstream>
 #include <cstdio>
 #include <chrono>
+#include <atomic>
+#include <mutex>
+#include <condition_variable>
+#include <thread>
 #include <iomanip>
+#include <memory>
+#include <cstdlib>
+#include <algorithm>
+#include <cctype>
 #include <map>
 #include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
+#include <sddl.h>
+#include <aclapi.h>
+#include <delayimp.h>
+
+#pragma comment(lib, "Advapi32.lib")
 
 namespace fs = std::filesystem;
 
 namespace
 {
-constexpr uint32_t kRuntimeAbiVersion = 6;
+constexpr uint32_t kRuntimeAbiVersion = 11;
 
 struct Runtime
 {
@@ -49,7 +62,60 @@ std::ofstream g_log;
 std::string g_sharedSettings;
 std::string g_pendingSharedSettings;
 bool g_hasPendingSharedSettings = false;
+struct BridgeState
+{
+	uint32_t mode = 0;
+	uint32_t frameNumber = 0;
+	uint64_t lastCompletedCommandId = 0;
+	bool serverRunning = false;
+	bool clientActive = false;
+	bool d3dDeviceAvailable = false;
+	uint32_t d3dDeviceType = 0;
+	std::string mapName;
+};
+struct BridgeCommand
+{
+	uint64_t id = 0;
+	std::string text;
+};
+struct BridgeCaptureResult
+{
+	bool ready = false;
+	bool succeeded = false;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	uint32_t frameNumber = 0;
+	std::string mapName;
+	std::vector<uint8_t> pixels;
+};
+std::mutex g_bridgeStateMutex;
+BridgeState g_bridgeState;
+std::mutex g_bridgeCommandMutex;
+std::vector<BridgeCommand> g_bridgeCommands;
+std::mutex g_bridgeCaptureMutex;
+std::condition_variable g_bridgeCaptureChanged;
+std::vector<uint64_t> g_pendingBridgeCaptures;
+std::vector<uint64_t> g_activeBridgeCaptures;
+std::map<uint64_t, BridgeCaptureResult> g_bridgeCaptureResults;
+std::atomic<uint64_t> g_nextBridgeCommandId{1};
+std::atomic<uint64_t> g_nextBridgeCaptureId{1};
+std::atomic<bool> g_bridgeStopping{false};
+HANDLE g_bridgeThread = nullptr;
+HANDLE g_bridgeStopEvent = nullptr;
+std::wstring g_bridgePipeName;
+fs::path g_bridgeHomeRoot;
+fs::path g_bridgeExePath;
+bool g_backgroundAutomation = false;
+std::string g_mcpSessionToken;
+std::atomic<bool> g_bridgeShutdownRequested{false};
 void Log(const std::string &message);
+
+void ReportStartupFailure(const std::string &message)
+{
+	OutputDebugStringA((message + "\n").c_str());
+	if (!g_backgroundAutomation)
+		MessageBoxA(nullptr, message.c_str(), "KisakCOD Unified", MB_OK | MB_ICONERROR);
+}
 
 std::string Narrow(const std::wstring &value)
 {
@@ -298,8 +364,38 @@ void Log(const std::string &message)
 	}
 }
 
+LONG CALLBACK DelayLoadFailureProbe(EXCEPTION_POINTERS *exception)
+{
+	if (exception && exception->ExceptionRecord && exception->ExceptionRecord->ExceptionCode == 0xC06D007F &&
+		exception->ExceptionRecord->NumberParameters > 0)
+	{
+		const auto *loadInfo = reinterpret_cast<const DelayLoadInfo *>(
+			exception->ExceptionRecord->ExceptionInformation[0]);
+		if (loadInfo && loadInfo->cb >= sizeof(DelayLoadInfo))
+		{
+			char message[512]{};
+			if (loadInfo->dlp.fImportByName)
+				_snprintf_s(message, sizeof(message), _TRUNCATE, "Delay-load procedure not found: %s!%s",
+					loadInfo->szDll ? loadInfo->szDll : "(unknown dll)",
+					loadInfo->dlp.szProcName ? loadInfo->dlp.szProcName : "(unknown procedure)");
+			else
+				_snprintf_s(message, sizeof(message), _TRUNCATE, "Delay-load ordinal not found: %s!%u",
+					loadInfo->szDll ? loadInfo->szDll : "(unknown dll)", loadInfo->dlp.dwOrdinal);
+			OutputDebugStringA((std::string(message) + "\n").c_str());
+			Log(message);
+		}
+	}
+	return EXCEPTION_CONTINUE_SEARCH;
+}
+
 void __cdecl OnRuntimeRequest(int request, int mode, const char *mapName, BOOL devMap)
 {
+	if (request == KISAK_UNIFIED_REQUEST_STARTUP_STAGE)
+	{
+		Log(std::string("Runtime startup stage [") + (mode == KISAK_UNIFIED_MODE_SP ? "SP" : "MP") + "]: " +
+			(mapName ? mapName : "(unknown)"));
+		return;
+	}
 	if (request == KISAK_UNIFIED_REQUEST_SAVE_SHARED_SETTINGS)
 	{
 		g_pendingSharedSettings = mapName ? mapName : "";
@@ -457,7 +553,8 @@ bool IsPathWithin(const fs::path &childPath, const fs::path &parentPath)
 }
 
 bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initialMap,
-	bool &wawFrontend, fs::path &wawInstallPath, std::string &error)
+	bool &wawFrontend, fs::path &wawInstallPath, bool &backgroundAutomation,
+	std::string &mcpSessionToken, std::string &renderResolution, std::string &error)
 {
 	int argc = 0;
 	LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -477,7 +574,9 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 	std::wstring requestedHome;
 	std::wstring requestedMap;
 	std::wstring requestedWawPath;
+	std::wstring requestedResolution;
 	wawFrontend = false;
+	backgroundAutomation = false;
 
 	for (int i = 1; i < argc; ++i)
 	{
@@ -492,8 +591,41 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 			wawFrontend = true;
 		else if ((arg == L"--wawpath" || arg == L"-wawpath") && i + 1 < argc)
 			requestedWawPath = argv[++i];
+		else if (arg == L"--background-automation")
+			backgroundAutomation = true;
+		else if (arg == L"--mcp-session" && i + 1 < argc)
+			mcpSessionToken = Narrow(argv[++i]);
+		else if (arg == L"--resolution" && i + 1 < argc)
+			requestedResolution = argv[++i];
 	}
 	LocalFree(argv);
+	if (backgroundAutomation != !mcpSessionToken.empty())
+	{
+		error = "Background automation requires an MCP session token, and session tokens are valid only in background automation mode.";
+		return false;
+	}
+	if (backgroundAutomation && (mcpSessionToken.size() != 36 ||
+		!std::all_of(mcpSessionToken.begin(), mcpSessionToken.end(), [](unsigned char c)
+		{
+			return std::isxdigit(c) || c == '-';
+		})))
+	{
+		error = "The MCP session token must be a GUID string.";
+		return false;
+	}
+	if (!requestedResolution.empty())
+	{
+		renderResolution = Narrow(requestedResolution);
+		if (renderResolution.size() > 16 || renderResolution.find('x') == std::string::npos ||
+			!std::all_of(renderResolution.begin(), renderResolution.end(), [](unsigned char c)
+			{
+				return std::isdigit(c) || c == 'x';
+			}))
+		{
+			error = "The requested resolution must use the form WIDTHxHEIGHT.";
+			return false;
+		}
+	}
 
 	if (!requestedHome.empty())
 		homeRoot = fs::path(requestedHome);
@@ -630,7 +762,8 @@ bool LoadRuntime(Runtime &runtime, int mode, const fs::path &exeDir)
 
 bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, const fs::path &homeRoot,
 	const fs::path &exeDir, const fs::path &wawInstallPath, bool wawFrontend = false,
-	HWND sharedWindow = nullptr, const std::string &sharedDisplayMode = {}, bool initializeAudio = true)
+	HWND sharedWindow = nullptr, const std::string &sharedDisplayMode = {}, bool initializeAudio = true,
+	bool backgroundAutomation = false, const std::string &renderResolution = {})
 {
 	const char *modeName = mode == KISAK_UNIFIED_MODE_SP ? "SP" : "MP";
 	const auto totalStart = std::chrono::steady_clock::now();
@@ -660,11 +793,15 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
 	AppendSharedSettings(commandLine);
 	if (sharedWindow && !sharedDisplayMode.empty())
 		commandLine += " +set r_fullscreen \"0\" +set r_mode " + QuoteEngineValue(sharedDisplayMode);
+	if (backgroundAutomation)
+		commandLine += " +set r_fullscreen \"0\"";
+	if (!renderResolution.empty())
+		commandLine += " +set r_mode " + QuoteEngineValue(renderResolution);
 	const double setupMilliseconds = MillisecondsSince(setupStart);
 
 	const auto engineStart = std::chrono::steady_clock::now();
 	if (!runtime.api->initialize(GetModuleHandleA(nullptr), commandLine.c_str(), OnRuntimeRequest, sharedWindow,
-		initializeAudio ? TRUE : FALSE))
+		initializeAudio ? TRUE : FALSE, backgroundAutomation ? TRUE : FALSE))
 	{
 		Log("Runtime initialization failed for mode " + std::to_string(mode));
 		return false;
@@ -701,6 +838,406 @@ bool SetActiveWindowProcedure(Runtime &runtime)
 	return true;
 }
 
+std::string JsonEscape(const std::string &value)
+{
+	std::string escaped;
+	escaped.reserve(value.size() + 16);
+	for (const unsigned char character : value)
+	{
+		switch (character)
+		{
+		case '"': escaped += "\\\""; break;
+		case '\\': escaped += "\\\\"; break;
+	case '\n': escaped += "\\n"; break;
+		case '\r': escaped += "\\r"; break;
+		case '\t': escaped += "\\t"; break;
+		default:
+			if (character >= 32)
+				escaped.push_back(static_cast<char>(character));
+			break;
+		}
+	}
+	return escaped;
+}
+
+std::vector<std::string> SplitTabs(const std::string &request)
+{
+	std::vector<std::string> fields;
+	size_t start = 0;
+	while (true)
+	{
+		const size_t separator = request.find('\t', start);
+		fields.push_back(request.substr(start, separator == std::string::npos ? separator : separator - start));
+		if (separator == std::string::npos)
+			break;
+		start = separator + 1;
+	}
+	return fields;
+}
+
+bool IsSafeBridgeCommand(const std::string &command)
+{
+	if (command.empty() || command.size() > 1024)
+		return false;
+	for (const unsigned char character : command)
+		if (character < 32 || character > 126 || character == ';' || character == '"' || character == '\'')
+			return false;
+	return true;
+}
+
+std::string ReadBridgeLogs(uint64_t cursor, uint32_t lineLimit, uint64_t *nextCursor, bool *didTruncate)
+{
+	if (didTruncate)
+		*didTruncate = false;
+	if (lineLimit < 1 || lineLimit > 200)
+		lineLimit = 100;
+	Runtime *runtime = nullptr;
+	{
+		std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
+		runtime = g_active;
+	}
+	if (!runtime || !runtime->api || !runtime->api->getRemoteLogs)
+	{
+		if (nextCursor)
+			*nextCursor = cursor;
+		return {};
+	}
+	std::string data(32768, '\0');
+	BOOL truncated = FALSE;
+	runtime->api->getRemoteLogs(cursor, lineLimit, nextCursor, &truncated, data.data(),
+		static_cast<uint32_t>(data.size()));
+	data.resize(std::strlen(data.c_str()));
+	if (didTruncate)
+		*didTruncate = truncated != FALSE;
+	return data;
+}
+
+std::string HandleBridgeRequest(const std::string &request)
+{
+	const std::vector<std::string> fields = SplitTabs(request);
+	if (fields.empty())
+		return "{\"error\":\"empty request\"}";
+	BridgeState state;
+	{
+		std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
+		state = g_bridgeState;
+	}
+	const DWORD processId = GetCurrentProcessId();
+	if (fields[0] == "status" || fields[0] == "info")
+	{
+		std::ostringstream response;
+		response << "{\"online\":true,\"processId\":" << processId
+			<< ",\"mode\":\"" << (state.mode == KISAK_UNIFIED_MODE_SP ? "SP" : "MP")
+			<< "\",\"frameNumber\":" << state.frameNumber
+			<< ",\"lastCompletedCommandId\":" << state.lastCompletedCommandId
+			<< ",\"serverRunning\":" << (state.serverRunning ? "true" : "false")
+			<< ",\"clientActive\":" << (state.clientActive ? "true" : "false")
+			<< ",\"d3dDeviceAvailable\":" << (state.d3dDeviceAvailable ? "true" : "false")
+			<< ",\"d3dDeviceType\":" << state.d3dDeviceType
+			<< ",\"mapName\":\"" << JsonEscape(state.mapName) << "\"";
+		if (fields[0] == "info")
+			response << ",\"executablePath\":\"" << JsonEscape(g_bridgeExePath.string())
+				<< "\",\"homePath\":\"" << JsonEscape(g_bridgeHomeRoot.string())
+				<< "\",\"pipeName\":\"" << JsonEscape(Narrow(g_bridgePipeName)) << "\"";
+		response << '}';
+		return response.str();
+	}
+	if (fields[0] == "command" && fields.size() == 2)
+	{
+		if (!IsSafeBridgeCommand(fields[1]))
+			return "{\"accepted\":false,\"error\":\"command contains unsupported characters or is too long\"}";
+		std::lock_guard<std::mutex> lock(g_bridgeCommandMutex);
+		if (g_bridgeCommands.size() >= 32)
+			return "{\"accepted\":false,\"error\":\"command queue is full\"}";
+		const uint64_t id = g_nextBridgeCommandId.fetch_add(1, std::memory_order_relaxed);
+		g_bridgeCommands.push_back({id, fields[1]});
+		return "{\"accepted\":true,\"commandId\":" + std::to_string(id) + "}";
+	}
+	if (fields[0] == "capture" && fields.size() == 1)
+	{
+		const uint64_t id = g_nextBridgeCaptureId.fetch_add(1, std::memory_order_relaxed);
+		{
+			std::lock_guard<std::mutex> lock(g_bridgeCaptureMutex);
+			if (g_bridgeCaptureResults.size() >= 4)
+				return "{\"captureSucceeded\":false,\"error\":\"capture queue is full\"}\n";
+			g_bridgeCaptureResults.emplace(id, BridgeCaptureResult{});
+			g_pendingBridgeCaptures.push_back(id);
+		}
+		g_bridgeCaptureChanged.notify_all();
+
+		BridgeCaptureResult result;
+		{
+			std::unique_lock<std::mutex> lock(g_bridgeCaptureMutex);
+			const bool completed = g_bridgeCaptureChanged.wait_for(lock, std::chrono::seconds(15), [&]()
+			{
+				auto found = g_bridgeCaptureResults.find(id);
+				return found == g_bridgeCaptureResults.end() || found->second.ready;
+			});
+			auto found = g_bridgeCaptureResults.find(id);
+			if (!completed || found == g_bridgeCaptureResults.end() || !found->second.ready)
+			{
+				if (found != g_bridgeCaptureResults.end())
+					g_bridgeCaptureResults.erase(found);
+				return "{\"captureSucceeded\":false,\"error\":\"renderer capture timed out\"}\n";
+			}
+			result = std::move(found->second);
+			g_bridgeCaptureResults.erase(found);
+		}
+		std::ostringstream header;
+		header << "{\"captureId\":" << id << ",\"captureSucceeded\":" << (result.succeeded ? "true" : "false")
+			<< ",\"width\":" << result.width << ",\"height\":" << result.height
+			<< ",\"frameNumber\":" << result.frameNumber << ",\"byteLength\":" << result.pixels.size()
+			<< ",\"mapName\":\"" << JsonEscape(result.mapName) << "\",\"renderStage\":\"pre-present-backbuffer\",\"format\":\"BGRA32\"}\n";
+		std::string response = header.str();
+		if (result.succeeded && !result.pixels.empty())
+			response.append(reinterpret_cast<const char *>(result.pixels.data()), result.pixels.size());
+		return response;
+	}
+	if (fields[0] == "shutdown" && fields.size() == 2)
+	{
+		if (!g_backgroundAutomation || g_mcpSessionToken.empty() || fields[1] != g_mcpSessionToken)
+			return "{\"accepted\":false,\"error\":\"shutdown is restricted to the owning background test session\"}";
+		g_bridgeShutdownRequested.store(true, std::memory_order_release);
+		return "{\"accepted\":true,\"message\":\"graceful shutdown requested\"}";
+	}
+	if (fields[0] == "logs")
+	{
+		const uint64_t cursor = fields.size() > 1 ? std::strtoull(fields[1].c_str(), nullptr, 10) : 0;
+		const uint32_t limit = fields.size() > 2 ? static_cast<uint32_t>(std::strtoul(fields[2].c_str(), nullptr, 10)) : 100;
+		uint64_t nextCursor = cursor;
+		bool truncated = false;
+		const std::string logs = ReadBridgeLogs(cursor, limit, &nextCursor, &truncated);
+		return "{\"cursor\":" + std::to_string(nextCursor) + ",\"truncated\":" +
+			(truncated ? "true" : "false") + ",\"text\":\"" + JsonEscape(logs) + "\"}";
+	}
+	return "{\"error\":\"unknown request\"}";
+}
+
+DWORD WINAPI BridgeThreadMain(LPVOID)
+{
+	HANDLE token = nullptr;
+	TOKEN_USER *tokenUser = nullptr;
+	DWORD tokenUserSize = 0;
+	PSID userSid = nullptr;
+	PSECURITY_DESCRIPTOR securityDescriptor = nullptr;
+	if (OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+	{
+		GetTokenInformation(token, TokenUser, nullptr, 0, &tokenUserSize);
+		tokenUser = reinterpret_cast<TOKEN_USER *>(HeapAlloc(GetProcessHeap(), 0, tokenUserSize));
+		if (tokenUser && GetTokenInformation(token, TokenUser, tokenUser, tokenUserSize, &tokenUserSize))
+			userSid = tokenUser->User.Sid;
+	}
+	LPWSTR sidText = nullptr;
+	std::wstring sddl = L"D:P(A;;GA;;;SY)";
+	if (userSid && ConvertSidToStringSidW(userSid, &sidText))
+	{
+		sddl += L"(A;;GA;;;";
+		sddl += sidText;
+		sddl += L")";
+		LocalFree(sidText);
+	}
+	ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+		&securityDescriptor, nullptr);
+	SECURITY_ATTRIBUTES securityAttributes{};
+	securityAttributes.nLength = sizeof(securityAttributes);
+	securityAttributes.lpSecurityDescriptor = securityDescriptor;
+	securityAttributes.bInheritHandle = FALSE;
+
+	while (!g_bridgeStopping.load(std::memory_order_acquire))
+	{
+		HANDLE pipe = CreateNamedPipeW(g_bridgePipeName.c_str(), PIPE_ACCESS_DUPLEX,
+			PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+			PIPE_UNLIMITED_INSTANCES, 8192, 8192, 1000, securityDescriptor ? &securityAttributes : nullptr);
+		if (pipe == INVALID_HANDLE_VALUE)
+		{
+			Sleep(100);
+			continue;
+		}
+		const BOOL connected = ConnectNamedPipe(pipe, nullptr) ? TRUE : (GetLastError() == ERROR_PIPE_CONNECTED);
+		if (connected)
+		{
+			std::string request;
+			char character = 0;
+			DWORD bytesRead = 0;
+			while (request.size() <= 4096 && ReadFile(pipe, &character, 1, &bytesRead, nullptr) && bytesRead == 1)
+			{
+				if (character == '\n')
+					break;
+				if (character != '\r')
+					request.push_back(character);
+			}
+			const std::string response = request.size() <= 4096
+				? HandleBridgeRequest(request) : "{\"error\":\"request too long\"}";
+			const bool binaryCapture = request == "capture";
+			const std::string output = binaryCapture ? response : response + "\n";
+			DWORD totalWritten = 0;
+			while (totalWritten < output.size())
+			{
+				DWORD bytesWritten = 0;
+				if (!WriteFile(pipe, output.data() + totalWritten,
+					static_cast<DWORD>(std::min<size_t>(65536, output.size() - totalWritten)), &bytesWritten, nullptr) || !bytesWritten)
+					break;
+				totalWritten += bytesWritten;
+			}
+			FlushFileBuffers(pipe);
+		}
+		DisconnectNamedPipe(pipe);
+		CloseHandle(pipe);
+	}
+	if (securityDescriptor)
+		LocalFree(securityDescriptor);
+	if (tokenUser)
+		HeapFree(GetProcessHeap(), 0, tokenUser);
+	if (token)
+		CloseHandle(token);
+	return 0;
+}
+
+void PublishBridgeState()
+{
+	if (!g_active || !g_active->api || !g_active->api->getRemoteState)
+		return;
+	BridgeState state;
+	uint32_t mode = 0;
+	uint32_t frameNumber = 0;
+	uint64_t completed = 0;
+	BOOL serverRunning = FALSE;
+	BOOL clientActive = FALSE;
+	BOOL d3dDeviceAvailable = FALSE;
+	uint32_t d3dDeviceType = 0;
+	char mapName[128]{};
+	g_active->api->getRemoteState(&mode, &frameNumber, &completed, &serverRunning, &clientActive,
+		&d3dDeviceAvailable, &d3dDeviceType, mapName, sizeof(mapName));
+	state.mode = mode;
+	state.frameNumber = frameNumber;
+	state.lastCompletedCommandId = completed;
+	state.serverRunning = serverRunning != FALSE;
+	state.clientActive = clientActive != FALSE;
+	state.d3dDeviceAvailable = d3dDeviceAvailable != FALSE;
+	state.d3dDeviceType = d3dDeviceType;
+	state.mapName = mapName;
+	{
+		std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
+		g_bridgeState = std::move(state);
+	}
+}
+
+void DrainBridgeCommands()
+{
+	std::vector<BridgeCommand> commands;
+	{
+		std::lock_guard<std::mutex> lock(g_bridgeCommandMutex);
+		commands.swap(g_bridgeCommands);
+	}
+	for (const BridgeCommand &command : commands)
+	{
+		if (!g_active || !g_active->api || !g_active->api->queueConsoleCommand ||
+			!g_active->api->queueConsoleCommand(command.id, command.text.c_str()))
+			Log("MCP command " + std::to_string(command.id) + " rejected by the active runtime");
+	}
+}
+
+void DrainBridgeCaptureRequests()
+{
+	std::vector<uint64_t> requests;
+	{
+		std::lock_guard<std::mutex> lock(g_bridgeCaptureMutex);
+		requests.swap(g_pendingBridgeCaptures);
+	}
+	for (const uint64_t requestId : requests)
+	{
+		const bool accepted = g_active && g_active->initialized && g_active->api &&
+			g_active->api->requestFrameCapture && g_active->api->requestFrameCapture(requestId);
+		if (accepted)
+		{
+			g_activeBridgeCaptures.push_back(requestId);
+			continue;
+		}
+		{
+			std::lock_guard<std::mutex> lock(g_bridgeCaptureMutex);
+			auto found = g_bridgeCaptureResults.find(requestId);
+			if (found != g_bridgeCaptureResults.end())
+			{
+				found->second.ready = true;
+				found->second.succeeded = false;
+			}
+		}
+		g_bridgeCaptureChanged.notify_all();
+	}
+
+	for (auto capture = g_activeBridgeCaptures.begin(); capture != g_activeBridgeCaptures.end();)
+	{
+		uint32_t requiredBytes = 0;
+		uint32_t width = 0;
+		uint32_t height = 0;
+		uint32_t frameNumber = 0;
+		BOOL succeeded = FALSE;
+		if (!g_active || !g_active->api || !g_active->api->getFrameCapture ||
+			!g_active->api->getFrameCapture(*capture, nullptr, 0, &requiredBytes, &width, &height, &frameNumber, &succeeded))
+		{
+			++capture;
+			continue;
+		}
+
+		BridgeCaptureResult result;
+		result.ready = true;
+		result.succeeded = succeeded != FALSE && requiredBytes > 0 && requiredBytes <= 8u * 1024u * 1024u &&
+			width > 0 && height > 0 && static_cast<uint64_t>(width) * height * 4 == requiredBytes;
+		result.width = result.succeeded ? width : 0;
+		result.height = result.succeeded ? height : 0;
+		result.frameNumber = frameNumber;
+		{
+			std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
+			result.mapName = g_bridgeState.mapName;
+		}
+		if (result.succeeded)
+		{
+			result.pixels.resize(requiredBytes);
+			result.succeeded = g_active->api->getFrameCapture(*capture, result.pixels.data(), requiredBytes,
+				&requiredBytes, &width, &height, &frameNumber, &succeeded) && succeeded != FALSE;
+			if (!result.succeeded)
+				result.pixels.clear();
+		}
+		{
+			std::lock_guard<std::mutex> lock(g_bridgeCaptureMutex);
+			auto found = g_bridgeCaptureResults.find(*capture);
+			if (found != g_bridgeCaptureResults.end())
+				found->second = std::move(result);
+		}
+		g_bridgeCaptureChanged.notify_all();
+		capture = g_activeBridgeCaptures.erase(capture);
+	}
+}
+
+bool StartBridgeServer()
+{
+	g_bridgePipeName = L"\\\\.\\pipe\\JohnShootsgood.GameControl." + std::to_wstring(GetCurrentProcessId());
+	g_bridgeStopEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+	if (!g_bridgeStopEvent)
+		return false;
+	g_bridgeThread = CreateThread(nullptr, 0, BridgeThreadMain, nullptr, 0, nullptr);
+	return g_bridgeThread != nullptr;
+}
+
+void StopBridgeServer()
+{
+	g_bridgeStopping.store(true, std::memory_order_release);
+	if (g_bridgeStopEvent)
+		SetEvent(g_bridgeStopEvent);
+	if (g_bridgeThread)
+	{
+		CancelSynchronousIo(g_bridgeThread);
+		WaitForSingleObject(g_bridgeThread, 5000);
+		CloseHandle(g_bridgeThread);
+		g_bridgeThread = nullptr;
+	}
+	if (g_bridgeStopEvent)
+	{
+		CloseHandle(g_bridgeStopEvent);
+		g_bridgeStopEvent = nullptr;
+	}
+}
+
 void DestroyLoadedModules()
 {
 	// The game owns long-lived worker threads. Runtime DLLs stay loaded for the
@@ -710,25 +1247,28 @@ void DestroyLoadedModules()
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 {
-	AllocConsole();
-	SetConsoleTitleA("KisakCOD Unified");
-	freopen("CONIN$", "r", stdin);
-	freopen("CONOUT$", "w", stdout);
-	freopen("CONOUT$", "w", stderr);
-
+	AddVectoredExceptionHandler(1, DelayLoadFailureProbe);
 	const fs::path exeDir = ExecutableDirectory();
 	fs::path basePath;
 	fs::path homeRoot;
 	fs::path wawInstallPath;
 	std::string initialMap;
 	std::string pathError;
+	std::string renderResolution;
 	bool wawFrontend = false;
-	if (exeDir.empty() || !ParseArguments(basePath, homeRoot, initialMap, wawFrontend, wawInstallPath, pathError))
+	if (exeDir.empty() || !ParseArguments(basePath, homeRoot, initialMap, wawFrontend, wawInstallPath,
+		g_backgroundAutomation, g_mcpSessionToken, renderResolution, pathError))
 	{
-		MessageBoxA(nullptr,
-			pathError.empty() ? "KisakCOD Unified could not resolve the configured game-content roots." : pathError.c_str(),
-			"KisakCOD Unified", MB_OK | MB_ICONERROR);
+		ReportStartupFailure(pathError.empty() ? "KisakCOD Unified could not resolve the configured game-content roots." : pathError);
 		return 1;
+	}
+	if (!g_backgroundAutomation)
+	{
+		AllocConsole();
+		SetConsoleTitleA("KisakCOD Unified");
+		freopen("CONIN$", "r", stdin);
+		freopen("CONOUT$", "w", stdout);
+		freopen("CONOUT$", "w", stderr);
 	}
 
 	std::error_code error;
@@ -744,12 +1284,13 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	const fs::path workingDirectory = wawFrontend ? wawInstallPath : basePath;
 	if (error || !SetCurrentDirectoryW(workingDirectory.c_str()))
 	{
-		MessageBoxA(nullptr, "KisakCOD Unified could not prepare its isolated runtime folder.",
-			"KisakCOD Unified", MB_OK | MB_ICONERROR);
+		ReportStartupFailure("KisakCOD Unified could not prepare its isolated runtime folder.");
 		return 1;
 	}
 
 	g_log.open((homeRoot / L"unified_runtime.log").string(), std::ios::out | std::ios::app);
+	g_bridgeHomeRoot = homeRoot;
+	g_bridgeExePath = exeDir / L"KisakCOD-Unified.exe";
 	Log(g_sharedSettings.empty()
 		? "No shared settings were saved; runtime profile defaults will be used"
 		: "Loaded unified shared settings from " + (homeRoot / L"shared_settings.cfg").string());
@@ -769,8 +1310,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	const fs::path localizedSource = basePath / L"localization.txt";
 	if (!IsRegularFile(localizedSource))
 	{
-		MessageBoxA(nullptr, "The selected CoD4 root has no localization.txt file.",
-			"KisakCOD Unified", MB_OK | MB_ICONERROR);
+		ReportStartupFailure("The selected CoD4 root has no localization.txt file.");
 		return 1;
 	}
 	Log("CoD4 localization source: " + localizedSource.string());
@@ -782,11 +1322,9 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		return 1;
 	Runtime *runtime = RuntimeForMode(initialMode);
 	if (!runtime || !InitializeRuntime(*runtime, initialMode, basePath, homeRoot, exeDir,
-		wawInstallPath, wawFrontend))
+		wawInstallPath, wawFrontend, nullptr, {}, true, g_backgroundAutomation, renderResolution))
 	{
-		MessageBoxA(nullptr,
-			"The selected KisakCOD runtime failed to start. See home\\unified_runtime.log for details.",
-			"KisakCOD Unified", MB_OK | MB_ICONERROR);
+		ReportStartupFailure("The selected KisakCOD runtime failed to start. See home\\unified_runtime.log for details.");
 		DestroyLoadedModules();
 		return 1;
 	}
@@ -800,7 +1338,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		runtime->api->applySharedSettings(g_sharedSettings.c_str());
 	LogSharedSettingsVerification(*runtime, "initial runtime");
 
-	g_active = runtime;
+	{
+		std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
+		g_active = runtime;
+	}
 	if (initialMap.empty() && !wawFrontend)
 	{
 		Runtime *menuPreload = RuntimeForMode(KISAK_UNIFIED_MODE_MP);
@@ -813,7 +1354,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
 		const auto preloadStart = std::chrono::steady_clock::now();
 		if (menuPreload && InitializeRuntime(*menuPreload, KISAK_UNIFIED_MODE_MP, basePath, homeRoot, exeDir,
-			wawInstallPath, false, sharedWindow, sharedMode, false))
+			wawInstallPath, false, sharedWindow, sharedMode, false, g_backgroundAutomation, renderResolution))
 		{
 			if (menuPreload->api->applySharedSettings)
 				menuPreload->api->applySharedSettings(g_sharedSettings.c_str());
@@ -836,20 +1377,39 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	if (!initialAudioReady)
 		Log("Could not initialize Miles audio for the initial runtime");
 	g_active->api->setVisible(TRUE);
-	g_active->api->setInputActive(TRUE);
+	g_active->api->setInputActive(g_backgroundAutomation ? FALSE : TRUE);
 	if (!initialMap.empty())
 		g_active->api->queueMap(initialMap.c_str(), FALSE);
 	else if (wawFrontend)
 		Log("Started directly in the World at War frontend runtime");
 	else
 		Log("Started in SP frontend without loading a map");
+	PublishBridgeState();
+	if (StartBridgeServer())
+		Log("Local game-control pipe listening at " + Narrow(g_bridgePipeName));
+	else
+		Log("Could not start the local game-control pipe server");
 
 	bool running = true;
+	auto lastBridgePublish = std::chrono::steady_clock::now();
 	while (running)
 	{
+		if (g_bridgeShutdownRequested.exchange(false, std::memory_order_acq_rel))
+		{
+			Log("Received MCP-owned background-session shutdown request");
+			running = false;
+			continue;
+		}
 		if (g_active && g_active->initialized)
 		{
+			DrainBridgeCommands();
+			DrainBridgeCaptureRequests();
 			g_active->api->frame();
+			if (std::chrono::steady_clock::now() - lastBridgePublish >= std::chrono::milliseconds(100))
+			{
+				PublishBridgeState();
+				lastBridgePublish = std::chrono::steady_clock::now();
+			}
 			if (g_menuAwaitingFirstFrame)
 			{
 				Log("Menu switch " + g_menuTransitionDirection + " dispatch-to-first-destination-frame=" +
@@ -925,7 +1485,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 			previous->api->getDisplaySettings(sharedMode, sizeof(sharedMode), &sharedFullscreen);
 			HWND sharedWindow = sharedFullscreen ? nullptr : previous->api->getWindow();
 			const bool initialized = InitializeRuntime(*destination, destinationMode, basePath, homeRoot, exeDir,
-				wawInstallPath, false, sharedWindow, sharedMode, true);
+				wawInstallPath, false, sharedWindow, sharedMode, true, g_backgroundAutomation, renderResolution);
 			initializeMilliseconds = MillisecondsSince(initializeStart);
 			if (!initialized)
 			{
@@ -966,7 +1526,10 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		const HWND destinationWindow = destination->api->getWindow();
 		if (previousWindow != destinationWindow)
 			previous->api->setVisible(FALSE);
-		g_active = destination;
+		{
+			std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
+			g_active = destination;
+		}
 		const auto showInputStart = std::chrono::steady_clock::now();
 		g_active->api->setVisible(TRUE);
 		g_active->api->setInputActive(TRUE);
@@ -1002,6 +1565,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		}
 	}
 
+	StopBridgeServer();
 	if (g_active && g_active->api)
 		g_active->api->setVisible(FALSE);
 	Log("Unified host stopped");

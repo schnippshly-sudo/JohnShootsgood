@@ -933,14 +933,17 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 #ifdef KISAK_UNIFIED_RUNTIME
 BOOL Win_InitializeUnifiedRuntime(HINSTANCE hostInstance, const char *engineCommandLine)
 {
+	UnifiedRuntime_ReportStartupStage("Win_InitializeUnifiedRuntime entered");
 	if (!hostInstance || !engineCommandLine)
 		return FALSE;
 
 	ImmDisableIME(GetCurrentThreadId());
 	Sys_InitializeCriticalSections();
+	UnifiedRuntime_ReportStartupStage("critical sections initialized");
 	Sys_InitMainThread();
 	track_init();
 	Win_InitLocalization();
+	UnifiedRuntime_ReportStartupStage("localization initialized");
 	Com_InitParse();
 	Dvar_Init();
 	InitTiming();
@@ -957,10 +960,14 @@ BOOL Win_InitializeUnifiedRuntime(HINSTANCE hostInstance, const char *engineComm
 // The Steamworks client is initialized by the MP runtime only. The SP runtime
 // remains usable offline, and avoids a second SteamAPI_Init in this process.
 #ifdef KISAK_MP
+	UnifiedRuntime_ReportStartupStage("Steam_Init entered");
 	Steam_Init();
+	UnifiedRuntime_ReportStartupStage("Steam_Init returned");
 #endif
 
+	UnifiedRuntime_ReportStartupStage("Com_Init entered");
 	Com_Init(sys_cmdline);
+	UnifiedRuntime_ReportStartupStage("Com_Init returned");
 	Com_Printf(CON_CHANNEL_SYSTEM, "Unified runtime initialized; main-thread IME disabled.\n");
 #ifdef KISAK_MP
 	if (!com_dedicated->current.integer)
@@ -969,7 +976,7 @@ BOOL Win_InitializeUnifiedRuntime(HINSTANCE hostInstance, const char *engineComm
 		Cbuf_AddText(0, "readStats\n");
 	}
 	PrintWorkingDir();
-	if (g_wv.hWnd)
+	if (g_wv.hWnd && !UnifiedRuntime_IsBackgroundAutomation())
 		SetFocus(g_wv.hWnd);
 	return TRUE;
 }

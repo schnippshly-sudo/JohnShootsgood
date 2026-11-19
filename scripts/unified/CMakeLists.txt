@@ -160,7 +160,7 @@ set_target_properties(KisakCOD-Unified PROPERTIES
     OUTPUT_NAME "KisakCOD-Unified"
     RUNTIME_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-target_link_libraries(KisakCOD-Unified PRIVATE shell32)
+target_link_libraries(KisakCOD-Unified PRIVATE shell32 advapi32)
 
 file(GLOB _mss_dlls "${DEPS_DIR}/msslib/dlls/*.dll")
 foreach(_dll IN LISTS _mss_dlls)

@@ -1462,6 +1462,7 @@ char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesP
     _D3DLOCKED_RECT lockedRect; // [esp+6Ch] [ebp-50h] BYREF
     uint8_t *dstPixel; // [esp+74h] [ebp-48h]
     IDirect3DSurface9 *surfaceBackBuffer; // [esp+78h] [ebp-44h] BYREF
+    IDirect3DSurface9 *resolvedBackBuffer;
     const uint8_t *srcPixel; // [esp+7Ch] [ebp-40h]
     tagRECT sourceRect; // [esp+80h] [ebp-3Ch] BYREF
     int row; // [esp+90h] [ebp-2Ch]
@@ -1470,13 +1471,45 @@ char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesP
     int col; // [esp+B8h] [ebp-4h]
 
     surfaceBackBuffer = 0;
+    resolvedBackBuffer = 0;
     surface = 0;
-    hr = dx.device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &surfaceBackBuffer);
+    if (dx.targetWindowIndex >= 0 && dx.targetWindowIndex < dx.windowCount &&
+        dx.windows[dx.targetWindowIndex].swapChain)
+        hr = dx.windows[dx.targetWindowIndex].swapChain->GetBackBuffer(0, D3DBACKBUFFER_TYPE_MONO, &surfaceBackBuffer);
+    else
+        hr = dx.device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &surfaceBackBuffer);
     if (hr >= 0)
     {
         hra = surfaceBackBuffer->GetDesc(&desc);
         if (hra >= 0)
         {
+            IDirect3DSurface9 *readbackSource = surfaceBackBuffer;
+            if (desc.MultiSampleType != D3DMULTISAMPLE_NONE)
+            {
+                hrb = dx.device->CreateRenderTarget(desc.Width, desc.Height, desc.Format,
+                    D3DMULTISAMPLE_NONE, 0, FALSE, &resolvedBackBuffer, nullptr);
+                if (hrb < 0)
+                {
+                    v9 = R_ErrorDescription(hrb);
+                    Com_PrintError(CON_CHANNEL_GFX,
+                        "ERROR: cannot take screenshot: couldn't create MSAA resolve target: %s (0x%08x)\n",
+                        v9, hrb);
+                    surfaceBackBuffer->Release();
+                    return 0;
+                }
+                hrc = dx.device->StretchRect(surfaceBackBuffer, nullptr, resolvedBackBuffer, nullptr, D3DTEXF_NONE);
+                if (hrc < 0)
+                {
+                    v10 = R_ErrorDescription(hrc);
+                    Com_PrintError(CON_CHANNEL_GFX,
+                        "ERROR: cannot take screenshot: MSAA resolve failed for format %u and sample type %u: %s (0x%08x)\n",
+                        static_cast<unsigned int>(desc.Format), static_cast<unsigned int>(desc.MultiSampleType), v10, hrc);
+                    resolvedBackBuffer->Release();
+                    surfaceBackBuffer->Release();
+                    return 0;
+                }
+                readbackSource = resolvedBackBuffer;
+            }
             //hrb = ((int(__thiscall *)(IDirect3DDevice9 *, IDirect3DDevice9 *, uint32_t, uint32_t, _D3DFORMAT, int, IDirect3DSurface9 **, _DWORD))dx.device->CreateOffscreenPlainSurface)(
             //    dx.device,
             //    dx.device,
@@ -1494,7 +1527,7 @@ char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesP
                 //    dx.device,
                 //    surfaceBackBuffer,
                 //    surface);
-                hrc = dx.device->GetRenderTargetData(surfaceBackBuffer, surface);
+                hrc = dx.device->GetRenderTargetData(readbackSource, surface);
                 if (hrc >= 0)
                 {
                     sourceRect.left = x;
@@ -1538,6 +1571,11 @@ char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesP
                             }
                         }
                         surface->UnlockRect();
+                        if (resolvedBackBuffer)
+                        {
+                            resolvedBackBuffer->Release();
+                            resolvedBackBuffer = 0;
+                        }
                         surfaceBackBuffer->Release();
                         do
                         {
@@ -1553,6 +1591,9 @@ char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesP
                     {
                         v11 = R_ErrorDescription(hrd);
                         Com_PrintError(CON_CHANNEL_GFX, "ERROR: cannot take screenshot: LockRect failed: %s (0x%08x)\n", v11, hrd);
+                        if (resolvedBackBuffer)
+                            resolvedBackBuffer->Release();
+                        surfaceBackBuffer->Release();
                         do
                         {
                             if (r_logFile)
@@ -1570,7 +1611,12 @@ char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesP
                 else
                 {
                     v10 = R_ErrorDescription(hrc);
-                    Com_PrintError(CON_CHANNEL_GFX, "ERROR: cannot take screenshot: GetRenderTargetData failed: %s (0x%08x)\n", v10, hrc);
+                    Com_PrintError(CON_CHANNEL_GFX,
+                        "ERROR: cannot take screenshot: GetRenderTargetData failed for format %u and sample type %u: %s (0x%08x)\n",
+                        static_cast<unsigned int>(desc.Format), static_cast<unsigned int>(desc.MultiSampleType), v10, hrc);
+                    surface->Release();
+                    if (resolvedBackBuffer)
+                        resolvedBackBuffer->Release();
                     surfaceBackBuffer->Release();
                     return 0;
                 }
@@ -1583,6 +1629,8 @@ char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesP
                     "ERROR: cannot take screenshot: couldn't create the off-screen surface: %s (0x%08x)\n",
                     v9,
                     hrb);
+                if (resolvedBackBuffer)
+                    resolvedBackBuffer->Release();
                 surfaceBackBuffer->Release();
                 return 0;
             }
@@ -1599,7 +1647,6 @@ char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesP
     {
         v6 = R_ErrorDescription(hr);
         Com_PrintError(CON_CHANNEL_GFX, "ERROR: cannot take screenshot: couldn't get back buffer surface: %s (0x%08x)\n", v6, hr);
-        surfaceBackBuffer->Release();
         return 0;
     }
 }

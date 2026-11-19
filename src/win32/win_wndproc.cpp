@@ -1,6 +1,9 @@
 #include <universal/q_shared.h>
 #include "win_local.h"
 #include "win_input.h"
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <unified/unified_runtime_internal.h>
+#endif
 
 #include <qcommon/qcommon.h>
 
@@ -497,7 +500,20 @@ LRESULT WINAPI MainWndProc(
 		}
 		return DefWindowProcA(hWnd, uMsg, wParam, lParam);
 	case WM_ACTIVATE:
+		#ifdef KISAK_UNIFIED_RUNTIME
+		if (UnifiedRuntime_IsBackgroundAutomation())
+		{
+			VID_AppActivate(FALSE, HIWORD(wParam));
+			return DefWindowProcA(hWnd, uMsg, wParam, lParam);
+		}
+		#endif
 		VID_AppActivate((unsigned __int16)wParam, HIWORD(wParam));
+		return DefWindowProcA(hWnd, uMsg, wParam, lParam);
+	case WM_MOUSEACTIVATE:
+		#ifdef KISAK_UNIFIED_RUNTIME
+		if (UnifiedRuntime_IsBackgroundAutomation())
+			return MA_NOACTIVATEANDEAT;
+		#endif
 		return DefWindowProcA(hWnd, uMsg, wParam, lParam);
 	case WM_SETFOCUS:
 		if (!r_autopriority->current.enabled)

@@ -54,5 +54,6 @@ void __cdecl R_CubemapShotExtractLinearLight(
     float (**linearColors)[3]);
 
 void __cdecl R_ScreenshotCommand(GfxScreenshotType type);
+char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesPerPixel, uint8_t *buffer);
 
 void __cdecl R_CreateReflectionRawDataFromCubemapShot(struct DiskGfxReflectionProbe *probeRawData, int downSampleRes);

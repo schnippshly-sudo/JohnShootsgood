@@ -1,0 +1,7 @@
+<Project>
+  <PropertyGroup>
+    <BaseIntermediateOutputPath>C:\CODmashup\Build\JohnShootsgood\game-control\obj\</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>C:\CODmashup\Build\JohnShootsgood\game-control\obj\</MSBuildProjectExtensionsPath>
+    <OutputPath>C:\CODmashup\Build\JohnShootsgood\game-control\bin\</OutputPath>
+  </PropertyGroup>
+</Project>
