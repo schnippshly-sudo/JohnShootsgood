@@ -1408,8 +1408,8 @@ void __cdecl FX_SpawnTrailElem_NoCull(
     msecBegin = elemDef->spawnDelayMsec.base + msecWhenPlayed;
     if (elemDef->spawnDelayMsec.amplitude)
         msecBegin += ((elemDef->spawnDelayMsec.amplitude + 1)
-            * LOWORD(fx_randomTable[(msecBegin + (uint32_t)effect->randomSeed + 296 * trail->sequence) % 0x1DF
-                + 18])) >> 16;
+            * FX_RandomTableLowWord((msecBegin + (uint32_t)effect->randomSeed + 296 * trail->sequence) % 0x1DF
+                + 18)) >> 16;
     randomSeed = (296 * trail->sequence + msecBegin + (uint32_t)effect->randomSeed) % 0x1DF;
     if (elemDef->effectOnImpact.handle)
     {
@@ -1425,7 +1425,7 @@ void __cdecl FX_SpawnTrailElem_NoCull(
     }
     if (v7
         || msecBegin
-        + (((elemDef->lifeSpanMsec.amplitude + 1) * LOWORD(fx_randomTable[randomSeed + 17])) >> 16)
+        + (((elemDef->lifeSpanMsec.amplitude + 1) * FX_RandomTableLowWord(randomSeed + 17)) >> 16)
         + elemDef->lifeSpanMsec.base > system->msecNow)
     {
         remoteTrailElem = FX_AllocTrailElem(system);
@@ -1584,7 +1584,7 @@ void __cdecl FX_SpawnElem(
         msecBegin = elemDef->spawnDelayMsec.base + msecWhenPlayed;
         if (elemDef->spawnDelayMsec.amplitude)
             msecBegin += ((elemDef->spawnDelayMsec.amplitude + 1)
-                * LOWORD(fx_randomTable[(296 * sequence + msecBegin + (uint32_t)effect->randomSeed) % 0x1DF + 18])) >> 16;
+                * FX_RandomTableLowWord((296 * sequence + msecBegin + (uint32_t)effect->randomSeed) % 0x1DF + 18)) >> 16;
         randomSeed = (msecBegin + effect->randomSeed + 296 * (uint32_t)(uint8_t)sequence) % 0x1DF;
         switch (elemDef->elemType)
         {
@@ -1625,7 +1625,7 @@ void __cdecl FX_SpawnElem(
             }
             if (v10
                 || msecBegin
-                + (((elemDef->lifeSpanMsec.amplitude + 1) * LOWORD(fx_randomTable[randomSeed + 17])) >> 16)
+                + (((elemDef->lifeSpanMsec.amplitude + 1) * FX_RandomTableLowWord(randomSeed + 17)) >> 16)
                 + elemDef->lifeSpanMsec.base > system->msecNow)
             {
                 elem = FX_AllocElem(system);
@@ -1816,7 +1816,7 @@ bool __cdecl FX_SpawnModelPhysics(
     FX_OrientationPosToWorldPos(&orient, elem->origin, worldOrigin);
     FX_GetElemAxis(elemDef, randomSeed, &orient, 0.0, axis);
     AxisToQuat(axis, quat);
-    msecLifeSpan = (float)((((elemDef->lifeSpanMsec.amplitude + 1) * LOWORD(fx_randomTable[randomSeed + 17])) >> 16)
+    msecLifeSpan = (float)((((elemDef->lifeSpanMsec.amplitude + 1) * FX_RandomTableLowWord(randomSeed + 17)) >> 16)
         + elemDef->lifeSpanMsec.base);
     FX_GetVelocityAtTime(elemDef, randomSeed, msecLifeSpan, 0.0, &orient, elem->baseVel, velocity);
     v8 = elemDef->angularVelocity[0].amplitude * fx_randomTable[randomSeed + 3] + elemDef->angularVelocity[0].base;

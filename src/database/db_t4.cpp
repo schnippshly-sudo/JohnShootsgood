@@ -7,6 +7,7 @@
 #include <gfx_d3d/r_rendercmds.h>
 #ifdef KISAK_MP
 #include <game_mp/g_public_mp.h>
+#include <client_mp/client_mp.h>
 #endif
 
 #include <qcommon/cmd.h>
@@ -2333,10 +2334,20 @@ namespace
         if (SV_Loaded())
         {
 #ifdef KISAK_MP
-            Com_Printf(CON_CHANNEL_SYSTEM,
-                "T4 multiplayer server reached SS_GAME for %s; requesting a genuine loopback CoD4 client connection.\n",
-                mapName.c_str());
-            Cbuf_AddText(0, "connect 127.0.0.1\n");
+            const connstate_t localConnectionState = CL_GetLocalClientConnectionState(0);
+            if (localConnectionState < CA_CONNECTING)
+            {
+                Com_Printf(CON_CHANNEL_SYSTEM,
+                    "T4 multiplayer server reached SS_GAME for %s; starting a loopback CoD4 client connection.\n",
+                    mapName.c_str());
+                Cbuf_AddText(0, "connect 127.0.0.1\n");
+            }
+            else
+            {
+                Com_Printf(CON_CHANNEL_SYSTEM,
+                    "T4 multiplayer server reached SS_GAME for %s; reusing local client connection attempt (state %d).\n",
+                    mapName.c_str(), localConnectionState);
+            }
 #else
             Com_Printf(CON_CHANNEL_SYSTEM,
                 "T4 SP server reached SS_GAME for %s; the SP runtime owns player and actor gameplay.\n",

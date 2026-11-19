@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstring>
 
 #include <qcommon/qcommon.h>
 
@@ -208,6 +209,7 @@ extern FxSystemBuffers fx_systemBufferPool[1];
 
 // fx_Dvars
 void __cdecl FX_RegisterDvars(void);
+void FX_ApplyT4Wind(float influence, float seconds, float position[3]);
 
 extern const dvar_t *fx_mark_profile;
 extern const dvar_t *fx_marks_smodels;
@@ -219,6 +221,7 @@ extern const dvar_t *fx_debugBolt;
 extern const dvar_t *fx_count;
 extern const dvar_t *fx_visMinTraceDist;
 extern const dvar_t *fx_drawClouds;
+extern const dvar_t *fx_debugT4FireIsolation;
 extern const dvar_t *fx_marks;
 extern const dvar_t *fx_draw;
 extern const dvar_t *fx_profile;
@@ -431,7 +434,7 @@ struct FxDrawState // sizeof=0xA8
     const FxElem *elem;
     const FxElemDef *elemDef;
     orientation_t orient;
-    FxCamera *camera;
+    const FxCamera *camera;
     int32_t randomSeed;
     float msecLifeSpan;
     float msecElapsed;
@@ -495,17 +498,22 @@ struct FxPostLightInfo // sizeof=0xD84
 };
 static_assert(sizeof(FxPostLightInfo) == 0xD84);
 
-struct FxGenerateVertsCmd // sizeof=0x44
+struct FxGenerateVertsCmd // sizeof=0x60
 {                                       // ...
     FxSystem *system;
     FxBeamInfo *beamInfo;
     FxPostLightInfo *postLightInfo;
     FxSpriteInfo *spriteInfo;
     int32_t localClientNum;
+    int32_t drawTime;
     float vieworg[3];
     float viewaxis[3][3];
+    float viewOffset[3];
+    float tanHalfFovX;
+    float tanHalfFovY;
+    float zfar;
 };
-static_assert(sizeof(FxGenerateVertsCmd) == 0x44);
+static_assert(sizeof(FxGenerateVertsCmd) == 0x60);
 
 void __cdecl FX_EvaluateVisAlpha(FxElemPreVisualState *preVisState, FxElemVisualState *visState);
 uint8_t __cdecl FX_InterpolateColor(
@@ -574,15 +582,18 @@ void __cdecl FX_SetPlacementFromPhysics(const FxDrawState *draw, GfxPlacement *p
 void __cdecl FX_DrawElem_Light(FxDrawState *draw);
 bool __cdecl FX_CullElementForDraw_Light(const FxDrawState *draw);
 void __cdecl FX_DrawElem_SpotLight(FxDrawState *draw);
-void __cdecl FX_DrawNonSpriteElems(FxSystem *system);
+void __cdecl FX_DrawNonSpriteElems(FxSystem *system, const FxCamera *camera);
 void __cdecl FX_BeginIteratingOverEffects_Cooperative(FxSystem *system);
-void __cdecl FX_DrawNonSpriteEffect(FxSystem *system, FxEffect *effect, uint32_t elemClass, int32_t drawTime);
-void __cdecl FX_DrawElement(FxSystem *system, const FxElemDef *elemDef, const FxElem *elem, FxDrawState *draw);
+void __cdecl FX_DrawNonSpriteEffect(
+    FxSystem *system, FxEffect *effect, uint32_t elemClass, int32_t drawTime, const FxCamera *cameraOverride = nullptr);
+void __cdecl FX_DrawElement(
+    FxSystem *system, const FxElemDef *elemDef, const FxElem *elem, FxDrawState *draw, const FxCamera *cameraOverride = nullptr);
 void __cdecl FX_DrawSpotLight(FxSystem *system);
 void __cdecl FX_DrawSpotLightEffect(FxSystem *system, FxEffect *effect, int32_t drawTime);
-void __cdecl FX_DrawSpriteElems(FxSystem *system, int32_t drawTime);
-void __cdecl FX_DrawTrailsForEffect(FxSystem *system, FxEffect *effect, int32_t drawTime);
-void __cdecl FX_DrawTrail(FxSystem *system, FxDrawState *draw, FxTrail *trail);
+void __cdecl FX_DrawSpriteElems(FxSystem *system, int32_t drawTime, const FxCamera *cameraOverride = nullptr);
+void __cdecl FX_DrawTrailsForEffect(
+    FxSystem *system, FxEffect *effect, int32_t drawTime, const FxCamera *cameraOverride = nullptr);
+void __cdecl FX_DrawTrail(FxSystem *system, FxDrawState *draw, FxTrail *trail, const FxCamera *cameraOverride = nullptr);
 void __cdecl FX_TrailElem_UncompressBasis(const char (*inBasis)[3], float (*basis)[3]);
 void __cdecl FX_GenTrail_IndsForSegment(
     FxDrawState *draw,
@@ -602,7 +613,8 @@ void __cdecl Vec3MadMad(
     float scale1,
     const float *dir1,
     float *result);
-void __cdecl FX_DrawSpriteEffect(FxSystem *system, FxEffect *effect, int32_t drawTime);
+void __cdecl FX_DrawSpriteEffect(
+    FxSystem *system, FxEffect *effect, int32_t drawTime, const FxCamera *cameraOverride = nullptr);
 void __cdecl FX_GenerateVerts(FxGenerateVertsCmd *cmd);
 void __cdecl FX_FillGenerateVertsCmd(int32_t localClientNum, FxGenerateVertsCmd *cmd);
 void __cdecl FX_EvaluateDistanceFade(FxDrawState *draw);
@@ -613,7 +625,17 @@ void __cdecl FX_DrawElement_Setup_1_(
     int32_t elemMsecBegin,
     int32_t elemSequence,
     const float* elemOrigin,
-    float* outRealNormTime);
+    float* outRealNormTime,
+    const FxCamera *cameraOverride = nullptr);
+
+void __cdecl FX_SetupCameraFromView(
+    FxCamera *camera,
+    const float *vieworg,
+    const float (*viewaxis)[3],
+    const float *viewOffset,
+    float tanHalfFovX,
+    float tanHalfFovY,
+    float zfar);
 
 // fx_update_util
 void __cdecl FX_OffsetSpawnOrigin(
@@ -1262,4 +1284,15 @@ const FxEffectDef *__cdecl FX_Convert(const FxEditorEffectDef *editorEffect, voi
 int32_t __cdecl FX_DecideIntervalLimit(const FxEditorElemDef *edElemDef);
 
 extern const float fx_randomTable[507];
+
+// LOWORD is redefined by the Windows SDK as a numeric conversion. FX uses the
+// low 16 bits of a random-table float's representation as a 16-bit random
+// value, so extract those bits explicitly instead of relying on the macro.
+inline uint16_t FX_RandomTableLowWord(int32_t index)
+{
+    uint16_t lowWord;
+    std::memcpy(&lowWord, &fx_randomTable[index], sizeof(lowWord));
+    return lowWord;
+}
+
 extern int32_t fx_serverVisClient;

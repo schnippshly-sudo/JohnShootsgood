@@ -304,11 +304,12 @@ struct FxUpdateElem // sizeof=0x7C
     // padding byte
     int physObjId;                      // ...
 };
-struct FxCmd // sizeof=0xC
+struct FxCmd // sizeof=0xBC
 {                                       // ...
     FxSystem *system;
     int localClientNum;
     volatile int *spawnLock;
+    FxCamera drawCamera;                // immutable view snapshot for queued FX drawing
 };
 
 struct FxFloatRange // sizeof=0x8

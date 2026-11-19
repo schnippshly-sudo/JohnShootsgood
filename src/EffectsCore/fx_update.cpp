@@ -1,5 +1,6 @@
 #include <universal/q_shared.h>
 #include "fx_system.h"
+#include <gfx_d3d/r_t4_preview.h>
 
 #include <xanim/xanim.h>
 #include <xanim/dobj.h>
@@ -492,7 +493,7 @@ void __cdecl FX_SpawnOneShotElems(
     {
         spawnCount = elemDef->spawn.looping.intervalMsec;
         if (elemDef->spawn.looping.count)
-            spawnCount += ((elemDef->spawn.looping.count + 1) * LOWORD(fx_randomTable[effect->randomSeed + 19])) >> 16;
+            spawnCount += ((elemDef->spawn.looping.count + 1) * FX_RandomTableLowWord(effect->randomSeed + 19)) >> 16;
         for (spawnIndex = 0; spawnIndex < spawnCount; ++spawnIndex)
             FX_SpawnElem(system, effect, elemDefIndex, frameWhenPlayed, msecWhenPlayed, 0.0, spawnIndex);
     }
@@ -882,7 +883,7 @@ void __cdecl FX_UpdateEffectPartialForClass(
                         % 0x1DF;
                     unk2 = (int)&effect->def->elemDefs[elem->item.defIndex].lifeSpanMsec;
                     lifeSpan = *(_DWORD*)unk2
-                        + (((*(_DWORD*)(unk2 + 4) + 1) * LOWORD(fx_randomTable[unk1 + 17])) >> 16);
+                        + (((*(_DWORD*)(unk2 + 4) + 1) * FX_RandomTableLowWord(unk1 + 17)) >> 16);
                     Com_Printf(
                         CON_CHANNEL_DONT_FILTER,
                         "  elem %i def %i seq %i spawn %i die %i\n",
@@ -1115,6 +1116,7 @@ void __cdecl FX_NextElementPosition(FxUpdateElem* update, int32_t msecUpdateBegi
     deltaVelFromGravity = gravityScale * 800.0 * secDuration;
     update->elemBaseVel[2] = update->elemBaseVel[2] - deltaVelFromGravity;
     update->posWorld[2] = update->posWorld[2] - deltaVelFromGravity * secDuration * 0.5;
+    FX_ApplyT4Wind(R_T4Preview_GetWindInfluence(elemDef), secDuration, update->posWorld);
 }
 
 void __cdecl FX_NextElementPosition_NoExternalForces(
@@ -1703,7 +1705,7 @@ char __cdecl FX_UpdateElement_SetupUpdate(
     update->sequence = elemSequence;
     elemDef = FX_GetUpdateElemDef(update);
     msecLifeSpan = elemDef->lifeSpanMsec.base
-        + (((elemDef->lifeSpanMsec.amplitude + 1) * LOWORD(fx_randomTable[update->randomSeed + 17])) >> 16);
+        + (((elemDef->lifeSpanMsec.amplitude + 1) * FX_RandomTableLowWord(update->randomSeed + 17)) >> 16);
     update->msecElemEnd = msecLifeSpan + update->msecElemBegin;
     update->msecLifeSpan = (float)msecLifeSpan;
     update->elemOrigin = elemOrigin;
@@ -2358,7 +2360,7 @@ void __cdecl FX_AddNonSpriteDrawSurfs(FxCmd *cmd)
         PROF_SCOPED("FX_Draw");
 
         FX_SortEffects(system);
-        FX_DrawNonSpriteElems(system);
+        FX_DrawNonSpriteElems(system, &cmd->drawCamera);
     }
 }
 
@@ -2436,81 +2438,77 @@ void __cdecl FX_RewindTo(int32_t localClientNum, int32_t time)
     }
 }
 
+void __cdecl FX_SetupCameraFromView(
+    FxCamera *camera,
+    const float *vieworg,
+    const float (*viewaxis)[3],
+    const float *viewOffset,
+    float tanHalfFovX,
+    float tanHalfFovY,
+    float zfar)
+{
+    const char *message;
+    float cosHalfFovX;
+    float sinHalfFovX;
+    float cosHalfFovY;
+    float sinHalfFovY;
+    uint32_t planeIndex;
+
+    if (!camera || !vieworg || !viewaxis || !viewOffset)
+        MyAssertHandler(".\\EffectsCore\\fx_update.cpp", 2150, 0, "%s", "camera && vieworg && viewaxis && viewOffset");
+    InterlockedExchange(&camera->isValid, 0);
+    Vec3Copy(vieworg, camera->origin);
+    memcpy(camera->axis, viewaxis, sizeof(camera->axis));
+    Vec3Copy(viewOffset, camera->viewOffset);
+    Vec3Copy(viewaxis[0], camera->frustum[0]);
+
+    cosHalfFovX = 1.0f / sqrtf(tanHalfFovX * tanHalfFovX + 1.0f);
+    sinHalfFovX = tanHalfFovX * cosHalfFovX;
+    Vec3ScaleMad(sinHalfFovX, viewaxis[0], cosHalfFovX, viewaxis[1], camera->frustum[1]);
+    Vec3ScaleMad(sinHalfFovX, viewaxis[0], -cosHalfFovX, viewaxis[1], camera->frustum[2]);
+
+    cosHalfFovY = 1.0f / sqrtf(tanHalfFovY * tanHalfFovY + 1.0f);
+    sinHalfFovY = tanHalfFovY * cosHalfFovY;
+    Vec3ScaleMad(sinHalfFovY, viewaxis[0], cosHalfFovY, viewaxis[2], camera->frustum[3]);
+    Vec3ScaleMad(sinHalfFovY, viewaxis[0], -cosHalfFovY, viewaxis[2], camera->frustum[4]);
+
+    camera->frustumPlaneCount = 5;
+    for (planeIndex = 0; planeIndex < camera->frustumPlaneCount; ++planeIndex)
+    {
+        if (!Vec3IsNormalized(camera->frustum[planeIndex]))
+        {
+            const double planeLength = Vec3Length(camera->frustum[planeIndex]);
+            message = va("(%g %g %g) len %g", camera->frustum[planeIndex][0], camera->frustum[planeIndex][1],
+                camera->frustum[planeIndex][2], planeLength);
+            MyAssertHandler(
+                ".\\EffectsCore\\fx_update.cpp", 2172, 0, "%s\n\t%s",
+                "Vec3IsNormalized( camera->frustum[planeIndex] )", message);
+        }
+        camera->frustum[planeIndex][3] = Vec3Dot(camera->origin, camera->frustum[planeIndex]);
+    }
+    if (zfar > 0.0f)
+    {
+        camera->frustum[5][0] = -viewaxis[0][0];
+        camera->frustum[5][1] = -viewaxis[0][1];
+        camera->frustum[5][2] = -viewaxis[0][2];
+        camera->frustum[5][3] = -camera->frustum[0][3] - zfar;
+        camera->frustumPlaneCount = 6;
+    }
+    InterlockedExchange(&camera->isValid, 1);
+}
+
 void __cdecl FX_SetNextUpdateCamera(int32_t localClientNum, const refdef_s *refdef, float zfar)
 {
-    const char *v3; // eax
-    float scale1; // [esp+14h] [ebp-50h]
-    float scale1a; // [esp+14h] [ebp-50h]
-    double v6; // [esp+18h] [ebp-4Ch]
-    float v7; // [esp+20h] [ebp-44h]
-    float v8; // [esp+24h] [ebp-40h]
-    float v9; // [esp+38h] [ebp-2Ch]
-    float v10; // [esp+3Ch] [ebp-28h]
-    float sinHalfFov; // [esp+54h] [ebp-10h]
-    float sinHalfFova; // [esp+54h] [ebp-10h]
-    FxSystem *system; // [esp+58h] [ebp-Ch]
-    float cosHalfFov; // [esp+5Ch] [ebp-8h]
-    float cosHalfFova; // [esp+5Ch] [ebp-8h]
-    uint32_t planeIndex; // [esp+60h] [ebp-4h]
-
     if (!refdef)
         MyAssertHandler(".\\EffectsCore\\fx_update.cpp", 2150, 0, "%s", "refdef");
-    system = FX_GetSystem(localClientNum);
-    system->camera.origin[0] = refdef->vieworg[0];
-    system->camera.origin[1] = refdef->vieworg[1];
-    system->camera.origin[2] = refdef->vieworg[2];
-    AxisCopy(refdef->viewaxis, system->camera.axis);
-    system->camera.frustum[0][0] = refdef->viewaxis[0][0];
-    system->camera.frustum[0][1] = refdef->viewaxis[0][1];
-    system->camera.frustum[0][2] = refdef->viewaxis[0][2];
-    system->camera.viewOffset[0] = refdef->viewOffset[0];
-    system->camera.viewOffset[1] = refdef->viewOffset[1];
-    system->camera.viewOffset[2] = refdef->viewOffset[2];
-    v10 = refdef->tanHalfFovX * refdef->tanHalfFovX + 1.0;
-    v8 = sqrt(v10);
-    cosHalfFov = 1.0 / v8;
-    sinHalfFov = refdef->tanHalfFovX * cosHalfFov;
-    Vec3ScaleMad(sinHalfFov, refdef->viewaxis[0], cosHalfFov, refdef->viewaxis[1], system->camera.frustum[1]);
-    scale1 = -cosHalfFov;
-    Vec3ScaleMad(sinHalfFov, refdef->viewaxis[0], scale1, refdef->viewaxis[1], system->camera.frustum[2]);
-    v9 = refdef->tanHalfFovY * refdef->tanHalfFovY + 1.0;
-    v7 = sqrt(v9);
-    cosHalfFova = 1.0 / v7;
-    sinHalfFova = refdef->tanHalfFovY * cosHalfFova;
-    Vec3ScaleMad(sinHalfFova, refdef->viewaxis[0], cosHalfFova, refdef->viewaxis[2], system->camera.frustum[3]);
-    scale1a = -cosHalfFova;
-    Vec3ScaleMad(sinHalfFova, refdef->viewaxis[0], scale1a, refdef->viewaxis[2], system->camera.frustum[4]);
-    system->camera.frustumPlaneCount = 5;
-    for (planeIndex = 0; planeIndex < system->camera.frustumPlaneCount; ++planeIndex)
-    {
-        if (!Vec3IsNormalized(system->camera.frustum[planeIndex]))
-        {
-            v6 = Vec3Length(system->camera.frustum[planeIndex]);
-            v3 = va(
-                "(%g %g %g) len %g",
-                system->camera.frustum[planeIndex][0],
-                system->camera.frustum[planeIndex][1],
-                system->camera.frustum[planeIndex][2],
-                v6);
-            MyAssertHandler(
-                ".\\EffectsCore\\fx_update.cpp",
-                2172,
-                0,
-                "%s\n\t%s",
-                "Vec3IsNormalized( system->camera.frustum[planeIndex] )",
-                v3);
-        }
-        system->camera.frustum[planeIndex][3] = Vec3Dot(system->camera.origin, system->camera.frustum[planeIndex]);
-    }
-    if (zfar > 0.0)
-    {
-        system->camera.frustum[5][0] = -refdef->viewaxis[0][0];
-        system->camera.frustum[5][1] = -refdef->viewaxis[0][1];
-        system->camera.frustum[5][2] = -refdef->viewaxis[0][2];
-        system->camera.frustum[5][3] = -system->camera.frustum[0][3] - zfar;
-        system->camera.frustumPlaneCount = 6;
-    }
-    InterlockedExchange(&system->camera.isValid, 1);
+    FX_SetupCameraFromView(
+        &FX_GetSystem(localClientNum)->camera,
+        refdef->vieworg,
+        refdef->viewaxis,
+        refdef->viewOffset,
+        refdef->tanHalfFovX,
+        refdef->tanHalfFovY,
+        zfar);
 }
 
 void __cdecl FX_SetNextUpdateTime(int32_t localClientNum, int32_t time)
@@ -2537,5 +2535,6 @@ void __cdecl FX_FillUpdateCmd(int32_t localClientNum, FxCmd *cmd)
 {
     cmd->system = FX_GetSystem(localClientNum);
     cmd->localClientNum = localClientNum;
+    memset(&cmd->drawCamera, 0, sizeof(cmd->drawCamera));
 }
 

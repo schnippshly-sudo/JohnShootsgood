@@ -232,9 +232,9 @@ void __cdecl FX_UnpackColor565(
 
 void __cdecl FX_DrawElem_BillboardSprite(FxDrawState *draw)
 {
-    float *origin; // ecx
-    float *v2; // [esp+4h] [ebp-2Ch]
-    float *v3; // [esp+8h] [ebp-28h]
+    const float *origin; // ecx
+    const float *v2; // [esp+4h] [ebp-2Ch]
+    const float *v3; // [esp+8h] [ebp-28h]
     float normal[3]; // [esp+Ch] [ebp-24h] BYREF
     float tangent[3]; // [esp+18h] [ebp-18h] BYREF
     float binormal[3]; // [esp+24h] [ebp-Ch] BYREF
@@ -324,6 +324,41 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         R_AddCodeMeshDrawSurf(sprite->material, sprite->indices, sprite->indexCount, 0, 0, sprite->name);
         sprite->indexCount = 0;
     }
+    if (fx_debugT4FireIsolation && fx_debugT4FireIsolation->current.integer != 0
+        && draw->effect && draw->effect->def && draw->effect->def->name && draw->elemDef)
+    {
+        const char *effectName = draw->effect->def->name;
+        const int elementIndex = static_cast<int>(draw->elemDef - draw->effect->def->elemDefs);
+        const int isolationMode = fx_debugT4FireIsolation->current.integer;
+        const bool skipStaticFire = isolationMode == 1 && elementIndex == 7
+            && !strcmp(effectName, "env/fire/fx_static_fire_sm_ndlight");
+        const bool skipDebrisFire = isolationMode == 2 && elementIndex == 1
+            && !strcmp(effectName, "env/fire/fx_fire_debris_xsmall");
+        const bool skipStaticFireDistortion = isolationMode == 4 && elementIndex == 4
+            && !strcmp(effectName, "env/fire/fx_static_fire_sm_ndlight");
+        const bool skipStaticFireNearLine = isolationMode == 5 && elementIndex == 2
+            && !strcmp(effectName, "env/fire/fx_static_fire_sm_ndlight");
+        const bool skipStaticFireFarLine = isolationMode == 6 && elementIndex == 5
+            && !strcmp(effectName, "env/fire/fx_static_fire_sm_ndlight");
+        const bool skipRemainingStaticFireElement = isolationMode >= 7 && isolationMode <= 11
+            && elementIndex == (isolationMode == 7 ? 0 : isolationMode == 8 ? 1 : isolationMode == 9 ? 3 : isolationMode == 10 ? 6 : 8)
+            && !strcmp(effectName, "env/fire/fx_static_fire_sm_ndlight");
+        const bool skipOtherStaticFireElements = isolationMode == 12 && elementIndex != 3
+            && !strcmp(effectName, "env/fire/fx_static_fire_sm_ndlight");
+        if (skipStaticFire || skipDebrisFire || skipStaticFireDistortion || skipStaticFireNearLine || skipStaticFireFarLine
+            || skipRemainingStaticFireElement || skipOtherStaticFireElements)
+        {
+            static unsigned lastLoggedFrame = ~0u;
+            if (lastLoggedFrame != frontEndDataOut->frameCount)
+            {
+                Com_Printf(CON_CHANNEL_GFX,
+                    "T4 FX isolation mode %d skipped effect %s element %d seed %u at frame %u.\n",
+                    isolationMode, effectName, elementIndex, unsigned(draw->randomSeed), frontEndDataOut->frameCount);
+                lastLoggedFrame = frontEndDataOut->frameCount;
+            }
+            return;
+        }
+    }
     if (R_ReserveCodeMeshVerts(4, &baseVertex) && R_ReserveCodeMeshIndices(6, &baseIndices))
     {
         if (sprite->material != visuals.anonymous)
@@ -333,6 +368,11 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
             sprite->indices = baseIndices;
         }
         sprite->indexCount += 6;
+        if (frontEndDataOut->frameCount == 2000)
+            Com_Printf(CON_CHANNEL_GFX, "T4 sprite reservation effect %s element %d material %s baseVertex %u indices %p batchStart %p batchCount %u atlas %u bits %u/%u.\n",
+                draw->effect->def->name, int(draw->elemDef - draw->effect->def->elemDefs), visuals.material->info.name,
+                unsigned(baseVertex), baseIndices, sprite->indices, unsigned(sprite->indexCount),
+                unsigned(draw->elemDef->atlas.entryCount), unsigned(draw->elemDef->atlas.colIndexBits), unsigned(draw->elemDef->atlas.rowIndexBits));
         {
             PROF_SCOPED("FX_EvalVisState");
             FX_EvaluateVisualState(&draw->preVisState, draw->msecLifeSpan, &draw->visState);
@@ -348,6 +388,22 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         Vec3Sub(draw->posWorld, left, leftSide);
         Vec3Add(draw->posWorld, left, rightSide);
         FX_GetSpriteTexCoords(draw, (float *)&s0, &v40, (float *)&t0, &dt);
+        if (frontEndDataOut->frameCount >= 2500 && frontEndDataOut->frameCount <= 2510
+            && draw->effect && draw->effect->def
+            && draw->effect->def->name && strstr(draw->effect->def->name, "fire"))
+        {
+            Com_Printf(CON_CHANNEL_GFX,
+                "T4 atlas draw-source frame %u effect %s element %d material %s baseVertex %u atlas %u bits %u/%u behavior %u fps %u seed %u sequence %u elapsed %g lifespan %g uv %g %g %g %g origin %g %g %g.\n",
+                frontEndDataOut->frameCount, draw->effect->def->name,
+                int(draw->elemDef - draw->effect->def->elemDefs), visuals.material->info.name,
+                unsigned(baseVertex), unsigned(draw->elemDef->atlas.entryCount),
+                unsigned(draw->elemDef->atlas.colIndexBits), unsigned(draw->elemDef->atlas.rowIndexBits),
+                unsigned(draw->elemDef->atlas.behavior), unsigned(draw->elemDef->atlas.fps),
+                unsigned(draw->randomSeed), unsigned(draw->elem->sequence), double(draw->msecElapsed),
+                double(draw->msecLifeSpan), double(*(float *)&s0), double(v40), double(*(float *)&t0), double(dt),
+                draw->posWorld[0], draw->posWorld[1], draw->posWorld[2]);
+        }
+
         v26.array[0] = (int)(*normal * 127.0 + 127.5);
         v26.array[1] = (int)(normal[1] * 127.0 + 127.5);
         v26.array[2] = (int)(normal[2] * 127.0 + 127.5);
@@ -472,6 +528,24 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         verts->texCoord.packed = (v5 & 0x3FFF | ((int)LODWORD(v13) >> 16) & 0xC000)
             + ((v6 & 0x3FFF | ((int)LODWORD(v15) >> 16) & 0xC000) << 16);
         verts->tangent = packedTangent;
+        const int elementIndex = draw->elemDef && draw->effect && draw->effect->def
+            ? static_cast<int>(draw->elemDef - draw->effect->def->elemDefs) : -1;
+        const char *effectName = draw->effect && draw->effect->def ? draw->effect->def->name : nullptr;
+        const bool isolateStaticFire = elementIndex == 7 && effectName
+            && !strcmp(effectName, "env/fire/fx_static_fire_sm_ndlight");
+        const bool isolateDebrisFire = elementIndex == 1 && effectName
+            && !strcmp(effectName, "env/fire/fx_fire_debris_xsmall");
+        if (fx_debugT4FireIsolation && fx_debugT4FireIsolation->current.integer == 3
+            && (isolateStaticFire || isolateDebrisFire)
+            && visuals.material && visuals.material->info.name
+            && strstr(visuals.material->info.name, "fxt_fire_anim_sm_add"))
+        {
+            R_AddCodeMeshDrawSurf(sprite->material, sprite->indices, sprite->indexCount, 0, 0, sprite->name);
+            sprite->indexCount = 0;
+            sprite->material = nullptr;
+            sprite->indices = nullptr;
+            sprite->name = nullptr;
+        }
     }
 }
 
@@ -490,6 +564,24 @@ void __cdecl FX_GetSpriteTexCoords(const FxDrawState *draw, float *s0, float *ds
     if (!elemDef)
         MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 217, 0, "%s", "elemDef");
     atlasCount = elemDef->atlas.entryCount;
+    if (draw->effect && draw->effect->def && draw->effect->def->name
+        && strstr(draw->effect->def->name, "fire"))
+    {
+        static const FxElemDef *seen[128]{};
+        static unsigned seenCount = 0;
+        bool known = false;
+        for (unsigned i = 0; i < seenCount; ++i) known |= seen[i] == elemDef;
+        if (!known && seenCount < 128)
+        {
+            seen[seenCount++] = elemDef;
+            Com_Printf(CON_CHANNEL_GFX,
+                "T4 atlas provenance effect %s element %d type %u count %u bits %u/%u behavior %u fps %u position %g %g %g.\n",
+                draw->effect->def->name, int(elemDef - draw->effect->def->elemDefs),
+                unsigned(elemDef->elemType), unsigned(atlasCount), unsigned(elemDef->atlas.colIndexBits),
+                unsigned(elemDef->atlas.rowIndexBits), unsigned(elemDef->atlas.behavior), unsigned(elemDef->atlas.fps),
+                draw->posWorld[0], draw->posWorld[1], draw->posWorld[2]);
+        }
+    }
     if (atlasCount == 1)
     {
         *s0 = 0.0;
@@ -511,7 +603,7 @@ void __cdecl FX_GetSpriteTexCoords(const FxDrawState *draw, float *s0, float *ds
         {
             if ((elemDef->atlas.behavior & 3) == 1)
             {
-                atlasIndex = (atlasCount * LOWORD(fx_randomTable[draw->randomSeed + 22])) >> 16;
+                atlasIndex = (atlasCount * FX_RandomTableLowWord(draw->randomSeed + 22)) >> 16;
             }
             else
             {
@@ -552,14 +644,12 @@ void __cdecl FX_GetSpriteTexCoords(const FxDrawState *draw, float *s0, float *ds
 
 bool __cdecl FX_CullElementForDraw_Sprite(const FxDrawState *draw)
 {
-    bool result; // al
     float v2; // [esp+4h] [ebp-18h]
     float v3; // [esp+8h] [ebp-14h]
     float v4; // [esp+Ch] [ebp-10h]
     float v5; // [esp+10h] [ebp-Ch]
     uint32_t frustumPlaneCount; // [esp+18h] [ebp-4h]
 
-    result = 0;
     if (fx_cull_elem_draw->current.enabled)
     {
         frustumPlaneCount = FX_CullElementForDraw_FrustumPlaneCount(draw);
@@ -567,10 +657,62 @@ bool __cdecl FX_CullElementForDraw_Sprite(const FxDrawState *draw)
         v5 = draw->visState.size[1];
         v3 = v4 - v5;
         v2 = v3 < 0.0 ? v5 : v4;
-        if (FX_CullSphere(draw->camera, frustumPlaneCount, draw->posWorld, v2))
-            return 1;
+        const bool culled = FX_CullSphere(draw->camera, frustumPlaneCount, draw->posWorld, v2) != 0;
+        const char *effectName = draw->effect && draw->effect->def ? draw->effect->def->name : nullptr;
+        const int elemIndex = draw->effect && draw->effect->def
+            ? int(draw->elemDef - draw->effect->def->elemDefs) : -1;
+        const bool targetBarrelSprite = effectName
+            && strstr(effectName, "fx_static_fire_sm_ndlight")
+            && elemIndex == 7
+            && draw->posWorld[0] > -652.0f && draw->posWorld[0] < -452.0f
+            && draw->posWorld[1] > 304.0f && draw->posWorld[1] < 505.0f
+            && draw->posWorld[2] > -10.0f && draw->posWorld[2] < 200.0f;
+        static int lastTraceBucket = -1;
+        static int traceCountInBucket = 0;
+        static volatile long totalBarrelTraceCount = 0;
+        if (targetBarrelSprite)
+        {
+            const int traceBucket = draw->msecDraw / 500;
+            if (traceBucket != lastTraceBucket)
+            {
+                lastTraceBucket = traceBucket;
+                traceCountInBucket = 0;
+            }
+            if (traceCountInBucket < 8 && InterlockedIncrement(&totalBarrelTraceCount) <= 256)
+            {
+                ++traceCountInBucket;
+                uint32_t rejectedPlane = frustumPlaneCount;
+                float rejectedDistance = 0.0f;
+                float rejectedPlaneEquation[4]{};
+                for (uint32_t planeIndex = 0; planeIndex < frustumPlaneCount; ++planeIndex)
+                {
+                    const float *plane = draw->camera->frustum[planeIndex];
+                    const float distance = Vec3Dot(plane, draw->posWorld) - plane[3];
+                    if (distance <= -v2)
+                    {
+                        rejectedPlane = planeIndex;
+                        rejectedDistance = distance;
+                        rejectedPlaneEquation[0] = plane[0];
+                        rejectedPlaneEquation[1] = plane[1];
+                        rejectedPlaneEquation[2] = plane[2];
+                        rejectedPlaneEquation[3] = plane[3];
+                        break;
+                    }
+                }
+                Com_Printf(CON_CHANNEL_GFX,
+                    "FX barrel sprite draw %s elem %d culled %u frameTime %d pos %.3f %.3f %.3f size %.3f %.3f radius %.3f cameraIsSystem %u cameraValid %u camera %.3f %.3f %.3f planes %u rejectPlane %u distance %.3f plane %.5f %.5f %.5f %.5f.\n",
+                    effectName, elemIndex, unsigned(culled), draw->msecDraw, draw->posWorld[0], draw->posWorld[1], draw->posWorld[2],
+                    draw->visState.size[0], draw->visState.size[1], v2,
+                    unsigned(draw->camera == &draw->system->camera), unsigned(draw->camera->isValid),
+                    draw->camera->origin[0], draw->camera->origin[1], draw->camera->origin[2],
+                    frustumPlaneCount, rejectedPlane, rejectedDistance,
+                    rejectedPlaneEquation[0], rejectedPlaneEquation[1], rejectedPlaneEquation[2], rejectedPlaneEquation[3]);
+            }
+        }
+        if (culled)
+            return true;
     }
-    return result;
+    return false;
 }
 
 uint32_t __cdecl FX_CullElementForDraw_FrustumPlaneCount(const FxDrawState *draw)
@@ -912,7 +1054,7 @@ void __cdecl FX_DrawElem_SpotLight(FxDrawState *draw)
     }
 }
 
-void __cdecl FX_DrawNonSpriteElems(FxSystem *system)
+void __cdecl FX_DrawNonSpriteElems(FxSystem *system, const FxCamera *camera)
 {
     FxEffect *effect; // [esp+3Ch] [ebp-8h]
     volatile int32_t activeIndex; // [esp+40h] [ebp-4h]
@@ -920,13 +1062,24 @@ void __cdecl FX_DrawNonSpriteElems(FxSystem *system)
     PROF_SCOPED("FX_DrawElems");
     if (!system)
         MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 1370, 0, "%s", "system");
-    if (!system->camera.isValid)
-        MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 1371, 0, "%s", "system->camera.isValid");
+    static unsigned cameraTraceCount = 0;
+    if (cameraTraceCount < 8)
+    {
+        Com_Printf(CON_CHANNEL_GFX,
+            "FX non-sprite camera snapshot valid %u sameAsSystem %u drawTime %d origin %.3f %.3f %.3f planes %u.\n",
+            camera ? unsigned(camera->isValid) : 0u,
+            unsigned(camera == &system->camera), system->msecDraw,
+            camera ? camera->origin[0] : 0.0f, camera ? camera->origin[1] : 0.0f,
+            camera ? camera->origin[2] : 0.0f, camera ? camera->frustumPlaneCount : 0u);
+        ++cameraTraceCount;
+    }
+    if (!camera || !camera->isValid)
+        MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 1371, 0, "%s", "camera && camera->isValid");
     FX_BeginIteratingOverEffects_Cooperative(system);
     for (activeIndex = system->firstActiveEffect; activeIndex != system->firstNewEffect; ++activeIndex)
     {
         effect = FX_EffectFromHandle(system, system->allEffectHandles[activeIndex & 0x3FF]);
-        FX_DrawNonSpriteEffect(system, effect, 1u, system->msecDraw);
+        FX_DrawNonSpriteEffect(system, effect, 1u, system->msecDraw, camera);
     }
     if (!InterlockedDecrement(&system->iteratorCount) && system->needsGarbageCollection)
         FX_RunGarbageCollection(system);
@@ -947,7 +1100,12 @@ void __cdecl FX_BeginIteratingOverEffects_Cooperative(FxSystem *system)
     } while (InterlockedCompareExchange(&system->iteratorCount, iteratorCount + 1, iteratorCount) != iteratorCount);
 }
 
-void __cdecl FX_DrawNonSpriteEffect(FxSystem *system, FxEffect *effect, uint32_t elemClass, int32_t drawTime)
+void __cdecl FX_DrawNonSpriteEffect(
+    FxSystem *system,
+    FxEffect *effect,
+    uint32_t elemClass,
+    int32_t drawTime,
+    const FxCamera *cameraOverride)
 {
     uint16_t elemHandle; // [esp+0h] [ebp-BCh]
     FxDrawState drawState; // [esp+4h] [ebp-B8h] BYREF
@@ -976,7 +1134,7 @@ void __cdecl FX_DrawNonSpriteEffect(FxSystem *system, FxEffect *effect, uint32_t
                     "%s\n\t(elemDef->elemType) = %i",
                     "(elemDef->elemType > FX_ELEM_TYPE_LAST_SPRITE)",
                     elemDef->elemType);
-            FX_DrawElement(system, elemDef, elem, &drawState);
+            FX_DrawElement(system, elemDef, elem, &drawState, cameraOverride);
             elemHandle = elem->nextElemHandleInEffect;
         }
     }
@@ -988,7 +1146,8 @@ void __cdecl FX_DrawElement_Setup_1_(
     int32_t elemMsecBegin,
     int32_t elemSequence,
     const float* elemOrigin,
-    float* outRealNormTime)
+    float* outRealNormTime,
+    const FxCamera *cameraOverride)
 {
     float opacity; // [esp+8h] [ebp-84h]
     int32_t msecElapsed; // [esp+7Ch] [ebp-10h]
@@ -997,7 +1156,7 @@ void __cdecl FX_DrawElement_Setup_1_(
 
     draw->randomSeed = (elemMsecBegin + (uint32_t)draw->effect->randomSeed + 296 * elemSequence) % 0x1DF;
     draw->msecLifeSpan = (float)((((draw->elemDef->lifeSpanMsec.amplitude + 1)
-        * LOWORD(fx_randomTable[draw->randomSeed + 17])) >> 16)
+        * FX_RandomTableLowWord(draw->randomSeed + 17)) >> 16)
         + draw->elemDef->lifeSpanMsec.base);
     msecElapsed = draw->msecDraw - elemMsecBegin;
     msecElapsedFloat = (float)msecElapsed;
@@ -1036,7 +1195,7 @@ void __cdecl FX_DrawElement_Setup_1_(
     }
     if ((draw->elemDef->flags & 0x1000) != 0)
         FX_EvaluateVisAlpha(&draw->preVisState, &draw->visState);
-    draw->camera = &draw->system->camera;
+    draw->camera = cameraOverride ? cameraOverride : &draw->system->camera;
     FX_EvaluateDistanceFade(draw);
     if ((draw->elemDef->flags & 0x1000) != 0)
     {
@@ -1059,7 +1218,12 @@ static ElementHandlerFn s_drawElemHandler[8] =
     FX_DrawElem_SpotLight
 };
 
-void __cdecl FX_DrawElement(FxSystem *system, const FxElemDef *elemDef, const FxElem *elem, FxDrawState *draw)
+void __cdecl FX_DrawElement(
+    FxSystem *system,
+    const FxElemDef *elemDef,
+    const FxElem *elem,
+    FxDrawState *draw,
+    const FxCamera *cameraOverride)
 {
     if (elemDef->elemType >= 8u)
         MyAssertHandler(
@@ -1073,7 +1237,7 @@ void __cdecl FX_DrawElement(FxSystem *system, const FxElemDef *elemDef, const Fx
     {
         draw->elem = elem;
         draw->elemDef = elemDef;
-        FX_DrawElement_Setup_1_(system, draw, elem->msecBegin, elem->sequence, elem->origin, 0);
+        FX_DrawElement_Setup_1_(system, draw, elem->msecBegin, elem->sequence, elem->origin, 0, cameraOverride);
         if (!s_drawElemHandler[elemDef->elemType])
             MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 1025, 0, "%s", "s_drawElemHandler[elemDef->elemType]");
         s_drawElemHandler[elemDef->elemType](draw);
@@ -1130,13 +1294,14 @@ void __cdecl FX_DrawSpotLightEffect(FxSystem *system, FxEffect *effect, int32_t 
     FX_DrawElement(system, elemDef, elem, &drawState);
 }
 
-void __cdecl FX_DrawSpriteElems(FxSystem *system, int32_t drawTime)
+void __cdecl FX_DrawSpriteElems(FxSystem *system, int32_t drawTime, const FxCamera *cameraOverride)
 {
     int32_t numTrailEffects; // [esp+38h] [ebp-820h]
     uint16_t effectHandle; // [esp+3Ch] [ebp-81Ch]
     FxEffect *effect; // [esp+40h] [ebp-818h]
     FxEffect *effecta; // [esp+40h] [ebp-818h]
     FxSpriteInfo *sprite; // [esp+44h] [ebp-814h]
+    const FxCamera *drawCamera;
     uint16_t trailEffects[1026]; // [esp+48h] [ebp-810h]
     int32_t i; // [esp+850h] [ebp-8h]
     int32_t activeIndex; // [esp+854h] [ebp-4h]
@@ -1144,7 +1309,8 @@ void __cdecl FX_DrawSpriteElems(FxSystem *system, int32_t drawTime)
     PROF_SCOPED("FX_DrawElems");
     if (!system)
         MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 1510, 0, "%s", "system");
-    if (!system->camera.isValid)
+    drawCamera = cameraOverride ? cameraOverride : &system->camera;
+    if (!drawCamera->isValid)
         MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 1511, 0, "%s", "system->camera.isValid");
     system->gfxCloudCount = 0;
     sprite = &system->sprite;
@@ -1158,8 +1324,8 @@ void __cdecl FX_DrawSpriteElems(FxSystem *system, int32_t drawTime)
     {
         effectHandle = system->allEffectHandles[activeIndex & 0x3FF];
         effect = FX_EffectFromHandle(system, effectHandle);
-        FX_DrawSpriteEffect(system, effect, drawTime);
-        FX_DrawNonSpriteEffect(system, effect, 2u, drawTime);
+        FX_DrawSpriteEffect(system, effect, drawTime, drawCamera);
+        FX_DrawNonSpriteEffect(system, effect, 2u, drawTime, drawCamera);
         if (effect->firstTrailHandle != 0xFFFF)
             trailEffects[numTrailEffects++] = effectHandle;
     }
@@ -1168,7 +1334,7 @@ void __cdecl FX_DrawSpriteElems(FxSystem *system, int32_t drawTime)
         for (i = 0; i < numTrailEffects; ++i)
         {
             effecta = FX_EffectFromHandle(system, trailEffects[i]);
-            FX_DrawTrailsForEffect(system, effecta, drawTime);
+            FX_DrawTrailsForEffect(system, effecta, drawTime, drawCamera);
         }
     }
     if (!InterlockedDecrement(&system->iteratorCount) && system->needsGarbageCollection)
@@ -1193,7 +1359,8 @@ void __cdecl FX_DrawSpriteElems(FxSystem *system, int32_t drawTime)
     }
 }
 
-void __cdecl FX_DrawTrailsForEffect(FxSystem *system, FxEffect *effect, int32_t drawTime)
+void __cdecl FX_DrawTrailsForEffect(
+    FxSystem *system, FxEffect *effect, int32_t drawTime, const FxCamera *cameraOverride)
 {
     FxDrawState drawState; // [esp+0h] [ebp-B8h] BYREF
     uint16_t trailHandle; // [esp+B0h] [ebp-8h]
@@ -1207,11 +1374,11 @@ void __cdecl FX_DrawTrailsForEffect(FxSystem *system, FxEffect *effect, int32_t 
         if (!system)
             MyAssertHandler("c:\\trees\\cod3\\src\\effectscore\\fx_system.h", 362, 0, "%s", "system");
         trail = (FxTrail *)FX_PoolFromHandle_Generic<FxTrail, 128>(system->trails, trailHandle);
-        FX_DrawTrail(system, &drawState, trail);
+        FX_DrawTrail(system, &drawState, trail, cameraOverride);
     }
 }
 
-void __cdecl FX_DrawTrail(FxSystem *system, FxDrawState *draw, FxTrail *trail)
+void __cdecl FX_DrawTrail(FxSystem *system, FxDrawState *draw, FxTrail *trail, const FxCamera *cameraOverride)
 {
     double v3; // st7
     const char *v4; // eax
@@ -1304,7 +1471,8 @@ void __cdecl FX_DrawTrail(FxSystem *system, FxDrawState *draw, FxTrail *trail)
                             trailElem->msecBegin,
                             trailElem->sequence,
                             trailElem->origin,
-                            &segmentNormTime);
+                            &segmentNormTime,
+                            cameraOverride);
                         FX_TrailElem_UncompressBasis(trailElem->basis, basis);
                         {
                             PROF_SCOPED("FX_EvalVisState");
@@ -1566,7 +1734,8 @@ void __cdecl FX_GenTrail_VertsForSegment(const FxTrailSegmentDrawState *segmentD
     }
 }
 
-void __cdecl FX_DrawSpriteEffect(FxSystem *system, FxEffect *effect, int32_t drawTime)
+void __cdecl FX_DrawSpriteEffect(
+    FxSystem *system, FxEffect *effect, int32_t drawTime, const FxCamera *cameraOverride)
 {
     uint16_t elemHandle; // [esp+0h] [ebp-C0h]
     const FxElemDef *elemDef; // [esp+4h] [ebp-BCh]
@@ -1596,7 +1765,7 @@ void __cdecl FX_DrawSpriteEffect(FxSystem *system, FxEffect *effect, int32_t dra
                     elemDef->elemType,
                     3);
             if (elemDef->visualCount)
-                FX_DrawElement(system, elemDef, elem, &drawState);
+                FX_DrawElement(system, elemDef, elem, &drawState, cameraOverride);
             elemHandle = elem->nextElemHandleInEffect;
         }
     }
@@ -1606,19 +1775,28 @@ void __cdecl FX_GenerateVerts(FxGenerateVertsCmd *cmd)
 {
     int32_t drawTime; // [esp+50h] [ebp-8h]
     FxSystem *localSystem; // [esp+54h] [ebp-4h]
+    FxCamera drawCamera;
 
     PROF_SCOPED("FX_GenerateVerts");
 
     localSystem = cmd->system;
     R_BeginCodeMeshVerts();
-    drawTime = localSystem->msecDraw;
+    drawTime = cmd->drawTime;
+    FX_SetupCameraFromView(
+        &drawCamera,
+        cmd->vieworg,
+        cmd->viewaxis,
+        cmd->viewOffset,
+        cmd->tanHalfFovX,
+        cmd->tanHalfFovY,
+        cmd->zfar);
     if (drawTime >= 0)
     {
         FX_SpriteGenerateVerts(cmd);
         FX_Beam_GenerateVerts(cmd);
         FX_PostLight_GenerateVerts(cmd->postLightInfo, localSystem);
         if (fx_enable->current.enabled && fx_draw->current.enabled)
-            FX_DrawSpriteElems(localSystem, drawTime);
+            FX_DrawSpriteElems(localSystem, drawTime, &drawCamera);
         R_EndCodeMeshVerts();
         FX_ToggleVisBlockerFrame(localSystem);
     }
@@ -1641,11 +1819,17 @@ void __cdecl FX_FillGenerateVertsCmd(int32_t localClientNum, FxGenerateVertsCmd*
 
     cgameGlob = CG_GetLocalClientGlobals(R_GetLocalClientNum());
 
+    cmd->drawTime = cgameGlob->refdef.time;
     cmd->vieworg[0] = cgameGlob->refdef.vieworg[0];
     cmd->vieworg[1] = cgameGlob->refdef.vieworg[1];
     cmd->vieworg[2] = cgameGlob->refdef.vieworg[2];
-
     AxisCopy(cgameGlob->refdef.viewaxis, cmd->viewaxis);
+    cmd->viewOffset[0] = cgameGlob->refdef.viewOffset[0];
+    cmd->viewOffset[1] = cgameGlob->refdef.viewOffset[1];
+    cmd->viewOffset[2] = cgameGlob->refdef.viewOffset[2];
+    cmd->tanHalfFovX = cgameGlob->refdef.tanHalfFovX;
+    cmd->tanHalfFovY = cgameGlob->refdef.tanHalfFovY;
+    cmd->zfar = R_GetFarPlaneDist();
 }
 
 void __cdecl FX_EvaluateDistanceFade(FxDrawState *draw)

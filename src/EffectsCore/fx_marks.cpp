@@ -769,7 +769,7 @@ void __cdecl FX_CreateImpactMark(
         preVisState.sampleLerpInv,
         0);
     FX_EvaluateVisualState(&preVisState, 1.0, &visState);
-    markVisuals = &elemDef->visuals.markArray[(elemDef->visualCount * LOWORD(fx_randomTable[randomSeed + 21])) >> 16];
+    markVisuals = &elemDef->visuals.markArray[(elemDef->visualCount * FX_RandomTableLowWord(randomSeed + 21)) >> 16];
     FX_ImpactMark(
         localClientNum,
         markVisuals->materials[1],

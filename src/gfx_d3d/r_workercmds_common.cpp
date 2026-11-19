@@ -51,6 +51,12 @@ void __cdecl R_UpdateNonDependentEffects(FxCmd *cmd)
 
 void __cdecl R_UpdateRemainingEffects(FxCmd *cmd)
 {
+	// FX_SetNextUpdateCamera has run on the main thread before this is queued.
+	// Copy the valid camera now so the worker never culls against system->camera
+	// while the next frame invalidates and rewrites that shared structure.
+	if (!cmd || !cmd->system || !cmd->system->camera.isValid)
+		MyAssertHandler(".\\gfx_d3d\\r_workercmds_common.cpp", 54, 0, "%s", "cmd && cmd->system && cmd->system->camera.isValid");
+	memcpy(&cmd->drawCamera, &cmd->system->camera, sizeof(cmd->drawCamera));
     R_AddWorkerCmd(WRKCMD_UPDATE_FX_REMAINING, (uint8_t *)cmd);
 }
 

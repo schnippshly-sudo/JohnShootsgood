@@ -1295,6 +1295,21 @@ void __cdecl CG_PlayFx(int32_t localClientNum, centity_s *cent, const float *ang
     if (fxId > 0 && fxId < 100)
     {
         fxDef = CG_GetLocalClientStaticGlobals(localClientNum)->fxs[fxId];
+#ifdef KISAK_MP
+        if (DB_IsT4CoopSession())
+        {
+            const char *name = CL_GetConfigString(localClientNum, CS_EFFECT_NAMES + fxId);
+            if (name && *name)
+            {
+                if (const FxEffectDef *original = R_T4Preview_GetEffect(name))
+                    fxDef = original;
+                else
+                    Com_PrintWarning(CON_CHANNEL_FX,
+                        "T4 co-op PlayFX slot %d requested '%s'; using '%s'.\n",
+                        fxId, name, fxDef && fxDef->name ? fxDef->name : "<none>");
+            }
+        }
+#endif
         iassert(fxDef);
         AnglesToAxis(angles, axis);
         FX_PlayOrientedEffect(localClientNum, fxDef, CG_GetLocalClientGlobals(localClientNum)->time, cent->pose.origin, axis);

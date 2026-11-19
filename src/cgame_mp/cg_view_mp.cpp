@@ -58,6 +58,12 @@ static void CG_RefreshT4CoopMaterialsAndEffects(int localClientNum, int time)
     if (!DB_IsT4CoopSession() || !R_T4Preview_CanConvertT4Effects())
         return;
 
+    // Queued original HUD textures can be registered during the loading-screen
+    // render, when their upload must be deferred. Prepare them on the first
+    // normal frame before the refresh throttle below, so HUD elements do not
+    // draw the temporary 1x1 white placeholder for up to half a second.
+    R_T4Preview_PrepareUiMaterials();
+
     static int nextRefreshTime = 0;
     if (time < nextRefreshTime)
         return;
@@ -65,15 +71,13 @@ static void CG_RefreshT4CoopMaterialsAndEffects(int localClientNum, int time)
 
     // Server materials can first arrive while the renderer is showing its
     // loading screen. Re-register only original T4 materials after that phase;
-    // R_T4Preview_PrepareUiMaterials then uploads any queued source textures.
+    // the first safe-frame preparation above uploads queued source textures.
     for (int configString = CS_SERVER_MATERIALS; configString <= CS_SERVER_MATERIALS_LAST; ++configString)
     {
         const char *materialName = CL_GetConfigString(localClientNum, configString);
         if (materialName && *materialName && DB_T4OatFindMaterial(materialName))
             CG_RegisterServerMaterial(localClientNum, configString);
     }
-    R_T4Preview_PrepareUiMaterials();
-
     // WaW MP still transports script FX through the shared effect-name
     // configstrings. Replace the loading-screen placeholder with the converted
     // original definition as soon as its T4 materials can be uploaded.

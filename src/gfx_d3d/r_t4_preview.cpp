@@ -5,6 +5,7 @@
 #include "r_t4_preview.h"
 
 #include <Game/T4/T4.h>
+#include <d3dx9tex.h>
 #include <d3dx9shader.h>
 #include <database/db_t4.h>
 #include <database/db_t4_oat_adapter.h>
@@ -101,6 +102,7 @@ namespace
         uint32_t sourceSurfaceIndex = UINT32_MAX;
         uint8_t cameraRegion = T4::CAMERA_REGION_LIT;
         uint8_t sortKey = 0;
+        uint32_t floatZMaterialIndex = UINT32_MAX;
     };
 
     enum class TextureSourceResult
@@ -164,6 +166,15 @@ namespace
         PreviewOriginalMaterial() { std::fill(std::begin(textures), std::end(textures), UINT32_MAX); }
     };
 
+    struct PreviewFloatZMaterial
+    {
+        const T4::MaterialPass *pass = nullptr;
+        uint32_t stateBits0 = T4::GFXS0_ATEST_DISABLE;
+        uint32_t stateBits1 = T4::GFXS1_DEPTHWRITE | T4::GFXS1_DEPTHTEST_LESS;
+        uint8_t worldFormat = 0;
+        uint16_t unusedCodeArgumentMask = 0;
+    };
+
     struct PreviewBatch
     {
         uint32_t textureIndex;
@@ -187,6 +198,7 @@ namespace
         bool hasShadowBuildTechnique = false;
         uint8_t cameraRegion = T4::CAMERA_REGION_LIT;
         uint8_t sortKey = 0;
+        uint32_t floatZMaterialIndex = UINT32_MAX;
     };
 
     struct PreviewModelBatch
@@ -278,6 +290,7 @@ namespace
         std::vector<uint32_t> sourceSurfaceLookup;
         std::vector<PreviewTexture> textures;
         std::vector<PreviewOriginalMaterial> originalMaterials;
+        std::vector<PreviewFloatZMaterial> floatZMaterials;
         std::vector<PreviewBatch> batches;
         std::vector<PreviewModelBatch> skyBatches;
         float skyScale = 1.0f;
@@ -338,6 +351,7 @@ namespace
         bool sunLit = false;
         uint8_t cameraRegion = T4::CAMERA_REGION_LIT;
         uint8_t sortKey = 0;
+        uint32_t floatZMaterialIndex = UINT32_MAX;
     };
     struct ProviderFrame
     {
@@ -1095,6 +1109,9 @@ namespace
         const bool alphaTestEnabled = (stateBits0 & T4::GFXS0_ATEST_DISABLE) == 0 && alphaTestMode != 0;
         device->SetRenderState(D3DRS_ALPHATESTENABLE, alphaTestEnabled ? TRUE : FALSE);
         device->SetRenderState(D3DRS_CULLMODE, PreviewDecodeCullMode(stateBits0));
+        const DWORD colorWriteMask = ((stateBits0 & T4::GFXS0_COLORWRITE_RGB) ? 0x07u : 0u)
+            | ((stateBits0 & T4::GFXS0_COLORWRITE_ALPHA) ? 0x08u : 0u);
+        device->SetRenderState(D3DRS_COLORWRITEENABLE, colorWriteMask);
         if (alphaTestEnabled)
         {
             DWORD comparison = D3DCMP_GREATEREQUAL;
@@ -1158,7 +1175,8 @@ namespace
     T4BakedLightingMode GetT4BakedLightingMode(const T4::Material *material, bool worldHasSun)
     {
         if (!material || !material->techniqueSet || !material->textureTable) return T4BakedLightingMode::None;
-        const auto *set = material->techniqueSet;
+        const auto *set = DB_T4OatResolveTechniqueSet(material->techniqueSet);
+        if (!set) return T4BakedLightingMode::None;
         const auto *sceneTechnique = set->techniques[T4::TECHNIQUE_LIT_SUN];
         if (sceneTechnique && sceneTechnique->passCount == 1
             && (sceneTechnique->flags & MTL_TECHFLAG_NEEDS_RESOLVED_POST_SUN))
@@ -1222,6 +1240,136 @@ namespace
         return (stateBits1 & T4::GFXS1_DEPTHWRITE) != 0
             && (stateBits1 & T4::GFXS1_POLYGON_OFFSET_MASK) == 0
             && blendOperation == T4::GFXS_BLENDOP_DISABLED;
+    }
+
+    bool T4VertexShaderHasFloat4ConstantAt(
+        const T4::MaterialVertexShader *shader, uint16_t registerIndex, const char *constantName)
+    {
+        if (!shader || !shader->prog.loadDef.program || !constantName)
+            return false;
+
+        ID3DXConstantTable *table = nullptr;
+        if (FAILED(D3DXGetShaderConstantTable(
+                reinterpret_cast<const DWORD *>(shader->prog.loadDef.program), &table)) || !table)
+            return false;
+
+        D3DXHANDLE handle = table->GetConstantByName(nullptr, constantName);
+        D3DXCONSTANT_DESC desc{};
+        UINT count = 1;
+        const bool matches = handle && SUCCEEDED(table->GetConstantDesc(handle, &desc, &count))
+            && desc.RegisterSet == D3DXRS_FLOAT4 && desc.RegisterIndex == registerIndex;
+        table->Release();
+        return matches;
+    }
+
+    int TranslateT4FloatZCodeConstant(
+        uint32_t t4Constant, const T4::MaterialVertexShader *shader, uint16_t destination)
+    {
+        // In WaW's authored floatz_build shader, c20 is named depthFromClip
+        // and computes clip depth with dp4. Some T4 build-float-Z material
+        // records label the same c20 argument CODE_MESH_ARG_1. The BO1 depth
+        // prepass initializes depthFromClip to (0,0,0,1) before its authored
+        // float-Z material draws. Resolve this T4 material/shader contract by
+        // reflected name instead of binding an unrelated FX code-mesh value.
+        if (t4Constant == T4::CONST_SRC_CODE_CODE_MESH_ARG_1
+            && T4VertexShaderHasFloat4ConstantAt(shader, destination, "depthFromClip"))
+            return CONST_SRC_CODE_DEPTH_FROM_CLIP;
+
+        switch (t4Constant)
+        {
+        case 0x6b: return CONST_SRC_CODE_TRANSPOSE_WORLD_MATRIX;
+        case 0x7b: return CONST_SRC_CODE_TRANSPOSE_VIEW_PROJECTION_MATRIX;
+        case 0x2a: return CONST_SRC_CODE_FOG;
+        case 0x2b: return CONST_SRC_CODE_FOG_COLOR;
+        case 0x35: return CONST_SRC_CODE_CLIP_SPACE_LOOKUP_SCALE;
+        case 0x36: return CONST_SRC_CODE_CLIP_SPACE_LOOKUP_OFFSET;
+        default:
+            if (t4Constant < CONST_SRC_TOTAL_COUNT) return static_cast<int>(t4Constant);
+            if (t4Constant >= CONST_SRC_FIRST_CODE_MATRIX + 47
+                && t4Constant < CONST_SRC_TOTAL_COUNT + 47)
+                return static_cast<int>(t4Constant - 47);
+            return -1;
+        }
+    }
+
+    bool T4VertexShaderUsesFloat4Register(const T4::MaterialVertexShader *shader, uint16_t registerIndex)
+    {
+        if (!shader || !shader->prog.loadDef.program) return true;
+
+        ID3DXBuffer *disassembly = nullptr;
+        const HRESULT disassemblyResult = D3DXDisassembleShader(
+            reinterpret_cast<const DWORD *>(shader->prog.loadDef.program), FALSE, nullptr, &disassembly);
+        if (FAILED(disassemblyResult) || !disassembly)
+        {
+            static unsigned loggedDisassemblyFailures = 0;
+            if (loggedDisassemblyFailures < 2)
+            {
+                Com_PrintWarning(CON_CHANNEL_GFX,
+                    "T4 float-Z cannot inspect shader %s for c%u (D3DX 0x%08X).\n",
+                    shader->name ? shader->name : "<unnamed>", registerIndex, static_cast<unsigned>(disassemblyResult));
+                ++loggedDisassemblyFailures;
+            }
+            return true;
+        }
+
+        // The constant table lists declared constants even when the compiler
+        // emitted no instruction that reads them. T4 float-Z techniques can
+        // therefore carry a stale codeMeshArg1 binding at c20. Treating that
+        // declaration as a live input made the provider reject every authored
+        // pass because it has no per-mesh argument for the depth-only shader.
+        // Inspect executable assembly operands instead; retain the safe
+        // fallback when disassembly is unavailable.
+        bool referenced = false;
+        const char *text = static_cast<const char *>(disassembly->GetBufferPointer());
+        const size_t length = disassembly->GetBufferSize();
+        size_t lineStart = 0;
+        while (!referenced && lineStart < length)
+        {
+            size_t lineEnd = lineStart;
+            while (lineEnd < length && text[lineEnd] != '\n' && text[lineEnd] != '\r')
+                ++lineEnd;
+            size_t instructionEnd = lineStart;
+            while (instructionEnd < lineEnd
+                && !(text[instructionEnd] == '/' && instructionEnd + 1 < lineEnd && text[instructionEnd + 1] == '/'))
+                ++instructionEnd;
+
+            size_t first = lineStart;
+            while (first < instructionEnd && std::isspace(static_cast<unsigned char>(text[first])))
+                ++first;
+            const bool constantDefinition = instructionEnd - first >= 3
+                && text[first] == 'd' && text[first + 1] == 'e' && text[first + 2] == 'f'
+                && (first + 3 == instructionEnd || std::isspace(static_cast<unsigned char>(text[first + 3])));
+
+            if (!constantDefinition)
+            {
+                for (size_t i = first; i < instructionEnd; ++i)
+                {
+                    if (text[i] != 'c' || (i > first && (std::isalnum(static_cast<unsigned char>(text[i - 1])) || text[i - 1] == '_')))
+                        continue;
+                    size_t digitEnd = i + 1;
+                    unsigned operandRegister = 0;
+                    while (digitEnd < instructionEnd && std::isdigit(static_cast<unsigned char>(text[digitEnd])))
+                    {
+                        operandRegister = operandRegister * 10 + static_cast<unsigned>(text[digitEnd] - '0');
+                        ++digitEnd;
+                    }
+                    if (digitEnd == i + 1
+                        || (digitEnd < instructionEnd && (std::isalnum(static_cast<unsigned char>(text[digitEnd])) || text[digitEnd] == '_')))
+                        continue;
+                    if (operandRegister == registerIndex)
+                    {
+                        referenced = true;
+                        break;
+                    }
+                }
+            }
+
+            lineStart = lineEnd;
+            while (lineStart < length && (text[lineStart] == '\n' || text[lineStart] == '\r'))
+                ++lineStart;
+        }
+        disassembly->Release();
+        return referenced;
     }
 
     uint32_t T4ShadowBuildTechniqueType()
@@ -1756,7 +1904,9 @@ namespace
         GfxStateBits state{};
         float defaultDestructibleParms[4]{};
         float defaultCharacterCharredAmount[4]{};
+        float framebufferRead[4]{0.0f, 0.0f, 1.0f, 1.0f};
         std::vector<MaterialShaderArgument> arguments;
+        std::vector<std::array<float, 4>> literalArguments;
         std::vector<MaterialTextureDef> bindings;
         std::vector<MaterialConstantDef> constants;
         std::vector<GfxImage> images;
@@ -1808,6 +1958,7 @@ namespace
     std::unordered_set<std::string> s_t4FailedEffectConversions;
     std::vector<const T4::FxEffectDef *> s_t4EffectConversionStack;
     std::unordered_set<const FxElemDef *> s_t4LineEffectElements;
+    std::unordered_map<const FxElemDef *, float> s_t4WindInfluences;
     std::vector<T4RunningPlacement> s_t4RunningPlacements;
     bool s_t4EffectsArmed = false;
     unsigned s_t4EffectsInstantiated = 0;
@@ -3343,7 +3494,7 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
             input && input->info.name ? input->info.name : "<missing>", reason);
         return nullptr;
     };
-    if (forModel ? !DB_IsT4CoopSession() : !DB_IsT4WorldSession())
+    if (!DB_IsT4WorldSession())
         return fail("material conversion is unavailable for this map session");
     if (!dx.device || !rgp.whiteImage
         || r_glob.remoteScreenUpdateNesting != 0) return fail("renderer unavailable or remote loading is active");
@@ -3379,6 +3530,64 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
     if (stateIndex >= source->stateBitsCount || !technique || technique->passCount != 1)
         return fail(forDecal ? "original lit decal technique or render state unavailable" : "original emissive technique or render state unavailable");
     const T4::MaterialPass &pass = technique->passArray[0];
+    if (!I_stricmp(source->info.name, "gfx_fxt_debris_fine_clump"))
+    {
+        const auto &state = source->stateBitsTable[stateIndex].loadBits.raw;
+        Com_Printf(CON_CHANNEL_GFX,
+            "T4 ember-clump material state: technique %s stateIndex %u bits %08X/%08X textures %u constants %u args %u/%u/%u.\n",
+            technique->name ? technique->name : "<unnamed>", stateIndex, state[0], state[1],
+            source->textureCount, source->constantCount, pass.perPrimArgCount, pass.perObjArgCount, pass.stableArgCount);
+        for (unsigned stream = 0; pass.vertexDecl && stream < pass.vertexDecl->streamCount; ++stream)
+        {
+            const auto &route = pass.vertexDecl->routing.data[stream];
+            Com_Printf(CON_CHANNEL_GFX, "T4 ember-clump vertex route %u source %u destination %u.\n",
+                stream, route.source, route.dest);
+        }
+        for (unsigned constant = 0; source->constantTable && constant < source->constantCount; ++constant)
+        {
+            const auto &entry = source->constantTable[constant];
+            Com_Printf(CON_CHANNEL_GFX, "T4 ember-clump material constant %u name '%s' literal %g %g %g %g.\n",
+                constant, entry.name, entry.literal.v[0], entry.literal.v[1], entry.literal.v[2], entry.literal.v[3]);
+        }
+        for (unsigned argument = 0; pass.args && argument < pass.perPrimArgCount + pass.perObjArgCount + pass.stableArgCount; ++argument)
+        {
+            const auto &arg = pass.args[argument];
+            if (arg.type == T4::MTL_ARG_CODE_VERTEX_CONST || arg.type == T4::MTL_ARG_CODE_PIXEL_CONST)
+                Com_Printf(CON_CHANNEL_GFX, "T4 ember-clump arg %u type %u dest %u codeConst %u firstRow %u rows %u.\n",
+                    argument, arg.type, arg.dest, arg.u.codeConst.index, arg.u.codeConst.firstRow, arg.u.codeConst.rowCount);
+            else if (arg.type == T4::MTL_ARG_LITERAL_VERTEX_CONST || arg.type == T4::MTL_ARG_LITERAL_PIXEL_CONST)
+                Com_Printf(CON_CHANNEL_GFX, "T4 ember-clump arg %u type %u dest %u literal %g %g %g %g.\n",
+                    argument, arg.type, arg.dest, arg.u.literalConst[0], arg.u.literalConst[1],
+                    arg.u.literalConst[2], arg.u.literalConst[3]);
+            else if (arg.type == T4::MTL_ARG_MATERIAL_VERTEX_CONST || arg.type == T4::MTL_ARG_MATERIAL_PIXEL_CONST)
+                Com_Printf(CON_CHANNEL_GFX, "T4 ember-clump arg %u type %u dest %u materialConstantHash %08X.\n",
+                    argument, arg.type, arg.dest, arg.u.nameHash);
+            else if (arg.type == T4::MTL_ARG_CODE_PIXEL_SAMPLER)
+                Com_Printf(CON_CHANNEL_GFX, "T4 ember-clump arg %u type %u dest %u codeSampler %u.\n",
+                    argument, arg.type, arg.dest, arg.u.codeSampler);
+            else
+                Com_Printf(CON_CHANNEL_GFX, "T4 ember-clump arg %u type %u dest %u.\n", argument, arg.type, arg.dest);
+        }
+        auto saveShaderDisassembly = [](const auto *shader, const char *path)
+        {
+            if (!shader || !shader->prog.loadDef.program) return;
+            ID3DXBuffer *disassembly = nullptr;
+            if (FAILED(D3DXDisassembleShader(
+                    reinterpret_cast<const DWORD *>(shader->prog.loadDef.program), FALSE, nullptr, &disassembly))
+                || !disassembly)
+                return;
+            if (std::FILE *file = std::fopen(path, "wb"))
+            {
+                std::fwrite(disassembly->GetBufferPointer(), 1, disassembly->GetBufferSize(), file);
+                std::fclose(file);
+            }
+            disassembly->Release();
+        };
+        saveShaderDisassembly(pass.vertexShader,
+            "C:\\CODmashup\\Build\\JohnShootsgood\\zfeather-ember-vertex-shader.txt");
+        saveShaderDisassembly(pass.pixelShader,
+            "C:\\CODmashup\\Build\\JohnShootsgood\\zfeather-ember-pixel-shader.txt");
+    }
     if (!pass.vertexDecl || !pass.vertexShader || !pass.pixelShader
         || !pass.vertexShader->prog.loadDef.program || !pass.pixelShader->prog.loadDef.program
         || pass.vertexDecl->streamCount > 16 || (source->textureCount && !source->textureTable)
@@ -3526,10 +3735,21 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
     result->name = std::string(forModel ? "$t4model/" : "$t4fx/") + source->info.name;
     static_assert(sizeof(MaterialShaderArgument) == sizeof(T4::MaterialShaderArgument));
     std::vector<MaterialShaderArgument> primArgs, objectArgs, stableArgs;
+    result->literalArguments.reserve(argCount);
     for (unsigned index = 0; index < argCount; ++index)
     {
         MaterialShaderArgument arg{};
         std::memcpy(&arg, &pass.args[index], sizeof(arg));
+        if (arg.type == MTL_ARG_LITERAL_VERTEX_CONST || arg.type == MTL_ARG_LITERAL_PIXEL_CONST)
+        {
+            if (!arg.u.literalConst) return fail("shader literal input is missing");
+            // The converted material must not borrow literal storage from a
+            // source zone whose lifetime can end during a map transition.
+            std::array<float, 4> literal{};
+            std::memcpy(literal.data(), arg.u.literalConst, sizeof(literal));
+            result->literalArguments.push_back(literal);
+            arg.u.literalConst = result->literalArguments.back().data();
+        }
         if ((forDecal || forModel) && arg.type == MTL_ARG_CODE_VERTEX_CONST
             && arg.u.codeConst.index == 94 && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1)
         {
@@ -3552,6 +3772,34 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
             // and material remain renderable instead of dropping the DObj.
             arg.type = MTL_ARG_LITERAL_VERTEX_CONST;
             arg.u.literalConst = result->defaultCharacterCharredAmount;
+            stableArgs.push_back(arg);
+            continue;
+        }
+        bool framebufferRead = false;
+        if (arg.type == MTL_ARG_CODE_VERTEX_CONST && arg.u.codeConst.index == 77
+            && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1)
+        {
+            ID3DXConstantTable *table = nullptr;
+            if (SUCCEEDED(D3DXGetShaderConstantTable(reinterpret_cast<const DWORD *>(pass.vertexShader->prog.loadDef.program), &table)) && table)
+            {
+                D3DXHANDLE handle = table->GetConstantByName(nullptr, "framebufferRead");
+                D3DXCONSTANT_DESC desc{};
+                UINT count = 1;
+                if (handle && SUCCEEDED(table->GetConstantDesc(handle, &desc, &count)))
+                {
+                    framebufferRead = desc.RegisterSet == D3DXRS_FLOAT4 && desc.RegisterIndex == arg.dest;
+                }
+                table->Release();
+            }
+
+        }
+        if (framebufferRead)
+        {
+            // The retail T4 shader names source 77 framebufferRead, not the
+            // IW3 matrix at that index. Treyarch's emissive pass initializes
+            // its full-frame framebuffer read rectangle to (0,0,1,1).
+            arg.type = MTL_ARG_LITERAL_VERTEX_CONST;
+            arg.u.literalConst = result->framebufferRead;
             stableArgs.push_back(arg);
             continue;
         }
@@ -3587,6 +3835,22 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
         HRESULT failure = S_OK;
         if (CopyTextureSource(image, reader, totalBytes, texture) != TextureSourceResult::Ready
             || texture.sourceMapType != T4::MAPTYPE_2D || !UploadOneTexture(texture, failure)) return fail("original texture could not be uploaded");
+        if (!I_stricmp(source->info.name, "gfx_fxt_debris_fine_clump"))
+        {
+            static bool dumpedEmberClumpTexture = false;
+            if (!dumpedEmberClumpTexture)
+            {
+                const HRESULT saveResult = D3DXSaveTextureToFileA(
+                    "C:\\CODmashup\\Build\\JohnShootsgood\\fx-debris-fine-clump-original.png",
+                    D3DXIFF_PNG, texture.gpuTexture, nullptr);
+                Com_Printf(CON_CHANNEL_GFX,
+                    "T4 ember-clump image '%s' %ux%u mips %u format %u mapType %u sampler %u save HRESULT 0x%08X.\n",
+                    image->name ? image->name : "<unnamed>", texture.width, texture.height, texture.mipCount,
+                    static_cast<unsigned>(texture.format), texture.sourceMapType,
+                    static_cast<unsigned>(binding.samplerState.filter), static_cast<unsigned>(saveResult));
+                dumpedEmberClumpTexture = SUCCEEDED(saveResult);
+            }
+        }
         result->textures.push_back(texture.gpuTexture);
         result->images.push_back(*rgp.whiteImage);
         GfxImage &nativeImage = result->images.back();
@@ -3631,6 +3895,27 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
         || FAILED(dx.device->CreatePixelShader(reinterpret_cast<const DWORD *>(pass.pixelShader->prog.loadDef.program), &result->pixelShader.prog.ps))) return fail("Direct3D shader creation failed");
     result->technique.name = technique->name;
     result->technique.flags = technique->flags;
+    if (!I_stricmp(source->info.name, "gfx_fxt_fx_distortion_heat"))
+        Com_Printf(CON_CHANNEL_GFX, "T4 FX distortion technique flags before code-image scan: 0x%08X.\n",
+            result->technique.flags);
+    // Treat the shader's code-image bindings as the source of truth for native
+    // render dependencies. T4 FX distortion passes need the resolved scene
+    // copy, and IW3 skips that pass when r_distortion is disabled. Some T4
+    // techniques omit the matching flag, which otherwise lets the shader run
+    // against an unbound scene sampler and produce colored square artifacts.
+    for (unsigned i = 0; i < argCount; ++i)
+    {
+        if (pass.args[i].type != T4::MTL_ARG_CODE_PIXEL_SAMPLER)
+            continue;
+        if (pass.args[i].u.codeSampler == T4::TEXTURE_SRC_CODE_RESOLVED_POST_SUN)
+            result->technique.flags |= MTL_TECHFLAG_NEEDS_RESOLVED_POST_SUN;
+        else if (pass.args[i].u.codeSampler == T4::TEXTURE_SRC_CODE_RAW_FLOATZ
+            || pass.args[i].u.codeSampler == T4::TEXTURE_SRC_CODE_FLOATZ)
+            result->technique.flags |= 0x20;
+    }
+    if (!I_stricmp(source->info.name, "gfx_fxt_fx_distortion_heat"))
+        Com_Printf(CON_CHANNEL_GFX, "T4 FX distortion technique flags after code-image scan: 0x%08X.\n",
+            result->technique.flags);
     result->technique.passCount = 1;
     MaterialPass &nativePass = result->technique.passArray[0];
     nativePass.vertexDecl = &result->declaration;
@@ -3801,9 +4086,9 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
         std::vector<const T4::FxEffectDef *> &stack;
         ~ConversionStackGuard() { stack.pop_back(); }
     } conversionStackGuard{ s_t4EffectConversionStack };
-    // Preserve the original elements and sampled animation. The IW3 effects
-    // system has no T4 environmental wind provider yet; wind-dependent
-    // elements run with neutral wind and are explicitly reported below.
+    // Preserve the original elements and sampled animation. T4 windInfluence
+    // overlaps IW3 elemType storage, so retain it in a side table for the FX
+    // update path instead of copying it into the incompatible IW3 layout.
     bool needsWind = false;
     for (int i = 0; i < count; ++i)
     {
@@ -3817,7 +4102,7 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
         const bool hasChildEffect = elem.effectOnImpact.handle || elem.effectOnDeath.handle
             || elem.effectEmitted.handle;
         const bool supportedType = type <= T4::FX_ELEM_TYPE_LINE
-            || type == T4::FX_ELEM_TYPE_CLOUD || type == T4::FX_ELEM_TYPE_OMNI_LIGHT
+            || type == T4::FX_ELEM_TYPE_CLOUD || type == T4::FX_ELEM_TYPE_MODEL || type == T4::FX_ELEM_TYPE_OMNI_LIGHT
             || type == T4::FX_ELEM_TYPE_SPOT_LIGHT || type == T4::FX_ELEM_TYPE_DECAL
             || runnerType;
         // Light elements use their sampled color and radius; unlike sprite,
@@ -3858,10 +4143,12 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
     static_assert(sizeof(T4::FxElemVisStateSample) == sizeof(FxElemVisStateSample));
     std::vector<const FxElemDef *> lineElements;
     unsigned int infiniteLoopCounts = 0;
+    bool mappedInfiniteLoopLife = false;
     for (int i = 0; i < count; ++i)
     {
         const auto &in = source->elemDefs[i];
         auto &out = converted->elements[i];
+
         converted->windInfluences.push_back(in.windInfluence);
         std::memcpy(&out, &in, offsetof(FxElemDef, elemType));
         std::memcpy(reinterpret_cast<char *>(&out) + offsetof(FxElemDef, elemType),
@@ -3877,6 +4164,7 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
         {
             out.spawn.looping.count = INT_MAX;
             ++infiniteLoopCounts;
+            mappedInfiniteLoopLife = true;
         }
         const unsigned sourceType = static_cast<uint8_t>(in.elemType);
         if (sourceType == T4::FX_ELEM_TYPE_LINE)
@@ -3957,6 +4245,42 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
                 converted->visuals.push_back(std::move(bindings));
             }
         }
+        else if (sourceType == T4::FX_ELEM_TYPE_MODEL)
+        {
+            auto convertModel = [&](const T4::XModel *sourceModel) -> XModel *
+            {
+                if (!sourceModel || !sourceModel->name || !*sourceModel->name)
+                {
+                    Com_PrintWarning(CON_CHANNEL_GFX, "T4 FX %s element %i has a missing model reference.\n", source->name, i);
+                    return nullptr;
+                }
+                std::string error;
+                XModel *model = DB_T4OatAcquireSkeletalXModel(sourceModel->name, error);
+                if (!model || !DB_T4OatPrepareSkeletalXModelMaterials(model, error))
+                {
+                    Com_PrintWarning(CON_CHANNEL_GFX, "T4 FX %s element %i model '%s' could not be converted: %s.\n",
+                        source->name, i, sourceModel->name, error.c_str());
+                    return nullptr;
+                }
+                return model;
+            };
+            if (visualCount == 1)
+            {
+                out.visuals.instance.model = convertModel(in.visuals.instance.model);
+                if (!out.visuals.instance.model) return nullptr;
+            }
+            else
+            {
+                auto bindings = std::make_unique<FxElemVisuals[]>(visualCount);
+                for (unsigned n = 0; n < visualCount; ++n)
+                {
+                    bindings[n].model = convertModel(in.visuals.array[n].model);
+                    if (!bindings[n].model) return nullptr;
+                }
+                out.visuals.array = bindings.get();
+                converted->visuals.push_back(std::move(bindings));
+            }
+        }
         else if (sourceType == T4::FX_ELEM_TYPE_OMNI_LIGHT || sourceType == T4::FX_ELEM_TYPE_SPOT_LIGHT)
         {
             // The native IW3 light draw handlers consume only the sampled
@@ -3987,6 +4311,11 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
         else if (visualCount == 1)
         {
             out.visuals.instance.material = R_T4Preview_GetFxMaterial(in.visuals.instance.material);
+            if (source->name && strstr(source->name, "fire"))
+                Com_Printf(CON_CHANNEL_GFX, "T4 atlas source effect %s element %d count %u bits %u/%u source %s native %s.\n",
+                    source->name, i, unsigned(in.atlas.entryCount), unsigned(in.atlas.colIndexBits), unsigned(in.atlas.rowIndexBits),
+                    in.visuals.instance.material && in.visuals.instance.material->info.name ? in.visuals.instance.material->info.name : "<missing>",
+                    out.visuals.instance.material ? out.visuals.instance.material->info.name : "<missing>");
             if (!out.visuals.instance.material)
             {
                 const auto *material = in.visuals.instance.material;
@@ -4007,12 +4336,22 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
             converted->visuals.push_back(std::move(bindings));
         }
     }
+    // WaW uses a zero effect-level looping life for definitions whose looping
+    // emitters are unbounded. In the shared IW3 FX runtime, zero means the
+    // effect has no pending loop elements and it is stopped immediately after
+    // its initial spawn. Preserve the WaW meaning when we already identified
+    // its zero-count looping-emitter sentinel above.
+    if (mappedInfiniteLoopLife && source->msecLoopingLife == 0)
+        converted->def.msecLoopingLife = INT_MAX;
     const FxEffectDef *result = &converted->def;
     if (infiniteLoopCounts)
-        Com_Printf(CON_CHANNEL_GFX, "T4 FX %s: mapped %u zero-count looping emitters to the IW3 infinite-loop sentinel.\n",
-            source->name, infiniteLoopCounts);
+        Com_Printf(CON_CHANNEL_GFX, "T4 FX %s: mapped %u zero-count looping emitters%s to the IW3 infinite-loop sentinels.\n",
+            source->name, infiniteLoopCounts, mappedInfiniteLoopLife && source->msecLoopingLife == 0
+                ? " and zero-msec effect loop life" : "");
     if (needsWind)
-        Com_PrintWarning(CON_CHANNEL_GFX, "T4 FX %s: original particles enabled with neutral wind; the T4 wind provider is not implemented.\n", source->name);
+        for (int i = 0; i < count; ++i)
+            if (converted->windInfluences[i] != 0.0f)
+                s_t4WindInfluences.emplace(&converted->elements[i], converted->windInfluences[i]);
     s_t4NativeEffects.push_back(std::move(converted));
     s_t4ConvertedEffects.emplace(source, result);
     s_t4LineEffectElements.insert(lineElements.begin(), lineElements.end());
@@ -4095,6 +4434,14 @@ bool R_T4Preview_IsLineEffectElement(const FxElemDef *element)
     return element && s_t4LineEffectElements.find(element) != s_t4LineEffectElements.end();
 }
 
+float R_T4Preview_GetWindInfluence(const FxElemDef *element)
+{
+    if (!element || s_t4WindInfluences.empty())
+        return 0.0f;
+    const auto it = s_t4WindInfluences.find(element);
+    return it == s_t4WindInfluences.end() ? 0.0f : it->second;
+}
+
 void R_T4Preview_PrepareEffects()
 {
     // This is called from fastfile/world loading, which can still be on the
@@ -4112,6 +4459,12 @@ void R_T4Preview_PrepareEffects()
     std::string barrelAssetError;
     s_t4RunningPlacements.clear();
     s_t4LineEffectElements.clear();
+    s_t4WindInfluences.clear();
+    // Native particles retain pointers into these converted definitions.
+    // Retire them while their element and material storage is still alive.
+    if (FX_GetSystem(0)->isInitialized)
+        for (const auto &effect : s_t4NativeEffects)
+            FX_KillEffectDef(0, &effect->def);
     s_t4NativeEffects.clear();
     s_t4ConvertedEffects.clear();
     s_t4FailedEffectConversions.clear();
@@ -4250,13 +4603,25 @@ void R_T4Preview_UpdateEffects(int localClientNum, int time)
                 if (effect->def == &definition->def)
                 {
                     ++active;
+                    unsigned elementCounts[32]{};
+
                     for (unsigned elemClass = 0; elemClass < 3; ++elemClass)
                         for (uint16_t handle = effect->firstElemHandle[elemClass]; handle != 0xffff; )
                         {
                             const auto *elem = FX_PoolFromHandle_Generic<FxElem, 2048>(system->elems, handle);
-                            if (elem->item.msecBegin <= system->msecNow) ++activeParticles;
+                            if (elem->item.msecBegin <= system->msecNow)
+                            {
+                                ++activeParticles;
+                                if (elem->item.defIndex < 32) ++elementCounts[elem->item.defIndex];
+
+                            }
                             handle = elem->item.nextElemHandleInEffect;
                         }
+                    if (effect->def->name && strstr(effect->def->name, "fx_static_fire_sm_ndlight"))
+                        Com_Printf(CON_CHANNEL_GFX, "T4 barrel particles origin %g %g %g time %d effectBegin %d counts %u %u %u %u %u %u %u %u %u.\n",
+                            effect->frameAtSpawn.origin[0], effect->frameAtSpawn.origin[1], effect->frameAtSpawn.origin[2],
+                            system->msecNow, effect->msecBegin, elementCounts[0], elementCounts[1], elementCounts[2],
+                            elementCounts[3], elementCounts[4], elementCounts[5], elementCounts[6], elementCounts[7], elementCounts[8]);
                     break;
                 }
         }
@@ -4264,6 +4629,7 @@ void R_T4Preview_UpdateEffects(int localClientNum, int time)
             FX_RunGarbageCollection(system);
         Com_Printf(CON_CHANNEL_SYSTEM, "T4 CreateFX runtime: %u instantiated, %u active native effects, %u live particles, %zu supported placements.\n",
             s_t4EffectsInstantiated, active, activeParticles, s_t4RunningPlacements.size());
+
         s_t4NextEffectsReport = time + 10000;
     }
 }
@@ -4409,6 +4775,10 @@ static int R_T4Preview_GetNativeSoundChannel(const char *t4BusName)
         nativeChannelName = "local";
     else if (!I_stricmp(t4BusName, "explosion"))
         nativeChannelName = "auto";
+    else if (!I_stricmp(t4BusName, "projectile"))
+        // IW3 routes its corresponding bullet-impact aliases to this 3D
+        // channel. Keep the original T4 samples and attenuation curves.
+        nativeChannelName = "bulletimpact";
 
     return SND_GetEntChannelFromName(nativeChannelName);
 }
@@ -5016,6 +5386,7 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
         uint32_t shadowStateBits1 = T4::GFXS1_DEPTHWRITE | T4::GFXS1_DEPTHTEST_LESS;
         T4BakedLightingMode lightingMode = T4BakedLightingMode::None;
         uint32_t originalMaterialIndex = UINT32_MAX;
+        uint32_t floatZMaterialIndex = UINT32_MAX;
         uint32_t modelOriginalMaterialIndex = UINT32_MAX;
         bool sunLit = false;
         bool castsSunShadow = false;
@@ -5029,6 +5400,10 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
     std::unordered_map<const T4::Material *, MaterialBinding> materialBindings;
     std::unordered_set<const T4::Material *> loggedOffsetMaterials;
     std::unordered_map<const T4::GfxImage *, uint32_t> textureIndices;
+    unsigned floatZTechniqueCount = 0;
+    unsigned floatZSinglePassCount = 0;
+    unsigned floatZCodeOnlyPassCount = 0;
+    unsigned floatZArgumentSampleCount = 0;
     size_t copiedTextureBytes = 0;
     uint32_t loggedUnsupportedImageSamples = 0;
     T4IwdTextureReader iwiReader;
@@ -5239,11 +5614,11 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
             if (visitedMaterials.insert(resolvedMaterial).second)
             {
                 MaterialBinding binding{};
+                const auto *techniqueSet = DB_T4OatResolveTechniqueSet(resolvedMaterial->techniqueSet);
                 binding.cameraRegion = resolvedMaterial->cameraRegion;
                 binding.sortKey = resolvedMaterial->info.sortKey;
                 binding.lightingMode = GetT4BakedLightingMode(resolvedMaterial, preview->hasSun);
-                binding.sunLit = preview->hasSun && resolvedMaterial->techniqueSet
-                    && resolvedMaterial->techniqueSet->techniques[T4::TECHNIQUE_LIT_SUN];
+                binding.sunLit = preview->hasSun && techniqueSet && techniqueSet->techniques[T4::TECHNIQUE_LIT_SUN];
                 const uint32_t stateTechnique = IsT4SunLighting(binding.lightingMode) || binding.lightingMode == T4BakedLightingMode::SceneRefractive
                     ? T4::TECHNIQUE_LIT_SUN : T4::TECHNIQUE_LIT;
                 GetT4MaterialStateBits(resolvedMaterial, binding.stateBits0, binding.stateBits1, stateTechnique);
@@ -5254,6 +5629,83 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
                 if (binding.hasShadowBuildTechnique)
                     GetT4MaterialStateBits(resolvedMaterial, binding.shadowStateBits0, binding.shadowStateBits1,
                         T4ShadowBuildTechniqueType(), false);
+                const T4::MaterialTechnique *floatZTechnique = techniqueSet
+                    ? techniqueSet->techniques[T4::TECHNIQUE_BUILD_FLOAT_Z] : nullptr;
+                if (floatZTechnique) ++floatZTechniqueCount;
+                const T4::MaterialPass *floatZPass = floatZTechnique && floatZTechnique->passCount == 1
+                    ? &floatZTechnique->passArray[0] : nullptr;
+                if (floatZPass && floatZPass->vertexDecl && floatZPass->vertexShader && floatZPass->pixelShader
+                    && floatZPass->vertexShader->prog.loadDef.program && floatZPass->pixelShader->prog.loadDef.program
+                    && techniqueSet->worldVertFormat <= T4::MTL_WORLDVERT_TEX_5_NRM_3)
+                {
+                    ++floatZSinglePassCount;
+                    const unsigned floatZArgCount = floatZPass->perPrimArgCount + floatZPass->perObjArgCount + floatZPass->stableArgCount;
+                    bool supportsNativeFloatZ = floatZArgCount <= 16 && (!floatZArgCount || floatZPass->args);
+                    for (unsigned argumentIndex = 0; supportsNativeFloatZ && argumentIndex < floatZArgCount; ++argumentIndex)
+                    {
+                        const auto &arg = floatZPass->args[argumentIndex];
+                        const int sourceIndex = TranslateT4FloatZCodeConstant(
+                            arg.u.codeConst.index, floatZPass->vertexShader, arg.dest);
+                        const bool validCodeRows = sourceIndex >= CONST_SRC_FIRST_CODE_MATRIX
+                            ? arg.u.codeConst.firstRow <= 3
+                                && arg.u.codeConst.rowCount <= 4 - arg.u.codeConst.firstRow
+                            : arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1;
+                        supportsNativeFloatZ = arg.type == T4::MTL_ARG_CODE_VERTEX_CONST
+                            && arg.dest < 256 && arg.u.codeConst.rowCount > 0 && arg.u.codeConst.rowCount <= 4
+                            && sourceIndex >= 0 && validCodeRows;
+                    }
+                    if (supportsNativeFloatZ)
+                    {
+                        ++floatZCodeOnlyPassCount;
+                        if (floatZCodeOnlyPassCount <= 2)
+                        {
+                            Com_Printf(CON_CHANNEL_GFX, "T4 float-Z code arguments for %s (%u):\n",
+                                resolvedMaterial->info.name ? resolvedMaterial->info.name : "<unnamed>", floatZArgCount);
+                            for (unsigned argumentIndex = 0; argumentIndex < floatZArgCount; ++argumentIndex)
+                            {
+                                const auto &arg = floatZPass->args[argumentIndex];
+                                Com_Printf(CON_CHANNEL_GFX,
+                                    "  arg %u type %u dest %u T4 code %u first row %u rows %u.\n",
+                                    argumentIndex, static_cast<unsigned>(arg.type), arg.dest, arg.u.codeConst.index,
+                                    arg.u.codeConst.firstRow, arg.u.codeConst.rowCount);
+                            }
+                        }
+                        PreviewFloatZMaterial nativeFloatZ{};
+                        nativeFloatZ.pass = floatZPass;
+                        nativeFloatZ.worldFormat = static_cast<uint8_t>(techniqueSet->worldVertFormat);
+                        for (unsigned argumentIndex = 0; argumentIndex < floatZArgCount; ++argumentIndex)
+                        {
+                            const auto &arg = floatZPass->args[argumentIndex];
+                            if (arg.type == T4::MTL_ARG_CODE_VERTEX_CONST
+                                && arg.u.codeConst.index == T4::CONST_SRC_CODE_CODE_MESH_ARG_1
+                                && !T4VertexShaderUsesFloat4Register(floatZPass->vertexShader, arg.dest))
+                            {
+                                nativeFloatZ.unusedCodeArgumentMask |= static_cast<uint16_t>(1u << argumentIndex);
+                                static unsigned loggedUnusedFloatZArguments = 0;
+                                if (loggedUnusedFloatZArguments < 2)
+                                {
+                                    Com_Printf(CON_CHANNEL_GFX,
+                                        "T4 float-Z skips unread codeMeshArg1 at c%u for vertex shader %s (compiled instruction scan).\n",
+                                        arg.dest, floatZPass->vertexShader->name ? floatZPass->vertexShader->name : "<unnamed>");
+                                    ++loggedUnusedFloatZArguments;
+                                }
+                            }
+                        }
+                        GetT4MaterialStateBits(resolvedMaterial, nativeFloatZ.stateBits0, nativeFloatZ.stateBits1,
+                            T4::TECHNIQUE_BUILD_FLOAT_Z, false);
+                        binding.floatZMaterialIndex = static_cast<uint32_t>(preview->floatZMaterials.size());
+                        preview->floatZMaterials.push_back(nativeFloatZ);
+                    }
+                    else if (floatZPass->args && floatZArgumentSampleCount < 6)
+                    {
+                        ++floatZArgumentSampleCount;
+                        Com_Printf(CON_CHANNEL_GFX,
+                            "T4 float-Z material sample %s: %u args, first type %u dest %u T4 code %u rows %u.\n",
+                            resolvedMaterial->info.name ? resolvedMaterial->info.name : "<unnamed>", floatZArgCount,
+                            static_cast<unsigned>(floatZPass->args[0].type), floatZPass->args[0].dest,
+                            floatZPass->args[0].u.codeConst.index, floatZPass->args[0].u.codeConst.rowCount);
+                    }
+                }
                 const T4::MaterialTextureDef *diffuseTexture = nullptr;
                 const T4::MaterialTextureDef *genericTexture = nullptr;
                 if (resolvedMaterial->textureTable)
@@ -5325,12 +5777,12 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
 
                 if (IsT4OriginalNormalDetail(binding.lightingMode))
                 {
-                    const T4::MaterialTechnique *technique = resolvedMaterial->techniqueSet->techniques[stateTechnique];
+                    const T4::MaterialTechnique *technique = techniqueSet->techniques[stateTechnique];
                     const T4::MaterialPass *pass = technique && technique->passCount == 1 ? &technique->passArray[0] : nullptr;
                     PreviewOriginalMaterial original{};
                     original.pass = pass;
                     original.sceneRefractive = binding.lightingMode == T4BakedLightingMode::SceneRefractive;
-                    original.worldFormat = static_cast<uint8_t>(resolvedMaterial->techniqueSet->worldVertFormat);
+                    original.worldFormat = static_cast<uint8_t>(techniqueSet->worldVertFormat);
                     original.customSamplers = pass ? pass->customSamplerFlags : 0;
                     bool usable = pass && pass->vertexDecl && pass->vertexShader && pass->pixelShader
                         && pass->vertexShader->prog.loadDef.program && pass->pixelShader->prog.loadDef.program
@@ -5475,6 +5927,18 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
             lightingMode = T4BakedLightingMode::None;
         if (lightmap.secondaryTexture == T4_PREVIEW_NO_TEXTURE && lightingMode != T4BakedLightingMode::SceneRefractive)
             lightingMode = T4BakedLightingMode::None;
+        if (DB_IsT4CoopSession() && resolvedMaterial && resolvedMaterial->cameraRegion == T4::CAMERA_REGION_DECAL)
+        {
+            const auto *sourceSet = resolvedMaterial->techniqueSet;
+            const auto *resolvedSet = DB_T4OatResolveTechniqueSet(sourceSet);
+            const auto *lit = resolvedSet ? resolvedSet->techniques[T4::TECHNIQUE_LIT] : nullptr;
+            const auto *sun = resolvedSet ? resolvedSet->techniques[T4::TECHNIQUE_LIT_SUN] : nullptr;
+            Com_Printf(CON_CHANNEL_GFX, "T4 co-op decal: surface %u material '%s' technique '%s' resolved '%s' lit '%s' sun '%s' lightmap %u primary %u secondary %u selected %u.\n",
+                surfaceIndex, resolvedMaterial->info.name ? resolvedMaterial->info.name : "<unnamed>",
+                sourceSet && sourceSet->name ? sourceSet->name : "<missing>", resolvedSet && resolvedSet->name ? resolvedSet->name : "<missing>",
+                lit && lit->name ? lit->name : "<missing>", sun && sun->name ? sun->name : "<missing>", lightmapIndex,
+                lightmap.primaryTexture, lightmap.secondaryTexture, static_cast<unsigned>(lightingMode));
+        }
         if (IsT4OriginalNormalDetail(lightingMode))
         {
             const auto &original = preview->originalMaterials[materialBinding->second.originalMaterialIndex];
@@ -5517,11 +5981,49 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
             && (preview->originalMaterials[materialBinding->second.originalMaterialIndex].customSamplers & (1u << T4::CUSTOM_SAMPLER_REFLECTION_PROBE))
             && reflectionTexture == T4_PREVIEW_NO_TEXTURE)
             lightingMode = T4BakedLightingMode::None;
+        uint32_t fallbackState1 = materialBinding != materialBindings.end() ? materialBinding->second.fallbackStateBits1 : stateBits1;
+        // Some authored wall overlays are ordinary unlit blended world
+        // surfaces, rather than CAMERA_REGION_DECAL surfaces. When such a
+        // planar surface lies exactly on an opaque planar receiver, it needs
+        // the same small depth bias as a decal. Use the actual geometry and
+        // render state, never the asset name, and preserve stronger offsets.
+        if (resolvedMaterial && lightingMode == T4BakedLightingMode::None
+            && (stateBits0 & T4::GFXS0_BLENDOP_RGB_MASK) != 0
+            && !(stateBits1 & T4::GFXS1_DEPTHWRITE)
+            && !(stateBits1 & T4::GFXS1_POLYGON_OFFSET_MASK))
+        {
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                if (std::fabs(surface.bounds[1][axis] - surface.bounds[0][axis]) > 0.001f) continue;
+                for (uint32_t j = 0; j < worldView->surfaceCount; ++j)
+                {
+                    if (j == surfaceIndex) continue;
+                    const auto &receiver = worldView->surfaces[j];
+                    if (std::fabs(receiver.bounds[1][axis] - receiver.bounds[0][axis]) > 0.001f
+                        || std::fabs(receiver.bounds[0][axis] - surface.bounds[0][axis]) > 0.001f) continue;
+                    bool contains = true;
+                    for (int other = 0; other < 3; ++other)
+                        if (other != axis)
+                            contains &= receiver.bounds[0][other] <= surface.bounds[0][other]
+                                && receiver.bounds[1][other] >= surface.bounds[1][other];
+                    if (!contains) continue;
+                    const auto *receiverMaterial = DB_T4OatResolveMaterial(receiver.material);
+                    if (!receiverMaterial) continue;
+                    uint32_t receiverState0 = 0, receiverState1 = 0;
+                    GetT4MaterialStateBits(receiverMaterial, receiverState0, receiverState1);
+                    if (!IsT4OpaqueDepthWritingState(receiverState0, receiverState1)) continue;
+                    stateBits1 = EnsureT4DecalPolygonOffset(stateBits1, true);
+                    fallbackState1 = EnsureT4DecalPolygonOffset(fallbackState1, true);
+                    break;
+                }
+                if (stateBits1 & T4::GFXS1_POLYGON_OFFSET_MASK) break;
+            }
+        }
         preview->surfaces.push_back({ static_cast<uint32_t>(oldIndexCount), static_cast<uint32_t>(triangleIndexCount),
             textureIndex, samplerState, stateBits0, stateBits1, lightmap.primaryTexture, lightmap.secondaryTexture,
             lightingMode, skyPortal, IsT4OriginalNormalDetail(lightingMode) ? materialBinding->second.originalMaterialIndex : UINT32_MAX, reflectionTexture,
             materialBinding != materialBindings.end() ? materialBinding->second.fallbackStateBits0 : stateBits0,
-            materialBinding != materialBindings.end() ? materialBinding->second.fallbackStateBits1 : stateBits1,
+            fallbackState1,
             materialBinding != materialBindings.end() && materialBinding->second.sunLit,
             cameraVisible, castsSunShadow,
             materialBinding != materialBindings.end() ? materialBinding->second.shadowStateBits0 : stateBits0,
@@ -5530,7 +6032,8 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
             UINT32_MAX,
             static_cast<uint8_t>(materialBinding != materialBindings.end()
                 ? materialBinding->second.cameraRegion : T4::CAMERA_REGION_LIT),
-            static_cast<uint8_t>(materialBinding != materialBindings.end() ? materialBinding->second.sortKey : 0) });
+            static_cast<uint8_t>(materialBinding != materialBindings.end() ? materialBinding->second.sortKey : 0),
+            materialBinding != materialBindings.end() ? materialBinding->second.floatZMaterialIndex : UINT32_MAX });
         preview->surfaces.back().sourceSurfaceIndex = surfaceIndex;
     }
     preview->worldIndexCount = static_cast<uint32_t>(preview->indices.size());
@@ -6410,6 +6913,9 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
     Com_Printf(CON_CHANNEL_SYSTEM,
         "T4 external IWI resolution: loaded %u image files directly from WaW IWD archives into memory; no assets extracted.\n",
         iwiReader.ImagesRead());
+    Com_Printf(CON_CHANNEL_GFX,
+        "T4 authored float-Z material scan: %u technique sets, %u one-pass shader techniques, %u code-only passes, %u complex pass samples.\n",
+        floatZTechniqueCount, floatZSinglePassCount, floatZCodeOnlyPassCount, floatZArgumentSampleCount);
 
     std::vector<uint32_t> originalIndices = std::move(preview->indices);
     if (!preview->skyBatches.empty())
@@ -6437,6 +6943,8 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
             return a.lightingMode < b.lightingMode;
         if (a.originalMaterialIndex != b.originalMaterialIndex)
             return a.originalMaterialIndex < b.originalMaterialIndex;
+        if (a.floatZMaterialIndex != b.floatZMaterialIndex)
+            return a.floatZMaterialIndex < b.floatZMaterialIndex;
         if (a.sunLit != b.sunLit)
             return a.sunLit < b.sunLit;
         if (a.reflectionTexture != b.reflectionTexture)
@@ -6482,6 +6990,7 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
             || preview->batches.back().lightingMode != surface.lightingMode
             || preview->batches.back().sunLit != surface.sunLit
             || preview->batches.back().originalMaterialIndex != surface.originalMaterialIndex
+            || preview->batches.back().floatZMaterialIndex != surface.floatZMaterialIndex
             || preview->batches.back().reflectionTexture != surface.reflectionTexture
             || preview->batches.back().fallbackStateBits0 != surface.fallbackStateBits0
             || preview->batches.back().fallbackStateBits1 != surface.fallbackStateBits1
@@ -6498,7 +7007,8 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
                 surface.lightmapPrimaryTexture, surface.lightmapSecondaryTexture, surface.lightingMode, surface.originalMaterialIndex, surface.reflectionTexture,
                 surface.fallbackStateBits0, surface.fallbackStateBits1, surface.sunLit,
                 surface.cameraVisible, surface.castsSunShadow, surface.shadowStateBits0,
-                surface.shadowStateBits1, surface.hasShadowBuildTechnique, surface.cameraRegion, surface.sortKey });
+                surface.shadowStateBits1, surface.hasShadowBuildTechnique, surface.cameraRegion, surface.sortKey,
+                surface.floatZMaterialIndex });
         }
         else
         {
@@ -7140,7 +7650,7 @@ bool R_T4Scene_EmitSurfaces(const GfxViewInfo *viewInfo)
             batch.stateBits1, UINT32_MAX, batch.samplerState, batch.lightmapPrimaryTexture,
             batch.lightmapSecondaryTexture, batch.lightingMode, batch.originalMaterialIndex, batch.reflectionTexture,
             batch.fallbackStateBits0, batch.fallbackStateBits1, batch.surfaceCount, batch.sunLit,
-            batch.cameraRegion, batch.sortKey })) return false;
+            batch.cameraRegion, batch.sortKey, batch.floatZMaterialIndex })) return false;
     }
     if (profileAssembly)
         profile.worldBatchMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - worldBatchStart).count();
@@ -7738,6 +8248,12 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         std::memcpy(&projection,info->viewInfo->viewParms.projectionMatrix.m,sizeof(projection));
         const int gpuQuerySlot = profileDraw
             ? R_T4Scene_BeginGpuQuery(device, info->baseTechType, data->frameCount) : -1;
+        unsigned nativeFloatZDraws = 0;
+        unsigned nativeFloatZRecords = 0;
+        unsigned nativeFloatZGpuPasses = 0;
+        unsigned nativeFloatZStreams = 0;
+        unsigned nativeFloatZConstants = 0;
+        unsigned genericFloatZDraws = 0;
         for (unsigned n=0; n<count; ++n)
         {
             const unsigned index=info->drawSurfs[first+n].fields.objectId;
@@ -7756,8 +8272,139 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
             D3DXMATRIX worldView,wvp;
             D3DXMatrixMultiply(&worldView,reinterpret_cast<const D3DXMATRIX *>(&placement),&view);
             D3DXMatrixMultiply(&wvp,&worldView,&projection);
+            if (record.floatZMaterialIndex < world->floatZMaterials.size())
+            {
+                ++nativeFloatZRecords;
+                const PreviewFloatZMaterial &material = world->floatZMaterials[record.floatZMaterialIndex];
+                T4OriginalGpuPass *nativePass = GetT4OriginalGpuPass(device, material.pass, material.worldFormat);
+                if (nativePass) ++nativeFloatZGpuPasses;
+                if (nativePass && record.instanceIndex == UINT32_MAX && s_originalVertexBuffer
+                    && (!material.worldFormat || s_layerVertexBuffer))
+                {
+                    ++nativeFloatZStreams;
+                    device->SetVertexDeclaration(nativePass->declaration);
+                    device->SetStreamSource(0, s_originalVertexBuffer, 0, sizeof(T4::GfxWorldVertex));
+                    if (material.worldFormat)
+                        device->SetStreamSource(1, s_layerVertexBuffer, 0, sizeof(PreviewLayerVertex));
+                    device->SetIndices(s_indexBuffer);
+                    device->SetVertexShader(nativePass->vertexShader);
+                    device->SetPixelShader(nativePass->pixelShader);
+                    GfxCmdBufSourceState *codeSource = args->context.source;
+                    bool codeConstantsReady = codeSource != nullptr;
+                    static bool loggedFloatZCodeBindingFailure = false;
+                    if (!codeSource && !loggedFloatZCodeBindingFailure)
+                    {
+                        Com_PrintWarning(CON_CHANNEL_GFX, "T4 float-Z authored pass skipped: renderer code-constant source is unavailable.\n");
+                        loggedFloatZCodeBindingFailure = true;
+                    }
+                    const unsigned passArgumentCount = material.pass->perPrimArgCount
+                        + material.pass->perObjArgCount + material.pass->stableArgCount;
+                    for (unsigned argumentIndex = 0; codeConstantsReady && argumentIndex < passArgumentCount; ++argumentIndex)
+                    {
+                        if (argumentIndex < 16 && (material.unusedCodeArgumentMask & (1u << argumentIndex)))
+                            continue;
+                        const T4::MaterialShaderArgument &argument = material.pass->args[argumentIndex];
+                        const int sourceIndex = TranslateT4FloatZCodeConstant(
+                            argument.u.codeConst.index, material.pass->vertexShader, argument.dest);
+                        const float *constantData = nullptr;
+                        if (sourceIndex < 0 || sourceIndex >= CONST_SRC_TOTAL_COUNT)
+                        {
+                            codeConstantsReady = false;
+                            if (!loggedFloatZCodeBindingFailure)
+                            {
+                                Com_PrintWarning(CON_CHANNEL_GFX,
+                                    "T4 float-Z authored pass skipped: T4 code %u translated to invalid source %d.\n",
+                                    argument.u.codeConst.index, sourceIndex);
+                                loggedFloatZCodeBindingFailure = true;
+                            }
+                            break;
+                        }
+                        if (sourceIndex < CONST_SRC_FIRST_CODE_MATRIX)
+                        {
+                            if (argument.u.codeConst.firstRow != 0 || argument.u.codeConst.rowCount != 1
+                                || !codeSource->constVersions[sourceIndex])
+                            {
+                                codeConstantsReady = false;
+                                if (!loggedFloatZCodeBindingFailure)
+                                {
+                                    Com_PrintWarning(CON_CHANNEL_GFX,
+                                        "T4 float-Z authored pass skipped: T4 code %u source %d has scalar version %u, first row %u, rows %u.\n",
+                                        argument.u.codeConst.index, sourceIndex, codeSource->constVersions[sourceIndex],
+                                        argument.u.codeConst.firstRow, argument.u.codeConst.rowCount);
+                                    loggedFloatZCodeBindingFailure = true;
+                                }
+                                break;
+                            }
+                            constantData = codeSource->input.consts[sourceIndex];
+                        }
+                        else
+                        {
+                            if (!codeSource->matrixVersions[(sourceIndex - CONST_SRC_FIRST_CODE_MATRIX) >> 2])
+                            {
+                                codeConstantsReady = false;
+                                if (!loggedFloatZCodeBindingFailure)
+                                {
+                                    Com_PrintWarning(CON_CHANNEL_GFX,
+                                        "T4 float-Z authored pass skipped: T4 matrix code %u source %d lacks matrix version.\n",
+                                        argument.u.codeConst.index, sourceIndex);
+                                    loggedFloatZCodeBindingFailure = true;
+                                }
+                                break;
+                            }
+                            constantData = reinterpret_cast<const float *>(R_GetCodeMatrix(codeSource,
+                                static_cast<uint32_t>(sourceIndex), argument.u.codeConst.firstRow));
+                        }
+                        if (FAILED(device->SetVertexShaderConstantF(argument.dest, constantData,
+                            argument.u.codeConst.rowCount)))
+                        {
+                            codeConstantsReady = false;
+                            if (!loggedFloatZCodeBindingFailure)
+                            {
+                                Com_PrintWarning(CON_CHANNEL_GFX,
+                                    "T4 float-Z authored pass skipped: D3D rejected constant destination %u (T4 code %u).\n",
+                                    argument.dest, argument.u.codeConst.index);
+                                loggedFloatZCodeBindingFailure = true;
+                            }
+                        }
+                    }
+                    if (codeConstantsReady)
+                    {
+                        ++nativeFloatZConstants;
+                        ApplyPreviewMaterialState(device, material.stateBits0, material.stateBits1);
+                        device->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+                        device->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+                        device->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+                        device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+                        const HRESULT nativeHr = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0,
+                            static_cast<UINT>(world->vertices.size()), record.firstIndex, record.indexCount / 3);
+                        traceT4WorldDraw(record, first + n, index, nativeHr, "native T4 float-Z");
+                        if (FAILED(nativeHr))
+                        {
+                            saved->Apply(); saved->Release();
+                            Com_Error(ERR_DROP, "T4 native float-Z draw failed (0x%08x).\n", static_cast<unsigned>(nativeHr));
+                        }
+                        if (profileDraw)
+                        {
+                            ++drawProfile.drawCalls;
+                            drawProfile.triangles += record.indexCount / 3;
+                        }
+                        ++nativeFloatZDraws;
+                        continue;
+                    }
+                }
+            }
+            device->SetFVF(T4_PREVIEW_FVF);
+            device->SetStreamSource(0, s_vertexBuffer, 0, sizeof(PreviewVertex));
+            device->SetStreamSource(1, nullptr, 0, 0);
+            device->SetVertexShader(s_t4FloatZVertexShader);
+            device->SetPixelShader(s_t4FloatZPixelShader);
+            device->SetIndices(s_indexBuffer);
             device->SetVertexShaderConstantF(0,&wvp._11,4);
-            ApplyPreviewMaterialState(device,record.stateBits0,record.stateBits1);
+            const uint32_t floatZStateBits0 = record.floatZMaterialIndex < world->floatZMaterials.size()
+                ? world->floatZMaterials[record.floatZMaterialIndex].stateBits0 : record.stateBits0;
+            const uint32_t floatZStateBits1 = record.floatZMaterialIndex < world->floatZMaterials.size()
+                ? world->floatZMaterials[record.floatZMaterialIndex].stateBits1 : record.stateBits1;
+            ApplyPreviewMaterialState(device,floatZStateBits0,floatZStateBits1);
             device->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
             device->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE);
             device->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
@@ -7774,6 +8421,16 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
                 ++drawProfile.drawCalls;
                 drawProfile.triangles += record.indexCount / 3;
             }
+            ++genericFloatZDraws;
+        }
+        static bool loggedFloatZCoverage = false;
+        if (!loggedFloatZCoverage && nativeFloatZDraws + genericFloatZDraws)
+        {
+            Com_Printf(CON_CHANNEL_GFX,
+                "T4 float-Z provider coverage: %u material records, %u mapped passes, %u usable streams, %u bound code-constant sets, %u authored draws, %u generic fallback draws.\n",
+                nativeFloatZRecords, nativeFloatZGpuPasses, nativeFloatZStreams, nativeFloatZConstants,
+                nativeFloatZDraws, genericFloatZDraws);
+            loggedFloatZCoverage = true;
         }
         R_T4Scene_EndGpuQuery(gpuQuerySlot);
         saved->Apply(); saved->Release();
@@ -7950,6 +8607,13 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         if ((lightingModeSelection == 1 || refractive) && textures && sceneReady && (originalWorld || originalModel)
             && drawOriginalNormalDetail(record, placement, first + n, index))
         {
+            if (DB_IsT4CoopSession() && record.cameraRegion == T4::CAMERA_REGION_DECAL)
+            {
+                static std::unordered_set<unsigned> logged;
+                if (logged.insert(record.originalMaterialIndex).second)
+                    Com_Printf(CON_CHANNEL_GFX, "T4 co-op decal draw: original shader material %u, primary %s, secondary %s.\n",
+                        record.originalMaterialIndex, lightmapPrimary ? "ready" : "missing", lightmapSecondary ? "ready" : "missing");
+            }
             if (profileDraw)
             {
                 ++drawProfile.drawCalls;
@@ -7995,6 +8659,13 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
             device->SetFVF(T4_PREVIEW_FVF);
             device->SetStreamSource(0, s_vertexBuffer, 0, sizeof(PreviewVertex));
             continue;
+        }
+        if (DB_IsT4CoopSession() && record.cameraRegion == T4::CAMERA_REGION_DECAL)
+        {
+            static std::unordered_set<unsigned> logged;
+            if (logged.insert(index).second)
+                Com_PrintWarning(CON_CHANNEL_GFX, "T4 co-op decal draw: fallback record %u, mode %u, material %u.\n",
+                    index, static_cast<unsigned>(record.lightingMode), record.originalMaterialIndex);
         }
         const bool bakedLighting = bakedLightingShaderAvailable && !sky && record.instanceIndex == UINT32_MAX
             && texture && lightmapSecondary && record.lightingMode != T4BakedLightingMode::None
@@ -8904,8 +9575,12 @@ void R_T4Preview_Shutdown()
 {
     R_T4Scene_ReleaseGpuQueries();
     s_t4EffectsArmed = false;
+    if (FX_GetSystem(0)->isInitialized)
+        for (const auto &effect : s_t4NativeEffects)
+            FX_KillEffectDef(0, &effect->def);
     s_t4RunningPlacements.clear();
     s_t4LineEffectElements.clear();
+    s_t4WindInfluences.clear();
     s_t4NativeEffects.clear();
     s_t4NativeLightDefs.clear();
     s_t4NativeMaterials.clear();

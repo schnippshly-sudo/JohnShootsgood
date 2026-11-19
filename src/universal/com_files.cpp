@@ -13,6 +13,9 @@
 #include <qcommon/cmd.h>
 #include <qcommon/files.h>
 #include <io.h>
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <unified/unified_runtime_internal.h>
+#endif
 
 const dvar_t *fs_remotePCDirectory;
 const dvar_t *fs_remotePCName;
@@ -1770,6 +1773,9 @@ void __cdecl FS_DisplayPath(int bLanguageCull)
     searchpath_s *s; // [esp+4h] [ebp-Ch]
     const char *pszLanguageName; // [esp+8h] [ebp-8h]
     int i; // [esp+Ch] [ebp-4h]
+#ifdef KISAK_UNIFIED_RUNTIME
+    unsigned int visitedPaths = 0;
+#endif
 
     iLanguage = SEH_GetCurrentLanguage();
     pszLanguageName = SEH_GetLanguageName(iLanguage);
@@ -1779,6 +1785,15 @@ void __cdecl FS_DisplayPath(int bLanguageCull)
     Com_Printf(CON_CHANNEL_FILES, "Current search path:\n");
     for (s = fs_searchpaths; s; s = s->next)
     {
+#ifdef KISAK_UNIFIED_RUNTIME
+        ++visitedPaths;
+        if (visitedPaths <= 16 || (visitedPaths % 64) == 0)
+        {
+            char stage[96];
+            _snprintf_s(stage, sizeof(stage), _TRUNCATE, "FS_DisplayPath: visiting node %u at %p", visitedPaths, s);
+            UnifiedRuntime_ReportStartupStage(stage);
+        }
+#endif
         if (!bLanguageCull || FS_UseSearchPath(s))
         {
             if (s->iwd)
@@ -1808,6 +1823,13 @@ void __cdecl FS_DisplayPath(int bLanguageCull)
             }
         }
     }
+#ifdef KISAK_UNIFIED_RUNTIME
+    {
+        char stage[96];
+        _snprintf_s(stage, sizeof(stage), _TRUNCATE, "FS_DisplayPath: search paths complete (%u nodes)", visitedPaths);
+        UnifiedRuntime_ReportStartupStage(stage);
+    }
+#endif
     Com_Printf(CON_CHANNEL_FILES, "\nFile Handles:\n");
     for (i = 1; i < 65; ++i)
     {
@@ -1958,6 +1980,9 @@ void __cdecl FS_Startup(char *gameName)
 
     Com_Printf(CON_CHANNEL_FILES, "----- FS_Startup -----\n");
     FS_RegisterDvars();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: dvars registered");
+#endif
     if (*(_BYTE *)fs_basepath->current.integer)
     {
         FS_AddLocalizedGameDirectory((char *)fs_basepath->current.integer, (char*)"devraw_shared");
@@ -1966,6 +1991,9 @@ void __cdecl FS_Startup(char *gameName)
         FS_AddLocalizedGameDirectory((char *)fs_basepath->current.integer, (char*)"raw");
         FS_AddLocalizedGameDirectory((char *)fs_basepath->current.integer, (char*)"players");
     }
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: retail developer and players directories added");
+#endif
     // The unified host gives SP and MP separate fs_homepath values. Add each
     // mode's players directory as a higher-priority profile/save overlay so
     // files written there are read back on the next launch.
@@ -1978,6 +2006,9 @@ void __cdecl FS_Startup(char *gameName)
         FS_AddLocalizedGameDirectory((char *)fs_homepath->current.integer, (char*)"raw_shared");
         FS_AddLocalizedGameDirectory((char *)fs_homepath->current.integer, (char*)"raw");
     }
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: isolated developer and raw directories added");
+#endif
     if (*(_BYTE *)fs_cdpath->current.integer && I_stricmp(fs_basepath->current.string, fs_cdpath->current.string))
     {
         FS_AddLocalizedGameDirectory((char *)fs_cdpath->current.integer, (char*)"devraw_shared");
@@ -1992,6 +2023,9 @@ void __cdecl FS_Startup(char *gameName)
         FS_AddLocalizedGameDirectory((char *)fs_basepath->current.integer, v2);
         FS_AddLocalizedGameDirectory((char *)fs_basepath->current.integer, gameName);
     }
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: retail game directories added");
+#endif
     if (*(_BYTE *)fs_basepath->current.integer && I_stricmp(fs_homepath->current.string, fs_basepath->current.string))
     {
         v3 = va("%s_shared", gameName);
@@ -2020,10 +2054,26 @@ void __cdecl FS_Startup(char *gameName)
         if (*(_BYTE *)fs_homepath->current.integer && I_stricmp(fs_homepath->current.string, fs_basepath->current.string))
             FS_AddLocalizedGameDirectory((char *)fs_homepath->current.integer, (char *)fs_gameDirVar->current.integer);
     }
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: mod directories added");
+#endif
     Com_ReadCDKey();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: CD key read completed");
+#endif
     FS_AddCommands();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: filesystem commands registered");
+    UnifiedRuntime_ReportStartupStage("FS_Startup: path report entered");
+#endif
     FS_Path_f();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: path report returned");
+#endif
     Dvar_ClearModified((dvar_s*)fs_gameDirVar);
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_Startup: completed");
+#endif
     Com_Printf(CON_CHANNEL_FILES, "----------------------\n");
     Com_Printf(CON_CHANNEL_FILES, "%d files in iwd files\n", fs_iwdFileCount);
 }
@@ -2055,6 +2105,9 @@ char lastValidBase[256];
 char lastValidGame[256];
 void __cdecl FS_InitFilesystem()
 {
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_InitFilesystem: entered");
+#endif
     Com_StartupVariable("fs_cdpath");
     Com_StartupVariable("fs_basepath");
     Com_StartupVariable("fs_homepath");
@@ -2062,8 +2115,18 @@ void __cdecl FS_InitFilesystem()
     Com_StartupVariable("fs_copyfiles");
     Com_StartupVariable("fs_restrict");
     Com_StartupVariable("loc_language");
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_InitFilesystem: startup variables applied");
+#endif
     SEH_InitLanguage();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_InitFilesystem: language initialized");
+    UnifiedRuntime_ReportStartupStage("FS_InitFilesystem: FS_Startup entered");
+#endif
     FS_Startup((char*)"main");
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("FS_InitFilesystem: FS_Startup returned");
+#endif
     SEH_Init_StringEd();
     SEH_UpdateLanguageInfo();
     FS_SetRestrictions();

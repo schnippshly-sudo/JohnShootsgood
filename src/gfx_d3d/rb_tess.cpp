@@ -20,7 +20,62 @@
 #include "r_draw_xmodel.h"
 #include "r_pretess.h"
 #include <EffectsCore/fx_marks.h>
+#include <EffectsCore/fx_system.h>
 #include <cstring>
+
+static void R_SyncT4MeshStreamCache(GfxCmdBufContext context)
+{
+    IDirect3DDevice9 *device = context.state->prim.device;
+    if (!device) return;
+
+    static IDirect3DVertexBuffer9 *loggedBuffers[16]{};
+    static UINT loggedOffsets[16]{};
+    static UINT loggedStrides[16]{};
+    static unsigned loggedCount = 0;
+
+    for (UINT stream = 0; stream < 2; ++stream)
+    {
+        IDirect3DVertexBuffer9 *actualBuffer = nullptr;
+        UINT actualOffset = 0;
+        UINT actualStride = 0;
+        if (FAILED(device->GetStreamSource(stream, &actualBuffer, &actualOffset, &actualStride)))
+            continue;
+
+        auto &cached = context.state->prim.streams[stream];
+        const bool differs = cached.vb != actualBuffer || cached.offset != actualOffset || cached.stride != actualStride;
+        if (differs && stream == 0)
+        {
+            bool alreadyLogged = false;
+            for (unsigned i = 0; i < loggedCount; ++i)
+            {
+                if (loggedBuffers[i] == actualBuffer && loggedOffsets[i] == actualOffset
+                    && loggedStrides[i] == actualStride)
+                {
+                    alreadyLogged = true;
+                    break;
+                }
+            }
+            if (!alreadyLogged && loggedCount < sizeof(loggedBuffers) / sizeof(loggedBuffers[0]))
+            {
+                loggedBuffers[loggedCount] = actualBuffer;
+                loggedOffsets[loggedCount] = actualOffset;
+                loggedStrides[loggedCount] = actualStride;
+                ++loggedCount;
+                Com_PrintWarning(CON_CHANNEL_GFX,
+                    "T4 code-mesh stream cache mismatch: cached %p/%u/%u, device %p/%u/%u; resyncing before draw.\n",
+                    cached.vb, cached.offset, cached.stride, actualBuffer, actualOffset, actualStride);
+            }
+        }
+
+        if (differs)
+        {
+            cached.vb = actualBuffer;
+            cached.offset = actualOffset;
+            cached.stride = actualStride;
+        }
+        if (actualBuffer) actualBuffer->Release();
+    }
+}
 
 GfxScaledPlacement s_manualObjectPlacement;
 
@@ -117,11 +172,16 @@ uint32_t __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, GfxCmdB
     GfxDrawPrimArgs args; // [esp+74h] [ebp-1Ch] BYREF
     unsigned __int64 drawSurfKey; // [esp+80h] [ebp-10h]
     uint32_t drawSurfCount; // [esp+8Ch] [ebp-4h]
+    bool splitDebugFireSprites;
 
     PROF_SCOPED("TessCodeMesh");
 
     context = listArgs->context;
     info = listArgs->info;
+    splitDebugFireSprites = fx_debugT4FireIsolation
+        && fx_debugT4FireIsolation->current.integer == 3
+        && context.state->material && context.state->material->info.name
+        && strstr(context.state->material->info.name, "gfx_fxt_fire_anim_sm_add");
     if (context.state->material && context.state->material->info.name
         && !strncmp(context.state->material->info.name, "$t4fx/", 6))
     {
@@ -156,6 +216,8 @@ uint32_t __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, GfxCmdB
     if (depthRangeType != context.state->depthRangeType)
         R_ChangeDepthRange(context.state, depthRangeType);
     data = context.source->input.data;
+    if (DB_IsT4WorldSession())
+        R_SyncT4MeshStreamCache(context);
     R_SetMeshStream(context.state, (GfxMeshData*)&data->codeMesh);
     indices = 0;
     args.baseIndex = 0;
@@ -212,7 +274,7 @@ uint32_t __cdecl R_TessCodeMeshList(const GfxDrawSurfListArgs *listArgs, GfxCmdB
         if (++drawSurfIndex == drawSurfCount)
             break;
         drawSurf.fields = drawSurfList[drawSurfIndex].fields;
-    } while ((drawSurf.packed & 0xFFFFFFFFE0000000uLL) == drawSurfKey);
+    } while (!splitDebugFireSprites && (drawSurf.packed & 0xFFFFFFFFE0000000uLL) == drawSurfKey);
 
     if (args.triCount)
     {

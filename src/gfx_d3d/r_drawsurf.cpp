@@ -18,6 +18,12 @@
 
 static bool g_processCodeMesh;
 static bool g_processMarkMesh;
+static const char *s_codeMeshDebugNames[2048]{};
+
+const char *__cdecl R_GetCodeMeshDebugName(uint32_t codeMeshIndex)
+{
+    return codeMeshIndex < 2048 ? s_codeMeshDebugNames[codeMeshIndex] : nullptr;
+}
 
 char __cdecl R_ReserveCodeMeshIndices(int indexCount, r_double_index_t** indicesOut)
 {
@@ -104,6 +110,7 @@ void __cdecl R_AddCodeMeshDrawSurf(
         codeMeshIndex = InterlockedExchangeAdd(&frontEndDataOut->codeMeshCount, 1);
         if (codeMeshIndex < 0x800)
         {
+            s_codeMeshDebugNames[codeMeshIndex] = fxName;
             localCodeMesh = &frontEndDataOut->codeMeshes[codeMeshIndex];
             localCodeMesh->triCount = indexCount / 3;
             localCodeMesh->indices = (uint16_t*)indices;

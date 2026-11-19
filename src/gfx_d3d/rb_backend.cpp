@@ -25,6 +25,7 @@
 #include "r_t4_preview.h"
 #include <database/db_t4_oat_adapter.h>
 #include "r_pixelcost_load_obj.h"
+#include "r_screenshot.h"
 #include <win32/win_net.h>
 #include <qcommon/threads.h>
 #include "r_workercmds.h"
@@ -37,6 +38,9 @@
 #include "r_staticmodelcache.h"
 #include "rb_uploadshaders.h"
 #include <universal/timing.h>
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <unified/unified_runtime_internal.h>
+#endif
 
 #include <setjmp.h>
 #ifdef KISAK_SP
@@ -2679,6 +2683,13 @@ GfxIndexBufferState *RB_SwapBuffers()
 
     if (!DB_IsT4WorldSession())
         R_T4Preview_Draw();
+
+#ifdef KISAK_UNIFIED_RUNTIME
+    // Capture the fully composed game backbuffer on the render thread. The
+    // legacy screenshot command reads the desktop frontbuffer and is unsuitable
+    // for background automation.
+    UnifiedRuntime_CaptureFrameIfRequested();
+#endif
 
     {
         PROF_SCOPED("Present");

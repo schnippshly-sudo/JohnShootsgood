@@ -47,6 +47,7 @@ void R_T4Preview_ClearSoundAliases();
 const GfxImage *R_T4Preview_GetOutdoorImage();
 const float (*R_T4Preview_GetOutdoorLookupMatrix())[4];
 bool R_T4Preview_IsLineEffectElement(const FxElemDef *element);
+float R_T4Preview_GetWindInfluence(const FxElemDef *element);
 void R_T4Preview_SetCompassRange(float range);
 void R_T4Preview_SetPlayerCamera(const float origin[3], const float axis[3][3], float tanHalfFovY);
 void R_T4Preview_RegisterDvars();

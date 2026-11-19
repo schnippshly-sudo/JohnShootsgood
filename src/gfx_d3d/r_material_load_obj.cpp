@@ -6306,12 +6306,15 @@ void __cdecl R_RegisterShaderConst(uint32_t dest, const float *value, GfxShaderC
             "consts->count doesn't index ARRAY_COUNT( consts->dest )\n\t%i not in [0, %i)",
             consts->count,
             16);
-    for (sortedIndex = consts->count;
-        sortedIndex && *(&consts->count + sortedIndex + 1) > dest;
-        consts->value[sortedIndex + 1] = consts->value[sortedIndex])
+    // Keep each 16-bit destination paired with its literal value pointer.
+    // The previous decompiled pointer arithmetic read this array as DWORDs
+    // and shifted values past the insertion slot.
+    sortedIndex = consts->count;
+    while (sortedIndex && consts->dest[sortedIndex - 1] > dest)
     {
+        consts->dest[sortedIndex] = consts->dest[sortedIndex - 1];
+        consts->value[sortedIndex] = consts->value[sortedIndex - 1];
         --sortedIndex;
-        consts->dest[sortedIndex + 1] = consts->dest[sortedIndex];
     }
     consts->dest[sortedIndex] = dest;
     consts->value[sortedIndex] = value;

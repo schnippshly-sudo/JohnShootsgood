@@ -97,6 +97,7 @@ void __cdecl R_AddCodeMeshDrawSurf(
     uint32_t argOffset,
     uint32_t argCount,
     const char* fxName);
+const char *__cdecl R_GetCodeMeshDebugName(uint32_t codeMeshIndex);
 float (*__cdecl R_GetCodeMeshArgs(uint32_t argOffset))[4];
 GfxPackedVertex* __cdecl R_GetCodeMeshVerts(uint16_t baseVertex);
 

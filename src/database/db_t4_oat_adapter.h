@@ -140,6 +140,7 @@ struct T4OatWeaponGameplayData
     int offhandClass = 0;
     int stance = 0;
     int sharedAmmoCap = 0;
+    int ammoCounterClip = 0;
     int shotCount = 0;
     int damage = 0;
     int playerDamage = 0;

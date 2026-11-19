@@ -1389,7 +1389,9 @@ const T4::MenuList *DB_T4OatFindFrontendMenuList(const char *name)
 {
     if (!name || !*name) return nullptr;
     const T4FrontendZones &zones = ActiveT4FrontendZones();
-    const Zone *candidates[] = { zones.uiMp.get(), zones.ui.get() };
+    // World at War's multiplayer HUD list is stored in common_mp.ff rather
+    // than ui_mp.ff. Both zones are loaded by the shared frontend asset path.
+    const Zone *candidates[] = { zones.uiMp.get(), zones.commonMp.get(), zones.ui.get() };
     for (const Zone *zone : candidates)
     {
         const auto *asset = zone ? zone->m_pools.GetAsset<T4::AssetMenuList>(name) : nullptr;
@@ -1718,6 +1720,7 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
     data.ammoName = weapon->szAmmoName;
     data.clipName = weapon->szClipName;
     data.sharedAmmoCapName = weapon->szSharedAmmoCapName ? weapon->szSharedAmmoCapName : "";
+    data.ammoCounterClip = static_cast<int>(weapon->ammoCounterClip);
     data.altWeaponName = weapon->szAltWeaponName ? weapon->szAltWeaponName : "";
     data.useHintString = weapon->szUseHintString ? weapon->szUseHintString : "";
     data.dropHintString = weapon->dropHintString ? weapon->dropHintString : "";
@@ -2263,11 +2266,12 @@ XAnimParts *DB_T4OatAcquireXAnim(const char *name, std::string &error)
 XModel *DB_T4OatAcquireSkeletalXModel(const char *name, std::string &error)
 {
     error.clear();
-    if (!name || !*name || !DB_IsT4CoopSession())
+    if (!name || !*name || !DB_IsT4WorldSession())
     {
-        error = "WaW skeletal model requested without an active co-op map or model name";
+        error = "WaW model requested without an active WaW map or model name";
         return nullptr;
     }
+    if (*name == ',') ++name;
     const std::string cacheKey = std::to_string(s_t4XAnimEpoch) + ':' + Lowercase(name);
     const auto cached = T4CpuModels().find(cacheKey);
     if (cached != T4CpuModels().end())
@@ -2454,6 +2458,9 @@ const T4::snd_alias_list_t *DB_T4OatFindSoundAlias(const char *name)
                 return candidate;
             if (file->type == T4::SAT_PRIMED && file->u.streamSnd.primeSnd
                 && file->u.streamSnd.primeSnd->buffer && file->u.streamSnd.primeSnd->size > 0)
+                return candidate;
+            if (file->type == T4::SAT_STREAMED && file->u.streamSnd.filename.name
+                && *file->u.streamSnd.filename.name)
                 return candidate;
         }
         return nullptr;

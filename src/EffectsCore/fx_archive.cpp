@@ -176,7 +176,7 @@ FxElemVisuals __cdecl FX_GetElemVisuals(const FxElemDef *elemDef, int32_t random
         return elemDef->visuals.instance;
     else
         return (FxElemVisuals)elemDef->visuals.markArray->materials[(elemDef->visualCount
-            * LOWORD(fx_randomTable[randomSeed + 21])) >> 16];
+            * FX_RandomTableLowWord(randomSeed + 21)) >> 16];
 }
 
 void __cdecl FX_Save(int32_t clientIndex, MemoryFile *memFile)

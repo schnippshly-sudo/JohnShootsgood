@@ -1447,7 +1447,7 @@ static const std::vector<GfxLight> *R_GetT4ProviderPrimaryLights(const T4OatGfxW
     {
         const Zone *zone = nullptr;
         const T4::GfxWorld *world = nullptr;
-        std::string mapName;
+        char mapName[128]{};
         bool attempted = false;
         bool valid = false;
         std::vector<GfxLight> lights;
@@ -1458,11 +1458,13 @@ static const std::vector<GfxLight> *R_GetT4ProviderPrimaryLights(const T4OatGfxW
     if (!DB_IsT4CoopSession() || !worldView || !worldView->zone || !worldView->world)
         return nullptr;
 
-    if (cache.zone != worldView->zone || cache.world != worldView->world || cache.mapName != session.mapName)
+    char sessionMapName[128]{};
+    I_strncpyz(sessionMapName, session.mapName.c_str(), sizeof(sessionMapName));
+    if (cache.zone != worldView->zone || cache.world != worldView->world || I_stricmp(cache.mapName, sessionMapName))
     {
         cache.zone = worldView->zone;
         cache.world = worldView->world;
-        cache.mapName = session.mapName;
+        I_strncpyz(cache.mapName, sessionMapName, sizeof(cache.mapName));
         cache.attempted = true;
         cache.valid = false;
         cache.lights.clear();

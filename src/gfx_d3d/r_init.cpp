@@ -3647,6 +3647,8 @@ char __cdecl R_CreateWindow(GfxWindowParms *wndParms)
     }
 #ifdef KISAK_UNIFIED_RUNTIME
     style &= ~WS_VISIBLE;
+	if (UnifiedRuntime_IsBackgroundAutomation())
+		exStyle |= WS_EX_NOACTIVATE;
 #endif
     rc.left = 0;
     rc.right = wndParms->displayWidth;
@@ -3714,7 +3716,9 @@ char __cdecl R_CreateGameWindow(GfxWindowParms *wndParms)
     dx.targetWindowIndex = 0;
 #ifdef KISAK_UNIFIED_RUNTIME
 	if (wndParms->hwnd != Win_GetUnifiedSharedWindow())
-		ShowWindow(wndParms->hwnd, UnifiedRuntime_IsWindowVisible() ? SW_SHOW : SW_HIDE);
+		ShowWindow(wndParms->hwnd, UnifiedRuntime_IsBackgroundAutomation()
+			? (UnifiedRuntime_IsWindowVisible() ? SW_SHOWNOACTIVATE : SW_HIDE)
+			: (UnifiedRuntime_IsWindowVisible() ? SW_SHOW : SW_HIDE));
 #else
     ShowWindow(wndParms->hwnd, 5);
 #endif
