@@ -311,6 +311,15 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     level.startTime = levelTime;
     level.currentEntityThink = -1;
     level.scriptPrintChannel = 24;
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        // Campaign maps do not run the MP gametype's setmapcenter script.
+        // The client clears its network origin center on every gamestate, so
+        // carrying the prior MP map's center across a campaign map load
+        // decodes actor and vehicle snapshots at unrelated world positions.
+        static float campaignMapCenter[3] = { 0.0f, 0.0f, 0.0f };
+        SV_SetMapCenter(campaignMapCenter);
+    }
     srand(randomSeed);
     Rand_Init(randomSeed);
     GScr_LoadConsts();
