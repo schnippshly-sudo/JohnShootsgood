@@ -2115,7 +2115,8 @@ void __cdecl BG_UpdatePlayerDObj(
     DObj_s *pDObj,
     entityState_s *es,
     clientInfo_t *ci,
-    int32_t attachIgnoreCollision)
+    int32_t attachIgnoreCollision,
+    bgs_t *gameGlobals)
 {
     int32_t iNumModels = 0; // [esp+0h] [ebp-114h]
     int32_t iClientWeapon; // [esp+4h] [ebp-110h]
@@ -2125,7 +2126,7 @@ void __cdecl BG_UpdatePlayerDObj(
 
     BG_CheckThread();
 
-    iassert(bgs);
+    iassert(gameGlobals);
 
     iClientWeapon = es->weapon;
 
@@ -2139,7 +2140,7 @@ void __cdecl BG_UpdatePlayerDObj(
     if (!ci->infoValid || !ci->model[0])
     {
         XAnimClearTree(pAnimTree);
-        bgs->SafeDObjFree(es->number, localClientNum);
+        gameGlobals->SafeDObjFree(es->number, localClientNum);
         return;
     }
 
@@ -2147,10 +2148,10 @@ void __cdecl BG_UpdatePlayerDObj(
     {
         if (ci->iDObjWeapon == iClientWeapon && ci->weaponModel == es->weaponModel && !ci->dobjDirty)
             return;
-        bgs->SafeDObjFree(es->number, localClientNum);
+        gameGlobals->SafeDObjFree(es->number, localClientNum);
     }
 
-    dobjModels[0].model = bgs->GetXModel(ci->model);
+    dobjModels[0].model = gameGlobals->GetXModel(ci->model);
 
     iassert(dobjModels[iNumModels].model);
 
@@ -2162,20 +2163,20 @@ void __cdecl BG_UpdatePlayerDObj(
     ci->iDObjWeapon = iClientWeapon;
     ci->weaponModel = es->weaponModel;
 
-    if (bgs->AttachWeapon)
-        iNumModels = bgs->AttachWeapon(dobjModels, 1u, ci);
+    if (gameGlobals->AttachWeapon)
+        iNumModels = gameGlobals->AttachWeapon(dobjModels, 1u, ci);
 
     for (i = 0; i < 6 && ci->attachModelNames[i][0]; ++i)
     {
         iassert(iNumModels < DOBJ_MAX_SUBMODELS);
-        dobjModels[iNumModels].model = bgs->GetXModel(ci->attachModelNames[i]);
+        dobjModels[iNumModels].model = gameGlobals->GetXModel(ci->attachModelNames[i]);
         iassert(dobjModels[iNumModels].model);
         dobjModels[iNumModels].boneName = SL_FindString(ci->attachTagNames[i]);
         dobjModels[iNumModels].ignoreCollision = (attachIgnoreCollision & (1 << i)) != 0;
         iNumModels++;
     }
 
-    bgs->CreateDObj(dobjModels, iNumModels, pAnimTree, es->number, localClientNum, ci);
+    gameGlobals->CreateDObj(dobjModels, iNumModels, pAnimTree, es->number, localClientNum, ci);
     ci->dobjDirty = 0;
 }
 

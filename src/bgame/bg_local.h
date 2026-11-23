@@ -1785,7 +1785,8 @@ void __cdecl BG_UpdatePlayerDObj(
     DObj_s *pDObj,
     entityState_s *es,
     clientInfo_t *ci,
-    int32_t attachIgnoreCollision);
+    int32_t attachIgnoreCollision,
+    bgs_t *gameGlobals);
 void __cdecl BG_LoadAnim();
 void BG_FinalizePlayerAnims();
 loadAnim_t *__cdecl BG_LoadAnimForAnimIndex(uint32_t iAnimIndex);

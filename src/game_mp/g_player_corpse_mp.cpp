@@ -325,7 +325,7 @@ void __cdecl G_RunCorpseAnimate(gentity_s *ent)
     if (corpseIndex >= 8)
         MyAssertHandler(".\\game_mp\\g_player_corpse_mp.cpp", 364, 0, "%s", "corpseIndex < MAX_CLIENT_CORPSES");
     ServerDObj = Com_GetServerDObj(ent->s.number);
-    BG_UpdatePlayerDObj(-1, ServerDObj, &ent->s, &g_scr_data.playerCorpseInfo[corpseIndex].ci, 0);
+    BG_UpdatePlayerDObj(-1, ServerDObj, &ent->s, &g_scr_data.playerCorpseInfo[corpseIndex].ci, 0, &level_bgs);
     if (Com_GetServerDObj(ent->s.number))
         BG_PlayerAnimation(-1, &ent->s, &g_scr_data.playerCorpseInfo[corpseIndex].ci);
 }

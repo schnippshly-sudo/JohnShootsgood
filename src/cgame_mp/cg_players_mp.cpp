@@ -202,6 +202,9 @@ void __cdecl CG_Player(int32_t localClientNum, centity_s *cent)
             if (obj)
             {
                 bcassert(iClientNum, MAX_CLIENTS);
+                // Server frames may clear the shared BGS pointer between
+                // snapshot processing and the client entity render pass.
+                bgs = &cgameGlob->bgs;
                 ci = &cgameGlob->bgs.clientinfo[iClientNum];
                 BG_PlayerAnimation(localClientNum, p_nextState, ci);
                 if ((p_nextState->lerp.eFlags & 0x300) != 0)
@@ -472,11 +475,14 @@ void __cdecl CG_Corpse(int32_t localClientNum, centity_s *cent)
         ci = &cgs->corpseinfo[corpseIndex];
         obja = Com_GetClientDObj(p_nextState->number, localClientNum);
         FX_MarkEntUpdateBegin(&markUpdateContext, obja, 0, 0);
-        BG_UpdatePlayerDObj(localClientNum, obja, p_nextState, ci, 0);
+        BG_UpdatePlayerDObj(localClientNum, obja, p_nextState, ci, 0, &CG_GetLocalClientGlobals(localClientNum)->bgs);
         obj = Com_GetClientDObj(p_nextState->number, localClientNum);
         FX_MarkEntUpdateEnd(&markUpdateContext, localClientNum, p_nextState->number, obj, 0, 0);
         if (obj)
         {
+            // The unified host shares bgs between the MP server and client.
+            // Restore client ownership before updating this rendered corpse.
+            bgs = &CG_GetLocalClientGlobals(localClientNum)->bgs;
             BG_PlayerAnimation(localClientNum, p_nextState, ci);
             lightingOrigin[0] = cent->pose.origin[0];
             lightingOrigin[1] = cent->pose.origin[1];
@@ -517,7 +523,8 @@ void __cdecl CG_UpdatePlayerDObj(int32_t localClientNum, centity_s *cent)
             dobj,
             &cent->nextState,
             &cgameGlob->bgs.clientinfo[cent->nextState.clientNum],
-            0);
+            0,
+            &cgameGlob->bgs);
         dobja = Com_GetClientDObj(cent->nextState.clientNum, localClientNum);
         FX_MarkEntUpdateEnd(&markUpdateContext, localClientNum, cent->nextState.clientNum, dobja, 0, 0);
     }

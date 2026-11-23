@@ -1375,7 +1375,7 @@ void __cdecl ClientEndFrame(gentity_s *ent)
                 obj = Com_GetServerDObj(ent->s.number);
                 {
                     PROF_SCOPED("BG_UpdatePlayerDObj");
-                    BG_UpdatePlayerDObj(-1, obj, &ent->s, ci, ent->attachIgnoreCollision);
+                    BG_UpdatePlayerDObj(-1, obj, &ent->s, ci, ent->attachIgnoreCollision, &level_bgs);
                 }
                 {
                     PROF_SCOPED("BG_PlayerAnimation");
