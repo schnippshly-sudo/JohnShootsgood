@@ -2299,6 +2299,16 @@ void __cdecl CMD_VEH_SetVehicleTeam(scr_entref_t entref)
     {
         veh->team = 1;
     }
+
+#ifdef KISAK_MP
+    // The campaign vehicle scripts assign their authored script_team through
+    // this method after spawning the vehicle. MP's compass reads the packed
+    // team from entityState, not scr_vehicle::team, so keep the replicated
+    // team in sync while preserving the owner index in the upper bits.
+    const uint32_t teamAndOwnerIndex = static_cast<uint32_t>(ent->s.lerp.u.vehicle.teamAndOwnerIndex);
+    ent->s.lerp.u.vehicle.teamAndOwnerIndex =
+        (teamAndOwnerIndex & ~3u) | (static_cast<uint32_t>(veh->team) & 3u);
+#endif
 }
 
 void __cdecl CMD_VEH_NearGoalNotifyDist(scr_entref_t entref)
