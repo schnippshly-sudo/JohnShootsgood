@@ -1,0 +1,6234 @@
+{
+  "generated": "2026-11-23",
+  "sourceRevision": "322d196bcd780e66c2de9c411c08475f7edef4f2",
+  "workingTreeDirty": true,
+  "method": "Extracted literal ${SRC_DIR}/ paths from common_files.cmake plus sp_files.cmake and mp_files.cmake. Unified target additions are listed separately. This is a static manifest comparison, not CMake evaluation, post-preprocessor object/link proof, or behavioral parity proof.",
+  "inputSha256": {
+    "scripts/common_files.cmake": "cdce686559b47e6730c6d462b43048bf5fda1a1106a5fe4d605655e58a54495b",
+    "scripts/sp/sp_files.cmake": "8706e2cad50fb480a40af3f9a13d324917cbea28c6938b088262574680ceedec",
+    "scripts/mp/mp_files.cmake": "f34fe71d91e69b14b9f25970df938c534e8271f22673d7f4b1448bea5d0792fe",
+    "scripts/unified/CMakeLists.txt": "dd8f82b0bf00acc8232c21bdfccff1123734bfc9f9234c5a6525385b88fc6286"
+  },
+  "counts": {
+    "commonUnique": 520,
+    "spModeSpecific": 182,
+    "mpModeSpecific": 182,
+    "spAll": 702,
+    "mpAll": 702,
+    "shared": 524,
+    "spOnly": 178,
+    "mpOnly": 178,
+    "unifiedExplicitExtras": 7
+  },
+  "translationUnits": [
+    {
+      "path": "aim_assist/aim_assist.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "aim_assist/aim_assist.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "aim_assist/aim_target_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "aim_assist/aim_target.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "aim_assist/aim_target.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_actor_prone.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_actor_prone.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_animation_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_jump.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_local.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_mantle.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_misc.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_misctables.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_perks_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_pmove.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_public.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_slidemove.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_vehicles_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_weapons_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_weapons.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "bgame/bg_weapons.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "buildnumber.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_animtree_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_client_side_effects_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_compassfriendlies_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_consolecmds_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_draw_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_draw_net_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_ents_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_local_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_main_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_newDraw_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_players_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_pose_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_predict_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_public_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_scoreboard_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_servercmds_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_snapshot_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_vehicles_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame_mp/cg_view_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_actors.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_actors.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_ammocounter.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_camerashake.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_colltree.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_compass.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_compassfriendlies.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_compassfriendlies.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_consolecmds.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_consolecmds.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_draw_debug.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_draw_indicators.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_draw_reticles.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_draw.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_draw.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_drawtools.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_effects_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_ents.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_ents.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_event.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_hudelem.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_info.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_laser.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_local.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_localents.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_main.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_main.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_modelpreviewer.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_modelpreviewer.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_newdraw.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_newdraw.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_playerstate.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_pose_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_pose.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_pose.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_predict.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_predict.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_public.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_scoreboard.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_scoreboard.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_servercmds.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_servercmds.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_shellshock.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_snapshot.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_snapshot.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_vehicle_hud.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_vehicle_hud.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_view.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_view.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_visionsets.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_weapons.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/cg_world.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "cgame/offhandweapons.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_cgame_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_input.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_main_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_main_pc_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_net_chan_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_parse_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_pose_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_rank.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_scrn_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_ui_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/cl_voice.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client_mp/client_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_cgame.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_cin.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "client/cl_console.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "client/cl_debugdata.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "client/cl_demo_api.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_demo.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_demo.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_devgui.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "client/cl_input.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_input.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_keys.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "client/cl_main_pc.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_main.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_parse.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_parse.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_pose.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_pose.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_save.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_scrn.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_scrn.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_ui.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/cl_ui.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/client.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "client/con_channels.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "client/screen_placement.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "common/brush_edges.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "common/brush.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/database.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_assetnames.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_auth.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_file_load.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_load.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_memory.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_registry.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_stream_load.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_stream.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_stringtable_load.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_t4_collision.cpp",
+      "sp": 0,
+      "mp": 0,
+      "classification": "unified MP extra or conditional source",
+      "exists": true
+    },
+    {
+      "path": "database/db_t4_frontend_ui.cpp",
+      "sp": 0,
+      "mp": 0,
+      "classification": "unified MP extra or conditional source",
+      "exists": true
+    },
+    {
+      "path": "database/db_t4_oat_adapter.cpp",
+      "sp": 0,
+      "mp": 0,
+      "classification": "unified MP extra or conditional source",
+      "exists": true
+    },
+    {
+      "path": "database/db_t4_schema.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_t4.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "database/db_t4.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "devgui/devgui_input.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "devgui/devgui_util.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "devgui/devgui.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "devgui/devgui.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "DynEntity/DynEntity_client.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "DynEntity/DynEntity_client.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "DynEntity/DynEntity_coll.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "DynEntity/DynEntity_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "DynEntity/DynEntity_pieces.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_archive.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_beam.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_convert.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_draw.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_dvars.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_graph.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_marks.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_marks.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_postlight.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_profile.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_random.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_sort.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_sprite.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_system.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_system.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_update_util.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fx_update.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "EffectsCore/fxcurve.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game_mp/actor_mp_compat.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game_mp/actor_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_aim.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_animapi.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_badplace.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_corpse.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_death.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_dvars.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_event_listeners.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_events.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_exposed.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_fields.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_function_table.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_generic.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_lookat.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_navigation.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_negotiation.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_orientation.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_pain.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_physics.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_script_cmd.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_senses.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_spawner.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_state.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_team_move.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_threat.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/actor_zombie_exposed.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/g_actor_prone.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/pathnode_load_obj.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/pathnode.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/sentient_fields.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/actor_runtime/game/sentient.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_active_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_animscripted_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_animscripted_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_client_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_client_script_cmd_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_cmds_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_combat_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_main_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_main_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_misc_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_player_corpse_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_public_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_scr_helicopter.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_scr_main_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_sentient_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_spawn_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_trigger_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_utils_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_utils_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/g_vehicles_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/player_use_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game_mp/t4_path_data.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_aim.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_aim.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_animapi.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_animapi.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_animscripted.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_animscripted.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_badplace.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_badplace.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_common.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_corpse.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_corpse.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_cover_arrival.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_cover_arrival.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_cover.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_cover.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_death.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_death.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_dog_exposed.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_dog_exposed.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_event_listeners.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_event_listeners.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_events.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_events.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_exposed.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_exposed.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_fields.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_fields.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_function_table.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_generic.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_generic.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_grenade.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_grenade.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_lookat.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_lookat.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_navigation.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_navigation.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_negotiation.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_negotiation.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_orientation.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_orientation.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_pain.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_pain.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_physics.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_physics.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_script_cmd.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_script_cmd.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_senses.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_senses.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_spawner.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_spawner.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_state.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_state.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_suppression.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_suppression.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_team_move.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_team_move.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_threat.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_threat.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_turret.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor_turret.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/actor.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/ai_history.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/ai_history.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/bullet.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/bullet.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/enthandle.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/enthandle.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_active.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_actor_prone.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_actor_prone.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_animscripted.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_bsp.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_bsp.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_client_fields.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_client_script_cmd.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_client.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_cmds.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_combat.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_debug.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_demo_api.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_helicopter.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_hudelem.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_items.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_load_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_local.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_main.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_main.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_misc.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_missile.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_mover.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_net_bypass_api.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_public.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_save.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_save.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_scr_db.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_scr_load_obj.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_scr_load_obj.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_scr_main.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_scr_main.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_scr_mover.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_scr_vehicle.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_spawn.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_svcmds.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_targets.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_trigger.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_utils.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_vehicle_path.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_vehicle_path.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/g_weapon_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/g_weapon.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/game_public.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/mission_dvarlist.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/pathnode_load_obj.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/pathnode_load_obj.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/pathnode.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/pathnode.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/player_use.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/player_use.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/savedevice_pc.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/savedevice.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/savememory.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/savememory.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/sentient_fields.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/sentient_fields.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/sentient_script_cmd.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/sentient.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/sentient.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/teams.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "game/turret.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "game/turret.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/fxprimitives.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_add_bsp.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_add_cmdbuf.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_add_staticmodel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_add_staticmodel.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_bsp_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_bsp.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_bsp.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_buffers.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_buffers.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_cinematic.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_cinematic.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_cmdbuf.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_cmdbuf.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_cmds.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_cmds.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_debug_alloc.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_debug.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_debug.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_devgui.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_devgui.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dobj_skin.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dobj_skin.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dpvs_dynmodel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dpvs_entity.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dpvs_sceneent.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dpvs_static.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dpvs.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dpvs.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_bsp.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_bsp.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_lit.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_lit.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_material.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_material.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_method.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_method.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_pixelshader.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_shadowable_light.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_shadowable_light.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_staticmodel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_staticmodel.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_sunshadow.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_sunshadow.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_xmodel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_draw_xmodel.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_drawsurf.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_drawsurf.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dvars.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_dvars.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_fog.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_fog.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_font.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_font.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_gfx.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_image_load_common.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_image_load_db.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_image_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_image_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_image_wavelet.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_image.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_image.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_imagedecode.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_init.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_init.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_light_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_light.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_light.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_marks.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_marks.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_material_load_db.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_material_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_material_override.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_material.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_material.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_meshdata.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_meshdata.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model_lighting.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model_lighting.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model_pose.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model_pose.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model_skin_sse.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model_skin.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model_skin.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_model.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_outdoor.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_outdoor.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_pixelcost_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_pixelcost_load_obj.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_pretess.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_pretess.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_primarylights.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_primarylights.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_reflection_probe_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_reflection_probe.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_reflection_probe.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_rendercmds.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_rendercmds.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_rendertarget.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_rendertarget.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_scene.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_scene.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_screenshot.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_screenshot.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_setstate_d3d.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_setstate_d3d.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_shade.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_shade.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_shadowcookie.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_shadowcookie.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_sky.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_sky.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_spotshadow.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_spotshadow.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_state_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_state.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_state.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_staticmodel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_staticmodel.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_staticmodelcache.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_staticmodelcache.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_sunshadow.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_sunshadow.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_t4_preview.cpp",
+      "sp": 0,
+      "mp": 0,
+      "classification": "unified MP extra or conditional source",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_texturemem.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_texturemem.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_utils.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_warn.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_water_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_water.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_water.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_workercmds_common.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_workercmds_common.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_workercmds.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_workercmds.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_xsurface.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/r_xsurface.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_backend.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_backend.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_debug.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_debug.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_depthprepass.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_depthprepass.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_draw3d.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_draw3d.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_drawprofile.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_drawprofile.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_fog.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_fog.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_imagefilter.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_imagefilter.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_imagetouch.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_light.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_light.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_logfile.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_logfile.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_pixelcost.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_pixelcost.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_postfx.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_postfx.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_shade.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_shade.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_shadowcookie.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_shadowcookie.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_showcollision.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_showcollision.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_sky.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_sky.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_spotshadow.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_spotshadow.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_state.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_state.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_stats.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_stats.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_sunshadow.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_sunshadow.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_tess.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_tess.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_uploadshaders.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "gfx_d3d/rb_uploadshaders.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/decode.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/directsound.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/encode.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/play_dsound.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/record_dsound.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/arch.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/bits.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/cb_search_arm4.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/cb_search_sse.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/cb_search.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/cb_search.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/exc_10_16_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/exc_10_32_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/exc_20_32_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/exc_5_256_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/exc_5_64_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/exc_8_128_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/filters_arm4.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/filters_sse.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/filters.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/filters.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/fixed_arm4.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/fixed_arm5e.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/fixed_debug.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/fixed_generic.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/gain_table_lbr.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/gain_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/hexc_10_32_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/hexc_table.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/high_lsp_tables.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/jitter.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/lbr_48k_tables.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/lpc.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/lpc.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/lsp_tables_nb.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/lsp.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/lsp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/ltp_arm4.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/ltp_sse.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/ltp.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/ltp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/math_approx.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/math_approx.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/mdf.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/misc.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/misc.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/modes.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/modes.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/nb_celp.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/nb_celp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/preprocess.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/quant_lsp.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/quant_lsp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/sb_celp.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/sb_celp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/smallft.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/smallft.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/speex_callbacks.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/speex_header.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/speex.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/stack_alloc.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/stereo.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/vbr.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/vbr.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/vq_arm4.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/vq_sse.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/vq.c",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "groupvoice/speex/vq.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_kernel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_kernel.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_quadtreespace.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_space_internal.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_space.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_std.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_std.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_transform.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_transform.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_trimesh_box.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_trimesh_internal.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_trimesh_KISAK.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_util.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/collision_util.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/error.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/export-dif.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/fastdot.c",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/fastldlt.c",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/fastlsolve.c",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/fastltsolve.c",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/joint.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/joint.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/mass.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/matrix.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/objects.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/obstack.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/ode.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/odemath.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/quickstep.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/quickstep.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/rotation.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/stack.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/timer.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/util.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/ode/util.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/phys_coll_boxbrush.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/phys_coll_capsulebrush.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/phys_coll_cylinderbrush.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/phys_coll_local.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/phys_contacts.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/phys_local.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/phys_ode.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/phys_world_collision.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "physics/physpreset_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/bitarray.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_load.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_mesh.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_showcollision.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_staticmodel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_test.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_trace.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_tracebox.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cm_world.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cmd.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/cmd.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_bsp_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_bsp.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_bsp.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_fileaccess.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_fileaccess.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_pack.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_pack.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_playerprofile.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_playerprofile.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/com_profilemapload.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/common.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/dl_main.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/dl_main.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/dobj_management.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/ent.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/files.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/files.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/graph.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/graph.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/huffman.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/huffman.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/md4.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/md4.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/mem_track.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/mem_track.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/msg_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/msg_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/msg.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/msg.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/net_chan_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/net_chan_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/net_chan.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/net_chan.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/qcommon.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/session_roster.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/session_roster.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/statmonitor.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/sv_msg_write_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/sv_msg_write_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "qcommon/threads_interlock.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/threads.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/threads.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/unzip.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "qcommon/unzip.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ragdoll/ragdoll_controller.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ragdoll/ragdoll_quat.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ragdoll/ragdoll_update.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ragdoll/ragdoll.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ragdoll/ragdoll.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_animtree.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_animtree.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_compiler.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_compiler2.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_const.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_const.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_debugger.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_debugger.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_evaluate.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_evaluate.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_main.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_main.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_memorytree.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_memorytree.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_parser.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_parser.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_parsetree.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_parsetree.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_readwrite.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "script/scr_readwrite.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "script/scr_stringlist.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_stringlist.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_variable.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_variable.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_vm.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_vm.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_yacc_structs.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_yacc.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "script/scr_yacc2.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "server_mp/server_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_archive_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_ccmds_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_client_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_init_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_main_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_main_pc_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_net_chan_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_snapshot_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_snapshot_profile_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/sv_voice_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server_mp/ucmds.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/server.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_ccmds.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_client.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_demo.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_game.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "server/sv_game.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "server/sv_init.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_main.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_public.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_save.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_snapshot.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "server/sv_world.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "server/sv_world.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_driver_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_driver_openal.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_driver.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_local.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_mss.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_openal.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_public.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_t4_wave.cpp",
+      "sp": 0,
+      "mp": 0,
+      "classification": "unified MP extra or conditional source",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_t4_xwma.cpp",
+      "sp": 0,
+      "mp": 0,
+      "classification": "unified MP extra or conditional source",
+      "exists": true
+    },
+    {
+      "path": "sound/snd_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "sound/snd.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "stringed/stringed_hooks.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "stringed/stringed_hooks.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "stringed/stringed_ingame.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "stringed/stringed_ingame.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui_mp/ui_gameinfo_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "ui_mp/ui_main_mp.cpp",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "ui_mp/ui_mp.h",
+      "sp": 0,
+      "mp": 1,
+      "classification": "MP-only path",
+      "exists": true
+    },
+    {
+      "path": "ui/keycodes.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/mission.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_atoms.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_component.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_expressions_logicfunctions.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_expressions.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_localvars.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_main.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_shared_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_shared.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_shared.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "ui/ui.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "unified/unified_runtime.cpp",
+      "sp": 0,
+      "mp": 0,
+      "classification": "unified MP extra or conditional source",
+      "exists": true
+    },
+    {
+      "path": "universal/aabbtree.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/aabbtree.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/assertive.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/assertive.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/base64.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/base64.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_constantconfigstrings.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_constantconfigstrings.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_convexhull.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_convexhull.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_files.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_files.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_loadutils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_math_anglevectors.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_math.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_math.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_memory.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_memory.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_shared.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_sndalias_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_sndalias.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_sndalias.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/com_stringtable.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/dvar_cmds.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/dvar.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/fft.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/fft.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/memfile.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/memfile.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/physicalmemory.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/physicalmemory.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/pool_allocator.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/pool_allocator.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/profile.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/profile.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/q_parse.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/q_parse.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/q_shared.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/q_shared.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/surfaceflags.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/surfaceflags.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/timing.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/timing.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/win_common.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "universal/win_shared.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/kisakcod.rc",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_configure.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_configure.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_input.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_input.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_local.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_localize.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_localize.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_main.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_net_debug.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_net_debug.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_net.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_net.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_steam.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_steam.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_storage.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_storage.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_syscon.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_voice.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "win32/win_wndproc.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/dobj_skel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/dobj_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/dobj_utils.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/dobj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/dobj.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim_calc.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim_calc.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim_load_db.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim_public.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim_readwrite.cpp",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim_readwrite.h",
+      "sp": 1,
+      "mp": 0,
+      "classification": "SP-only path",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xanim.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xmodel_load_obj.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xmodel_load_phys_collmap.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xmodel_utils.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xmodel.cpp",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    },
+    {
+      "path": "xanim/xmodel.h",
+      "sp": 1,
+      "mp": 1,
+      "classification": "shared path in SP/MP source manifests",
+      "exists": true
+    }
+  ]
+}
