@@ -1,9 +1,9 @@
 {
-  "generatedAt": "2026-11-23T13:46:10.664Z",
-  "sourceSnapshot": "Current dirty source at HEAD 6af013c3b895719728865a47d5c323ac9b2f39ab; registry evidence and provider source hashes are embedded in the registry audit.",
+  "generatedAt": "2026-11-23T14:04:42.073Z",
+  "sourceSnapshot": "Current dirty source at HEAD 3071878bfd9426ac5501ef5852c1d542c1d3f3a6; registry evidence and provider source hashes are embedded in the registry audit.",
   "summary": {
     "sourceRevision": {
-      "gitHead": "6af013c3b895719728865a47d5c323ac9b2f39ab",
+      "gitHead": "3071878bfd9426ac5501ef5852c1d542c1d3f3a6",
       "workingTreeDirty": true,
       "evidenceFiles": [
         {

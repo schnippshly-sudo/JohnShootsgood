@@ -1,6 +1,6 @@
 # CoD4 bog_b Script Dependency Audit
 
-Generated 2026-11-23T13:36:17.199Z. This is a read-only source/registry preflight, not proof of script-link or runtime behavior.
+Generated 2026-11-23T14:04:30.228Z. This is a read-only source/registry preflight, not proof of script-link or runtime behavior.
 
 ## Load roots and dependency closure
 
