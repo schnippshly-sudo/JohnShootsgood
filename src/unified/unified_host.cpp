@@ -1,6 +1,7 @@
 #include "unified_runtime_api.h"
 #include "unified_shared_settings.h"
 #include "../database/t4_retail_maps.h"
+#include "../game_mp/iw3_campaign_coop.h"
 
 #include <shellapi.h>
 #include <filesystem>
@@ -333,13 +334,7 @@ void AppendSharedSettings(std::string &commandLine)
 
 bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
 {
-	if (_stricmp(mapName.c_str(), "bog_a") == 0 || _stricmp(mapName.c_str(), "bog_b") == 0)
-	{
-		if (mode)
-			*mode = KISAK_UNIFIED_MODE_SP;
-		return true;
-	}
-	if (_stricmp(mapName.c_str(), "mp_crash") == 0)
+	if (IsIW3CampaignMapName(mapName.c_str()) || IsIW3MultiplayerMapName(mapName.c_str()))
 	{
 		if (mode)
 			*mode = KISAK_UNIFIED_MODE_MP;
@@ -349,7 +344,9 @@ bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
 	if (kind != T4RetailMapKind::Unknown)
 	{
 		if (mode)
-			*mode = kind == T4RetailMapKind::Campaign ? KISAK_UNIFIED_MODE_SP : KISAK_UNIFIED_MODE_MP;
+			// Campaign T4 worlds use the existing network-capable MP runtime's
+			// T4 script/entity bootstrap. The SP frontend must not intercept them.
+			*mode = KISAK_UNIFIED_MODE_MP;
 		return true;
 	}
 	return false;

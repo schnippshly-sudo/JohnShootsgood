@@ -3,8 +3,11 @@
 #include "../database/t4_retail_maps.h"
 
 #include <client/client.h>
+#include <database/database.h>
 #ifndef KISAK_SP
 #include <client_mp/client_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
+#include <server_mp/server_mp.h>
 #endif
 #include <qcommon/cmd.h>
 #include <qcommon/qcommon.h>
@@ -473,13 +476,13 @@ bool IsSafeMapName(const char *mapName)
 
 int ModeForMap(const char *mapName)
 {
-	if (_stricmp(mapName, "bog_a") == 0 || _stricmp(mapName, "bog_b") == 0)
-		return KISAK_UNIFIED_MODE_SP;
-	if (_stricmp(mapName, "mp_crash") == 0)
+#ifndef KISAK_SP
+	if (DB_IsIW3CampaignSession(mapName))
+		return KISAK_UNIFIED_MODE_MP;
+#endif
+	if (IsIW3CampaignMapName(mapName) || IsIW3MultiplayerMapName(mapName))
 		return KISAK_UNIFIED_MODE_MP;
 	const auto kind = T4ClassifyRetailMap(mapName);
-	if (kind == T4RetailMapKind::Campaign)
-		return KISAK_UNIFIED_MODE_SP;
 	if (kind != T4RetailMapKind::Unknown)
 		return KISAK_UNIFIED_MODE_MP;
 	return 0;
