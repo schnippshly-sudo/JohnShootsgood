@@ -11,6 +11,7 @@
 #include <script/scr_stringlist.h>
 #include "../game_mp/actor_mp.h"
 #include <database/db_t4_oat_adapter.h>
+#include "../../iw3_campaign_coop.h"
 #include <qcommon/qcommon.h>
 
 AnimScriptList *g_animScriptTable[MAX_AI_SPECIES] = {};
@@ -35,15 +36,16 @@ namespace
 void T4Actor_CaptureGenericHumanAnimTree()
 {
     s_t4GenericHumanAnimTree = nullptr;
-    if (!DB_IsT4CoopSession())
+    if (!DB_IsT4CoopSession()
+        && !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         return;
 
-    // BO1 SP resolves and retains this tree during level startup, then creates
-    // actor instances from it later. Kisak's Scr_FindAnimTree lookup is only
-    // valid before Scr_EndLoadAnimTrees(), so retain the WaW tree at precache.
+    // Retain the content profile's generic human tree during script/animation
+    // loading; Scr_FindAnimTree is unavailable after Scr_EndLoadAnimTrees().
     const scr_animtree_t tree = Scr_FindAnimTree("generic_human");
     if (!tree.anims)
-        Com_Error(ERR_DROP, "Could not find actor animation tree '%s'", "generic_human");
+        Com_Error(ERR_DROP, "Could not find %s actor animation tree '%s'",
+            DB_IsT4CoopSession() ? "WaW" : "CoD4", "generic_human");
     s_t4GenericHumanAnimTree = tree.anims;
 }
 
@@ -91,7 +93,9 @@ void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
         { &AnimScriptList::grenade_return_throw, "animscripts/grenade_return_throw" },
         { &AnimScriptList::init, "animscripts/init" },
         { &AnimScriptList::pain, "animscripts/pain" },
-        { &AnimScriptList::react, "animscripts/react" },
+        // The CoD4 retail raw script set has no animscripts/react.gsc, and the
+        // actor runtime does not dispatch this table slot. Leave it empty
+        // instead of probing for a file the campaign never shipped.
         { &AnimScriptList::move, "animscripts/move" },
         { &AnimScriptList::scripted, "animscripts/scripted" },
         { &AnimScriptList::stop, "animscripts/stop" },
@@ -104,6 +108,10 @@ void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
         for (const AnimScriptEntry &entry : humanScripts)
             T4Actor_LoadAnimScript(s_t4HumanAnimScripts.*entry.slot, entry.filename);
         g_animScriptTable[AI_SPECIES_HUMAN] = &s_t4HumanAnimScripts;
+        // CoD4 SP's human animscript table uses this same init label when an
+        // actor enters AIS_SCRIPTEDANIM. Keep the campaign MP adapter on the
+        // retail script path instead of substituting a WaW-only animation.
+        s_t4ScriptedAnimInitHandle = GScr_LoadScriptAndLabel("animscripts/scripted", "init", 1);
     }
 
     if (loadZombie)
@@ -126,7 +134,8 @@ void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
         };
         for (const AnimScriptEntry &entry : zombieScripts)
             T4Actor_LoadAnimScript(s_t4ZombieAnimScripts.*entry.slot, entry.filename, true);
-        s_t4ScriptedAnimInitHandle = GScr_LoadScriptAndLabel("animscripts/scripted", "init", 1);
+        if (!s_t4ScriptedAnimInitHandle)
+            s_t4ScriptedAnimInitHandle = GScr_LoadScriptAndLabel("animscripts/scripted", "init", 1);
         g_animScriptTable[AI_SPECIES_ZOMBIE] = &s_t4ZombieAnimScripts;
     }
 
@@ -293,7 +302,9 @@ void __fastcall Actor_ScriptedAnim_Finish(actor_s *self, ai_state_t nextState)
 
 bool __cdecl Actor_QueueScriptedAnim(actor_s *self, float rate, float blendTime)
 {
-    if (!self || !self->ent || self->species != AI_SPECIES_ZOMBIE
+    const bool iw3CampaignHuman = self && self->species == AI_SPECIES_HUMAN
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    if (!self || !self->ent || (self->species != AI_SPECIES_ZOMBIE && !iw3CampaignHuman)
         || !self->Physics.bIsAlive || !(rate > 0.0f) || !(blendTime >= 0.0f)
         || !g_animScriptTable[self->species] || !g_animScriptTable[self->species]->scripted.func
         || !T4Actor_GetScriptedAnimInitHandle())
@@ -323,7 +334,10 @@ bool __cdecl Actor_BeginScriptedAnim(actor_s *self, const float *origin, const f
     unsigned int anim, unsigned int root, unsigned int notifyName, unsigned int animMode,
     float rate, float blendTime)
 {
-    if (!self || !self->ent || !origin || !angles || self->species != AI_SPECIES_ZOMBIE
+    const bool iw3CampaignHuman = self && self->species == AI_SPECIES_HUMAN
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    if (!self || !self->ent || !origin || !angles
+        || (self->species != AI_SPECIES_ZOMBIE && !iw3CampaignHuman)
         || !self->Physics.bIsAlive || self->simulatedStateLevel < 0
         || self->eSimulatedState[self->simulatedStateLevel] != AIS_SCRIPTEDANIM)
         return false;
@@ -380,7 +394,10 @@ bool __cdecl Actor_BeginScriptedAnim(actor_s *self, const float *origin, const f
 
 void __cdecl Actor_ScriptedAnim_Notify(gentity_s *ent, unsigned int notifyName, unsigned int notetrackName)
 {
-    if (!ent || !ent->actor || ent->actor->species != AI_SPECIES_ZOMBIE)
+    if (!ent || !ent->actor
+        || (ent->actor->species != AI_SPECIES_ZOMBIE
+            && !(ent->actor->species == AI_SPECIES_HUMAN
+                && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))))
         return;
 
     T4ActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(ent->actor)->scriptedAnim;
@@ -390,7 +407,7 @@ void __cdecl Actor_ScriptedAnim_Notify(gentity_s *ent, unsigned int notifyName, 
 
     scripted.notetrackEnded = true;
     Com_Printf(CON_CHANNEL_SERVER,
-        "T4 scripted actor end notetrack: entity %d animation %s elapsed %d ms.\n",
+        "Scripted actor end notetrack: entity %d animation %s elapsed %d ms.\n",
         ent->s.number, XAnimGetAnimName(XAnimGetAnims(G_GetActorAnimTree(ent->actor)), scripted.anim),
         level.time - scripted.startTime);
 }
