@@ -1,0 +1,73 @@
+{
+  "generated": "2026-11-23",
+  "sourceRevision": "dd2278702fc1b01fbe7739ee388dce48fa1a144a",
+  "interpretation": "Compiled, profile-reachable, behavior-correct, and runtime-verified are separate properties. This matrix records bounded source and gameplay evidence; unknown means not established, not false.",
+  "profiles": [
+    {
+      "name": "CoD4 singleplayer campaign",
+      "mpRuntimeCompiled": true,
+      "profileReachable": "Partial: initial unified campaign entry is Bog B only; continuation after an active IW3 campaign session routes through MP.",
+      "correctContentProfileEvidence": "CoD4 campaign asset/session descriptor and adapters exist; Bog B was loaded.",
+      "gameplayVerified": ["bog_b startup and visible player/weapon", "spmap bog_b route", "SP/MP front-end switch in same process"],
+      "unverified": ["other mission bootstrap", "mission selection launch", "campaign progression", "multi-client co-op", "checkpoint restore"]
+    },
+    {
+      "name": "CoD4 conventional multiplayer",
+      "mpRuntimeCompiled": true,
+      "profileReachable": "Yes for standard MP maps.",
+      "correctContentProfileEvidence": "Crash and Castle selected ordinary CoD4 MP map paths.",
+      "gameplayVerified": ["mp_crash startup, player/weapon/HUD", "mp_castle startup, player/weapon/HUD"],
+      "unverified": ["FFA/team policy matrix", "multiple network clients", "bots", "mixed players and actors"]
+    },
+    {
+      "name": "CoD4 co-op campaign",
+      "mpRuntimeCompiled": true,
+      "profileReachable": "Partial: Bog B boot and campaign continuation route exist.",
+      "correctContentProfileEvidence": "Bog B campaign session and zero map-center snapshot correction were exercised.",
+      "gameplayVerified": ["single-client Bog B startup/spawn"],
+      "unverified": ["multi-client synchronization", "campaign combat/progression", "checkpoint restore", "other campaign missions"]
+    },
+    {
+      "name": "World at War singleplayer campaign",
+      "mpRuntimeCompiled": true,
+      "profileReachable": "T4 retail map route uses the MP runtime; no campaign map was launched in this audit.",
+      "correctContentProfileEvidence": "T4 OAT asset adapter and campaign descriptor paths exist; per-map closure not established.",
+      "gameplayVerified": [],
+      "unverified": ["all listed campaign maps", "actor and sentient script contracts", "navigation", "vehicles/turrets", "mission flow", "save behavior"]
+    },
+    {
+      "name": "World at War multiplayer",
+      "mpRuntimeCompiled": true,
+      "profileReachable": "T4 MP map route exists.",
+      "correctContentProfileEvidence": "Castle MP zone path selected.",
+      "gameplayVerified": ["mp_castle startup, player/weapon/HUD"],
+      "unverified": ["multiple clients", "gametype policies", "other MP maps", "cross-profile transition regressions"]
+    },
+    {
+      "name": "World at War Zombies",
+      "mpRuntimeCompiled": true,
+      "profileReachable": "T4 Zombies route selected through MP runtime.",
+      "correctContentProfileEvidence": "nazi_zombie_prototype assets/world loaded through T4 adapter.",
+      "gameplayVerified": ["prototype startup, active client/server, visible player/weapon"],
+      "unverified": ["round progression", "zombie actor query/AI", "attacks and damage", "dismemberment/corpses", "save/restart semantics"],
+      "knownErrors": ["repeated script-expression parser errors during initialization"]
+    }
+  ],
+  "subsystems": [
+    {"name":"player movement/view/damage","compiled":"MP baseline plus profile adapters","reachable":"standard MP and tested startup paths","behaviorCorrect":"partial evidence only","verified":"first-person spawn and weapon rendering on all four test maps; user accepts movement/look from visible spawn","classification":"B by profile"},
+    {"name":"script compiler/VM/threads/notifies","compiled":"shared VM/compiler in MP runtime","reachable":"campaign/T4 dispatch adapters partial","behaviorCorrect":"not established across script corpus","verified":"Bog B startup; Nacht parser errors remain","classification":"B"},
+    {"name":"actors/sentients/lifecycle","compiled":"shared MP actor runtime; T4 adapters","reachable":"CoD4 human campaign and T4 route partial","behaviorCorrect":"Bog B metadata/spawn fixes accepted; T4 query/spawn stubs remain","verified":"Bog B actor evidence from retained handoffs; final Nacht actor behavior untested","classification":"B/C"},
+    {"name":"AI/navigation/sensing","compiled":"MP actor AI sources","reachable":"T4 navigation adapter partial","behaviorCorrect":"profile/species parity not established","verified":"not systematically verified","classification":"B/C"},
+    {"name":"animation/skeletal interpolation","compiled":"shared XAnim plus MP and T4 adapters","reachable":"human and T4 profiles with distinct asset data","behaviorCorrect":"Bog B human correction accepted; T4 semantics separate","verified":"Bog B retained visual acceptance; Zombies animation matrix untested","classification":"B"},
+    {"name":"death/corpses/ragdolls","compiled":"shared corpse/ragdoll sources and adapters","reachable":"human campaign; T4 profile partial","behaviorCorrect":"Bog B human corpse correction accepted; zombie-specific policy unknown","verified":"not cross-profile","classification":"B"},
+    {"name":"teams/targeting/identity","compiled":"MP actor/player snapshot and HUD paths","reachable":"Bog B and conventional MP profile","behaviorCorrect":"Bog B ally/enemy colors and name accepted","verified":"Bog B retained evidence; Crash/Castle player HUD only","classification":"B"},
+    {"name":"vehicles/turrets/scripted motion","compiled":"MP vehicle and campaign adapters","reachable":"per-profile, some CoD4 campaign paths","behaviorCorrect":"known mission-specific gaps remain","verified":"no final vehicle combat test","classification":"B/C"},
+    {"name":"entity snapshots/map origin","compiled":"MP snapshot wire paths with profile widths","reachable":"ordinary MP and IW3 campaign","behaviorCorrect":"map center correction committed","verified":"Bog B origin behavior retained; Crash/Castle startup","classification":"A for bounded origin/MP smoke; B overall"},
+    {"name":"collision/movers/physics","compiled":"shared MP collision/movement and profile providers","reachable":"T4 OAT collision adapter and IW3 paths","behaviorCorrect":"complete parity not assessed","verified":"not systematically verified","classification":"B"},
+    {"name":"HUD/UI/objectives/cinematics","compiled":"MP UI/HUD plus shared systems","reachable":"SP front-end and Mission Select page partial","behaviorCorrect":"menu script/code zone gap; objective parity unknown","verified":"front-end switch and page render only","classification":"B"},
+    {"name":"audio/FX/vision/assets","compiled":"shared systems plus T4 asset provider","reachable":"tested maps and configured fastfiles","behaviorCorrect":"per-map closure not established; warnings retained","verified":"startup only; Miles 7.2e retained","classification":"B"},
+    {"name":"mission lifecycle/progression","compiled":"campaign script adapters","reachable":"Bog B start and map route partial","behaviorCorrect":"failure retry is not SP checkpoint restore","verified":"spmap bog_b startup only","classification":"B/C"},
+    {"name":"save/checkpoint/persistent state","compiled":"VM graph/archive probe scaffolding","reachable":"save callbacks return failure or warn without backend","behaviorCorrect":"no full world snapshot or restore","verified":"none","classification":"C"},
+    {"name":"unified host/runtime reset","compiled":"one MP gameplay DLL, unified executable","reachable":"SP/MP front-end and selected map routes","behaviorCorrect":"observed same-process switching; limited route set","verified":"SP/MP switch and Bog B transition","classification":"B; duplicate SP gameplay host is D under unified architecture"}
+  ]
+}

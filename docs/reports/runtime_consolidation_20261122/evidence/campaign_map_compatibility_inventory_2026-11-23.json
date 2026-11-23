@@ -1,0 +1,1082 @@
+[
+  {
+    "family": "CoD4 SP campaign",
+    "map": "ac130",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "aftermath",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "airlift",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "airplane",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "ambush",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "armada",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "blackout",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "bog_a",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Recognized as CoD4 campaign, but direct MP entry explicitly rejected",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "bog_b",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Recognized; final-candidate gameplay smoke passed",
+    "lastGameplayVerification": "2026-11-23 final candidate, active MP client/server and visible player/weapon"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "cargoship",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "coup",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "hunted",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "icbm",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "jeepride",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "launchfacility_a",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "launchfacility_b",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "scoutsniper",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "simplecredits",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "sniperescape",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "village_assault",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "village_defend",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
+    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "ber1",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "ber2",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "ber3",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "ber3b",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "mak",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "oki2",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "oki3",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "pby_fly",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "pel1",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "pel1a",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "pel1b",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "pel2",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "see1",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "see2",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War campaign",
+    "map": "sniper",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": false,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
+    "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
+    "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War Zombies",
+    "map": "nazi_zombie_asylum",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path through MP runtime",
+    "nativeDependencies": "Shared actor/runtime adapter plus zombie-specific script and asset requirements",
+    "knownBlockers": "Not dynamically tested; per-map dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War Zombies",
+    "map": "nazi_zombie_factory",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path through MP runtime",
+    "nativeDependencies": "Shared actor/runtime adapter plus zombie-specific script and asset requirements",
+    "knownBlockers": "Not dynamically tested; per-map dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War Zombies",
+    "map": "nazi_zombie_prototype",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path through MP runtime",
+    "nativeDependencies": "Shared actor/runtime adapter plus zombie-specific script and asset requirements",
+    "knownBlockers": "Fresh MP smoke reached active client/server and visible player/weapon; repeated script-expression parse errors",
+    "lastGameplayVerification": "2026-11-23 final candidate, initialization and spawn only"
+  },
+  {
+    "family": "World at War Zombies",
+    "map": "nazi_zombie_sumpf",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "T4 retail map classifier/wawmap path through MP runtime",
+    "nativeDependencies": "Shared actor/runtime adapter plus zombie-specific script and asset requirements",
+    "knownBlockers": "Not dynamically tested; per-map dependencies unclassified",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_airfield",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_airfield",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_asylum",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_asylum",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_bgate",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_bgate",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_castle",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_castle",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "2026-11-23 final candidate smoke, active client/server and visible player/weapon"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_courtyard",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_courtyard",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_docks",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_docks",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_dome",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_dome",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_downfall",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_downfall",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_drum",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_drum",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_hangar",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_hangar",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_kneedeep",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_kneedeep",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_kwai",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_kwai",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_makin_day",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_makin_day",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_makin",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_makin",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_nachtfeuer",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_nachtfeuer",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_outskirts",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_outskirts",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_roundhouse",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_roundhouse",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_seelow",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_seelow",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_shrine",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_shrine",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_stalingrad",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_stalingrad",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_suburban",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_suburban",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_subway",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_subway",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_vodka",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_vodka",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_backlot",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_bloc",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_bog",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_broadcast",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_carentan",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_cargoship",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_citystreets",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_convoy",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_countdown",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_crash_snow",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_crash",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "2026-11-23 final candidate smoke, active client/server and visible player/weapon"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_creek",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_crossfire",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_farm",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_killhouse",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_overgrown",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_pipeline",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_shipment",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_showdown",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_strike",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_test",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_vacant",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing MP map route",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Not run in this audit",
+    "lastGameplayVerification": "None in this task"
+  }
+]
