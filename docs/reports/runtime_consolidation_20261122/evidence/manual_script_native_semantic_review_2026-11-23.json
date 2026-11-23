@@ -1,0 +1,63 @@
+{
+  "generated": "2026-11-23",
+  "sourceRevision": "f4297c599cfdf33dda5a077ad4aaedd4885042ad",
+  "scope": "Manual source-level review of two SP script natives observed blocking current CoD4 campaign launch routes. Investigation only; no runtime behavior was added.",
+  "findings": [
+    {
+      "name": "getcommandfromkey",
+      "receiverType": "global",
+      "classification": "C. Missing and required for the current campaign prompt path; profile semantics need an MP design",
+      "spContract": {
+        "registration": "src/game/g_scr_main.cpp:513",
+        "implementation": "src/game/g_scr_main.cpp:2178-2186",
+        "argument": "Reads script string argument 0 as a key name.",
+        "return": "Returns the command bound to that key as a string; returns an empty string when the key helper returns null.",
+        "sideEffects": "Read-only lookup; no script-visible state mutation.",
+        "helper": "src/client/cl_keys.cpp:2192 (also in common_files.cmake, so the helper source is part of the MP source manifest). The helper reads playerKeys[0].keys[key].binding."
+      },
+      "mpContract": {
+        "registration": "No provider in src/game_mp/g_scr_main_mp.cpp or its current MP resolver.",
+        "availableCode": "The shared client helper CL_GetCommandFromKey exists, but the MP game-script registry does not expose this SP wrapper.",
+        "classificationRationale": "The missing name is a real runtime script-compile blocker, but a server-global lookup of playerKeys[0] does not define correct per-client behavior for network co-op. A direct alias preserves the single-player storage choice only; it does not establish a multiplayer contract."
+      },
+      "retailCallSites": [
+        "Call of Duty 4/raw/maps/killhouse_code.gsc:1913-1937",
+        "Call of Duty 4/raw/maps/cargoship_code.gsc:4623-4647",
+        "Call of Duty 4/raw/maps/scoutsniper_code.gsc:4094-4118"
+      ],
+      "observedPurpose": "Builds controller and keyboard action-to-binding labels for the campaign prompt flow.",
+      "runtimeEvidence": "evidence/mission_select_attempt_2026-11-23.txt and evidence/mission_select_games_mp_2026-11-23.log: F.N.G. selection reaches Killhouse script compilation and stops at killhouse_code.gsc:1913 on the unresolved name before active gameplay.",
+      "affectedProfiles": ["CoD4 campaign"],
+      "acceptanceTest": "Launch the SP Mission Select F.N.G. route in the MP-derived runtime, complete script loading, and verify prompt bindings reflect the intended local player's keyboard/controller bindings; define and test behavior for multiple co-op clients before enabling the provider for network co-op.",
+      "phaseBRecommendation": "Design a player-scoped/client-owned prompt-binding query for co-op, or prove that the campaign session contract is single-local-client and expose the existing helper only under that profile. Do not add a bare global alias and call it universal parity.",
+      "confidence": "High for SP contract and current missing MP registration; medium for the exact cross-profile design because only the single-player helper contract is available in source."
+    },
+    {
+      "name": "setlookattext",
+      "receiverType": "generic entity method",
+      "classification": "C. Missing and required for the authored drone prompt behavior; generic MP consumer parity is unverified",
+      "spContract": {
+        "registration": "src/game/g_scr_main.cpp:417",
+        "implementation": "src/game/g_scr_main.cpp:9897-9912",
+        "arguments": "Reads argument 0 as a constant string into gentity_s.lookAtText0; if a second argument exists, reads argument 1 as an interned constant string into lookAtText1.",
+        "return": "No script return value.",
+        "sideEffects": "Updates the target entity's two localized look-at prompt fields.",
+        "consumer": "src/game/player_use.cpp:492-514 reads these fields and updates friendly overlay configstrings; src/game/player_use.cpp:1179 checks lookAtText0 while resolving look-at entities."
+      },
+      "mpContract": {
+        "registration": "No generic setlookattext provider in the current MP script resolver.",
+        "relatedProvider": "src/game_mp/g_scr_helicopter.cpp:87-94 implements setvehiclelookattext for validated vehicles and writes scr_vehicle_s fields; it is a different receiver and does not satisfy the generic entity method.",
+        "classificationRationale": "The entity fields exist in shared layouts, but the reviewed SP player_use consumer is not proof that equivalent generic prompt behavior is active in MP. Porting only the setter could leave authored fields unread."
+      },
+      "retailCallSites": [
+        "Call of Duty 4/raw/maps/_drone.gsc:73",
+        "The call is reached by the shared drone_init() path for allied drones and assigns the drone's friendly name plus an empty secondary prompt."
+      ],
+      "runtimeEvidence": "The bounded --coopmap coup route loads the map but fails before an active client at maps/_drone.gsc:73 with unknown script method setlookattext; see evidence/final_candidate_retest_2026-11-23.txt for the recorded route result and evidence/mission_select_attempt_2026-11-23.txt for the related mission-route diagnostics.",
+      "affectedProfiles": ["CoD4 campaign maps whose script closure includes maps/_drone.gsc"],
+      "acceptanceTest": "On a campaign map with an allied drone, load the map, target the drone at the authored range, and verify the expected localized friendly overlay and optional secondary prompt. Also verify non-vehicle script movers using the same generic method.",
+      "phaseBRecommendation": "Audit the MP look-at/overlay consumer and entity replication path first. Then implement the generic entity setter only if those consumers preserve both strings and cleanup/lifetime semantics; keep the vehicle method receiver-specific.",
+      "confidence": "High for SP writes, authored call site, and the tested MP missing-method failure; medium for MP presentation impact until the MP look-at consumer is traced end-to-end."
+    }
+  ]
+}
