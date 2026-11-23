@@ -29,7 +29,7 @@ public static class GameControlTools
         [Description("Initial engine map, such as nazi_zombie_prototype or mp_crash.")] string map,
         [Description("Absolute CoD4 retail content root.")] string cod4_root,
         [Description("Absolute World at War retail content root.")] string waw_root,
-        [Description("Expected active runtime DLL name: KisakCOD-MpRuntime.dll or KisakCOD-SpRuntime.dll.")] string expected_runtime_dll = "KisakCOD-MpRuntime.dll",
+        [Description("Expected active gameplay runtime DLL name. Unified builds use KisakCOD-MpRuntime.dll only.")] string expected_runtime_dll = "KisakCOD-MpRuntime.dll",
         [Description("Optional windowed render mode such as 1280x720; it must exist on the active display adapter.")] string? resolution = null)
         => GameProcessManager.LaunchAsync(executable_path, map, cod4_root, waw_root, expected_runtime_dll, resolution);
 
@@ -428,22 +428,13 @@ internal static class GameProcessManager
             if (!File.Exists(Path.Combine(cod4, "localization.txt")) ||
                 !Directory.Exists(Path.Combine(waw, "zone", "english")))
                 return JsonSerializer.Serialize(new { launched = false, error = "cod4_root and waw_root must be readable retail content roots." });
-            if (expectedRuntimeDll is not ("KisakCOD-MpRuntime.dll" or "KisakCOD-SpRuntime.dll"))
-                return JsonSerializer.Serialize(new { launched = false, error = "expected_runtime_dll must be KisakCOD-MpRuntime.dll or KisakCOD-SpRuntime.dll." });
-            var runtimeDlls = new[] { "KisakCOD-SpRuntime.dll", "KisakCOD-MpRuntime.dll" }
-                .Select(name => new { name, path = Path.Combine(Path.GetDirectoryName(exe)!, name) })
-                .ToArray();
-            if (runtimeDlls.Any(dll => !File.Exists(dll.path)))
-                return JsonSerializer.Serialize(new { launched = false, error = "The selected development executable is missing one or both colocated unified runtime DLLs." });
-            var activeMode = expectedRuntimeDll;
-            var activeDll = runtimeDlls.Single(dll => dll.name == activeMode);
+            if (!string.Equals(expectedRuntimeDll, "KisakCOD-MpRuntime.dll", StringComparison.OrdinalIgnoreCase))
+                return JsonSerializer.Serialize(new { launched = false, error = "Unified builds support KisakCOD-MpRuntime.dll as the sole gameplay runtime." });
+            var activeDll = new { name = "KisakCOD-MpRuntime.dll", path = Path.Combine(Path.GetDirectoryName(exe)!, "KisakCOD-MpRuntime.dll") };
+            var retiredSpDll = Path.Combine(Path.GetDirectoryName(exe)!, "KisakCOD-SpRuntime.dll");
+            if (!File.Exists(activeDll.path) || File.Exists(retiredSpDll))
+                return JsonSerializer.Serialize(new { launched = false, error = "The selected development deployment must contain KisakCOD-MpRuntime.dll and must not contain KisakCOD-SpRuntime.dll." });
             var runtimeIdentity = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(activeDll.path)));
-            if (string.Equals(expectedRuntimeDll, "KisakCOD-SpRuntime.dll", StringComparison.OrdinalIgnoreCase) &&
-                !map.StartsWith("bog_", StringComparison.OrdinalIgnoreCase))
-                return JsonSerializer.Serialize(new { launched = false, error = "The requested map normally uses the MP runtime; expected_runtime_dll does not match the map route." });
-            if (string.Equals(expectedRuntimeDll, "KisakCOD-MpRuntime.dll", StringComparison.OrdinalIgnoreCase) &&
-                map.StartsWith("bog_", StringComparison.OrdinalIgnoreCase))
-                return JsonSerializer.Serialize(new { launched = false, error = "The requested bog map uses the SP runtime; expected_runtime_dll does not match the map route." });
             if (resolution is not null && !System.Text.RegularExpressions.Regex.IsMatch(resolution, "^[0-9]{3,4}x[0-9]{3,4}$"))
                 return JsonSerializer.Serialize(new { launched = false, error = "resolution must use WIDTHxHEIGHT, for example 1280x720." });
 
