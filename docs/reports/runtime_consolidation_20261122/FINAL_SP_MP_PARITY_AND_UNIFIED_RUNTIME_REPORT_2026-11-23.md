@@ -3,17 +3,17 @@
 **Audit date:** 2026-11-23 (America/Phoenix)  
 **Source:** `C:\CODmashup\Sources\JohnShootsgood`  
 **Branch / HEAD:** `codex/waw-zombies-hud` / `dd2278702fc1b01fbe7739ee388dce48fa1a144a`  
-**Status:** Phase A implementation is built and smoke-qualified for the four required startup/spawn routes, but is not fully finalized in Git. Phase B is a source-derived gap audit, not proof of complete SP parity. No gameplay test was run after the final candidate checks summarized below.
+**Status:** The latest MP-only Release candidate is rebuilt after widening CoD4 campaign bootstrap and has passed four fresh startup/spawn checks in the required order. Phase A is still not fully finalized in Git. Phase B is a source-derived gap audit, not proof of complete SP parity.
 
 ## Executive result
 
-The final isolated Release candidate is MP-only: `KisakCOD-Unified.exe` uses `KisakCOD-MpRuntime.dll`, has no SP gameplay DLL, and loads the MP runtime in the recorded process snapshot. The four requested fresh map starts passed in order (`mp_crash`, `mp_castle`, `nazi_zombie_prototype`, `bog_b`). Each reached active client/server state and rendered a first-person player with a weapon. Per the user's instruction, visible spawn and weapon are accepted as sufficient evidence that movement and looking work; no movement telemetry is claimed.
+The isolated Release candidate is MP-only: `KisakCOD-Unified.exe` uses `KisakCOD-MpRuntime.dll`, has no SP gameplay DLL, and loads the MP runtime in the recorded process snapshot. After the campaign bootstrap change, the four requested fresh map starts passed in order (`mp_crash`, `mp_castle`, `nazi_zombie_prototype`, `bog_b`). Each reached active client/server state and rendered a first-person player with a weapon. Per the user's instruction, visible spawn and weapon are sufficient evidence for movement and looking; no movement telemetry was collected.
 
 The final candidate also switched its front end between SP and MP within one process, opened the CoD4 Mission Select page, and reached Bog B from `spmap bog_b`. Selecting and launching a mission through Mission Select, complete menu script behavior, mission progression, Zombies combat, and save restoration remain unverified. Nacht emitted repeated script-expression parse errors.
 
 Phase A is **not complete**: the source tree still has a large, mixed dirty worktree and no accepted implementation commits beyond the earlier campaign origin commit. I did not stage or commit the broad source diff because it contains unrelated work and mixed implementation groups that are not safely separable from the available attribution. The exact current status is recorded in `evidence/git_status.txt`; no files were reset or discarded.
 
-Phase B identified major gaps: initial CoD4 campaign routing remains Bog B-gated; 93 SP native interfaces lack an MP provider in the generated name-level inventory, 16 resolve only through T4 routes, five are explicitly unsupported/stubbed, and four need further resolution. Those are registry findings, not direct capability counts. Checkpoint restore is absent. There is no basis to claim complete SP feature parity.
+Phase B identified major gaps: 93 SP native interfaces lack an MP provider in the generated name-level inventory, 16 resolve only through T4 routes, five are explicitly unsupported/stubbed, and four need further resolution. Those are registry findings, not direct capability counts. Checkpoint restore is absent. There is no basis to claim complete SP feature parity.
 
 ## Phase A — build, runtime and verification
 
@@ -23,8 +23,8 @@ The build was produced from the dirty source tree at HEAD `dd2278702fc1b01fbe773
 
 | Artifact | SHA-256 |
 |---|---|
-| `KisakCOD-Unified.exe` | `B9C77DEE196028ED83D2F91A0CCEA1AF5E9CB71E3E1C5FCFAA56CF77ADB94C93` |
-| `KisakCOD-MpRuntime.dll` | `7DD261E7E9831DA88224045EBBE4658756F48BC668C74A71EDD40DF4075DB582` |
+| `KisakCOD-Unified.exe` | `BE1F68572562A43BB5FA9250CB0F8A66F46F6C89869FDC09B192A16EA67AFD3D` |
+| `KisakCOD-MpRuntime.dll` | `F0D694AE405F60DBE9ECC4A80CC592D29C6908530DAC26729AFD0D32D85E441C` |
 | bundled `mss32.dll` | `54BDD8E2E633E1C751E2D88AFB2810BBAF60C85E385F4B1EFC00DC08F7F80486` |
 
 The deployment contains no `KisakCOD-SpRuntime.dll`; the final process module snapshot lists the MP gameplay DLL and no SP gameplay DLL. Miles remained the bundled 7.2e dependency. Existing audio warnings were retained. Build configuration, candidate listing, module snapshot and hashes are in `evidence/final_build_configuration.txt`, `evidence/final_candidate_listing.txt`, `evidence/final_rebuilt_runtime_module_snapshot.txt` and `evidence/final_candidate_hashes.txt`.
@@ -35,12 +35,12 @@ All used the same final candidate, each in a fresh process and separate home, in
 
 | Order | Map | Result | Evidence |
 |---:|---|---|---|
-| 1 | `mp_crash` | MP server/client active; first-person M16 and HUD visible. | PID 22156; capture 110; isolated log under `final-audit-homes-20261123b\\01-mp-crash`. |
-| 2 | `mp_castle` | MP server/client active; first-person M16 and HUD visible. | PID 27148; capture 112; isolated log under `final-audit-homes-20261123b\\02-mp-castle`. |
-| 3 | `nazi_zombie_prototype` | MP server/client active; first-person pistol and Zombies world visible. Script-expression parser errors remain. | PID 22444; capture 113; isolated log under `final-audit-homes-20261123b\\03-nazi-zombie-prototype`. |
-| 4 | `bog_b` | MP server/client active; outdoor Bog B and first-person weapon visible. | PID 26272; capture 114; isolated log under `final-audit-homes-20261123b\\04-bog-b`. |
+| 1 | `mp_crash` | MP server/client active; first-person M16 and HUD visible. | PID 18800; capture `final_retest_mp_crash_20261123.png`; isolated home `campaign-route-checks-20261123\\01-mp-crash`. |
+| 2 | `mp_castle` | MP server/client active; first-person M16 and HUD visible. | PID 11620; capture `final_retest_mp_castle_20261123.png`; isolated home `campaign-route-checks-20261123\\02-mp-castle`. |
+| 3 | `nazi_zombie_prototype` | MP server/client active; first-person pistol and Zombies world visible. Script-expression, sound-alias, and script-runtime errors remain. | PID 2512; capture `final_retest_nazi_zombie_prototype_20261123.png`; isolated home `campaign-route-checks-20261123\\03-nazi-zombie-prototype`. |
+| 4 | `bog_b` | MP server/client active; outdoor Bog B and first-person weapon visible. | PID 12904; capture `final_retest_bog_b_20261123.png`; isolated home `campaign-route-checks-20261123\\04-bog-b`, launched with `--coopmap bog_b`. |
 
-The per-map startup observations are in `evidence/final_ordered_test_observations.txt`; binary hashes are in `evidence/final_candidate_hashes.txt`. These checks establish initialization, active client/server, and visible player/weapon. Crash and Castle team/class selection and HUD were observed. They do not establish full mission behavior. No actor combat, vehicle combat, Zombies rounds, mission completion, or checkpoint restoration was tested in this final pass.
+The fresh retest observations and current binary hashes are in `evidence/final_candidate_retest_2026-11-23.txt`. These checks establish initialization, active client/server, and visible player/weapon. Crash and Castle team/class selection and HUD were observed. They do not establish full mission behavior. No actor combat, vehicle combat, Zombies rounds, mission completion, or checkpoint restoration was tested in this pass.
 
 ### Shared capabilities and profile reachability
 
@@ -52,7 +52,7 @@ Availability and verification are different claims. Bog B has the strongest demo
 
 On the final candidate, SP → MP → SP front-end switches worked in one process. The CoD4 SP Mission Select page opened, but selecting and launching a mission from that page remains unverified. `spmap bog_b` reached active MP campaign gameplay. The frontend still reports the absent CoD4 `ui/code.txt` dependency and unsupported menu-script names; this is incomplete menu behavior, not a reason to restore the SP DLL.
 
-Initial CoD4 campaign bootstrap is still constrained. `unified_host.cpp`'s `IsSupportedMap` recognizes only `bog_a` and `bog_b` as CoD4 campaign maps, and `--coopmap` validation requires the configured boot map `bog_b`. `unified_runtime.cpp` routes campaign commands only for `bog_b` or an already-active IW3 campaign session; it explicitly rejects a fresh `bog_a` entry. Therefore the MP runtime can transition among campaign maps after the campaign session exists, but other original campaign missions cannot be independently bootstrapped through the current unified host. The report does not claim that those maps load or play.
+The earlier Bog B-only bootstrap gate is removed. `IsIW3CampaignMapName` now recognizes the CoD4 campaign mission roots in the unified host and runtime; `--coopmap` and campaign transitions use that shared predicate. The fresh `--coopmap bog_b` route passed after this change. A fresh `--coopmap coup` launch selected the `coup` map but stopped before an active client/server: retail `maps/_drone.gsc:73` calls unknown native `setlookattext`. This confirms the broadened route reaches mission script startup, while showing that non-Bog-B campaign gameplay still needs native/script compatibility work. The route allowlist does not establish successful gameplay on every mission.
 
 For WaW, `T4ClassifyRetailMap`/`wawmap` can identify installed retail map zones and the MP target selects T4 campaign/Zombies profiles. This establishes a code route, not per-map asset closure or gameplay. The installed WaW zone contains campaign, MP and four Zombies map fastfiles; only Castle MP and `nazi_zombie_prototype` Zombies were smoke-started here. Explicit unsupported actor queries and incomplete navigation/vehicle routes remain in `g_scr_main_mp.cpp`.
 
@@ -70,8 +70,8 @@ Unmet Phase A requirements:
 
 1. Safely divide the existing accepted implementation from unrelated or incomplete experiments and preserve those units in focused reproducible commits.
 2. Verify the Mission Select launch path and complete front-end navigation/script behavior.
-3. Remove or separately account for four leftover scratch home directories inside the isolated candidate Release; the automatic review rejected recursive cleanup. The four required test runs used homes outside the candidate Release.
-4. Update/reload the Game Control validator: it currently expects both gameplay DLLs and classifies some `bog_*` routes as SP, so it rejects the intentionally MP-only deployment.
+3. Four old scratch home directories remain under the candidate Release and are explicitly accounted for here: `final-ordered-audit-20261123`, `final-ordered-audit-bogb-20261123`, `final-ordered-audit-castle-20261123`, and `final-ordered-audit-zombies-20261123`. Their recursive cleanup was rejected by automatic review; they were left intact. The four new required test runs used homes outside Release.
+4. The Game Control source and registered MCP command now target the rebuilt MP-only validator DLL. The active MCP transport still holds the stale process and closed when it was stopped for reload, so this turn used the game's local pipe for status/capture and direct launches. Tool-mediated reload remains unverified.
 5. Qualify broader profile behavior, including ordinary MP team modes, Zombies actors/combat, WaW campaign actors, and CoD4 campaign maps beyond Bog B.
 
 ## Phase B — source-derived capability and script audit
@@ -83,6 +83,10 @@ Unmet Phase A requirements:
 The generated Bog B closure contains 109 retail GSC files and no missing required files. It extracts 621 SP native interfaces: 269 globals and 352 methods. Current MP provider counts in the scan are 303 globals and 461 method/provider names. The script marks 503 interfaces as resolving through generic/campaign MP providers, 16 as T4-only, 93 as missing an MP provider, five as explicitly unsupported/stubbed, and four as requiring further resolution. A resolver hit is not an A-equivalent parity finding. These buckets identify review targets only; they are not numbers of fully implemented features or proven script blockers.
 
 The CSV `evidence/sp_mp_script_native_inventory_2026-11-23.csv` has one row for every SP registration, with SP/MP provider and handler references, source line, campaign route, extracted Bog B callsites, and explicit “not statically inferred” values for argument/return/side-effect contracts. Argument types, receiver semantics, control flow and implementation equivalence require handler-level review; those details are not safely inferred by the regex inventory. The tool caps callsite examples and has parser/receiver limitations documented in its report. Do not treat it as complete semantic classification.
+
+To make handler review concrete, `tools/sp_mp_native_contract_audit.mjs` lexically inspected the provider implementations named by those registration rows. Its JSON/CSV (`evidence/sp_mp_native_handler_contracts_2026-11-23.json` and `.csv`) record 1,209 provider implementation references, with 1,110 bodies located and 99 not located by the lexical definition matcher. For located bodies it records the C++ parameter list, direct `Scr_Get*` argument indices, direct `Scr_Add*` return pushes, selected error calls, likely subsystem calls, and common receiver/state field names. For example, `abs` reads float argument 0 and pushes a float in both source providers; that is evidence for the simple native contract, but does not establish that more complex helpers preserve SP behavior. The matcher is lexical, may pick the first overload, does not follow helper call graphs, and cannot prove branches, side effects, or equivalence. Unlocated handlers are preserved as unresolved rows rather than silently counted as working.
+
+The source-manifest comparison `evidence/sp_mp_source_manifest_comparison_2026-11-23.json` extracts paths from `common_files.cmake`, `sp_files.cmake`, and `mp_files.cmake`, and lists unified-target additions. It reports 704 SP-manifest paths and 708 MP-manifest paths, including 526 in both; 178 are SP-only and 182 MP-only. These are manifest entries, including headers and conditionally selected files, not compiled-object counts. The generated MP-only Release project is the authoritative build configuration; this static path set does not account for preprocessor guards or prove individual symbols linked.
 
 The field inventory `evidence/sp_mp_script_field_inventory_2026-11-23.csv` extracts 207 literal SP/MP entity, actor, sentient, client/player, HUD and pathnode field-table entries with initializer evidence and registration source locations. The main registration paths are `GScr_AddFieldsForEntity` in `src/game/g_spawn.cpp:355` and `src/game_mp/g_spawn_mp.cpp:495`, SP script initialization in `src/game/g_scr_main.cpp:938`, and MP initialization in `src/game_mp/g_scr_main_mp.cpp:5692`. It does not expand data-dependent WaW custom entity field names: `G_T4Coop_AddEntityCustomScriptFields` registers those after map-entity parsing (`src/game_mp/g_spawn_mp.cpp:475`). `evidence/script_notification_callsite_inventory_2026-11-23.csv` contains 185 direct `Scr_Notify*` source callsites in game/VM code. This is a callsite inventory, not a complete listener registration or callback lifecycle audit.
 
@@ -124,7 +128,7 @@ The six profile-family assessment is:
 
 | Profile | Compiled/reachable | Correct profile/data evidence | Gameplay evidence | Main missing work |
 |---|---|---|---|---|
-| CoD4 SP campaign | MP runtime contains shared campaign adapters; initial unified bootstrap accepts only Bog B. | CoD4 assets/scripts use IW3 campaign descriptor. | Bog B spawn; SP front-end route; `spmap bog_b`. No other mission gameplay. | General campaign bootstrap, per-map script/native/asset closure, mission lifecycle and checkpoint parity. |
+| CoD4 SP campaign | MP runtime contains shared campaign adapters; bootstrap recognizes the retail campaign mission allowlist. | CoD4 assets/scripts use IW3 campaign descriptor. | Bog B spawn; SP front-end route; `spmap bog_b`; fresh `--coopmap bog_b`. No other mission gameplay. | Per-map script/native/asset closure, mission lifecycle and checkpoint parity. |
 | CoD4 conventional MP | Native MP profile and mode are retained. | Crash/Castle assets and MP snapshot path used. | Crash/Castle fresh start, player/weapon/HUD. | FFA/team matrix, network peers, bots, complete regression evidence. |
 | CoD4 co-op campaign | Campaign co-op MP adapters and snapshot profile compiled. | Bog B session/profile and map center path exercised. | One-player Bog B startup; no multi-client co-op evidence. | Multiplayer synchronization, all mission bootstrap, complete combat/progression/save. |
 | WaW SP campaign | T4 content provider/adapters route through MP on campaign descriptors. | T4 asset format adapter present; map-by-map requirements not evaluated. | None in this audit. | Actor/script/navigation/vehicle contracts and mission-by-mission profile coverage. |
@@ -138,7 +142,7 @@ The sequence below is for future work; this audit did not implement these gaps.
 | Milestone | Capability and source reference | Profiles / dependencies | Complexity and risks | Acceptance criteria |
 |---:|---|---|---|---|
 | 1 | Safe focused commits and clean source provenance for accepted dirty Phase A groups (`git status`, source diff, this report). | All; precedes further work. | High, because the worktree mixes unrelated and dependent changes; partial staging can break buildability. | Reviewed file/hunk manifest; focused commits; builds reproduce current MP-only candidate hash lineage; unrelated files remain untouched. |
-| 2 | General CoD4 campaign bootstrap, replace Bog B-only initial guard in `unified_host.cpp` / `unified_runtime.cpp`. | CoD4 SP and co-op; depends on per-map profile selection and session cleanup. | Medium; wrong asset/profile selection can corrupt map loading or route SP menu commands incorrectly. | Fresh launch representative early/mid/late maps through MP host; no SP DLL; command transitions and snapshots initialized correctly. |
+| 2 | General CoD4 campaign bootstrap, using `IsIW3CampaignMapName` in `unified_host.cpp` / `unified_runtime.cpp`. | CoD4 SP and co-op; depends on per-map profile selection and session cleanup. | Medium; wrong asset/profile selection can corrupt map loading or route SP menu commands incorrectly. | Representative non-Bog-B early/mid/late map starts through MP host; no SP DLL; command transitions and snapshots initialized correctly. |
 | 3 | SP native compatibility closure: audit handlers from `game/g_scr_main.cpp` against `game_mp/g_scr_main_mp.cpp`, starting explicit stubs/missing table entries. | CoD4 campaign, WaW campaign/Zombies; depends on stable receiver/profile adapters. | High; signature/side-effect mismatches can compile then corrupt VM or gameplay state. | Per-native contract rows include args, returns, receiver, side effects; script compile plus reachable path tests pass across profiles. |
 | 4 | WaW actor query/spawn/navigation and species adapters (`T4Coop_UnsupportedActorQuery`, unsupported `findpath`/spawn routes in `g_scr_main_mp.cpp`). | WaW campaign and Zombies; depends on T4 path/entity schemas and shared actor lifecycle. | High; species policy, navigation graph and entity layouts differ from CoD4 humans. | Retail script fixtures enumerate/query/spawn species, navigate and target; zombie-specific attacks/death remain correct. |
 | 5 | Mission lifecycle, UI scripts, objectives, cinematic synchronization and map transitions (`IW3Campaign_*`, `ui_mp`, SP UI handlers). | CoD4 campaign first; then T4 profile adapters. Depends on milestones 2–4. | High; lifecycle/thread ordering and frontend DB zones are sensitive. | Mission Select launches a real mission, objectives update, changelevel completes, cancellation/back/resume works without missing-native logs. |
@@ -150,11 +154,15 @@ The sequence below is for future work; this audit did not implement these gaps.
 - Runtime consolidation and acceptance report: this file.
 - Current source-derived native audit: `evidence/final_source_native_audit_2026-11-23.md` and `.json`.
 - Per-native CSV: `evidence/sp_mp_script_native_inventory_2026-11-23.csv`.
+- Handler-contract extraction tool and outputs: `tools/sp_mp_native_contract_audit.mjs`, `evidence/sp_mp_native_handler_contracts_2026-11-23.json`, and `.csv`.
+- SP/MP source-manifest comparison: `evidence/sp_mp_source_manifest_comparison_2026-11-23.json`.
 - Script field table inventory: `evidence/sp_mp_script_field_inventory_2026-11-23.csv`.
 - Direct script notification callsites: `evidence/script_notification_callsite_inventory_2026-11-23.csv`.
 - Installed-map inventory: `evidence/campaign_map_compatibility_inventory_2026-11-23.json`.
 - Profile matrix: `evidence/feature_profile_matrix_2026-11-23.json`.
 - Candidate build and runtime evidence: `evidence/final_runtime_consolidation_2026-11-23.txt`, `evidence/final_ordered_test_observations.txt`, `evidence/final_candidate_hashes.txt`, `evidence/final_rebuilt_runtime_module_snapshot.txt`.
+- Fresh ordered retest and screenshots: `evidence/final_candidate_retest_2026-11-23.txt`, plus `evidence/final_retest_*_20261123.png`.
+- Non-Bog B campaign bootstrap diagnostic: `evidence/final_retest_coup_script_error_20261123.png`; isolated console log under `campaign-route-checks-20261123\05-coup-bootstrap`.
 - Source-to-build state: `evidence/git_head.txt`, `evidence/git_status.txt`.
 - Earlier focused origin fix and limitations: `docs/reports/bog_b_spawn_fix/Bog_B_Spawn_Origin_Fix_Handoff.md`.
 
