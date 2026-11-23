@@ -74,6 +74,7 @@ set(GAME_MP
     "${SRC_DIR}/game_mp/g_utils_mp.cpp"
     "${SRC_DIR}/game_mp/g_utils_mp.h"
     "${SRC_DIR}/game_mp/g_vehicles_mp.cpp"
+    "${SRC_DIR}/game/g_vehicle_path.cpp"
     "${SRC_DIR}/game_mp/player_use_mp.cpp"
 )
 

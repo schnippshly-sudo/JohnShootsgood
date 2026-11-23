@@ -1,5 +1,8 @@
 #include <universal/q_shared.h>
 #include "game_public.h"
+#include <database/db_t4_oat_adapter.h>
+#include <cstring>
+#include <string>
 
 // This file contains both MP and SP Vehicle functions with #ifdef'd differences on ones that need it.
 // SP-specific functions are at the bottom in their own region
@@ -7,6 +10,8 @@
 #ifdef KISAK_MP
 #include <game_mp/g_public_mp.h>
 #include <game_mp/g_utils_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
+#include "g_vehicle_path.h"
 #elif KISAK_SP
 #include "g_main.h"
 #include "g_local.h"
@@ -248,6 +253,18 @@ void __cdecl VEH_InitVehicle(gentity_s *ent, scr_vehicle_s *veh, short infoIdx)
         veh->idleSndEnt.setEnt(G_SpawnSoundBlend());
     if (s_vehicleInfos[infoIdx].sndIndices[VEH_LOW_ENGINE_SND] && s_vehicleInfos[infoIdx].sndIndices[VEH_HIGH_ENGINE_SND])
         veh->engineSndEnt.setEnt(G_SpawnSoundBlend());
+#elif KISAK_MP
+    // CoD4 campaign vehicles use the SP idle/engine alias pairs. MP already
+    // replicates ET_SOUND_BLEND, so create those network entities only for the
+    // campaign route; ordinary MP helicopter behavior remains unchanged.
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        const vehicle_info_t &info = s_vehicleInfos[infoIdx];
+        if (info.sndIndices[VEH_LOW_IDLE_SND] && info.sndIndices[VEH_HIGH_IDLE_SND])
+            veh->idleSndEnt.setEnt(G_VehSpawnSoundBlend_MP());
+        if (info.sndIndices[VEH_LOW_ENGINE_SND] && info.sndIndices[VEH_HIGH_ENGINE_SND])
+            veh->engineSndEnt.setEnt(G_VehSpawnSoundBlend_MP());
+    }
 #endif
     veh->hover.hoverRadius = 30.0f;
     veh->hover.hoverSpeed = MPH_TO_INCHES_PER_SEC * 0.800000011920929f;
@@ -2961,7 +2978,31 @@ int32_t __cdecl G_LoadVehicle(const char *name)
     iassert(name);
 
     snprintf(fileName, ARRAY_COUNT(fileName), "vehicles/%s", name);
-    char *infoString = Com_LoadInfoString(fileName, "vehicle file", "VEHICLEFILE", loadBuffer);
+    char *infoString;
+    std::string t4Contents;
+    std::string t4Source;
+    if (DB_IsT4WorldSession())
+    {
+        if (!DB_T4OatReadRawFile(fileName, t4Contents, t4Source))
+            Com_Error(ERR_DROP, "Could not load vehicle file [%s] from WaW fastfiles", fileName);
+
+        constexpr size_t identLength = sizeof("VEHICLEFILE") - 1;
+        if (t4Contents.size() < identLength || t4Contents.compare(0, identLength, "VEHICLEFILE") != 0)
+            Com_Error(ERR_DROP, "File [%s] is not a vehicle file", fileName);
+        const size_t infoLength = t4Contents.size() - identLength;
+        if (infoLength >= sizeof(loadBuffer))
+            Com_Error(ERR_DROP, "File [%s] is too long of a vehicle file to parse", fileName);
+        memcpy(loadBuffer, t4Contents.data() + identLength, infoLength);
+        loadBuffer[infoLength] = '\0';
+        if (!Info_Validate(loadBuffer))
+            Com_Error(ERR_DROP, "File [%s] is not a valid vehicle file", fileName);
+        infoString = loadBuffer;
+        Com_Printf(CON_CHANNEL_SERVER, "Loaded WaW vehicle definition '%s' from %s.\n", name, t4Source.c_str());
+    }
+    else
+    {
+        infoString = Com_LoadInfoString(fileName, "vehicle file", "VEHICLEFILE", loadBuffer);
+    }
     int32_t infoIndex = s_numVehicleInfos;
     vehicle_info_t *info = &s_vehicleInfos[infoIndex];
 
@@ -3351,6 +3392,47 @@ LABEL_15:
 #elif KISAK_MP
     iassert(ent->r.inuse);
     ent->s.loopSound = 0;
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        scr_vehicle_s *vehicle = ent->scr_vehicle;
+        const auto *soundIndices = s_vehicleInfos[vehicle->infoIdx].sndIndices;
+        const bool muted = ent->health <= 0 || !vehicle->playEngineSound;
+
+        if (s_vehicleInfos[vehicle->infoIdx].engineSndSpeed > 0.0f)
+        {
+            vehicle->engineSndLerp = I_fabs(vehicle->speed) / s_vehicleInfos[vehicle->infoIdx].engineSndSpeed;
+            vehicle->engineSndLerp = CLAMP(vehicle->engineSndLerp, 0.0f, 1.0f);
+        }
+        else
+        {
+            vehicle->engineSndLerp = 0.0f;
+        }
+        vehicle->idleSndLerp = 1.0f - vehicle->engineSndLerp;
+
+        if (vehicle->idleSndEnt.isDefined())
+        {
+            gentity_s *soundEnt = vehicle->idleSndEnt.ent();
+            G_VehSetSoundBlend_MP(soundEnt,
+                muted ? 0 : soundIndices[VEH_LOW_IDLE_SND],
+                muted ? 0 : soundIndices[VEH_HIGH_IDLE_SND],
+                muted ? 0.0f : vehicle->idleSndLerp);
+        }
+        if (vehicle->engineSndEnt.isDefined())
+        {
+            gentity_s *soundEnt = vehicle->engineSndEnt.ent();
+            G_VehSetSoundBlend_MP(soundEnt,
+                muted ? 0 : soundIndices[VEH_LOW_ENGINE_SND],
+                muted ? 0 : soundIndices[VEH_HIGH_ENGINE_SND],
+                muted ? 0.0f : vehicle->engineSndLerp);
+        }
+
+        if (!muted && vehicle->turret.turretState == VEH_TURRET_MOVING
+            && soundIndices[VEH_TURRET_SPIN_SND])
+            ent->s.loopSound = soundIndices[VEH_TURRET_SPIN_SND];
+        else if (!muted && vehicle->turret.turretState == VEH_TURRET_STOPPING
+            && soundIndices[VEH_TURRET_STOP_SND])
+            G_PlaySoundAlias(ent, soundIndices[VEH_TURRET_STOP_SND]);
+    }
 #endif
 }
 
@@ -3389,7 +3471,7 @@ void __cdecl VEH_InitModelAndValidateTags(gentity_s *ent, int32_t *infoIdx)
             CON_CHANNEL_SERVER,
             "WARNING: vehicle '%s' is missing a required tag! switching to default vehicle model and info.\n",
             SL_ConvertToString(G_ModelName(ent->model)));
-        G_SetModel(ent, (char *)DEFAULT_VEHICLE_NAME);
+            G_SetModel(ent, (char *)DEFAULT_VEHICLE_NAME);
         *infoIdx = defaultInfoIdx;
         G_DObjUpdate(ent);
         if (!VEH_DObjHasRequiredTags(ent, *infoIdx))
@@ -3808,6 +3890,8 @@ void __cdecl VEH_UpdateClient(gentity_s *ent)
         VEH_DebugCapsule(veh->phys.origin, veh->phys.maxs[0], veh->phys.maxs[2], 1.0f, 1.0f, 0.0f);
 }
 
+#endif // KISAK_SP — the authored path controller is shared by SP and MP.
+
 void __cdecl VEH_UpdatePath(gentity_s *ent)
 {
     scr_vehicle_s *veh;
@@ -3922,8 +4006,10 @@ void __cdecl VEH_UpdatePath(gentity_s *ent)
     if (info->type == VEH_WHEELS_4 || info->type == VEH_TANK)
         VEH_GroundPlant(ent, 1, 0.05f);
 
+#ifdef KISAK_SP
     if (g_vehicleDebug->current.enabled)
         VEH_DebugBox(veh->pathPos.lookPos, 8.0f, 0.0f, 1.0f, 1.0f);
+#endif
 
     // Per-frame velocity from the position delta (20Hz tick = 1/0.05).
     veh->phys.vel[0] = (veh->phys.origin[0] - veh->phys.prevOrigin[0]) * 20.0f;
@@ -3968,6 +4054,8 @@ void __cdecl VEH_UpdatePath(gentity_s *ent)
             || (prevSpeed >= veh->waitSpeed && veh->speed <= veh->waitSpeed)))
         Scr_Notify(ent, scr_const.reached_wait_speed, 0);
 }
+
+#ifdef KISAK_SP
 
 static void VEH_UpdateNonPilotClient(gentity_s *vehEnt)
 {

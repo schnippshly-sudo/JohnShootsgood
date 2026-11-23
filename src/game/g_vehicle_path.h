@@ -1,10 +1,6 @@
 #pragma once
 
 
-#ifndef KISAK_SP
-#error This file is Single-Player only
-#endif
-
 struct vehicle_node_t;
 struct vehicle_pathpos_t;
 

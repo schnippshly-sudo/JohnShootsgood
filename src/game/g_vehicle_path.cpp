@@ -2,12 +2,14 @@
 #include "g_vehicle_path.h"
 #include "game_public.h"
 
-#ifndef KISAK_SP
-#error This file is Single-Player only
-#endif
 #include <script/scr_vm.h>
+#ifdef KISAK_SP
 #include "g_main.h"
 #include "g_local.h"
+#elif defined(KISAK_MP)
+#include <game_mp/g_public_mp.h>
+#include <game_mp/g_main_mp.h>
+#endif
 
 struct vn_field_t
 {
@@ -169,12 +171,14 @@ void __cdecl VP_ParseField(const char *key, const char *value, vehicle_node_t *n
         case F_INT:
             *(unsigned int *)((char *)&node->name + f->ofs) = atol(value);
             break;
+#ifdef KISAK_SP
         case F_SHORT:
             *(unsigned __int16 *)((char *)&node->name + f->ofs) = atol(value);
             break;
         case F_BYTE:
             *((_BYTE *)&node->name + f->ofs) = atol(value);
             break;
+#endif
         case F_FLOAT:
             *(float *)((char *)&node->name + f->ofs) = atof(value);
             break;
@@ -1529,6 +1533,7 @@ void __cdecl GScr_GetAllVehicleNodes()
     }
 }
 
+#ifdef KISAK_SP
 void __cdecl VP_DrawPath(const vehicle_pathpos_t *vpp)
 {
     int v2; // r29
@@ -1652,4 +1657,5 @@ void __cdecl G_DrawVehiclePaths()
         }
     }
 }
+#endif
 

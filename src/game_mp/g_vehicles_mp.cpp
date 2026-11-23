@@ -10,6 +10,8 @@
 
 #include <universal/q_shared.h>
 #include "g_public_mp.h"
+#include "g_animscripted_mp.h"
+#include <game/g_vehicle_path.h>
 #include <gfx_d3d/r_scene.h>
 #include <EffectsCore/fx_system.h>
 #include <xanim/dobj.h>
@@ -25,6 +27,46 @@ const dvar_t *heli_barrelMaxVelocity;
 vehicleEffects vehEffects[1][8];
 
 scr_vehicle_s s_vehicles[8];
+
+gentity_s *__cdecl G_VehSpawnSoundBlend_MP()
+{
+    gentity_s *ent = G_Spawn();
+    ent->s.eType = ET_SOUND_BLEND;
+    ent->s.lerp.pos.trType = TR_STATIONARY;
+    ent->s.lerp.apos.trType = TR_STATIONARY;
+    ent->s.eventParms[0] = 0;
+    ent->s.eventParms[1] = 0;
+    // MP's soundBlend layout carries volume scale in the networked
+    // apos.trDuration slot; cg_ents_mp interpolates that same slot.
+    ent->s.lerp.apos.trDuration = 1.0f;
+    ent->r.contents = 0;
+    SV_LinkEntity(ent);
+    return ent;
+}
+
+void __cdecl G_VehSetSoundBlend_MP(gentity_s *ent, uint16_t alias0, uint16_t alias1, float lerp)
+{
+    iassert(ent);
+    iassert(ent->s.eType == ET_SOUND_BLEND);
+    ent->s.lerp.u.soundBlend.lerp = CLAMP(lerp, 0.0f, 1.0f);
+    ent->s.eventParms[0] = alias0;
+    ent->s.eventParms[1] = alias1;
+    SV_LinkEntity(ent);
+}
+
+void __cdecl G_VehSetSoundBlendVolumeScale_MP(gentity_s *ent, float scale)
+{
+    iassert(ent);
+    iassert(ent->s.eType == ET_SOUND_BLEND);
+    ent->s.lerp.apos.trDuration = CLAMP(scale, 0.0f, 1.0f);
+    SV_LinkEntity(ent);
+}
+
+void __cdecl G_VehFreeSoundBlend_MP(gentity_s *ent)
+{
+    if (ent && ent->r.inuse && ent->s.eType == ET_SOUND_BLEND)
+        G_FreeEntity(ent);
+}
 
 const dvar_t *vehDebugServer;
 const dvar_t *vehTextureScrollScale;
@@ -444,6 +486,7 @@ void __cdecl InitVehicleTags(gentity_s *ent)
 void __cdecl InitEntityVehicleVars(gentity_s *ent, scr_vehicle_s *veh, __int16 infoIdx)
 {
     VEH_InitPhysics(ent);
+    G_VehInitPathPos(&veh->pathPos);
     veh->entNum = ent->s.number;
     veh->infoIdx = infoIdx;
     veh->moveState = VEH_MOVESTATE_STOP;
@@ -516,6 +559,18 @@ void __cdecl G_VehFreeEntity(gentity_s *vehEnt)
     iassert(scr_vehicle->entNum != ENTITYNUM_NONE);
     vehEnt->health = 0;
     VEH_UpdateSounds(vehEnt);
+    if (scr_vehicle->idleSndEnt.isDefined())
+    {
+        gentity_s *soundEnt = scr_vehicle->idleSndEnt.ent();
+        scr_vehicle->idleSndEnt.setEnt(nullptr);
+        G_VehFreeSoundBlend_MP(soundEnt);
+    }
+    if (scr_vehicle->engineSndEnt.isDefined())
+    {
+        gentity_s *soundEnt = scr_vehicle->engineSndEnt.ent();
+        scr_vehicle->engineSndEnt.setEnt(nullptr);
+        G_VehFreeSoundBlend_MP(soundEnt);
+    }
     Scr_SetString(&scr_vehicle->lookAtText0, 0);
     Scr_SetString(&scr_vehicle->lookAtText1, 0);
     scr_vehicle->lookAtEnt.setEnt(NULL);
@@ -827,7 +882,17 @@ void __cdecl G_VehEntHandler_Think(gentity_s *pSelf)
                 G_EntUnlink(&g_entities[rideTag->riderSlots[VEHICLE_RIDESLOT_DRIVER].entNum]);
         }
         VEH_UpdateClients(pSelf);
-        UpdateSimulation(pSelf);
+        if (veh->pathPos.nodeIdx >= 0)
+        {
+            // Use the same authored-path controller as campaign vehicles.
+            // It owns manual speed transitions, fractional pose interpolation,
+            // wait-node/speed notifications, and terminal path handling.
+            VEH_UpdatePath(pSelf);
+        }
+        else
+        {
+            UpdateSimulation(pSelf);
+        }
         if (veh->speed < 0.0)
             MyAssertHandler(".\\game_mp\\g_vehicles_mp.cpp", 3185, 0, "%s", "veh->speed >= 0.0f");
         VEH_SetPosition(pSelf, veh->phys.origin, veh->phys.angles);
@@ -1307,12 +1372,14 @@ void __cdecl AdvanceVehiclePosition(gentity_s *ent, float frameTime)
 {
     float v2; // [esp+4h] [ebp-20h]
     scr_vehicle_s *veh; // [esp+20h] [ebp-4h]
+    float prevSpeed;
 
     if (!ent)
         MyAssertHandler(".\\game_mp\\g_vehicles_mp.cpp", 2241, 0, "%s", "ent");
     veh = ent->scr_vehicle;
     if (!veh)
         MyAssertHandler(".\\game_mp\\g_vehicles_mp.cpp", 2243, 0, "%s", "veh");
+    prevSpeed = veh->speed;
     VEH_GroundTrace(ent);
     veh->phys.onGround = s_phys.onGround;
     Vec3Add(veh->phys.vel, veh->phys.colVelDelta, veh->phys.vel);
@@ -1335,6 +1402,13 @@ void __cdecl AdvanceVehiclePosition(gentity_s *ent, float frameTime)
         if (veh->speed < 0.0f)
             MyAssertHandler(".\\game_mp\\g_vehicles_mp.cpp", 2269, 0, "%s", "veh->speed >= 0.0f");
     }
+
+    // Match the SP campaign vehicle contract: notify script when simulation
+    // crosses the configured speed threshold in either direction.
+    if (veh->waitSpeed >= 0.0f
+        && ((prevSpeed <= veh->waitSpeed && veh->speed >= veh->waitSpeed)
+            || (prevSpeed >= veh->waitSpeed && veh->speed <= veh->waitSpeed)))
+        Scr_Notify(ent, scr_const.reached_wait_speed, 0);
 }
 
 void __cdecl VEH_DebugLine(float *start, float *end, float r, float g, float b)
