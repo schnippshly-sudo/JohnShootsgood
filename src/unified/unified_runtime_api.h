@@ -32,7 +32,7 @@ struct KisakUnifiedRuntimeApi
 	void(__cdecl *setInputActive)(BOOL active);
 	void(__cdecl *queueMap)(const char *mapName, BOOL devMap);
 	BOOL(__cdecl *park)(BOOL preserveFrontendIfSafe);
-	void(__cdecl *activateMainMenu)();
+	void(__cdecl *activateFrontend)(int mode);
 	HWND(__cdecl *getWindow)();
 	WNDPROC(__cdecl *getWindowProc)();
 	void(__cdecl *getDisplaySettings)(char *modeName, uint32_t modeNameCapacity, BOOL *fullscreen);

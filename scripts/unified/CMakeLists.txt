@@ -11,11 +11,12 @@ set(DEPS_DIR "${KISAK_ROOT}/deps")
 set(SCRIPTS_DIR "${KISAK_ROOT}/scripts")
 set(PLATFORM_DIR "${SCRIPTS_DIR}/platform")
 set(UNIFIED_OUTPUT_DIR "${CMAKE_BINARY_DIR}/app" CACHE PATH "Isolated output folder for KisakCOD-Unified")
+set(KISAK_CAMPAIGN_SUPPORT_ZONE_DIR
+    "${KISAK_ROOT}/../../Build/JohnShootsgood/unified/war-pig/app/zone/english" CACHE PATH
+    "Directory containing the three generated CoD4 campaign support fastfiles")
 
-# T4 is a game-data provider shared by the SP gameplay runtime and the MP
-# networking runtime. Keep the OAT-backed T4 world and asset bridge available
-# to both so Nacht can use SP-owned gameplay without losing the existing MP
-# provider path.
+# The unified target compiles the MP-derived gameplay runtime only. Its OAT
+# T4 bridge provides the existing World at War MP and Zombies routes.
 set(OPENASSETTOOLS_ROOT "${KISAK_ROOT}/../References/OpenAssetTools" CACHE PATH
     "Path to OpenAssetTools source and build tree")
 set(OAT_LIB_DIR "${OPENASSETTOOLS_ROOT}/build/lib/Release_x86")
@@ -148,7 +149,6 @@ function(add_kisak_unified_runtime mode)
         mfplat mfreadwrite mfuuid wmcodecdspuuid wmvcore ole32)
 endfunction()
 
-add_kisak_unified_runtime(SP)
 add_kisak_unified_runtime(MP)
 
 add_executable(KisakCOD-Unified WIN32 "${SRC_DIR}/unified/unified_host.cpp")
@@ -188,5 +188,22 @@ add_custom_command(TARGET KisakCOD-Unified POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${DEPS_DIR}/binklib/binkw32.dll" "$<TARGET_FILE_DIR:KisakCOD-Unified>"
     VERBATIM)
+set(_campaign_support_zones
+    iw3_campaign_mp_models.ff
+    iw3_campaign_sp_actor_models.ff
+    iw3_campaign_mp_models_shocks.ff)
+foreach(_zone IN LISTS _campaign_support_zones)
+    if (EXISTS "${KISAK_CAMPAIGN_SUPPORT_ZONE_DIR}/${_zone}")
+        add_custom_command(TARGET KisakCOD-Unified POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${UNIFIED_OUTPUT_DIR}/zone/english"
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                "${KISAK_CAMPAIGN_SUPPORT_ZONE_DIR}/${_zone}"
+                "${UNIFIED_OUTPUT_DIR}/zone/english/${_zone}"
+            VERBATIM)
+    else()
+        message(WARNING "Campaign support fastfile is missing: ${KISAK_CAMPAIGN_SUPPORT_ZONE_DIR}/${_zone}")
+    endif()
+endforeach()
 
-add_dependencies(KisakCOD-Unified KisakCOD-SpRuntime KisakCOD-MpRuntime)
+
+add_dependencies(KisakCOD-Unified KisakCOD-MpRuntime)

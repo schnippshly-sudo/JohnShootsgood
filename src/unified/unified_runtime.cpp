@@ -1,5 +1,7 @@
 #include "unified_runtime_internal.h"
 #include "unified_shared_settings.h"
+#include "../database/db_t4_oat_adapter.h"
+#include "../database/db_t4_collision.h"
 #include "../database/t4_retail_maps.h"
 
 #include <client/client.h>
@@ -13,6 +15,7 @@
 #include <qcommon/qcommon.h>
 #include <qcommon/remote_log_buffer.h>
 #include <gfx_d3d/r_init.h>
+#include <gfx_d3d/r_t4_preview.h>
 #include <gfx_d3d/r_screenshot.h>
 #include <sound/snd_local.h>
 #include <sound/snd_public.h>
@@ -29,9 +32,13 @@
 #include <utility>
 #include <vector>
 
+#ifndef KISAK_SP
+void __cdecl Unified_Frontend_f();
+#endif
+
 namespace
 {
-constexpr int kRuntimeApiVersion = 11;
+constexpr int kRuntimeApiVersion = 12;
 
 #ifdef KISAK_SP
 constexpr int kRuntimeMode = KISAK_UNIFIED_MODE_SP;
@@ -51,7 +58,17 @@ bool g_backgroundAutomation = false;
 std::string g_lastSharedSettings;
 cmd_function_s unifiedMapCommand;
 cmd_function_s unifiedDevMapCommand;
+#ifndef KISAK_SP
+cmd_function_s unifiedCoopMapCommand;
+cmd_function_s unifiedSpMapCommand;
+cmd_function_s unifiedSpDevMapCommand;
+cmd_function_s unifiedLoadGameCommand;
+cmd_function_s unifiedLoadGameContinueCommand;
+#endif
 cmd_function_s unifiedMcpCompleteCommand;
+#ifndef KISAK_SP
+cmd_function_s unifiedFrontendCommand;
+#endif
 struct RemoteCommand
 {
 	uint64_t id = 0;
@@ -520,7 +537,7 @@ void ExecuteServerMapCommand(bool devMap, const char *mapName)
 void QueueSinglePlayerMapCommand(const char *mapName, bool devMap)
 {
 	char command[96]{};
-	_snprintf_s(command, sizeof(command), _TRUNCATE, "%s %s\n", devMap ? "spdevmap" : "spmap", mapName);
+	_snprintf_s(command, sizeof(command), _TRUNCATE, "coopmap %s\n", mapName);
 	Cbuf_AddText(0, command);
 }
 
@@ -553,7 +570,7 @@ void RouteMap(const char *mapName, bool devMap)
 			QueueT4MapCommand(mapName);
 			return;
 		}
-		if (destinationMode == KISAK_UNIFIED_MODE_SP)
+		if (IsIW3CampaignMapName(mapName) || DB_IsIW3CampaignSession())
 		{
 			QueueSinglePlayerMapCommand(mapName, devMap);
 			return;
@@ -586,6 +603,73 @@ void __cdecl Unified_DevMap_f()
 	RouteMap(Cmd_Argv(1), true);
 }
 
+#ifndef KISAK_SP
+void __cdecl Unified_CoopMap_f();
+
+void __cdecl Unified_SpMap_f()
+{
+	if (Cmd_Argc() != 2)
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: spmap <campaign-map>\n");
+		return;
+	}
+	if (!IsIW3CampaignMapName(Cmd_Argv(1)) && !DB_IsIW3CampaignSession())
+	{
+		Com_Printf(CON_CHANNEL_ERROR,
+			"The requested map is not an installed CoD4 campaign mission; no SP runtime fallback is available.\n");
+		return;
+	}
+	Unified_CoopMap_f();
+}
+
+void __cdecl Unified_SpDevMap_f()
+{
+	Unified_SpMap_f();
+}
+
+void __cdecl Unified_LoadGameUnavailable_f()
+{
+	Com_Printf(CON_CHANNEL_ERROR,
+		"Campaign save/load is unfinished in the MP runtime; no checkpoint was loaded.\n");
+}
+
+void __cdecl Unified_CoopMap_f()
+{
+	if (Cmd_Argc() != 2)
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: coopmap <campaign-map> (experimental CoD4 campaign hosting)\n");
+		return;
+	}
+
+	const char *mapName = Cmd_Argv(1);
+	const MapSessionDescriptor &currentSession = DB_GetMapSessionDescriptor();
+	const bool continuingCampaign = DB_IsIW3CampaignSession();
+	if (!IsIW3CampaignMapName(mapName))
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM,
+			"CoD4 campaign hosting requires an installed CoD4 campaign map; requested '%s' is not a campaign mission.\n",
+			mapName);
+		return;
+	}
+	if (DB_IsT4WorldSession())
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM,
+			"CoD4 campaign co-op: leaving T4 world '%s' before loading IW3 campaign map %s.\n",
+			currentSession.mapName.c_str(), mapName);
+		Com_ShutdownInternal("EXE_SERVERQUIT");
+		R_SyncRenderThread();
+		R_T4Preview_Shutdown();
+		DB_T4OatReleaseNativeCollision();
+		DB_T4OatShutdown();
+	}
+	const std::string savedGametype = continuingCampaign && !currentSession.savedGameplayGametype.empty()
+		? currentSession.savedGameplayGametype : (Dvar_GetString("g_gametype") ? Dvar_GetString("g_gametype") : "war");
+	DB_SelectIW3GameplaySession(mapName, true, savedGametype);
+	Com_Printf(CON_CHANNEL_SYSTEM, "CoD4 campaign co-op: requesting %s through the native MP server.\n", mapName);
+	ExecuteServerMapCommand(false, mapName);
+}
+#endif
+
 void RegisterUnifiedMapCommands()
 {
 	cmd_function_s *mapCommand = Cmd_FindCommand("map");
@@ -603,6 +687,17 @@ void RegisterUnifiedMapCommands()
 		Cmd_AddCommandInternal("devmap", Unified_DevMap_f, &unifiedDevMapCommand);
 		Cmd_SetAutoComplete("devmap", "maps", "d3dbsp");
 	}
+
+#ifndef KISAK_SP
+	Cmd_RemoveCommand("spmap");
+	Cmd_AddCommandInternal("spmap", Unified_SpMap_f, &unifiedSpMapCommand);
+	Cmd_RemoveCommand("spdevmap");
+	Cmd_AddCommandInternal("spdevmap", Unified_SpDevMap_f, &unifiedSpDevMapCommand);
+	Cmd_RemoveCommand("loadgame");
+	Cmd_AddCommandInternal("loadgame", Unified_LoadGameUnavailable_f, &unifiedLoadGameCommand);
+	Cmd_RemoveCommand("loadgame_continue");
+	Cmd_AddCommandInternal("loadgame_continue", Unified_LoadGameUnavailable_f, &unifiedLoadGameContinueCommand);
+#endif
 }
 
 BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
@@ -635,6 +730,12 @@ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
 		return FALSE;
 	}
 	RegisterUnifiedMapCommands();
+#ifndef KISAK_SP
+	Dvar_RegisterBool("kisak_unified_frontend_force_menus", 0, DVAR_NOFLAG,
+		"Load the selected front-end menu set during an explicit unified frontend switch");
+	Cmd_AddCommandInternal("coopmap", Unified_CoopMap_f, &unifiedCoopMapCommand);
+	Cmd_AddCommandInternal("kisak_frontend", Unified_Frontend_f, &unifiedFrontendCommand);
+#endif
 	Cmd_AddCommandInternal("__jsg_mcp_complete", Unified_McpCommandComplete_f, &unifiedMcpCompleteCommand);
 	if (g_wv.hWnd != g_sharedWindow)
 		ShowWindow(g_wv.hWnd, SW_HIDE);
@@ -753,7 +854,17 @@ BOOL __cdecl Park(BOOL preserveFrontendIfSafe)
 void __cdecl ActivateMainMenu()
 {
 	if (g_initialized)
-		UI_SetActiveMenu(0, UIMENU_MAIN);
+		Cbuf_AddText(0, "kisak_frontend mp\n");
+}
+
+void __cdecl ActivateFrontend(int mode)
+{
+	if (!g_initialized)
+		return;
+	if (mode == KISAK_UNIFIED_MODE_SP)
+		Cbuf_AddText(0, "kisak_frontend sp\n");
+	else if (mode == KISAK_UNIFIED_MODE_MP)
+		Cbuf_AddText(0, "kisak_frontend mp\n");
 }
 
 HWND __cdecl GetWindow()
@@ -787,7 +898,7 @@ const KisakUnifiedRuntimeApi runtimeApi = {
 	SetInputActive,
 	QueueMap,
 	Park,
-	ActivateMainMenu,
+	ActivateFrontend,
 	GetWindow,
 	GetWindowProc,
 	GetDisplaySettings,
@@ -880,6 +991,66 @@ void __cdecl Unified_RuntimeRequestExit()
 	if (g_hostCallback)
 		g_hostCallback(KISAK_UNIFIED_REQUEST_EXIT, 0, nullptr, FALSE);
 }
+
+#ifndef KISAK_SP
+void __cdecl Unified_Frontend_f()
+{
+	const char *requestedMode = Cmd_Argv(1);
+	const bool singleplayer = !I_stricmp(requestedMode, "sp");
+	if (I_stricmp(requestedMode, "sp") && I_stricmp(requestedMode, "mp"))
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: kisak_frontend <sp|mp>\n");
+		return;
+	}
+
+	if (com_sv_running && com_sv_running->current.enabled)
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: shutting down running local server.\n");
+		SV_Shutdown("EXE_DISCONNECTED");
+	}
+	else if (CL_GetLocalClientConnectionState(0) != CA_DISCONNECTED)
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: disconnecting local client.\n");
+		CL_Disconnect(0);
+	}
+
+	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: target=%s, uiStarted=%d.\n",
+		singleplayer ? "sp" : "mp", cls.uiStarted);
+	if (cls.uiStarted)
+		CL_ShutdownUI();
+	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: prior UI shutdown complete.\n");
+	// Closing the previous frontend may run its menu scripts. Apply the target
+	// identity only after that cleanup so the outgoing UI cannot overwrite it.
+	Dvar_SetBoolByName("kisak_cod4_sp_frontend", singleplayer);
+	Dvar_SetBoolByName("kisak_unified_frontend_force_menus", true);
+
+	XZoneInfo uiZone{};
+	uiZone.name = singleplayer ? "ui" : "ui_mp";
+	uiZone.allocFlags = DB_ZONE_UNIFIED_FRONTEND;
+	uiZone.freeFlags = 0;
+	const char *menuListName = singleplayer ? "ui/menus.txt" : "ui_mp/menus.txt";
+	if (DB_IsXAssetDefault(ASSET_TYPE_MENULIST, menuListName))
+	{
+		DB_LoadXAssets(&uiZone, 1, 0);
+		Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: loaded %s zone in the resident frontend slot.\n", uiZone.name);
+		DB_SyncXAssets();
+		DB_UpdateDebugZone();
+	}
+	else
+		Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: reusing loaded %s menu zone.\n", uiZone.name);
+	const int selectedMenuAssets = DB_SelectUnifiedFrontendMenuZone(uiZone.name);
+	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: selected %d menu assets from %s.\n",
+		selectedMenuAssets, uiZone.name);
+	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: assets synchronized.\n");
+	CL_InitUI();
+	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: UI initialization complete.\n");
+	UI_SetActiveMenu(0, UIMENU_MAIN);
+	Dvar_SetBoolByName("kisak_unified_frontend_force_menus", false);
+	Com_Printf(CON_CHANNEL_SYSTEM,
+		"Unified frontend activated CoD4 %s menus in KisakCOD-MpRuntime.dll.\n",
+		singleplayer ? "single-player" : "multiplayer");
+}
+#endif
 
 void __cdecl Unified_RequestMenuSwitch(int mode)
 {

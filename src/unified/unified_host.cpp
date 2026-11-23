@@ -32,7 +32,7 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr uint32_t kRuntimeAbiVersion = 11;
+constexpr uint32_t kRuntimeAbiVersion = 12;
 
 struct Runtime
 {
@@ -51,7 +51,6 @@ struct HostRequest
 	std::chrono::steady_clock::time_point requestedAt{};
 };
 
-Runtime g_sp;
 Runtime g_mp;
 Runtime *g_active = nullptr;
 HostRequest g_pending;
@@ -108,6 +107,7 @@ fs::path g_bridgeHomeRoot;
 fs::path g_bridgeExePath;
 bool g_backgroundAutomation = false;
 std::string g_mcpSessionToken;
+bool g_skipIntroMovies = false;
 std::atomic<bool> g_bridgeShutdownRequested{false};
 void Log(const std::string &message);
 
@@ -527,6 +527,15 @@ bool ValidateWaWInstallPath(const fs::path &gameRoot, const std::string &mapName
 			return false;
 		}
 	}
+	if (_stricmp(mapName.c_str(), "pel1a") == 0)
+	{
+		const fs::path mapFastfile = gameRoot / L"zone" / L"english" / L"pel1a.ff";
+		if (!IsRegularFile(mapFastfile))
+		{
+			error = "World at War pel1a fastfile is missing or unreadable: " + mapFastfile.string();
+			return false;
+		}
+	}
 	return true;
 }
 
@@ -549,7 +558,7 @@ bool IsPathWithin(const fs::path &childPath, const fs::path &parentPath)
 	return true;
 }
 
-bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initialMap,
+bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initialMap, bool &campaignCoop,
 	bool &wawFrontend, fs::path &wawInstallPath, bool &backgroundAutomation,
 	std::string &mcpSessionToken, std::string &renderResolution, std::string &error)
 {
@@ -570,6 +579,7 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 	std::wstring requestedBase;
 	std::wstring requestedHome;
 	std::wstring requestedMap;
+	std::wstring requestedCoopMap;
 	std::wstring requestedWawPath;
 	std::wstring requestedResolution;
 	wawFrontend = false;
@@ -584,6 +594,12 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 			requestedHome = argv[++i];
 		else if ((arg == L"--map" || arg == L"-map") && i + 1 < argc)
 			requestedMap = argv[++i];
+		else if (arg == L"--coopmap")
+		{
+			campaignCoop = true;
+			if (i + 1 < argc)
+				requestedCoopMap = argv[++i];
+		}
 		else if (arg == L"-waw" || arg == L"--waw")
 			wawFrontend = true;
 		else if ((arg == L"--wawpath" || arg == L"-wawpath") && i + 1 < argc)
@@ -626,7 +642,16 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 
 	if (!requestedHome.empty())
 		homeRoot = fs::path(requestedHome);
-	if (!requestedMap.empty())
+	if (campaignCoop)
+	{
+		initialMap = Narrow(requestedCoopMap);
+		if (!requestedMap.empty() || !IsIW3CampaignMapName(initialMap.c_str()))
+		{
+			error = "Use --coopmap <installed CoD4 campaign map> without --map.";
+			return false;
+		}
+	}
+	else if (!requestedMap.empty())
 		initialMap = Narrow(requestedMap);
 	if (!initialMap.empty() && !IsSupportedMap(initialMap))
 	{
@@ -688,9 +713,7 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 
 Runtime *RuntimeForMode(int mode)
 {
-	if (mode == KISAK_UNIFIED_MODE_SP)
-		return &g_sp;
-	if (mode == KISAK_UNIFIED_MODE_MP)
+	if (mode == KISAK_UNIFIED_MODE_SP || mode == KISAK_UNIFIED_MODE_MP)
 		return &g_mp;
 	return nullptr;
 }
@@ -726,12 +749,47 @@ void CopyRuntimeDirectoryIfMissing(const fs::path &basePath, const fs::path &exe
 		Log("Copied runtime dependency folder " + source.string() + " into the isolated output folder");
 }
 
+void StageIW3CampaignSupportZone(const fs::path &home, const fs::path &exeDir)
+{
+	const fs::path destinationDirectory = home / L"mods" / L"iw3_campaign_coop";
+	const fs::path sourceDirectory = exeDir.parent_path() / L"zone" / L"english";
+	std::error_code error;
+	fs::create_directories(destinationDirectory, error);
+	if (error)
+	{
+		Log("Could not create isolated campaign mod zone directory: " + error.message());
+		return;
+	}
+	for (const wchar_t *zoneName : {
+		L"iw3_campaign_mp_models.ff",
+		L"iw3_campaign_sp_actor_models.ff",
+		L"iw3_campaign_mp_models_shocks.ff"})
+	{
+		const fs::path source = sourceDirectory / zoneName;
+		const fs::path destination = destinationDirectory / zoneName;
+		if (!fs::is_regular_file(source))
+		{
+			Log("Campaign support zone is missing from the isolated build output: " + source.string());
+			continue;
+		}
+		error.clear();
+		fs::copy_file(source, destination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage campaign support zone into isolated home: " + error.message());
+		else
+			Log("Staged campaign support zone into isolated home: " + destination.string());
+	}
+}
+
 bool LoadRuntime(Runtime &runtime, int mode, const fs::path &exeDir)
 {
 	if (runtime.initialized)
 		return true;
 
-	const char *dllName = mode == KISAK_UNIFIED_MODE_SP ? "KisakCOD-SpRuntime.dll" : "KisakCOD-MpRuntime.dll";
+	// The host has one gameplay runtime. SP is retained as a frontend/session
+	// identity only; it never selects or loads a second engine module.
+	mode = KISAK_UNIFIED_MODE_MP;
+	const char *dllName = "KisakCOD-MpRuntime.dll";
 	const fs::path dllPath = exeDir / dllName;
 	runtime.module = LoadLibraryA(dllPath.string().c_str());
 	if (!runtime.module)
@@ -762,7 +820,8 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
 	HWND sharedWindow = nullptr, const std::string &sharedDisplayMode = {}, bool initializeAudio = true,
 	bool backgroundAutomation = false, const std::string &renderResolution = {})
 {
-	const char *modeName = mode == KISAK_UNIFIED_MODE_SP ? "SP" : "MP";
+	mode = KISAK_UNIFIED_MODE_MP;
+	const char *modeName = "MP";
 	const auto totalStart = std::chrono::steady_clock::now();
 	const auto loadStart = std::chrono::steady_clock::now();
 	if (!LoadRuntime(runtime, mode, exeDir))
@@ -770,7 +829,7 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
 	const double loadMilliseconds = MillisecondsSince(loadStart);
 
 	const auto setupStart = std::chrono::steady_clock::now();
-	const fs::path home = homeRoot / (mode == KISAK_UNIFIED_MODE_SP ? L"sp" : L"mp");
+	const fs::path home = homeRoot / L"mp";
 	std::error_code error;
 	fs::create_directories(home, error);
 	if (error)
@@ -778,15 +837,17 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
 		Log("Could not create runtime home " + home.string() + ": " + error.message());
 		return false;
 	}
+	StageIW3CampaignSupportZone(home, exeDir);
 
 	std::string commandLine = "+set fs_cdpath \"\" +set fs_basepath " + QuoteEngineValue(basePath.string()) +
 		" +set fs_homepath " + QuoteEngineValue(home.string());
-	if (mode == KISAK_UNIFIED_MODE_MP)
-		commandLine += " +set fs_game \"mods/iw3_bot_warfare_kisak\"";
+	commandLine += " +set fs_game \"mods/iw3_bot_warfare_kisak\"";
 	if (fs::is_directory(wawInstallPath))
 		commandLine += " +set fs_wawpath " + QuoteEngineValue(wawInstallPath.string());
-	if (mode == KISAK_UNIFIED_MODE_MP && wawFrontend)
+	if (wawFrontend)
 		commandLine += " +set kisak_waw_frontend 1 +set logfile 2";
+	if (g_skipIntroMovies)
+		commandLine += " +set com_introPlayed 1 +set logfile 2";
 	AppendSharedSettings(commandLine);
 	if (sharedWindow && !sharedDisplayMode.empty())
 		commandLine += " +set r_fullscreen \"0\" +set r_mode " + QuoteEngineValue(sharedDisplayMode);
@@ -1253,12 +1314,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	std::string pathError;
 	std::string renderResolution;
 	bool wawFrontend = false;
-	if (exeDir.empty() || !ParseArguments(basePath, homeRoot, initialMap, wawFrontend, wawInstallPath,
+	bool campaignCoop = false;
+	if (exeDir.empty() || !ParseArguments(basePath, homeRoot, initialMap, campaignCoop, wawFrontend, wawInstallPath,
 		g_backgroundAutomation, g_mcpSessionToken, renderResolution, pathError))
 	{
 		ReportStartupFailure(pathError.empty() ? "KisakCOD Unified could not resolve the configured game-content roots." : pathError);
 		return 1;
 	}
+	g_skipIntroMovies = campaignCoop || _stricmp(initialMap.c_str(), "pel1a") == 0;
 	if (!g_backgroundAutomation)
 	{
 		AllocConsole();
@@ -1312,10 +1375,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	}
 	Log("CoD4 localization source: " + localizedSource.string());
 
-	int initialMode = KISAK_UNIFIED_MODE_SP;
-	if (wawFrontend)
-		initialMode = KISAK_UNIFIED_MODE_MP;
-	if (!initialMap.empty() && !IsSupportedMap(initialMap, &initialMode))
+	int initialMode = KISAK_UNIFIED_MODE_MP;
+	if (!campaignCoop && !initialMap.empty() && !IsSupportedMap(initialMap, &initialMode))
 		return 1;
 	Runtime *runtime = RuntimeForMode(initialMode);
 	if (!runtime || !InitializeRuntime(*runtime, initialMode, basePath, homeRoot, exeDir,
@@ -1339,48 +1400,33 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
 		g_active = runtime;
 	}
-	if (initialMap.empty() && !wawFrontend)
-	{
-		Runtime *menuPreload = RuntimeForMode(KISAK_UNIFIED_MODE_MP);
-		char sharedMode[64]{};
-		BOOL sharedFullscreen = FALSE;
-		g_active->api->getDisplaySettings(sharedMode, sizeof(sharedMode), &sharedFullscreen);
-		HWND sharedWindow = sharedFullscreen ? nullptr : g_active->api->getWindow();
-		if (sharedFullscreen)
-			Log("MP menu preload will use its own window because SP is configured fullscreen");
-
-		const auto preloadStart = std::chrono::steady_clock::now();
-		if (menuPreload && InitializeRuntime(*menuPreload, KISAK_UNIFIED_MODE_MP, basePath, homeRoot, exeDir,
-			wawInstallPath, false, sharedWindow, sharedMode, false, g_backgroundAutomation, renderResolution))
-		{
-			if (menuPreload->api->applySharedSettings)
-				menuPreload->api->applySharedSettings(g_sharedSettings.c_str());
-			LogSharedSettingsVerification(*menuPreload, "preloaded MP runtime");
-			Log("Preloaded MP frontend in " + FormatMilliseconds(MillisecondsSince(preloadStart)) +
-				" ms; shared-window=" + std::to_string(sharedWindow != nullptr));
-		}
-		else
-		{
-			Log("MP frontend preload failed; it will initialize on first use");
-		}
-	}
 	if (!SetActiveWindowProcedure(*g_active))
 		Log("Could not set the initial runtime window procedure");
 	const auto initialAudioStart = std::chrono::steady_clock::now();
 	const bool initialAudioReady = g_active->api->setAudioActive && g_active->api->setAudioActive(TRUE);
-	Log(std::string("Initial ") + (initialMode == KISAK_UNIFIED_MODE_SP ? "SP" : "MP") +
-		" audio activation=" + (initialAudioReady ? "ready" : "failed") + " in " +
+	Log(std::string("Initial MP runtime audio activation=") + (initialAudioReady ? "ready" : "failed") + " in " +
 		FormatMilliseconds(MillisecondsSince(initialAudioStart)) + " ms");
 	if (!initialAudioReady)
 		Log("Could not initialize Miles audio for the initial runtime");
 	g_active->api->setVisible(TRUE);
 	g_active->api->setInputActive(g_backgroundAutomation ? FALSE : TRUE);
-	if (!initialMap.empty())
+	if (campaignCoop)
+	{
+		const std::string command = "coopmap " + initialMap;
+		const uint64_t commandId = g_nextBridgeCommandId.fetch_add(1, std::memory_order_relaxed);
+		if (!g_active->api->queueConsoleCommand(commandId, command.c_str()))
+		{
+			ReportStartupFailure("Could not queue the MP campaign map: " + initialMap);
+			return 1;
+		}
+		Log("Queued " + command + " as the first gameplay map on the MP runtime");
+	}
+	else if (!initialMap.empty())
 		g_active->api->queueMap(initialMap.c_str(), FALSE);
 	else if (wawFrontend)
 		Log("Started directly in the World at War frontend runtime");
 	else
-		Log("Started in SP frontend without loading a map");
+		Log("Started in MP-hosted unified frontend without loading a map");
 	PublishBridgeState();
 	if (StartBridgeServer())
 		Log("Local game-control pipe listening at " + Narrow(g_bridgePipeName));
@@ -1459,7 +1505,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 
 		if (destination == g_active)
 		{
-			if (!menuRequest)
+			if (menuRequest)
+			{
+				if (g_active->api->activateFrontend)
+					g_active->api->activateFrontend(destinationMode);
+				Log(std::string("Frontend request ") +
+					(request.mode == KISAK_UNIFIED_MODE_SP ? "Singleplayer" : "Multiplayer") +
+					" stayed on KisakCOD-MpRuntime.dll");
+			}
+			else
 				g_active->api->queueMap(request.mapName.c_str(), request.devMap);
 			continue;
 		}
@@ -1508,8 +1562,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		if (!destinationAudioReady)
 			Log("Could not initialize Miles audio for the destination runtime");
 		const auto menuActivateStart = std::chrono::steady_clock::now();
-		if (menuRequest && destination->api->activateMainMenu)
-			destination->api->activateMainMenu();
+		if (menuRequest && destination->api->activateFrontend)
+			destination->api->activateFrontend(destinationMode);
 		const double menuActivateMilliseconds = MillisecondsSince(menuActivateStart);
 
 		const auto windowProcStart = std::chrono::steady_clock::now();

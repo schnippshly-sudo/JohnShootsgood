@@ -6,6 +6,9 @@
 #include "ui_mp.h"
 #include <qcommon/cmd.h>
 #include <qcommon/mem_track.h>
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <unified/unified_runtime_internal.h>
+#endif
 #include <client_mp/client_mp.h>
 #include <gfx_d3d/r_rendercmds.h>
 #include <gfx_d3d/r_cinematic.h>
@@ -31,6 +34,7 @@
 #include <universal/profile.h>
 
 #include <string>
+#include <vector>
 #include <cstdlib>
 
 enum sscType_t : __int32
@@ -40,6 +44,42 @@ enum sscType_t : __int32
     SSC_GAMETYPE = 0x2,
     SSC_MAPNAME = 0x3,
 };
+
+#ifdef KISAK_UNIFIED_RUNTIME
+namespace
+{
+std::vector<std::string> g_unifiedSpFrontendMenus;
+std::vector<std::string> g_unifiedMpFrontendMenus;
+
+void AppendUnifiedFrontendMenus(std::vector<std::string> &snapshot, MenuList *menus)
+{
+    if (!menus || menus->menuCount <= 0 || !menus->menus)
+        return;
+    for (int i = 0; i < menus->menuCount; ++i)
+    {
+        menuDef_t *menu = menus->menus[i];
+        if (menu && menu->window.name)
+            snapshot.emplace_back(menu->window.name);
+    }
+}
+
+void AddUnifiedFrontendMenuSnapshot(UiContext *dc, std::vector<std::string> &snapshot)
+{
+    if (snapshot.empty())
+        return;
+    std::vector<menuDef_t *> selectedMenus;
+    selectedMenus.reserve(snapshot.size());
+    for (const std::string &menuName : snapshot)
+        selectedMenus.push_back(DB_FindXAssetHeader(ASSET_TYPE_MENU, menuName.c_str()).menu);
+
+    MenuList menuList{};
+    menuList.name = "unified_frontend_snapshot";
+    menuList.menuCount = static_cast<int>(selectedMenus.size());
+    menuList.menus = selectedMenus.data();
+    UI_AddMenuList(dc, &menuList);
+}
+}
+#endif
 
 struct serverFilter_s // sizeof=0x8
 {                                       // ...
@@ -2814,6 +2854,13 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
 
     if (String_Parse((const char **)args, out, 1024))
     {
+#ifdef KISAK_UNIFIED_RUNTIME
+        if (Dvar_GetBool("kisak_cod4_sp_frontend") && !I_stricmp(out, "startMultiplayer"))
+        {
+            Unified_RequestMenuSwitch(KISAK_UNIFIED_MODE_MP);
+            return;
+        }
+#endif
         if (localClientNum)
             MyAssertHandler(
                 ".\\ui_mp\\ui_main_mp.cpp",
@@ -4791,6 +4838,7 @@ void __cdecl UI_Init(int localClientNum)
     ui_netGameType = Dvar_RegisterInt("ui_netGametype", 0, limits, DVAR_ARCHIVE, "Game type");
 
     UI_LoadArenas();
+    const bool cod4SingleplayerFrontend = Dvar_GetBool("kisak_cod4_sp_frontend");
     if (Dvar_GetBool("kisak_waw_frontend"))
     {
         std::string error;
@@ -4817,10 +4865,41 @@ void __cdecl UI_Init(int localClientNum)
     }
     else
     {
+#ifdef KISAK_UNIFIED_RUNTIME
+        std::vector<std::string> &frontendMenus = cod4SingleplayerFrontend
+            ? g_unifiedSpFrontendMenus : g_unifiedMpFrontendMenus;
+        if (!frontendMenus.empty())
+        {
+            AddUnifiedFrontendMenuSnapshot(&uiInfoArray.uiDC, frontendMenus);
+        }
+        else
+        {
+            MenuList *codeMenus = IsFastFileLoad()
+                ? UI_LoadMenus((char *)(cod4SingleplayerFrontend ? "ui/code.txt" : "ui_mp/code.txt"), 3)
+                : nullptr;
+            if (codeMenus)
+            {
+                AppendUnifiedFrontendMenus(frontendMenus, codeMenus);
+                UI_AddMenuList(&uiInfoArray.uiDC, codeMenus);
+            }
+            const bool forceUnifiedFrontendMenus = Dvar_GetBool("kisak_unified_frontend_force_menus");
+            if (!g_mapname[0] || !IsFastFileLoad() || cod4SingleplayerFrontend || forceUnifiedFrontendMenus)
+            {
+                MenuList *gameMenus = UI_LoadMenus(
+                    (char *)(cod4SingleplayerFrontend ? "ui/menus.txt" : "ui_mp/menus.txt"), 3);
+                AppendUnifiedFrontendMenus(frontendMenus, gameMenus);
+                UI_AddMenuList(&uiInfoArray.uiDC, gameMenus);
+            }
+        }
+#else
         if (IsFastFileLoad())
-            UI_AddMenuList(&uiInfoArray.uiDC, UI_LoadMenus((char *)"ui_mp/code.txt", 3));
-        if (!g_mapname[0] || !IsFastFileLoad())
-            UI_AddMenuList(&uiInfoArray.uiDC, UI_LoadMenus((char *)"ui_mp/menus.txt", 3));
+            UI_AddMenuList(&uiInfoArray.uiDC, UI_LoadMenus(
+                (char *)(cod4SingleplayerFrontend ? "ui/code.txt" : "ui_mp/code.txt"), 3));
+        const bool forceUnifiedFrontendMenus = Dvar_GetBool("kisak_unified_frontend_force_menus");
+        if (!g_mapname[0] || !IsFastFileLoad() || cod4SingleplayerFrontend || forceUnifiedFrontendMenus)
+            UI_AddMenuList(&uiInfoArray.uiDC, UI_LoadMenus(
+                (char *)(cod4SingleplayerFrontend ? "ui/menus.txt" : "ui_mp/menus.txt"), 3));
+#endif
     }
     if (g_mapname[0] && !IsFastFileLoad())
     {
@@ -4868,6 +4947,10 @@ void UI_RegisterDvars()
 
     Dvar_RegisterBool("kisak_waw_frontend", 0, DVAR_NOFLAG,
         "Start the unified MP UI with the World at War frontend assets");
+    Dvar_RegisterBool("kisak_cod4_sp_frontend", 0, DVAR_NOFLAG,
+        "Load the CoD4 single-player frontend through the unified MP runtime");
+    Dvar_RegisterInt("ui_sp_unlock", 0, (DvarLimits)0x100000000LL, DVAR_NOFLAG,
+        "CoD4 campaign menu unlock notification state");
 
     ui_customModeName = Dvar_RegisterString("ui_customModeName", (char *)"", DVAR_NOFLAG, "Custom game mode name");
     ui_customModeEditName = Dvar_RegisterString(
