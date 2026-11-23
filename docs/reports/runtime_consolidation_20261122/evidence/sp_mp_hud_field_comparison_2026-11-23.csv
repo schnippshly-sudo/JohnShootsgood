@@ -1,0 +1,20 @@
+name,SP_table,SP_type,SP_setter,SP_getter,MP_table,MP_type,MP_setter,MP_getter,registration_scope,classification,notes
+x,fields_0,F_FLOAT,none,none,fields_0,F_FLOAT,none,none,all profiles,matched registration,Offset uses profile-specific HEOFS
+y,fields_0,F_FLOAT,none,none,fields_0,F_FLOAT,none,none,all profiles,matched registration,Offset uses profile-specific HEOFS
+z,fields_0,F_FLOAT,none,none,fields_0,F_FLOAT,none,none,all profiles,matched registration,Offset uses profile-specific HEOFS
+fontscale,fields_0,F_FLOAT,HudElem_SetFontScale,none,fields_0,F_FLOAT,HudElem_SetFontScale,none,all profiles,matched registration,Profile-specific default semantics: SP 1; MP 1 for T4/IW3 campaign and 0 for ordinary CoD4 MP
+font,fields_0,F_INT,HudElem_SetFont,HudElem_GetFont,fields_0,F_INT,HudElem_SetFont,HudElem_GetFont,all profiles,matched registration,Shared handler names; helper behavior still requires full semantic review
+alignx,fields_0,F_INT,HudElem_SetAlignX,HudElem_GetAlignX,fields_0,F_INT,HudElem_SetAlignX,HudElem_GetAlignX,all profiles,matched registration,Shared handler names
+aligny,fields_0,F_INT,HudElem_SetAlignY,HudElem_GetAlignY,fields_0,F_INT,HudElem_SetAlignY,HudElem_GetAlignY,all profiles,matched registration,Shared handler names
+horzalign,fields_0,F_INT,HudElem_SetHorzAlign,HudElem_GetHorzAlign,fields_0,F_INT,HudElem_SetHorzAlign,HudElem_GetHorzAlign,all profiles,matched registration,Shared handler names
+vertalign,fields_0,F_INT,HudElem_SetVertAlign,HudElem_GetVertAlign,fields_0,F_INT,HudElem_SetVertAlign,HudElem_GetVertAlign,all profiles,matched registration,Shared handler names
+color,fields_0,F_INT,HudElem_SetColor,HudElem_GetColor,fields_0,F_INT,HudElem_SetColor,HudElem_GetColor,all profiles,matched registration,Shared handler names
+alpha,fields_0,F_INT,HudElem_SetAlpha,HudElem_GetAlpha,fields_0,F_INT,HudElem_SetAlpha,HudElem_GetAlpha,all profiles,matched registration,Shared handler names
+label,fields_0,F_INT,HudElem_SetLocalizedString,none,fields_0,F_INT,HudElem_SetLocalizedString,none,all profiles,partial semantic match,SP constructs a message string; MP accepts integer labels and uses Scr_GetIString for other values
+sort,fields_0,F_FLOAT,none,none,fields_0,F_FLOAT,none,none,all profiles,matched registration,Offset uses profile-specific HEOFS
+foreground,fields_0,F_INT,HudElem_SetFlagForeground,HudElem_GetFlagForeground,fields_0,F_INT,HudElem_SetFlagForeground,HudElem_GetFlagForeground,all profiles,matched registration,Shared handler names
+hidewhendead,fields_0,F_INT,HudElem_SetFlagHideWhenDead,HudElem_GetFlagHideWhenDead,fields_0,F_INT,HudElem_SetFlagHideWhenDead,HudElem_GetFlagHideWhenDead,all profiles,matched registration,Shared handler names
+hidewheninmenu,fields_0,F_INT,HudElem_SetFlagHideWhenInMenu,HudElem_GetFlagHideWhenInMenu,fields_0,F_INT,HudElem_SetFlagHideWhenInMenu,HudElem_GetFlagHideWhenInMenu,all profiles,matched registration,Shared handler names
+glowcolor,fields_0,F_INT,HudElem_SetGlowColor,HudElem_GetGlowColor,fields_0,F_INT,HudElem_SetGlowColor,HudElem_GetGlowColor,all profiles,matched registration,Shared handler names
+glowalpha,fields_0,F_INT,HudElem_SetGlowAlpha,HudElem_GetGlowAlpha,fields_0,F_INT,HudElem_SetGlowAlpha,HudElem_GetGlowAlpha,all profiles,matched registration,Shared handler names
+archived,absent,absent,absent,absent,fields_0,F_INT,HudElem_SetBoolean,none,MP only,profile-specific interface,MP game_hudelem_s includes archived state; table row is under KISAK_MP guard

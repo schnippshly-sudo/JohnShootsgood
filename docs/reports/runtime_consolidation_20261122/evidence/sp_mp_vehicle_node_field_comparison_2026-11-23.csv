@@ -1,0 +1,9 @@
+name,SP_table,SP_type,MP_table,MP_type,SP_registration,MP_registration,classification,notes
+targetname,vn_fields,F_STRING,vn_fields,F_STRING,all script profiles,IW3 campaign or human-actor profile,matching table; gated reachability,Shared source table; read-only generic getter
+target,vn_fields,F_STRING,vn_fields,F_STRING,all script profiles,IW3 campaign or human-actor profile,matching table; gated reachability,Shared source table; read-only generic getter
+script_linkname,vn_fields,F_STRING,vn_fields,F_STRING,all script profiles,IW3 campaign or human-actor profile,matching table; gated reachability,Shared source table; read-only generic getter
+script_noteworthy,vn_fields,F_STRING,vn_fields,F_STRING,all script profiles,IW3 campaign or human-actor profile,matching table; gated reachability,Shared source table; read-only generic getter
+origin,vn_fields,F_VECTOR,vn_fields,F_VECTOR,all script profiles,IW3 campaign or human-actor profile,matching table; gated reachability,Shared source table; read-only generic getter
+angles,vn_fields,F_VECTOR,vn_fields,F_VECTOR,all script profiles,IW3 campaign or human-actor profile,matching table; gated reachability,Shared source table; read-only generic getter
+speed,vn_fields,F_FLOAT,vn_fields,F_FLOAT,all script profiles,IW3 campaign or human-actor profile,matching table; gated reachability,Shared source table; read-only generic getter
+lookahead,vn_fields,F_FLOAT,vn_fields,F_FLOAT,all script profiles,IW3 campaign or human-actor profile,matching table; gated reachability,Shared source table; read-only generic getter

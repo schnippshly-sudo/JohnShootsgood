@@ -1,0 +1,5 @@
+# SP/MP vehicle-node field registration review
+
+The shared `src/game/g_vehicle_path.cpp` declares the vehicle-node field table for both compile profiles. It contains eight names: `targetname`, `target`, `script_linkname`, `script_noteworthy`, `origin`, `angles`, `speed`, and `lookahead`. Both profiles use the same field names, order, types, and `Scr_GetGenericField` read path. No field setter is exposed through this class; SP's entity-reference setter reports vehicle nodes as read-only, and the MP script field dispatcher routes reads to `GScr_GetVehicleNodeField`.
+
+Reachability differs: SP registers these fields during every normal `GScr_PostLoadScripts`; MP registers them only when the map is recognized by `Com_IsIW3CampaignCoopMap` or has `MAP_CAPABILITY_HUMAN_ACTORS`. This is an explicit profile registration gate. `info_vehicle_node` spawn support and vehicle path behavior must be audited separately from the field table. Matching field tables do not prove that all `getallvehiclenodes`/script consumer paths are operational in every profile.

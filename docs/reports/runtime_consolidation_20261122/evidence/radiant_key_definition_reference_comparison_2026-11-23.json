@@ -1,0 +1,2216 @@
+{
+  "generatedAt": "2026-11-23",
+  "cod4Source": "D:\\SteamLibrary\\steamapps\\common\\Call of Duty 4\\raw\\radiant\\keys.txt",
+  "wawModtoolsReferenceSource": "D:\\SteamLibrary\\steamapps\\common\\Call of Duty World at War MOD TOOLS\\raw\\radiant\\keys.txt",
+  "comparisonLimit": "The WaW source is a mod-tools reference, not a direct extraction from the retail WaW fastfile consumed at runtime.",
+  "cod4DeclarationCount": 297,
+  "wawModtoolsReferenceDeclarationCount": 349,
+  "sharedNameCount": 279,
+  "cod4OnlyCount": 18,
+  "wawModtoolsReferenceOnlyCount": 70,
+  "sharedTypeDifferenceCount": 0,
+  "rows": [
+    {
+      "name": "ambience_inner",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "ambience_outer",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "ambient",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "angles",
+      "cod4Type": "vector",
+      "wawModtoolsReferenceType": "vector",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "count",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "delay",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "destructible_type",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "destructibledef",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "dontdrawoncompass",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "dontdropweapon",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "end_color",
+      "cod4Type": "vector",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "end_fardist",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "end_neardist",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "export",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "fixednodesaferadius",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "groupname",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "height",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "name",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "origin",
+      "cod4Type": "vector",
+      "wawModtoolsReferenceType": "vector",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "radius",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_accel",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_accel_fraction",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_accumulate",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_accuracy",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_aigroup",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_airspeed",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_allowdeath",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ambientpackage",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_ambientpriority",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_ambientroom",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_ammo_40mm",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ammo_clip",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ammo_extra",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_angles",
+      "cod4Type": "vector",
+      "wawModtoolsReferenceType": "vector",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_anglevehicle",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_animation",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_animent",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_animname",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_area",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_assaultnode",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_attackmetype",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_attackpattern",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_attackspeed",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_autosave",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_autosavename",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_avoidplayer",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_avoidvehicles",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_badplace",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_balcony",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_banzai",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_banzai_attack_chance",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_banzai_spawn",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_base_height",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_battlechatter",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_bcdialog",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_bctrigger",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_bg_offset",
+      "cod4Type": "vector",
+      "wawModtoolsReferenceType": "vector",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_bombmode_dual",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_bombmode_original",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_bombmode_single",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_breach_id",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_bulletshield",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_burst",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_burst_max",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_burst_min",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_chance",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_char_group",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_char_index",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_cheap",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_choke",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_cleartargetyaw",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_cobratarget",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_color",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "vector",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_color2",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "vector",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_color_allies",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_color_auto_disable",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_color_axis",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_combat_getout",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_combat_idle",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_commentary",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_count_lock",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_crashtype",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_crashtypeoverride",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_damage",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_death",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_death_max",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_death_min",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_deathchain",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_deathflag",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_deathflag_longdeath",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_deathroll",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_decel",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_decel_fraction",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_delay",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_delay_goto_goalmax",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_delay_goto_goalmin",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_delay_max",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_delay_min",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_delayed_playerseek",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_delete",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_deleteai",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_destructable_area",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_disconnectpaths",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_displaceable",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_dont_link_turret",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_dontshootwhilemoving",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_dot",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_drone",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_dronelag",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_drones_max",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_drones_min",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_dronestartmove",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_dropbombs",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_dropbombs_delay",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_dropbombs_delaytrace",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_duration",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_earthquake",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_emptyspawner",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ender",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_engage",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_engagedelay",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ent_trailfxsound",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_explode",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_exploder",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_exploder_server",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_fallback",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_fallback_group",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_falldirection",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_fightdist",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_firefx",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_firefxdelay",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_firefxsound",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_firefxtimeout",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_fireondrones",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_fixednode",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_flag",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_flag_clear",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_flag_false",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_flag_set",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_flag_true",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_flag_wait",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_flak88",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_flakaicount",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_flashbangs",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_float",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_followmax",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_followmin",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_followmode",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_force_count",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_forcecolor",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_forcegoal",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_forcegrenade",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_forcespawn",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_forceyaw",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_friendname",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_fxcommand",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_fxid",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_fxstart",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_fxstop",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_gameobjectname",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_gametype_ctf",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_gametype_dm",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_gametype_hq",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_gametype_sd",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_gametype_tdm",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_gatetrigger",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ghettotag",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_goalvolume",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_goalyaw",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_godmode",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_grenades",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_grenadespeed",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_growl",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_halfway_dist",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_halfway_height",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_health",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_hidden",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_hint",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_hoverwait",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ignore_suppression",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ignoreall",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_ignoreme",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_immunetoflash",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_increment",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_index",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_int",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_intensity_max",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_intensity_min",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_keepdriver",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_killspawner",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_killspawner_group",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_label",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_landmark",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_layer",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_light_toggle",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_linkname",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_linkto",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_location",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_longdeath",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_looping",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_mapsize_08",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_mapsize_16",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_mapsize_32",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_mapsize_64",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_max_banzai_distance",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_maxdist",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_maxspawn",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_mg42auto",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_mg_angle",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_mgturret",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_minspec_hooks_level",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_minspec_level",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_mortargroup",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_moveoverride",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_namenumber",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_no_respawn",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_nochoke",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_node_pausetime",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_nodestate",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_nodropweapon",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_noenemyinfo",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_nofriendlywave",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_nohealth",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_nomantle",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_nomg",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_nonmovingvehicle",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_noteworthy",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_notify",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_nowall",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_numbombs",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_objective",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_objective_active",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_objective_inactive",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_offradius",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_offtime",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_onlyidle",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_pacifist",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_parameters",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_patroller",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_percent",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_personality",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_physics",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_physicsjolt",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_pilottalk",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_plane",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_player_chance",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_player_min",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_playerconeradius",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_playerseek",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_prefab_exploder",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_presound",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_radius",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_random_killspawner",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_randomspawn",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_repeat",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_requires_player",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_reuse",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_reuse_max",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_reuse_min",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_rumble",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_savetrigger_timer",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_score",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_score_curve",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_seekgoal",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_selfisattacker",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_shape",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_shotcount",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_sightrange",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_skilloverride",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_smokegroup",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "script_sound",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_soundalias",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_spawn_here",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_spiderhole",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_spiderhole_anim",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_spiderhole_charge",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_squad",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_squadname",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_stack",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_stance",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_start",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_start_dist",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_startinghealth",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_startingposition",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_stealth_dontseek",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_stopnode",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_stoptoshoot",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_string",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_suppression",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_tankgroup",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_targetoffset_z",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_targettype",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_team",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_threatbiasgroup",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_threshold",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_timeout",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_timer",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_trace",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_trailfx",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_trailfxdelay",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_trailfxsound",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_trailfxtag",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_trailfxtimeout",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_transition_time",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_trigger_group",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_triggered_playerseek",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_triggername",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_turningdir",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_turret",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_turret_ambush",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_turret_share",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_turretmg",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_twar_flag",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_unload",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_unloaddelay",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_unloadmgguy",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_usemg42",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vector",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "vector",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_vehicle_lights_off",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehicle_lights_on",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehicle_selfremove",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehicleaianim",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehicleattackgroup",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_vehicleattackgroupwait",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_vehicledetour",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehicledetourgroup",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehicledetourtype",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehiclegroup",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehiclegroupdelete",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehiclenodegroup",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehicleride",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehiclespawngroup",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehiclestartmove",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehicletriggergroup",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_vehiclewalk",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_vision",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_vision_time",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "float",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "script_volume",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_volumedown",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_volumeramp",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_volumeup",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_wait",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_wait_add",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_wait_max",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_wait_min",
+      "cod4Type": "float",
+      "wawModtoolsReferenceType": "float",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_wheeldirection",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_wingman",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_wtf",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "script_yawspeed",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "spawner_id",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "spawnflags",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "speed",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "squadnum",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "int",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "start_color",
+      "cod4Type": "vector",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "start_fardist",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "start_neardist",
+      "cod4Type": "int",
+      "wawModtoolsReferenceType": "",
+      "status": "cod4-installed-raw-only"
+    },
+    {
+      "name": "target",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "targetname",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "tosser",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "twar_allies_dependants",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "twar_axis_dependants",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "twar_owner",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "twar_owner_home",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "vehicletype",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "weaponinfo",
+      "cod4Type": "string",
+      "wawModtoolsReferenceType": "string",
+      "status": "shared-same-type-in-references"
+    },
+    {
+      "name": "zombie_cost",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "int",
+      "status": "waw-modtools-reference-only"
+    },
+    {
+      "name": "zombie_weapon_upgrade",
+      "cod4Type": "",
+      "wawModtoolsReferenceType": "string",
+      "status": "waw-modtools-reference-only"
+    }
+  ]
+}

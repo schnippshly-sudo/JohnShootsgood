@@ -1,0 +1,27 @@
+subsystem,name,SP_table,SP_type,SP_accessor,MP_table,MP_type,MP_accessor,MP_registration_scope,classification,notes
+entity,classname,fields_1,F_STRING,Scr_ReadOnlyField,fields_1,F_STRING,Scr_ReadOnlyField,all MP,matched shape,Offsets differ with gentity_s layout
+entity,origin,fields_1,F_VECTOR,Scr_SetOrigin,fields_1,F_VECTOR,Scr_SetOrigin,all MP,matched shape,Offsets differ with gentity_s layout
+entity,model,fields_1,F_MODEL,Scr_ReadOnlyField,fields_1,F_MODEL,Scr_ReadOnlyField,all MP,matched shape,Offsets differ with gentity_s layout
+entity,spawnflags,fields_1,F_INT,Scr_ReadOnlyField,fields_1,F_INT,Scr_ReadOnlyField,all MP,matched shape,Offsets differ with gentity_s layout
+entity,target,fields_1,F_STRING,none,fields_1,F_STRING,none,all MP,matched shape,Offsets differ with gentity_s layout
+entity,targetname,fields_1,F_STRING,none,fields_1,F_STRING,none,all MP,matched shape,Offsets differ with gentity_s layout
+entity,count,fields_1,F_INT,none,fields_1,F_INT,none,all MP,matched shape,Offsets differ with gentity_s layout
+entity,health,fields_1,F_INT,Scr_SetHealth,fields_1,F_INT,Scr_SetHealth,all MP,matched shape,Offsets differ with gentity_s layout
+entity,dmg,fields_1,F_INT,none,fields_1,F_INT,none,all MP,matched shape,Offsets differ with gentity_s layout
+entity,angles,fields_1,F_VECTOR,Scr_SetAngles,fields_1,F_VECTOR,Scr_SetAngles,all MP,matched shape,Offsets differ with gentity_s layout
+entity,script_linkname,fields_1,F_STRING,none,dynamic T4 entity storage,string,custom getter/setter,T4 co-op parse; human-actor postload,adapted profile route,MP registration is profile-gated and value is kept in side storage
+entity,script_noteworthy,fields_1,F_STRING,none,dynamic T4 entity storage,string,custom getter/setter,T4 co-op parse; human-actor postload,adapted profile route,MP registration is profile-gated and value is kept in side storage
+entity,maxhealth,fields_1,F_INT,none,actor fields table,F_INT,actor accessor,T4 co-op or human-actor,owner differs,MP exposes actor-class field rather than the SP general entity table row
+entity,anglelerprate,fields_1,F_FLOAT,none,none,none,none,none,SP-only literal row,No matching MP general entity row identified
+entity,activator,fields_1,F_ENTITY,Scr_ReadOnlyField,none,none,none,none,SP-only literal row,No matching MP general entity row identified
+pathnode,targetname,fields_3,F_STRING,none,fields_3,F_STRING,none,T4 co-op or human-actor,matched shape,Same name/order; type is read from node structure
+pathnode,target,fields_3,F_STRING,none,fields_3,F_STRING,none,T4 co-op or human-actor,matched shape,Same name/order; type is read from node structure
+pathnode,animscript,fields_3,F_STRING,none,fields_3,F_STRING,none,T4 co-op or human-actor,matched shape,Same name/order; type is read from node structure
+pathnode,script_linkname,fields_3,F_STRING,none,fields_3,F_STRING,none,T4 co-op or human-actor,matched shape,Same name/order; type is read from node structure
+pathnode,script_noteworthy,fields_3,F_STRING,none,fields_3,F_STRING,none,T4 co-op or human-actor,matched shape,Same name/order; type is read from node structure
+pathnode,origin,fields_3,F_VECTOR,none,fields_3,F_VECTOR,none,T4 co-op or human-actor,matched shape,Same name/order; MP pathnode offsets use explicit size metadata
+pathnode,angles,fields_3,F_VECTORHACK,none,fields_3,F_VECTORHACK,none,T4 co-op or human-actor,matched shape,Same name/order; MP pathnode offsets use explicit size metadata
+pathnode,radius,fields_3,F_FLOAT,none,fields_3,F_FLOAT,none,T4 co-op or human-actor,matched shape,Same name/order; MP pathnode offsets use explicit size metadata
+pathnode,minusedistsq,fields_3,F_FLOAT,none,fields_3,F_FLOAT,none,T4 co-op or human-actor,matched shape,Same name/order; MP pathnode offsets use explicit size metadata
+pathnode,spawnflags,fields_3,F_SHORT,none,fields_3,F_INT,Path_GetSpawnflags,T4 co-op or human-actor,adapter difference,MP getter promotes short-backed value using Scr_AddInt
+pathnode,type,fields_3,F_INT,Path_GetType,fields_3,F_INT,Path_GetType,T4 co-op or human-actor,matched accessor,Parity of Path_GetType implementation is not proven by matching name
