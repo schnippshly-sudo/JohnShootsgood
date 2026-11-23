@@ -7,9 +7,16 @@
 #include "t4_path_data.h"
 #endif
 #include "g_main_mp.h"
+#include "g_animscripted_mp.h"
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include "actor_runtime/game_mp/actor_mp.h"
+#include "actor_runtime/game/actor_threat.h"
+#endif
+#include <game/g_vehicle_path.h>
+#include <game/g_bsp.h>
+#if defined(KISAK_T4_ACTOR_RUNTIME)
 #include "actor_runtime/game/actor_animapi.h"
+#include "actor_runtime/game/actor_fields.h"
 #include "actor_runtime/game/actor_dvars.h"
 #include "actor_runtime/game/actor_corpse.h"
 #include "actor_runtime/game/pathnode.h"
@@ -428,9 +435,11 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
 
     G_ParseHitLocDmgTable();
     BG_LoadPenetrationDepthTable();
+    G_InitVehiclePaths();
     G_VehiclesInit(restart);
     G_InitTurrets();
     G_SpawnEntitiesFromString();
+    G_SetupVehiclePaths();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     if (DB_IsT4CoopSession())
     {
@@ -1084,6 +1093,7 @@ void __cdecl G_ShutdownGame(int32_t freeScripts)
     }
     bgs = 0;
     G_FreeEntities();
+    G_FreeVehiclePaths();
     HudElem_DestroyAll();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     if (DB_IsT4CoopSession())

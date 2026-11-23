@@ -3,10 +3,15 @@
 #endif
 
 #include <universal/q_shared.h>
+#include <universal/surfaceflags.h>
 #include "g_public_mp.h"
+#include <game/g_vehicle_path.h>
 #include <script/scr_vm.h>
+#include <universal/com_math.h>
 #include <xanim/dobj.h>
 #include "g_utils_mp.h"
+
+void __cdecl CMD_VEH_Script_SetSpeed(gentity_s *ent);
 
 const dvar_t *vehHelicopterTiltFromControllerAxes;
 const dvar_t *vehHelicopterTiltFromFwdAndYaw;
@@ -38,7 +43,329 @@ const dvar_t *vehHelicopterHeadSwayDontSwayTheTurret;
 const dvar_t *vehHelicopterTiltFromFwdAndYaw_VelAtMaxTilt;
 const dvar_t *vehHelicopterDecelerationSide;
 
-const BuiltinMethodDef s_methods[25] =
+static void CMD_VEH_SetWaitSpeed_MP(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    if (Scr_GetNumParam() != 1)
+        Scr_Error("setwaitspeed requires exactly one speed in miles per hour");
+
+    const float speedMph = Scr_GetFloat(0);
+    if (speedMph < 0.0f)
+        Scr_ParamError(0, "Cannot have a negative wait speed on a vehicle");
+
+    // scr_vehicle_s is shared, but the MP provider must resolve the entity
+    // through MP's vehicle validation rather than the SP VEH_GetVehicle path.
+    ent->scr_vehicle->waitSpeed = speedMph * MPH_TO_INCHES_PER_SEC;
+}
+
+static void CMD_VEH_IsTurretReady_MP(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    if ((ent->scr_vehicle->flags & 1) == 0)
+        Scr_Error("Must be called on a player controlled vehicle");
+
+    Scr_AddInt(ent->scr_vehicle->turret.fireTime <= 0);
+}
+
+static void CMD_VEH_MakeVehicleUsable_MP(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    ent->spawnflags |= 1u;
+    ent->r.contents |= CONTENTS_USE;
+}
+
+static void CMD_VEH_MakeVehicleUnusable_MP(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    if (ent->r.ownerNum.isDefined())
+        Scr_Error("Vehicle is already in use");
+
+    ent->spawnflags &= ~1u;
+    ent->r.contents &= ~CONTENTS_USE;
+}
+
+static void CMD_VEH_SetVehicleLookatText_MP(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    Scr_SetString(&ent->scr_vehicle->lookAtText0, Scr_GetConstString(0));
+    if (Scr_GetNumParam() > 1)
+        Scr_SetString(&ent->scr_vehicle->lookAtText1, Scr_GetConstIString(1));
+}
+
+static void CMD_VEH_JoltBody_MP(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    const int numParams = static_cast<int>(Scr_GetNumParam());
+    float source[3];
+    Scr_GetVector(0, source);
+    const float intensity = Scr_GetFloat(1);
+    float speedFrac = 0.0f;
+    float decel = 0.0f;
+    if (numParams > 2)
+    {
+        speedFrac = Scr_GetFloat(2);
+        if (speedFrac < 0.0f || speedFrac > 1.0f)
+            Scr_ParamError(2, "Speed fraction must be between [0,1]");
+        decel = Scr_GetFloat(3) * MPH_TO_INCHES_PER_SEC;
+        if (decel < 0.0f)
+            Scr_ParamError(3, "Deceleration can't be negative");
+    }
+
+    float direction[3];
+    Vec3Sub(ent->r.currentOrigin, source, direction);
+    const float distance = Vec3Normalize(direction);
+    if (distance == 0.0f)
+        Vec3Clear(direction);
+    VEH_JoltBody(ent, direction, intensity, speedFrac, decel);
+}
+
+static void CMD_VEH_StartEngineSound_Campaign(scr_entref_t entref)
+{
+    GScr_GetVehicle(entref)->scr_vehicle->playEngineSound = 1;
+}
+
+static void CMD_VEH_StopEngineSound_Campaign(scr_entref_t entref)
+{
+    GScr_GetVehicle(entref)->scr_vehicle->playEngineSound = 0;
+}
+
+static void CMD_VEH_SetEngineVolume_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    if (Scr_GetNumParam() < 1)
+        Scr_Error("setenginevolume requires a volume");
+    const float volume = CLAMP(Scr_GetFloat(0), 0.0f, 1.0f);
+    scr_vehicle_s *vehicle = ent->scr_vehicle;
+    if (vehicle->idleSndEnt.isDefined())
+        G_VehSetSoundBlendVolumeScale_MP(vehicle->idleSndEnt.ent(), volume);
+    if (vehicle->engineSndEnt.isDefined())
+        G_VehSetSoundBlendVolumeScale_MP(vehicle->engineSndEnt.ent(), volume);
+}
+
+static void CMD_VEH_GetEngineVolume_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    const scr_vehicle_s *vehicle = ent->scr_vehicle;
+    gentity_s *soundEnt = vehicle->engineSndEnt.isDefined() ? vehicle->engineSndEnt.ent()
+        : vehicle->idleSndEnt.isDefined() ? vehicle->idleSndEnt.ent() : nullptr;
+    Scr_AddFloat(soundEnt ? soundEnt->s.lerp.apos.trDuration : 0.0f);
+}
+
+static void CMD_VEH_AttachPath_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    scr_vehicle_s *vehicle = ent->scr_vehicle;
+    const int16_t nodeIndex = static_cast<int16_t>(GScr_GetVehicleNodeIndex(0));
+    G_VehSetUpPathPos(&vehicle->pathPos, nodeIndex);
+    Vec3Copy(vehicle->pathPos.origin, vehicle->phys.origin);
+    Vec3Copy(vehicle->pathPos.angles, vehicle->phys.angles);
+    Vec3Copy(vehicle->phys.origin, vehicle->phys.prevOrigin);
+    Vec3Copy(vehicle->phys.angles, vehicle->phys.prevAngles);
+    VEH_SetPosition(ent, vehicle->phys.origin, vehicle->phys.angles);
+}
+
+static void CMD_VEH_StartPath_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    if (ent->scr_vehicle->pathPos.nodeIdx < 0)
+        Scr_Error("Can't start path on a vehicle that hasn't been attached");
+    ent->scr_vehicle->flags |= 8u;
+    ent->s.lerp.eFlags |= 0x100000u;
+}
+
+static void CMD_VEH_DontInterpolate_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GetEntity(entref);
+    if (ent->client)
+        ent->client->ps.eFlags ^= 2u;
+    else
+        ent->s.lerp.eFlags ^= 2u;
+}
+
+static void CMD_VEH_GetAttachPos_Campaign(scr_entref_t entref)
+{
+    GScr_GetVehicle(entref);
+    vehicle_pathpos_t pathPos{};
+    G_VehSetUpPathPos(&pathPos, static_cast<int16_t>(GScr_GetVehicleNodeIndex(0)));
+    Scr_MakeArray();
+    Scr_AddVector(pathPos.origin);
+    Scr_AddArray();
+    Scr_AddVector(pathPos.angles);
+    Scr_AddArray();
+}
+
+static void CMD_VEH_AddToCompass_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    scr_vehicle_s *vehicle = ent->scr_vehicle;
+    if (!Scr_GetNumParam())
+    {
+        Com_PrintWarning(CON_CHANNEL_SCRIPT,
+            "Script AddVehicleToCompass(); Was not passed a compassIconType, defaulting to \"tank\".\n");
+        ent->s.un1.scale = 1;
+        return;
+    }
+
+    const char *type = Scr_GetString(0);
+    if (!I_stricmp(type, "tank") || !*type)
+    {
+        if (!*type)
+            Com_PrintWarning(CON_CHANNEL_SCRIPT,
+                "Script AddVehicleToCompass(); Was not passed a compassIconType, defaulting to \"tank\".\n");
+        ent->s.un1.scale = 1;
+    }
+    else if (!I_stricmp(type, "helicopter"))
+        ent->s.un1.scale = 2;
+    else if (!I_stricmp(type, "plane"))
+        ent->s.un1.scale = 3;
+    else if (!I_stricmp(type, "automobile"))
+        ent->s.un1.scale = 4;
+    else
+        Scr_Error(va("Unrecognized vehicle type given, \"%s\".", type));
+    vehicle->drawOnCompass = 1;
+}
+
+static void CMD_VEH_RemoveFromCompass_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    ent->scr_vehicle->drawOnCompass = 0;
+    ent->s.un1.scale = 0;
+}
+
+static void CMD_VEH_FreeVehicle_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    if ((ent->scr_vehicle->flags & 1) != 0)
+        Scr_Error("Can't free vehicle that a player is using");
+
+    G_VehFreeEntity(ent);
+    ent->s.eType = ET_VEHICLE_CORPSE;
+    Scr_SetString(&ent->classname, scr_const.script_vehicle_corpse);
+    Scr_Notify(ent, scr_const.death, 0);
+}
+
+static void CMD_VEH_SetSpeedImmediate_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    scr_vehicle_s *vehicle = ent->scr_vehicle;
+    CMD_VEH_Script_SetSpeed(ent);
+
+    float direction[3];
+    if (vehicle->speed <= 0.0f
+        && vehicle->goalPosition[0] == 0.0f
+        && vehicle->goalPosition[1] == 0.0f
+        && vehicle->goalPosition[2] == 0.0f)
+    {
+        AngleVectors(ent->r.currentAngles, direction, nullptr, nullptr);
+    }
+    else
+    {
+        Vec3Sub(vehicle->goalPosition, ent->r.currentOrigin, direction);
+        if (Vec3Normalize(direction) == 0.0f)
+            AngleVectors(ent->r.currentAngles, direction, nullptr, nullptr);
+    }
+
+    // SP writes through fixed offsets into its six-wheel vehicle layout here.
+    // Apply the same immediate-speed behavior through MP's named fields, whose
+    // physics layout includes driver and collision state absent from SP.
+    vehicle->speed = vehicle->manualSpeed;
+    for (int axis = 0; axis < 3; ++axis)
+        vehicle->phys.vel[axis] = direction[axis] * vehicle->speed;
+}
+
+static void CMD_VEH_SetWaitNode_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    ent->scr_vehicle->waitNode = static_cast<int16_t>(GScr_GetVehicleNodeIndex(0));
+}
+
+static void CMD_VEH_SetSwitchNode_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    const int16_t node = static_cast<int16_t>(GScr_GetVehicleNodeIndex(0));
+    const int16_t detour = static_cast<int16_t>(GScr_GetVehicleNodeIndex(1));
+    G_VehSetSwitchNode(&ent->scr_vehicle->pathPos, node, detour);
+}
+
+static void CMD_SoundBlend_SetBlend_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GetEntity(entref);
+    if (ent->s.eType != ET_SOUND_BLEND)
+        Scr_Error("Entity is not a sound_blend\n");
+
+    const uint16_t alias0 = static_cast<uint16_t>(G_SoundAliasIndex(const_cast<char *>(Scr_GetString(0))));
+    const uint16_t alias1 = static_cast<uint16_t>(G_SoundAliasIndex(const_cast<char *>(Scr_GetString(1))));
+    const float lerp = Scr_GetFloat(2);
+    if (lerp < 0.0f || lerp > 1.0f)
+        Scr_Error("Lerp must be between 0.0f and 1.0f\n");
+    G_VehSetSoundBlend_MP(ent, alias0, alias1, lerp);
+}
+
+static void CMD_VEH_GetWheelSurface_Campaign(scr_entref_t entref)
+{
+    gentity_s *ent = GScr_GetVehicle(entref);
+    const scr_vehicle_s *vehicle = ent->scr_vehicle;
+    const vehicle_info_t *info = &s_vehicleInfos[vehicle->infoIdx];
+    const char *wheelName = Scr_GetString(0);
+    if (info->type != VEH_TANK && info->type != VEH_WHEELS_4)
+        Scr_Error(va("Vehicle type [%s] has no wheels\n", info->name));
+
+    int wheelIndex = -1;
+    if (!I_stricmp(wheelName, "front_left")) wheelIndex = 0;
+    else if (!I_stricmp(wheelName, "front_right")) wheelIndex = 1;
+    else if (!I_stricmp(wheelName, "back_left")) wheelIndex = 2;
+    else if (!I_stricmp(wheelName, "back_right")) wheelIndex = 3;
+    else if (!I_stricmp(wheelName, "middle_left") || !I_stricmp(wheelName, "middle_right"))
+    {
+        if (info->type == VEH_WHEELS_4)
+            Scr_ParamError(0, "Vehicle has no middle wheels\n");
+        // MP's native vehicle physics tracks four wheel contacts, including
+        // for tanks; it has no middle-wheel surface sample to return.
+        Scr_AddString("none");
+        return;
+    }
+    else
+        Scr_ParamError(0,
+            "Valid wheel names are: [front_left, front_right, back_left, back_right, middle_left, middle_right]\n");
+
+    const int surfaceType = vehicle->phys.wheelSurfType[wheelIndex];
+    Scr_AddString(surfaceType ? Com_SurfaceTypeToName(surfaceType) : "none");
+}
+
+static const BuiltinMethodDef s_campaignVehicleMethods[] =
+{
+    { "startenginesound", &CMD_VEH_StartEngineSound_Campaign, 0 },
+    { "stopenginesound", &CMD_VEH_StopEngineSound_Campaign, 0 },
+    { "setenginevolume", &CMD_VEH_SetEngineVolume_Campaign, 0 },
+    { "getenginevolume", &CMD_VEH_GetEngineVolume_Campaign, 0 },
+    { "attachpath", &CMD_VEH_AttachPath_Campaign, 0 },
+    { "startpath", &CMD_VEH_StartPath_Campaign, 0 },
+    { "dontinterpolate", &CMD_VEH_DontInterpolate_Campaign, 0 },
+    { "getattachpos", &CMD_VEH_GetAttachPos_Campaign, 0 },
+    { "addvehicletocompass", &CMD_VEH_AddToCompass_Campaign, 0 },
+    { "removevehiclefromcompass", &CMD_VEH_RemoveFromCompass_Campaign, 0 },
+    { "getwheelsurface", &CMD_VEH_GetWheelSurface_Campaign, 0 },
+    { "freevehicle", &CMD_VEH_FreeVehicle_Campaign, 0 },
+    { "setspeedimmediate", &CMD_VEH_SetSpeedImmediate_Campaign, 0 },
+    { "setwaitnode", &CMD_VEH_SetWaitNode_Campaign, 0 },
+    { "setswitchnode", &CMD_VEH_SetSwitchNode_Campaign, 0 },
+    { "setsoundblend", &CMD_SoundBlend_SetBlend_Campaign, 0 },
+};
+
+void(__cdecl *__cdecl CampaignVehicle_GetMethod(const char **pName))(scr_entref_t)
+{
+    for (const BuiltinMethodDef &entry : s_campaignVehicleMethods)
+    {
+        if (!strcmp(*pName, entry.actionString))
+        {
+            *pName = entry.actionString;
+            return entry.actionFunc;
+        }
+    }
+    return nullptr;
+}
+
+const BuiltinMethodDef s_methods[31] =
 {
   { "freehelicopter", &CMD_Heli_FreeHelicopter, 0 },
   { "setspeed", &CMD_VEH_SetSpeed, 0 },
@@ -64,7 +391,13 @@ const BuiltinMethodDef s_methods[25] =
   { "setturrettargetent", &CMD_VEH_SetTurretTargetEnt, 0 },
   { "clearturrettarget", &CMD_VEH_ClearTurretTargetEnt, 0 },
   { "setvehicleteam", &CMD_VEH_SetVehicleTeam, 0 },
-  { "setdamagestage", &CMD_Heli_SetDamageStage, 0 }
+  { "setdamagestage", &CMD_Heli_SetDamageStage, 0 },
+  { "setwaitspeed", &CMD_VEH_SetWaitSpeed_MP, 0 },
+  { "isturretready", &CMD_VEH_IsTurretReady_MP, 0 },
+  { "makevehicleusable", &CMD_VEH_MakeVehicleUsable_MP, 0 },
+  { "makevehicleunusable", &CMD_VEH_MakeVehicleUnusable_MP, 0 },
+  { "setvehiclelookattext", &CMD_VEH_SetVehicleLookatText_MP, 0 },
+  { "joltbody", &CMD_VEH_JoltBody_MP, 0 }
 }; // idb
 
 void __cdecl CMD_Heli_FreeHelicopter(scr_entref_t entref)
@@ -87,7 +420,7 @@ void(__cdecl *__cdecl Helicopter_GetMethod(const char **pName))(scr_entref_t)
 {
     uint32_t i; // [esp+18h] [ebp-4h]
 
-    for (i = 0; i < 0x19; ++i)
+    for (i = 0; i < 0x1F; ++i)
     {
         if (!strcmp(*pName, s_methods[i].actionString))
         {
@@ -355,10 +688,17 @@ void __cdecl G_SpawnHelicopter(gentity_s *ent, gentity_s *owner, const char *veh
     team_t team; // [esp+14h] [ebp-Ch]
 
     G_SetModel(ent, modelName);
+    // Vehicle definitions for CoD4 helicopters can enter the generic vehicle
+    // table as four-wheel vehicles. Set the actual runtime class before the
+    // shared model/tag validation runs so aircraft never require wheel tags.
+    const int vehicleInfoIndex = VEH_GetVehicleInfoFromName(vehicleInfoName);
+    if (vehicleInfoIndex < 0)
+        Com_Error(ERR_DROP, "Can't find info for helicopter [%s]", vehicleInfoName);
+    s_vehicleInfos[vehicleInfoIndex].type = VEH_HELICOPTER;
     SpawnVehicle(ent, vehicleInfoName);
     ent->s.eType = ET_HELICOPTER;
     veh = ent->scr_vehicle;
-    s_vehicleInfos[veh->infoIdx].type = 5;
+    s_vehicleInfos[veh->infoIdx].type = VEH_HELICOPTER;
     veh->targetEnt = ENTITYNUM_NONE;
 
     iassert(!veh->lookAtEnt.isDefined());
@@ -373,18 +713,27 @@ void __cdecl G_SpawnHelicopter(gentity_s *ent, gentity_s *owner, const char *veh
     veh->phys.maxs[0] = 50.0f;
     veh->phys.maxs[1] = 50.0f;
     veh->phys.maxs[2] = 50.0f;
-    if (!owner->client)
-        MyAssertHandler(".\\game_mp\\g_scr_helicopter.cpp", 282, 0, "%s", "owner->client");
-    team = owner->client->sess.cs.team;
-    if ((uint32_t)team >= TEAM_NUM_TEAMS)
-        MyAssertHandler(
-            ".\\game_mp\\g_scr_helicopter.cpp",
-            285,
-            0,
-            "team doesn't index (1 << 2)\n\t%i not in [0, %i)",
-            team,
-            4);
-    ent->s.lerp.u.vehicle.teamAndOwnerIndex = team | (4 * (owner->client - level.clients));
+    if (owner)
+    {
+        if (!owner->client)
+            MyAssertHandler(".\\game_mp\\g_scr_helicopter.cpp", 282, 0, "%s", "owner->client");
+        team = owner->client->sess.cs.team;
+        if ((uint32_t)team >= TEAM_NUM_TEAMS)
+            MyAssertHandler(
+                ".\\game_mp\\g_scr_helicopter.cpp",
+                285,
+                0,
+                "team doesn't index (1 << 2)\n\t%i not in [0, %i)",
+                team,
+                4);
+        ent->s.lerp.u.vehicle.teamAndOwnerIndex = team | (4 * (owner->client - level.clients));
+    }
+    else
+    {
+        // Scripted campaign aircraft have no player owner. Encode the neutral
+        // owner/team value; their authored script_team remains on the entity.
+        ent->s.lerp.u.vehicle.teamAndOwnerIndex = 0;
+    }
     ent->handler = ENT_HANDLER_HELICOPTER;
     ent->nextthink = level.time + 50;
     ent->r.svFlags |= 0x10u;
