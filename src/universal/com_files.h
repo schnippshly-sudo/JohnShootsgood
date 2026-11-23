@@ -2,6 +2,16 @@
 
 #include "q_shared.h"
 
+#ifdef KISAK_MP
+int Com_EntityIndexBitsForMap(const char *mapname);
+int Com_CurrentEntityIndexBits();
+int Com_EntityNumberToWire(int entityNum);
+int Com_EntityNumberFromWire(int entityNum);
+int Com_EntityAllocationLimit();
+int Com_CurrentEntityWorldNumber();
+int Com_CurrentEntityNoneNumber();
+#endif
+
 enum FsThread : __int32
 {                                       // ...
     FS_THREAD_MAIN = 0x0,

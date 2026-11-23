@@ -306,11 +306,64 @@ enum class MapGameplayProvider : uint8_t
     T4Coop,
 };
 
+// Session policy is deliberately separate from the asset and gameplay
+// providers above. Castle, for example, uses T4 world data with IW3 MP rules.
+enum class MapRuleSet : uint8_t
+{
+    IW3Multiplayer,
+    IW3Campaign,
+    T4Multiplayer,
+    T4Zombies,
+};
+
+enum class MapScriptDialect : uint8_t
+{
+    IW3Multiplayer,
+    IW3Campaign,
+    T4Multiplayer,
+    T4Coop,
+};
+
+enum class MapWireProfile : uint8_t
+{
+    StockIW3,
+    ExtendedEntityIds,
+};
+
+enum MapGameplayCapability : uint32_t
+{
+    MAP_CAPABILITY_NONE = 0,
+    MAP_CAPABILITY_MULTIPLAYER = 1u << 0,
+    MAP_CAPABILITY_CAMPAIGN = 1u << 1,
+    MAP_CAPABILITY_HUMAN_ACTORS = 1u << 2,
+    MAP_CAPABILITY_ZOMBIE_ACTORS = 1u << 3,
+    MAP_CAPABILITY_VEHICLES = 1u << 4,
+    MAP_CAPABILITY_HELICOPTERS = 1u << 5,
+    MAP_CAPABILITY_TURRETS = 1u << 6,
+};
+
+enum MapInitializationResource : uint32_t
+{
+    MAP_INIT_NONE = 0,
+    MAP_INIT_WORLD_ASSETS = 1u << 0,
+    MAP_INIT_GAMEPLAY_ASSETS = 1u << 1,
+    MAP_INIT_MAP_SCRIPTS = 1u << 2,
+    MAP_INIT_ANIMATION = 1u << 3,
+    MAP_INIT_NAVIGATION = 1u << 4,
+    MAP_INIT_CAMPAIGN_STATE = 1u << 5,
+};
+
 struct MapSessionDescriptor
 {
     bool active = false;
     MapWorldProvider worldProvider = MapWorldProvider::IW3;
     MapGameplayProvider gameplayProvider = MapGameplayProvider::None;
+    MapRuleSet ruleSet = MapRuleSet::IW3Multiplayer;
+    MapScriptDialect scriptDialect = MapScriptDialect::IW3Multiplayer;
+    MapWireProfile wireProfile = MapWireProfile::StockIW3;
+    uint32_t gameplayCapabilities = MAP_CAPABILITY_NONE;
+    uint32_t requiredInitializationResources = MAP_INIT_NONE;
+    std::string contentProfile;
     std::string mapName;
     std::string gameplayAssetZone;
     std::string savedGameplayGametype;
@@ -402,9 +455,12 @@ bool DB_T4OatGetPathNodeScriptString(uint16_t sourceString, const char **value);
 bool DB_T4OatBuildIW3GameplayEntityText(const T4OatSpawnPoint *selectedDmSpawn, const T4OatSpawnPoint *selectedIntermissionSpawn,
     const std::vector<T4OatSpawnPoint> *validatedTdmSpawns,
     std::string &entityText, std::string &diagnostics, std::string &error);
+void DB_SelectIW3GameplaySession(const std::string &mapName, bool campaign, const std::string &savedGametype);
 bool DB_T4OatSelectIW3GameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error);
 bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error);
 const MapSessionDescriptor &DB_GetMapSessionDescriptor();
+bool DB_IsIW3CampaignSession(const char *mapName = nullptr);
+bool DB_HasGameplayCapability(uint32_t capability, const char *mapName = nullptr);
 bool DB_IsT4WorldSession(const char *mapName = nullptr);
 bool DB_IsT4WorldWithIW3Gameplay(const char *mapName = nullptr);
 bool DB_IsT4CoopSession(const char *mapName = nullptr);

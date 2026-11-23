@@ -3078,9 +3078,36 @@ bool DB_T4OatBuildIW3GameplayEntityText(const T4OatSpawnPoint *selectedDmSpawn, 
     return true;
 }
 
+void DB_SelectIW3GameplaySession(const std::string &mapName, bool campaign, const std::string &savedGametype)
+{
+    s_mapSession = {};
+    s_mapSession.active = true;
+    s_mapSession.worldProvider = MapWorldProvider::IW3;
+    s_mapSession.gameplayProvider = MapGameplayProvider::IW3;
+    s_mapSession.ruleSet = campaign ? MapRuleSet::IW3Campaign : MapRuleSet::IW3Multiplayer;
+    s_mapSession.scriptDialect = campaign ? MapScriptDialect::IW3Campaign : MapScriptDialect::IW3Multiplayer;
+    s_mapSession.wireProfile = campaign ? MapWireProfile::ExtendedEntityIds : MapWireProfile::StockIW3;
+    const bool humanActorScenario = !campaign && Dvar_GetBool("kisak_mp_human_actors");
+    s_mapSession.gameplayCapabilities = campaign
+        ? MAP_CAPABILITY_CAMPAIGN | MAP_CAPABILITY_HUMAN_ACTORS
+            | MAP_CAPABILITY_VEHICLES | MAP_CAPABILITY_TURRETS
+        : MAP_CAPABILITY_MULTIPLAYER
+            | (humanActorScenario ? MAP_CAPABILITY_HUMAN_ACTORS : MAP_CAPABILITY_NONE)
+            | MAP_CAPABILITY_VEHICLES | MAP_CAPABILITY_HELICOPTERS | MAP_CAPABILITY_TURRETS;
+    s_mapSession.requiredInitializationResources = MAP_INIT_WORLD_ASSETS | MAP_INIT_GAMEPLAY_ASSETS
+        | MAP_INIT_MAP_SCRIPTS | MAP_INIT_ANIMATION
+        | ((campaign || humanActorScenario) ? MAP_INIT_NAVIGATION : MAP_INIT_NONE)
+        | (campaign ? MAP_INIT_CAMPAIGN_STATE : MAP_INIT_NONE);
+    s_mapSession.contentProfile = campaign ? "iw3_campaign"
+        : humanActorScenario ? "iw3_multiplayer_human_actors" : "iw3_multiplayer";
+    s_mapSession.mapName = Lowercase(mapName);
+    s_mapSession.savedGameplayGametype = savedGametype;
+}
+
 bool DB_T4OatSelectIW3GameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error)
 {
     error.clear();
+    const bool enteringT4 = !s_mapSession.active || s_mapSession.worldProvider != MapWorldProvider::T4;
     const T4OatMapProviderView *mapView = DB_T4OatGetMapProviderView();
     if (mapName.empty() || !s_activeWorldView.world || !mapView || !mapView->clipMap || !mapView->mapEnts
         || !mapView->mapEnts->entityString || mapView->mapEnts->numEntityChars <= 0)
@@ -3088,7 +3115,8 @@ bool DB_T4OatSelectIW3GameplaySession(const std::string &mapName, const std::str
         error = "a T4 GfxWorld, clipMap, and MapEnts entity string must be loaded before selecting CoD4 gameplay";
         return false;
     }
-    if (s_mapSession.active && s_mapSession.mapName != Lowercase(mapName))
+    if (s_mapSession.active && s_mapSession.worldProvider == MapWorldProvider::T4
+        && s_mapSession.mapName != Lowercase(mapName))
     {
         error = "end the active T4 map session before selecting a different T4 map";
         return false;
@@ -3097,20 +3125,28 @@ bool DB_T4OatSelectIW3GameplaySession(const std::string &mapName, const std::str
     s_mapSession.active = true;
     s_mapSession.worldProvider = MapWorldProvider::T4;
     s_mapSession.gameplayProvider = MapGameplayProvider::IW3;
+    s_mapSession.ruleSet = MapRuleSet::IW3Multiplayer;
+    s_mapSession.scriptDialect = MapScriptDialect::IW3Multiplayer;
+    s_mapSession.wireProfile = MapWireProfile::StockIW3;
+    s_mapSession.gameplayCapabilities = MAP_CAPABILITY_MULTIPLAYER | MAP_CAPABILITY_VEHICLES
+        | MAP_CAPABILITY_HELICOPTERS | MAP_CAPABILITY_TURRETS;
+    s_mapSession.requiredInitializationResources = MAP_INIT_WORLD_ASSETS | MAP_INIT_GAMEPLAY_ASSETS
+        | MAP_INIT_MAP_SCRIPTS | MAP_INIT_ANIMATION;
+    s_mapSession.contentProfile = "t4_world_iw3_multiplayer";
     s_mapSession.mapName = Lowercase(mapName);
     // CoD4's MP character/weapon models referenced by the stock DM scripts
     // are supplied by this original IW3 asset zone. It is loaded as a
     // gameplay dependency; the T4 session remains the active map provider.
     s_mapSession.gameplayAssetZone = "mp_crash";
-    if (!s_mapSession.savedGameplayGametype.empty())
-        return true;
-    s_mapSession.savedGameplayGametype = savedGametype;
+    if (enteringT4 || s_mapSession.savedGameplayGametype.empty())
+        s_mapSession.savedGameplayGametype = savedGametype;
     return true;
 }
 
 bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error)
 {
     error.clear();
+    const bool enteringT4 = !s_mapSession.active || s_mapSession.worldProvider != MapWorldProvider::T4;
     const T4OatMapProviderView *mapView = DB_T4OatGetMapProviderView();
     if (mapName.empty() || !s_activeWorldView.world || !mapView || !mapView->clipMap || !mapView->mapEnts
         || !mapView->mapEnts->entityString || mapView->mapEnts->numEntityChars <= 0)
@@ -3118,7 +3154,8 @@ bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::st
         error = "a T4 world, collision map and original entities are required for co-op";
         return false;
     }
-    if (s_mapSession.active && (s_mapSession.mapName != Lowercase(mapName)
+    if (s_mapSession.active && s_mapSession.worldProvider == MapWorldProvider::T4
+        && (s_mapSession.mapName != Lowercase(mapName)
         || s_mapSession.gameplayProvider != MapGameplayProvider::T4Coop))
     {
         error = "end the active T4 session before selecting co-op";
@@ -3127,6 +3164,16 @@ bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::st
     s_mapSession.active = true;
     s_mapSession.worldProvider = MapWorldProvider::T4;
     s_mapSession.gameplayProvider = MapGameplayProvider::T4Coop;
+    s_mapSession.ruleSet = MapRuleSet::T4Zombies;
+    s_mapSession.scriptDialect = MapScriptDialect::T4Coop;
+    // T4 Zombies can allocate persistent actor entities above IW3's 10-bit
+    // stock entity range. Use the explicit 12-bit session profile so actor
+    // references remain intact in snapshots.
+    s_mapSession.wireProfile = MapWireProfile::ExtendedEntityIds;
+    s_mapSession.gameplayCapabilities = MAP_CAPABILITY_ZOMBIE_ACTORS;
+    s_mapSession.requiredInitializationResources = MAP_INIT_WORLD_ASSETS | MAP_INIT_MAP_SCRIPTS
+        | MAP_INIT_ANIMATION | MAP_INIT_NAVIGATION;
+    s_mapSession.contentProfile = "t4_zombies";
     s_mapSession.mapName = Lowercase(mapName);
 #ifdef KISAK_SP
     // The SP game owns Nacht gameplay; this baseline zone supplies compatible
@@ -3137,13 +3184,33 @@ bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::st
     // rules are MP. Nacht itself is selected through the SP runtime.
     s_mapSession.gameplayAssetZone = "mp_crash";
 #endif
-    s_mapSession.savedGameplayGametype = savedGametype;
+    if (enteringT4 || s_mapSession.savedGameplayGametype.empty())
+        s_mapSession.savedGameplayGametype = savedGametype;
     return true;
 }
 
 const MapSessionDescriptor &DB_GetMapSessionDescriptor()
 {
     return s_mapSession;
+}
+
+bool DB_IsIW3CampaignSession(const char *mapName)
+{
+    if (!s_mapSession.active || s_mapSession.ruleSet != MapRuleSet::IW3Campaign)
+        return false;
+    if (!mapName || !mapName[0])
+        return true;
+    return s_mapSession.mapName == Lowercase(MapTokenFromAssetName(mapName));
+}
+
+bool DB_HasGameplayCapability(uint32_t capability, const char *mapName)
+{
+    if (!s_mapSession.active || !capability)
+        return false;
+    if (mapName && mapName[0]
+        && s_mapSession.mapName != Lowercase(MapTokenFromAssetName(mapName)))
+        return false;
+    return (s_mapSession.gameplayCapabilities & capability) == capability;
 }
 
 bool DB_IsT4WorldSession(const char *mapName)

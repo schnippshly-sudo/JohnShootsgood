@@ -12,7 +12,13 @@
 #include <qcommon/com_bsp.h>
 #include <qcommon/cmd.h>
 #include <qcommon/files.h>
+#ifdef KISAK_MP
+#include <database/db_t4_oat_adapter.h>
+#endif
 #include <io.h>
+#ifdef KISAK_MP
+#include <game_mp/iw3_campaign_coop.h>
+#endif
 #ifdef KISAK_UNIFIED_RUNTIME
 #include <unified/unified_runtime_internal.h>
 #endif
@@ -2190,10 +2196,75 @@ void __cdecl FS_Flush(int f)
     fflush(v1);
 }
 
+#ifdef KISAK_MP
+bool Com_IsIW3CampaignCoopMap(const char *mapname)
+{
+    const MapSessionDescriptor &session = DB_GetMapSessionDescriptor();
+    if (session.active && mapname && !I_stricmp(session.mapName.c_str(), mapname))
+        return DB_IsIW3CampaignSession(mapname);
+    return false;
+}
+
+int Com_EntityIndexBitsForMap(const char *mapname)
+{
+    return Com_IsIW3CampaignCoopMap(mapname) ? 12 : 10;
+}
+
+int Com_CurrentEntityIndexBits()
+{
+    const char *mapName = Dvar_GetString("mapname");
+    const MapSessionDescriptor &session = DB_GetMapSessionDescriptor();
+    if (session.active && mapName && !I_stricmp(session.mapName.c_str(), mapName))
+        return session.wireProfile == MapWireProfile::ExtendedEntityIds ? 12 : 10;
+    return Com_EntityIndexBitsForMap(mapName);
+}
+
+int Com_EntityNumberToWire(int entityNum)
+{
+    if (Com_CurrentEntityIndexBits() == 12)
+        return entityNum;
+    if (entityNum == ENTITYNUM_WORLD)
+        return (1 << 10) - 2;
+    if (entityNum == ENTITYNUM_NONE)
+        return (1 << 10) - 1;
+    return entityNum;
+}
+
+int Com_EntityNumberFromWire(int entityNum)
+{
+    if (Com_CurrentEntityIndexBits() == 12)
+        return entityNum;
+    if (entityNum == (1 << 10) - 2)
+        return ENTITYNUM_WORLD;
+    if (entityNum == (1 << 10) - 1)
+        return ENTITYNUM_NONE;
+    return entityNum;
+}
+
+int Com_EntityAllocationLimit()
+{
+    return Com_CurrentEntityIndexBits() == 12 ? ENTITYNUM_WORLD : (1 << 10) - 2;
+}
+
+int Com_CurrentEntityWorldNumber()
+{
+    return Com_CurrentEntityIndexBits() == 12 ? ENTITYNUM_WORLD : (1 << 10) - 2;
+}
+
+int Com_CurrentEntityNoneNumber()
+{
+    return Com_CurrentEntityIndexBits() == 12 ? ENTITYNUM_NONE : (1 << 10) - 1;
+}
+#endif
+
 void __cdecl Com_GetBspFilename(char *filename, uint32_t size, const char *mapname)
 {
 #ifdef KISAK_MP
-    Com_sprintf(filename, size, "maps/mp/%s.d3dbsp", mapname);
+    // The retail campaign zone keeps its original BSP name under MP hosting.
+    const char *format = Com_IsIW3CampaignCoopMap(mapname)
+        ? "maps/%s.d3dbsp"
+        : "maps/mp/%s.d3dbsp";
+    Com_sprintf(filename, size, format, mapname);
 #elif KISAK_SP
     Com_sprintf(filename, size, "maps/%s.d3dbsp", mapname);
 #endif
