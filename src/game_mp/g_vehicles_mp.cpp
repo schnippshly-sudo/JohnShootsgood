@@ -32,7 +32,7 @@ const dvar_t *vehTestHorsepower;
 const dvar_t *vehTestWeight;
 const dvar_t *vehTestMaxMPH;
 
-extern uint16_t *s_wheelTags[4];
+extern uint16_t *s_wheelTags[6];
 extern uint16_t *s_flashTags[5];
 extern short s_numVehicleInfos;
 extern cspField_t s_vehicleFields[33];
@@ -437,7 +437,7 @@ void __cdecl InitVehicleTags(gentity_s *ent)
     veh->boneIndex.barrel = SV_DObjGetBoneIndex(ent, scr_const.tag_barrel);
     for (int i = 0; i < 5; ++i)
         veh->boneIndex.flash[i] = SV_DObjGetBoneIndex(ent, *s_flashTags[i]);
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < ARRAY_COUNT(veh->boneIndex.wheel); ++i)
         veh->boneIndex.wheel[i] = SV_DObjGetBoneIndex(ent, *s_wheelTags[i]);
 }
 

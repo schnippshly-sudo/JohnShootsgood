@@ -47,12 +47,17 @@ uint16_t *s_wheelTags[6] =
 extern const dvar_t *vehDebugServer;
 extern const dvar_t *vehTextureScrollScale;
 
-uint16_t *s_wheelTags[4] =
+// The MP vehicle service supports both four-wheel cars and six-contact tanks.
+// Keep the full authored tag table in the shared validator so campaign tanks
+// do not read beyond this four-entry table during VEH_TANK validation.
+uint16_t *s_wheelTags[6] =
 {
     &scr_const.tag_wheel_front_left,
     &scr_const.tag_wheel_front_right,
     &scr_const.tag_wheel_back_left,
-    &scr_const.tag_wheel_back_right
+    &scr_const.tag_wheel_back_right,
+    &scr_const.tag_wheel_middle_left,
+    &scr_const.tag_wheel_middle_right,
 };
 #endif
 
