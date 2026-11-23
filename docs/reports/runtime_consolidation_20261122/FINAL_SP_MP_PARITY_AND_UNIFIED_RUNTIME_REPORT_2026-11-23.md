@@ -84,6 +84,8 @@ The generated Bog B closure contains 109 retail GSC files and no missing require
 
 The CSV `evidence/sp_mp_script_native_inventory_2026-11-23.csv` has one row for every SP registration, with SP/MP provider and handler references, source line, campaign route, extracted Bog B callsites, and explicit “not statically inferred” values for argument/return/side-effect contracts. Argument types, receiver semantics, control flow and implementation equivalence require handler-level review; those details are not safely inferred by the regex inventory. The tool caps callsite examples and has parser/receiver limitations documented in its report. Do not treat it as complete semantic classification.
 
+The field inventory `evidence/sp_mp_script_field_inventory_2026-11-23.csv` extracts 207 literal SP/MP entity, actor, sentient, client/player, HUD and pathnode field-table entries with initializer evidence and registration source locations. The main registration paths are `GScr_AddFieldsForEntity` in `src/game/g_spawn.cpp:355` and `src/game_mp/g_spawn_mp.cpp:495`, SP script initialization in `src/game/g_scr_main.cpp:938`, and MP initialization in `src/game_mp/g_scr_main_mp.cpp:5692`. It does not expand data-dependent WaW custom entity field names: `G_T4Coop_AddEntityCustomScriptFields` registers those after map-entity parsing (`src/game_mp/g_spawn_mp.cpp:475`). `evidence/script_notification_callsite_inventory_2026-11-23.csv` contains 185 direct `Scr_Notify*` source callsites in game/VM code. This is a callsite inventory, not a complete listener registration or callback lifecycle audit.
+
 ### Capability matrix
 
 | Subsystem | SP reference | MP-derived state | Finding |
@@ -148,6 +150,8 @@ The sequence below is for future work; this audit did not implement these gaps.
 - Runtime consolidation and acceptance report: this file.
 - Current source-derived native audit: `evidence/final_source_native_audit_2026-11-23.md` and `.json`.
 - Per-native CSV: `evidence/sp_mp_script_native_inventory_2026-11-23.csv`.
+- Script field table inventory: `evidence/sp_mp_script_field_inventory_2026-11-23.csv`.
+- Direct script notification callsites: `evidence/script_notification_callsite_inventory_2026-11-23.csv`.
 - Installed-map inventory: `evidence/campaign_map_compatibility_inventory_2026-11-23.json`.
 - Profile matrix: `evidence/feature_profile_matrix_2026-11-23.json`.
 - Candidate build and runtime evidence: `evidence/final_runtime_consolidation_2026-11-23.txt`, `evidence/final_ordered_test_observations.txt`, `evidence/final_candidate_hashes.txt`, `evidence/final_rebuilt_runtime_module_snapshot.txt`.
