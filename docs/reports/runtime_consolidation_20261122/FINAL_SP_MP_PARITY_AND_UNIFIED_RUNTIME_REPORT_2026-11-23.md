@@ -111,6 +111,8 @@ The source-derived native table identifies candidate gaps; two of its missing en
 
 `allowlean` only toggles `PMF_SCRIPT_NO_LEAN`, and shared `bg_pmove.cpp:576` already consumes that flag. The missing CoD4 player provider blocks Cargo Ship's fast-rope lean suppression/restoration sequence; the T4 route currently errors because its prediction contract is not implemented. `playerlinktoabsolute` is more than ordinary entity linking: SP sets angle-lock, linked-view, and eye-position state, while CoD4 MP explicitly raises an unsupported error. Cargo Ship, Hunted, and Jeep Ride use it for fast-rope or camera sequences. `animrelative` calls `G_Animscripted` with target origin/angles and updates actor relative-animation mode; the CoD4 resolver does not expose it and the T4 adapter errors. Retail `animscripts/dog_combat.gsc:476` uses it for dog melee, but that file is absent from the current literal map-closure results, so exact map reachability remains unresolved. These are static source/script findings, not additional runtime failures.
 
+Two profile-specific stubs were also reviewed. `coopinfo` is an immediate error in both the SP-T4 and MP-T4 adapters, so it is a WaW co-op coverage gap rather than an SP-to-MP difference. Mod-tools `_collectibles.gsc:360` calls it for the co-op collectible message, and `_arcademode.gsc` uses player-down, first-place, and kill-streak messages. No direct use was found in the inspected Zombies scripts. CoD4 `uploadscore` is an Arcade Mode route: the SP script wrapper sends an `upscore` server command, but the SP cgame's `LB_UploadPlayerScore` call is commented out; the MP player-method resolver errors and MP cgame has no `upscore` command handler. The GSC keeps local high-score dvars separately, so external leaderboard upload must be assessed as its own incomplete path rather than conflated with local scoring.
+
 ### Capability matrix
 
 | Subsystem | SP reference | MP-derived state | Finding |
@@ -181,7 +183,7 @@ The sequence below is for future work; this audit did not implement these gaps.
 - Per-native CSV: `evidence/sp_mp_script_native_inventory_2026-11-23.csv`.
 - Handler-contract extraction tool and outputs: `tools/sp_mp_native_contract_audit.mjs`, `evidence/sp_mp_native_handler_contracts_2026-11-23.json`, and `.csv`.
 - Per-registration SP/MP native and handler-contract join: `evidence/sp_mp_script_native_contract_join_2026-11-23.json`.
-- Manual semantic review of campaign native blockers and unsupported operations (`getcommandfromkey`, `setlookattext`, `allowlean`, `playerlinktoabsolute`, and `animrelative`): `evidence/manual_script_native_semantic_review_2026-11-23.json`.
+- Manual semantic review of campaign/T4 native blockers and stubs (`getcommandfromkey`, `setlookattext`, `allowlean`, `playerlinktoabsolute`, `animrelative`, `coopinfo`, and `uploadscore`): `evidence/manual_script_native_semantic_review_2026-11-23.json`.
 - SP/MP source-manifest comparison: `evidence/sp_mp_source_manifest_comparison_2026-11-23.json`.
 - Script field table inventory: `evidence/sp_mp_script_field_inventory_2026-11-23.csv`.
 - Direct script notification callsites: `evidence/script_notification_callsite_inventory_2026-11-23.csv`; cross-surface A/B/C/D grades: `evidence/sp_mp_surface_classification_2026-11-23.csv`.

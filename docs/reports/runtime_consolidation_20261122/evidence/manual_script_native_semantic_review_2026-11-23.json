@@ -1,7 +1,7 @@
 {
   "generated": "2026-11-23",
-  "sourceRevision": "f4297c599cfdf33dda5a077ad4aaedd4885042ad",
-  "scope": "Manual source-level review of two SP script natives observed blocking current CoD4 campaign launch routes. Investigation only; no runtime behavior was added.",
+  "sourceRevision": "766bb547e7acf9da41b6c7a931a82c8bad5a3acd",
+  "scope": "Manual source-level review of observed CoD4 campaign route gaps and explicit WaW co-op/arcade stubs. Investigation only; no runtime behavior was added.",
   "findings": [
     {
       "name": "getcommandfromkey",
@@ -142,6 +142,56 @@
       "acceptanceTest": "Trigger a dog melee and a human relative scripted animation; compare target alignment, root movement, note tracks, actor animation mode, interruption, and death cleanup against retail behavior.",
       "phaseBRecommendation": "Extend the shared scripted-animation service with an explicit relative mode that preserves entity-specific animation trees and profile asset contracts; first prove dynamic script closure and validate MP snapshot/interpolation behavior.",
       "confidence": "High for the native body and resolver state; medium for affected-map reachability because the static closure misses this raw animation script."
+    },
+    {
+      "name": "coopinfo",
+      "receiverType": "Global T4 co-op message function",
+      "classification": "B. WaW co-op profile functionality is incomplete in both SP-T4 and MP-T4 adapters; this is not an SP-versus-MP provider difference",
+      "sourceState": {
+        "spT4Route": "src/game/g_scr_main.cpp:10778-10779 resolves the T4 session name to T4Coop_UnsupportedCoopInfo at :131.",
+        "mpT4Route": "src/game_mp/g_scr_main_mp.cpp:13192-13195 resolves the same T4 session name to T4Coop_UnsupportedCoopInfo at :4092.",
+        "behavior": "Both implementations immediately raise a script error; neither consumes or broadcasts the message.",
+        "argumentEvidence": "The actual WaW mod-tools callers pass a message identifier string and a player entity; the unsupported handlers do not validate or reveal additional argument semantics."
+      },
+      "wawModToolsCallSites": [
+        "raw/maps/_collectibles.gsc:360 calls CoopInfo(\"msgcoop_collectible\", player) under CoopGame(); its adjacent comment says the message goes to all players who picked up the collectible.",
+        "raw/maps/_arcademode.gsc:854 calls for player-down, :888 for first place, and :1041/:1046 for kill-streak outcome."
+      ],
+      "observedPurpose": "Displays localized co-op information associated with a particular player; known uses cover campaign collectible and optional arcade notifications.",
+      "zombiesReachability": "No direct coopinfo call was found in the inspected raw Zombies scripts. Do not attribute this gap to ordinary Zombies rounds without additional call-path evidence.",
+      "runtimeEvidence": "Static only. The T4 error path is present in both runtime source profiles; no co-op collectible/arcade scenario was run.",
+      "affectedProfiles": ["WaW campaign co-op collectibles", "WaW co-op Arcade Mode"],
+      "acceptanceTest": "In a two-client WaW campaign co-op session, collect an item and verify the authored localized message reaches the intended players. Separately verify player-down, first-place, and kill-streak notifications when Arcade Mode is enabled. Confirm ordinary Zombies does not invoke the route unless its retail script closure demonstrates it.",
+      "phaseBRecommendation": "Trace the retail T4 client message and localization contract, recipient policy, and snapshot/session route, then implement the shared T4 behavior once for both hosts. Keep it profile-gated and do not infer Zombies usage from the generic T4 stub.",
+      "confidence": "High that both source adapters are explicit errors and for the mod-tools callers; retail runtime recipient/localization semantics are not established by raw scripts alone."
+    },
+    {
+      "name": "uploadscore",
+      "receiverType": "Player method",
+      "classification": "B. MP explicitly rejects the method; the current SP client upload sink is compiled out, so external leaderboard parity is incomplete in the audited source too",
+      "spContract": {
+        "registration": "src/game/g_client_script_cmd.cpp:4451",
+        "implementation": "src/game/g_client_script_cmd.cpp:4271-4309",
+        "arguments": "Requires exactly two integer arguments; the native emits \"upscore <arg0> <arg1>\" to the addressed player client.",
+        "return": "No script return value.",
+        "sideEffects": "Sends one client command; it does not itself update the per-map score dvars written by _arcademode.gsc.",
+        "clientSink": "src/cgame/cg_servercmds.cpp:1835 parses upscore and calls LB_UploadPlayerScore only in a commented-out line. No upscore handler exists in src/cgame_mp."
+      },
+      "mpContract": {
+        "registration": "src/game_mp/g_client_script_cmd_mp.cpp:4349-4350,4362-4363,4383-4384 routes uploadscore to T4_UnsupportedArcadeLeaderboard for IW3 campaign, human-actor, and T4 profiles.",
+        "result": "Raises a script error (message currently says WaW arcade leaderboard access), and MP cgame has no upscore command handler.",
+        "classificationRationale": "Local arcade high scores are separately stored in script dvars. The network/platform leaderboard call is not functional in the current SP source sink because LB_UploadPlayerScore is commented out; do not claim working SP leaderboard behavior from the server wrapper alone."
+      },
+      "retailCallSites": [
+        "Call of Duty 4/raw/maps/_arcademode.gsc:1878 submits the combined score under ID 18.",
+        "Call of Duty 4/raw/maps/_arcademode.gsc:1917 submits a per-map score index."
+      ],
+      "observedPurpose": "Optional CoD4 Arcade Mode score upload; the script also maintains local high-score dvars independently.",
+      "runtimeEvidence": "Static only. Arcade Mode scoring and the platform leaderboard were not run in either runtime.",
+      "affectedProfiles": ["CoD4 campaign Arcade Mode", "T4 co-op Arcade Mode leaderboard path"],
+      "acceptanceTest": "Enable Arcade Mode, finish both combined-score and per-map-score paths, verify local dvar persistence, and inspect the intended backend result. Test normal campaign play with Arcade Mode disabled to ensure no leaderboard method is invoked.",
+      "phaseBRecommendation": "Decide whether the legacy platform leaderboard is part of required observable parity. If it is, implement an MP-owned client/server score route and compatible backend, then test IDs and score ordering. If it is intentionally obsolete, document the policy and preserve the independent local high-score behavior; do not describe the current explicit-error MP method as equivalent.",
+      "confidence": "High for the SP wrapper, dormant SP client sink, MP rejection, and raw script call sites; platform behavior outside these source files remains unverified."
     }
   ]
 }
