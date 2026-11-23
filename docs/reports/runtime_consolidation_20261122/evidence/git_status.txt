@@ -1,7 +1,8 @@
-HEAD: 20e5e7dd60f65dea301d539e1a6cbcb73b2a1613
+Remaining dirty-file inventory after the final route retests. Captured before a documentation-only snapshot commit.
+Tested candidate source HEAD: dd2278702fc1b01fbe7739ee388dce48fa1a144a
+Snapshot commit before this file update: 209f4cef8d68f8e2d8b4f06e50303dbbab9f6a83
 
-git status --short
- M docs/reports/runtime_consolidation_20261122/FINAL_SP_MP_PARITY_AND_UNIFIED_RUNTIME_REPORT_2026-11-23.md
+git status --short --untracked-files=all (this inventory file is excluded):
  M scripts/common_files.cmake
  M scripts/launch-unified.ps1
  M scripts/mp/mp_files.cmake
@@ -161,13 +162,36 @@ git status --short
 ?? docs/SP_MP_Unification_Architecture_Investigation_2026-11-22.md
 ?? docs/UNIFIED_GAMEPLAY_ARCHITECTURE_DIRECTION_2026-11-20.md
 ?? docs/fx/WAW_FX_REPAIR_REPORT_2026-11-18.md
-?? docs/fx/evidence-20261118/
+?? docs/fx/evidence-20261118/barrel-distortion-off-20261118.tga
+?? docs/fx/evidence-20261118/barrel-distortion-on-20261118.tga
+?? docs/fx/evidence-20261118/barrel-final.tga
+?? docs/fx/evidence-20261118/pending-capture.txt
+?? docs/fx/evidence-20261118/pre-cleanup.patch
 ?? docs/iw3_campaign_coop_compatibility.json
 ?? docs/iw3_campaign_coop_script_audit.baseline.md
 ?? docs/iw3_campaign_coop_script_audit.md
 ?? docs/reports/2026-11-21-johnshootsgood-runtime-status-audit.md
 ?? docs/reports/2026-11-22-johnshootsgood-actual-progress-handoff.md
-?? docs/reports/bog_b_spawn_fix/
+?? docs/reports/bog_b_spawn_fix/Bog_B_Spawn_Origin_Fix_Handoff.md
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_direct_candidate_run5.bmp
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_direct_candidate_run5_manifest.json
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_direct_candidate_run6.bmp
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_direct_candidate_run6_manifest.json
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_origin_before_after_excerpt.txt
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run1.png
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run1_console.txt
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run1_session_manifest.json
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run2.png
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run2_console.txt
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run2_session_manifest.json
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run2_vehicle_crop.png
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run3_post_restart.png
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run4_after_w_tap.png
+?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run4_user_requested_restart.png
+?? docs/reports/bog_b_spawn_fix/evidence/candidate_import_dependencies.txt
+?? docs/reports/bog_b_spawn_fix/evidence/direct_bog_b_launch_attempt.txt
+?? docs/reports/bog_b_spawn_fix/evidence/reported_friendly_fire_crash.png
+?? docs/reports/bog_b_spawn_fix/evidence/source_tree_status_snapshot.txt
 ?? docs/reports/runtime_consolidation_20261122/ACCEPTANCE_ADDENDUM_2026-11-22.md
 ?? docs/reports/runtime_consolidation_20261122/REPORT.md
 ?? docs/reports/runtime_consolidation_20261122/evidence/build_configuration.txt
@@ -180,7 +204,6 @@ git status --short
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_build_configuration.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_candidate_hashes.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_candidate_listing.txt
-?? docs/reports/runtime_consolidation_20261122/evidence/final_candidate_retest_2026-11-23.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_nacht_to_bog_b_transition_corrupted.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_nacht_to_bog_b_transition_fixed.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_ordered_bog_b.png
@@ -197,14 +220,9 @@ git status --short
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_ordered_nazi_zombie_prototype.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_runtime_module_snapshot.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_sp_frontend.png
-?? docs/reports/runtime_consolidation_20261122/evidence/final_retest_bog_b_20261123.png
-?? docs/reports/runtime_consolidation_20261122/evidence/final_retest_mp_castle_20261123.png
-?? docs/reports/runtime_consolidation_20261122/evidence/final_retest_mp_crash_20261123.png
-?? docs/reports/runtime_consolidation_20261122/evidence/final_retest_nazi_zombie_prototype_20261123.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_runtime_consolidation_2026-11-23.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_runtime_module_snapshot.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/git_head.txt
-?? docs/reports/runtime_consolidation_20261122/evidence/git_status.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/key_source_sha256.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/miles_runtime_evidence.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/mp_castle_final_candidate.png
@@ -219,7 +237,10 @@ git status --short
 ?? docs/reports/runtime_consolidation_20261122/evidence/sp_mp_native_handler_contracts_2026-11-23.csv
 ?? docs/reports/runtime_consolidation_20261122/evidence/sp_mp_native_handler_contracts_2026-11-23.json
 ?? docs/reports/runtime_consolidation_20261122/evidence/sp_mp_source_manifest_comparison_2026-11-23.json
-?? docs/reports/sp_mp_parity_audit_20261122/
+?? docs/reports/sp_mp_parity_audit_20261122/evidence/candidate_binary_inventory.txt
+?? docs/reports/sp_mp_parity_audit_20261122/evidence/initial_worktree_inventory.txt
+?? docs/reports/sp_mp_parity_audit_20261122/evidence/latest_source_mtimes.txt
+?? docs/reports/sp_mp_parity_audit_20261122/evidence/phaseA_rebuild_acceptance.txt
 ?? src/game_mp/actor_runtime/game/actor_turret.cpp
 ?? src/game_mp/actor_runtime/game/actor_turret.h
 ?? src/game_mp/g_animscripted_mp.cpp
@@ -233,6 +254,7 @@ git status --short
 ?? src/server_mp/checkpoint_archive.h
 ?? src/server_mp/checkpoint_probe_mp.cpp
 ?? src/server_mp/checkpoint_probe_mp.h
-?? tests/
+?? tests/checkpoint_archive_test.cpp
+?? tests/session_roster_test.cpp
 ?? tools/iw3_campaign_coop_audit.mjs
 ?? tools/sp_mp_native_contract_audit.mjs
