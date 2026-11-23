@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-11-23 (America/Phoenix)  
 **Source:** `C:\CODmashup\Sources\JohnShootsgood`  
-**Branch / HEAD:** `codex/waw-zombies-hud` / `dd2278702fc1b01fbe7739ee388dce48fa1a144a`  
+**Branch / HEAD:** `codex/waw-zombies-hud` / `9b15c2d` (documentation commit; tested binaries were built from source state at `dd22787`).
 **Status:** The latest MP-only Release candidate is rebuilt after widening CoD4 campaign bootstrap and has passed four fresh startup/spawn checks in the required order. Phase A is still not fully finalized in Git. Phase B is a source-derived gap audit, not proof of complete SP parity.
 
 ## Executive result
