@@ -345,34 +345,40 @@ void __cdecl CG_DrawChatMessages(int32_t localClientNum)
 
 void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
 {
-    centity_s *Entity; // eax
-    float v2; // [esp+Ch] [ebp-84h]
-    float diff[3]; // [esp+18h] [ebp-78h] BYREF
-    float fCheckDist; // [esp+24h] [ebp-6Ch]
-    int32_t fadeOutTime; // [esp+28h] [ebp-68h]
-    team_t team; // [esp+2Ch] [ebp-64h]
-    float contactEnd[3]; // [esp+30h] [ebp-60h] BYREF
-    cg_s *cgameGlob; // [esp+3Ch] [ebp-54h]
-    float start[3]; // [esp+40h] [ebp-50h] BYREF
-    float end[3]; // [esp+4Ch] [ebp-44h] BYREF
-    float vis; // [esp+58h] [ebp-38h]
-    trace_t trace; // [esp+5Ch] [ebp-34h] BYREF
-    WeaponDef *weapDef; // [esp+88h] [ebp-8h]
-    uint16_t hitEntId; // [esp+8Ch] [ebp-4h]
+    centity_s *target;
+    float diff[3];
+    float checkDistance;
+    int32_t fadeOutTime;
+    team_t localTeam;
+    team_t targetTeam;
+    float contactEnd[3];
+    cg_s *cgameGlob;
+    float start[3];
+    float end[3];
+    float visibility;
+    trace_t trace;
+    WeaponDef *weapDef;
+    uint16_t hitEntId;
+    int traceMask;
+    bool campaignSession;
 
     PROF_SCOPED("CG_ScanForCrosshairEntity");
 
-    fCheckDist = 8192.0f;
+    checkDistance = 8192.0f;
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     iassert(cgameGlob->nextSnap);
     cgameGlob->predictedPlayerState.weapFlags &= 0xFFFFFFE7;
+    campaignSession = DB_IsIW3CampaignSession();
 
     if (!CG_Flashbanged(localClientNum))
     {
         start[0] = cgameGlob->refdef.vieworg[0];
         start[1] = cgameGlob->refdef.vieworg[1];
         start[2] = cgameGlob->refdef.vieworg[2];
-        Vec3Mad(start, fCheckDist, cgameGlob->refdef.viewaxis[0], end);
+        Vec3Mad(start, checkDistance, cgameGlob->refdef.viewaxis[0], end);
+        // The shared MP targeting trace must include actor proxies in every
+        // MP-hosted mode, not just campaign maps.
+        traceMask = MASK_PLAYER_VISIBILITY | CONTENTS_ACTOR;
         CG_TraceCapsule(
             &trace,
             start,
@@ -380,35 +386,74 @@ void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
             (float *)vec3_origin,
             end,
             cgameGlob->nextSnap->ps.clientNum,
-            MASK_PLAYER_VISIBILITY);
+            traceMask);
         hitEntId = Trace_GetEntityHitId(&trace);
-        if (hitEntId < 0x40u)
+        if (hitEntId < MAX_GENTITIES)
         {
-            bcassert(cgameGlob->nextSnap->ps.clientNum, MAX_CLIENTS);
+            target = CG_GetEntity(localClientNum, hitEntId);
+            if (!target->nextValid)
+                return;
+
             fadeOutTime = cg_friendlyNameFadeOut->current.integer;
-            team = cgameGlob->bgs.clientinfo[cgameGlob->nextSnap->ps.clientNum].team;
-            if (team != TEAM_SPECTATOR)
+            localTeam = cgameGlob->bgs.clientinfo[cgameGlob->nextSnap->ps.clientNum].team;
+            // Campaign coop uses the MP free-team session slot for its player,
+            // while the authoritative SP sentient is allied.
+            if (campaignSession)
+                localTeam = TEAM_ALLIES;
+
+            targetTeam = TEAM_FREE;
+            if (target->nextState.eType == ET_PLAYER
+                && target->nextState.clientNum >= 0
+                && target->nextState.clientNum < MAX_CLIENTS
+                && cgameGlob->bgs.clientinfo[target->nextState.clientNum].infoValid)
             {
-                bcassert(cgameGlob->crosshairClientNum, MAX_CLIENTS);
-                if (cgameGlob->bgs.clientinfo[cgameGlob->crosshairClientNum].team == team && team)
+                if (target->nextState.lerp.eFlags & EF_DEAD)
+                    return;
+                targetTeam = cgameGlob->bgs.clientinfo[target->nextState.clientNum].team;
+                // Campaign co-op players share the allied sentient side even
+                // though their ordinary MP session slots can remain free-team.
+                if (campaignSession && targetTeam == TEAM_FREE)
+                    targetTeam = TEAM_ALLIES;
+            }
+            else if (target->nextState.eType == ET_T4_ACTOR)
+            {
+                const int actorTeam = target->nextState.lerp.u.actor.team;
+                if (actorTeam == TEAM_AXIS || actorTeam == TEAM_ALLIES)
+                    targetTeam = static_cast<team_t>(actorTeam);
+            }
+            else
+            {
+                return;
+            }
+
+            if (localTeam != TEAM_SPECTATOR
+                && targetTeam != TEAM_SPECTATOR
+                && ((target->nextState.eType == ET_PLAYER
+                        && ((localTeam == TEAM_FREE && targetTeam == TEAM_FREE)
+                            || ((localTeam == TEAM_AXIS || localTeam == TEAM_ALLIES)
+                                && (targetTeam == TEAM_AXIS || targetTeam == TEAM_ALLIES))))
+                    || (target->nextState.eType == ET_T4_ACTOR
+                        && (localTeam == TEAM_AXIS || localTeam == TEAM_ALLIES)
+                        && (targetTeam == TEAM_AXIS || targetTeam == TEAM_ALLIES))))
+            {
+                if (localTeam != TEAM_FREE && targetTeam == localTeam)
                 {
                     cgameGlob->predictedPlayerState.weapFlags |= 8u;
                 }
                 else
                 {
-                    Entity = CG_GetEntity(localClientNum, hitEntId);
-                    Vec3Sub(Entity->pose.origin, start, diff);
+                    Vec3Sub(target->pose.origin, start, diff);
                     weapDef = BG_GetWeaponDef(cgameGlob->nextSnap->ps.weapon);
-                    v2 = weapDef->enemyCrosshairRange * weapDef->enemyCrosshairRange;
-                    if (v2 < Vec3LengthSq(diff))
+                    if (!weapDef
+                        || weapDef->enemyCrosshairRange * weapDef->enemyCrosshairRange < Vec3LengthSq(diff))
                         return;
                     cgameGlob->predictedPlayerState.weapFlags |= 0x10u;
                     fadeOutTime = cg_enemyNameFadeOut->current.integer;
                 }
             }
             Vec3Lerp(start, end, trace.fraction, contactEnd);
-            vis = FX_GetClientVisibility(localClientNum, start, contactEnd);
-            if (vis >= 0.2000000029802322)
+            visibility = FX_GetClientVisibility(localClientNum, start, contactEnd);
+            if (visibility >= 0.2000000029802322)
             {
                 if (cgameGlob->crosshairClientNum != hitEntId
                     || cgameGlob->time - cgameGlob->crosshairClientLastTime > fadeOutTime)
@@ -1290,6 +1335,56 @@ bool __cdecl CG_CanSeeFriendlyHead(int32_t localClientNum, const centity_s *cent
     return vis >= 0.2000000029802322;
 }
 
+char __cdecl CG_CalcNamePosition(int32_t localClientNum, float *origin, float *xOut, float *yOut);
+
+static void CG_DrawActorCrosshairName(int32_t localClientNum, const centity_s *cent, const char *name, float alpha)
+{
+    float origin[3];
+    float x;
+    float y;
+    float color[4] = { 0.25f, 1.0f, 0.25f, alpha };
+    float glow[4];
+    float scale;
+    Font_s *font;
+    const char *displayName;
+    const cg_s *cgameGlob;
+
+    if (!name || !*name || alpha <= EQUAL_EPSILON)
+        return;
+
+    cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    displayName = SEH_LocalizeTextMessage(name, "Friendly Actor Name", LOCMSG_SAFE);
+    Vec3Copy(cent->pose.origin, origin);
+    origin[2] += 82.0f;
+    if (!CG_CalcNamePosition(localClientNum, origin, &x, &y))
+        return;
+
+    font = UI_GetFontHandle(0, cg_overheadNamesFont->current.integer, 1.0f);
+    scale = R_NormalizedTextScale(font, cg_overheadNamesSize->current.value);
+    x -= R_TextWidth(displayName, CS_T4_ACTOR_NAME_LENGTH, font) * scale * 0.5f;
+    x = floorf(x + 0.5f);
+    y = floorf(y + 0.5f);
+    Dvar_GetUnpackedColor(cg_overheadNamesGlow, glow);
+    glow[3] *= alpha;
+    CL_DrawTextPhysicalWithEffects(
+        (char *)displayName,
+        CS_T4_ACTOR_NAME_LENGTH,
+        font,
+        x,
+        y,
+        scale,
+        scale,
+        color,
+        3,
+        glow,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0);
+}
+
 void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
 {
     int32_t entityIndex; // [esp+4h] [ebp-1Ch]
@@ -1303,7 +1398,38 @@ void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
     {
         cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
-        if (!cgameGlob->renderingThirdPerson && cgameGlob->crosshairClientNum <= 64)
+        if (!cgameGlob->renderingThirdPerson
+            && (cgameGlob->predictedPlayerState.weapFlags & 8u) != 0
+            && cgameGlob->crosshairClientNum >= MAX_CLIENTS
+            && cgameGlob->crosshairClientNum < ENTITYNUM_WORLD)
+        {
+            for (entityIndex = 0; entityIndex < cgameGlob->nextSnap->numEntities; ++entityIndex)
+            {
+                cent = CG_GetEntity(localClientNum, cgameGlob->nextSnap->entities[entityIndex].number);
+                if (cent->nextState.number != cgameGlob->crosshairClientNum
+                    || cent->nextState.eType != ET_T4_ACTOR
+                    || (cent->nextState.lerp.eFlags & EF_DEAD))
+                    continue;
+
+                const unsigned int actorNum = cent->nextState.lerp.u.actor.actorNum;
+                if (actorNum < CS_T4_ACTOR_NAME_SLOTS)
+                {
+                    const char *name = CL_GetConfigString(localClientNum, CS_T4_ACTOR_NAMES_BASE + actorNum);
+                    alpha = CG_FadeCrosshairNameAlpha(
+                        cgameGlob->time,
+                        cgameGlob->crosshairClientStartTime,
+                        cgameGlob->crosshairClientLastTime,
+                        cg_friendlyNameFadeIn->current.integer,
+                        cg_friendlyNameFadeOut->current.integer);
+                    CG_DrawActorCrosshairName(localClientNum, cent, name, alpha);
+                }
+                return;
+            }
+        }
+
+        if (!cgameGlob->renderingThirdPerson
+            && cgameGlob->crosshairClientNum < MAX_CLIENTS
+            && (cgameGlob->predictedPlayerState.weapFlags & 8u) != 0)
         {
             bcassert(cgameGlob->nextSnap->ps.clientNum, MAX_CLIENTS);
             if (cgameGlob->bgs.clientinfo[cgameGlob->nextSnap->ps.clientNum].infoValid)

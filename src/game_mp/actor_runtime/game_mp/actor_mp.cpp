@@ -1,4 +1,5 @@
 #include "actor_mp.h"
+#include <universal/com_files.h>
 #include <game_mp/g_main_mp.h>
 #include <game_mp/g_utils_mp.h>
 #include "../game/actor_spawner.h"
@@ -11,6 +12,8 @@
 #include <xanim/dobj.h>
 #include <xanim/xanim.h>
 #include <script/scr_vm.h>
+#include <script/scr_evaluate.h>
+#include <script/scr_variable.h>
 #include <script/scr_const.h>
 #include "g_spawn_mp.h"
 #include "../game/actor_state.h"
@@ -22,6 +25,7 @@
 #include "g_combat_mp.h"
 #include "g_active_mp.h"
 #include <server/sv_game.h>
+#include <server_mp/server_mp.h>
 #include "../game/actor_corpse.h"
 #include <game/bullet.h>
 #include "g_misc_mp.h"
@@ -49,6 +53,78 @@ struct T4WalkMeasurement
     float root[3];
 };
 static T4WalkMeasurement s_t4WalkMeasurements[MAX_GENTITIES]{};
+static char s_actorCrosshairNames[MAX_ACTORS][CS_T4_ACTOR_NAME_LENGTH]{};
+static int s_actorCrosshairNameCheckTime[MAX_ACTORS]{};
+
+static void Actor_ReadOptionalScriptString(uint32_t entityObject, const char *fieldName, int bufferSize, char *buffer)
+{
+    if (!entityObject || !fieldName || !buffer || bufferSize < 1)
+        return;
+
+    // Scr_GetFieldValue calls Scr_Error("unknown field") when the requested
+    // dynamic field is absent. That is fatal outside an active script VM, so
+    // probe the entity's variable table before using the string accessor.
+    const uint32_t stringValue = SL_FindString(fieldName);
+    if (!stringValue)
+        return;
+
+    const uint16_t canonicalField = Scr_CompileCanonicalString(stringValue);
+    if (!canonicalField)
+        return;
+
+    const uint32_t fieldVariable = FindVariable(entityObject, canonicalField);
+    if (!fieldVariable)
+        return;
+
+    VariableValue value = Scr_EvalVariable(fieldVariable);
+    if (value.type == VAR_STRING || value.type == VAR_ISTRING)
+        I_strncpyz(buffer, SL_ConvertToString(value.u.stringValue), bufferSize);
+    RemoveRefToValue(value.type, value.u);
+}
+
+static void Actor_UpdateCrosshairName(gentity_s *ent)
+{
+    if (!ent || !ent->actor || !ent->actor->inuse || !ent->r.inuse)
+        return;
+
+    const unsigned int actorNum = G_GetActorIndex(ent->actor);
+    if (actorNum >= MAX_ACTORS || level.time < s_actorCrosshairNameCheckTime[actorNum])
+        return;
+
+    // GSC commonly assigns self.name after the native actor spawn returns.
+    // Sample at a bounded cadence so late script names reach clients without
+    // adding per-frame work or replicating actor state continuously.
+    s_actorCrosshairNameCheckTime[actorNum] = level.time + 250;
+
+    char name[CS_T4_ACTOR_NAME_LENGTH]{};
+    const uint32_t entityObject = Scr_GetEntityId(ent->s.number, CLASS_NUM_ENTITY);
+    Actor_ReadOptionalScriptString(entityObject, "name", sizeof(name) - 1, name);
+    name[sizeof(name) - 1] = '\0';
+
+    // Named map entities still provide useful display metadata when a script
+    // has not assigned a personal name.
+    if (!name[0] && ent->targetname)
+    {
+        const char *targetname = SL_ConvertToString(ent->targetname, SCRIPTINSTANCE_SERVER);
+        if (targetname)
+            I_strncpyz(name, targetname, sizeof(name));
+    }
+
+    if (I_strcmp(name, s_actorCrosshairNames[actorNum]))
+    {
+        I_strncpyz(s_actorCrosshairNames[actorNum], name, sizeof(s_actorCrosshairNames[actorNum]));
+        SV_SetConfigstring(CS_T4_ACTOR_NAMES_BASE + actorNum, s_actorCrosshairNames[actorNum]);
+    }
+}
+
+static void Actor_ClearCrosshairName(const unsigned int actorNum)
+{
+    if (actorNum >= MAX_ACTORS)
+        return;
+    s_actorCrosshairNames[actorNum][0] = '\0';
+    s_actorCrosshairNameCheckTime[actorNum] = 0;
+    SV_SetConfigstring(CS_T4_ACTOR_NAMES_BASE + actorNum, "");
+}
 
 float colorTeam[5][4] =
 {
@@ -465,6 +541,7 @@ void __cdecl Actor_Free(actor_s *actor)
         __debugbreak();
     }
     ent = actor->ent;
+    Actor_ClearCrosshairName(G_GetActorIndex(actor));
     if ( actor->ent->pAnimTree )
     {
         XAnimClearTree(ent->pAnimTree);
@@ -710,10 +787,15 @@ void __cdecl G_InitActors()
 {
     static actor_s actors[MAX_ACTORS];
     memset(s_t4ActorScriptExtensions, 0, sizeof(s_t4ActorScriptExtensions));
+    // Configstrings are cleared by SV_InitServer for each map. Reset this
+    // cache too, or an actor that keeps the same authored name after a map
+    // change would compare equal and never republish its configstring.
+    memset(s_actorCrosshairNames, 0, sizeof(s_actorCrosshairNames));
+    memset(s_actorCrosshairNameCheckTime, 0, sizeof(s_actorCrosshairNameCheckTime));
     level.actors = actors;
     int i; // [esp+4h] [ebp-4h]
 
-    for ( i = 0; i < 16; ++i )
+    for ( i = 0; i < MAX_ACTORS; ++i )
         level.actors[i].inuse = 0;
     for (i = 0; i < 8; ++i)
         g_actorCorpseInfo[i].entnum = -1;
@@ -1391,6 +1473,7 @@ void __cdecl Actor_Think(gentity_s *self)
             iassert(actor->sentient->ent == self);
             iassert(self->sentient == actor->sentient);
             iassert(self->client == NULL);
+        Actor_UpdateCrosshairName(self);
             bcassert(actor->stateLevel, ARRAY_COUNT(actor->eState));
             iassert(actor->eState[actor->stateLevel] > AIS_INVALID && actor->eState[actor->stateLevel] < AIS_COUNT);
             iassert(actor->Path.iPathEndTime >= 0);

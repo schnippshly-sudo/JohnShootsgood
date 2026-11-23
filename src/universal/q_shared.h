@@ -208,6 +208,15 @@ enum ConstStringOffsets // not a real name
     CS_ITEMS                  = 2314,
     CS_MAX                    = 2315,
 };
+#if defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
+// Keep actor display names in the unused configstring tail. This preserves
+// the stock MP configstring enum and wire layout while allowing names to be
+// replicated only when actor name metadata changes.
+constexpr int CS_T4_ACTOR_NAMES_BASE = CS_MAX;
+constexpr int CS_T4_ACTOR_NAME_SLOTS = 32;
+constexpr int CS_T4_ACTOR_NAME_LENGTH = 64;
+static_assert(CS_T4_ACTOR_NAMES_BASE + CS_T4_ACTOR_NAME_SLOTS <= MAX_CONFIGSTRINGS);
+#endif
 #elif KISAK_SP
 // PC SP configstring layout, derived from iw3sp_dump bootstrap (sub_4C4240) and
 // per-bucket xrefs (EV_SOUND_ALIAS @ 0x419e97 confirms CS_SOUNDALIASES = 1635).
@@ -325,7 +334,7 @@ typedef struct
 #ifdef KISAK_SP
 #define	MAX_GENTITIES		(2176) // 0x880
 #elif KISAK_MP
-#define	MAX_GENTITIES		(1024) // 0x400
+#define	MAX_GENTITIES		(2176) // 0x880; classic MP allocation remains capped at 1022
 #endif
 
 #define ENTITYNUM_WORLD (MAX_GENTITIES - 2)
