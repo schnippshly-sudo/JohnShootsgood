@@ -1,4 +1,5 @@
 #include "actor_corpse.h"
+#include <universal/com_files.h>
 
 actorCorpseInfo_t g_actorCorpseInfo[8];
 #include <game_mp/g_utils_mp.h>
@@ -242,9 +243,9 @@ void __cdecl ActorCorpse_Free(gentity_s *ent)
 
     // A corpse may already have been evicted from the ring before its reserved
     // clone entity is reused. Do not leave stale entity numbers in the table.
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         Com_PrintWarning(CON_CHANNEL_SERVER,
-            "WaW actor corpse entity %d was freed without an active corpse slot.\n", ent->s.number);
+            "Actor corpse entity %d was freed without an active corpse slot.\n", ent->s.number);
 }
 
 void __cdecl Actor_GetBodyPlantAngles(
@@ -625,11 +626,20 @@ int __cdecl Actor_BecomeCorpse(gentity_s *self)
     G_GetActorIndex(actor);
     BG_ActorIsProne(&actor->ProneInfo, level.time);
     Actor_EventListener_RemoveEntity(self->s.number);
+    const trType_t actorTrajectoryType = (trType_t)self->s.lerp.pos.trType;
+    const bool actorHasRagdollTrajectory = Com_IsRagdollTrajectory(&self->s.lerp.pos);
     body = G_SpawnActorClone();
     body->s.lerp.eFlags = body->s.lerp.eFlags & 2 | self->s.lerp.eFlags & 0xFFFFFFFD | 0x40010;
     G_SetOrigin(body, self->r.currentOrigin);
     G_SetAngle(body, self->r.currentAngles);
-    body->s.lerp.pos.trType = TR_ACCELERATE;
+    // Keep the source type so the later corpse conversion can preserve an
+    // active ragdoll trajectory, matching SP. Non-ragdoll clones still take
+    // the existing accelerated setup path before settling to stationary.
+    body->s.lerp.pos.trType = actorHasRagdollTrajectory ? actorTrajectoryType : TR_ACCELERATE;
+    Com_Printf(CON_CHANNEL_ANIM,
+        "JSG actor corpse trajectory: actor=%d corpse=%d sourceType=%d sourceRagdoll=%d cloneType=%d.\n",
+        self->s.number, body->s.number, actorTrajectoryType, actorHasRagdollTrajectory,
+        body->s.lerp.pos.trType);
     body->s.lerp.pos.trTime = level.time;
     body->s.lerp.pos.trDelta[0] = self->s.lerp.pos.trDelta[0];
     body->s.lerp.pos.trDelta[1] = self->s.lerp.pos.trDelta[1];
@@ -680,7 +690,7 @@ int __cdecl Actor_BecomeCorpse(gentity_s *self)
         Com_Error(ERR_DROP, "WaW actor corpse animation trees are missing or incompatible (entity %u)",
             self->s.number);
     XAnimCloneAnimTree(tree, corpseInfo->tree);
-    body->s.groundEntityNum = 1023;
+    body->s.groundEntityNum = Com_CurrentEntityNoneNumber();
     if (body->r.svFlags && DB_IsT4CoopSession())
     {
         Com_PrintError(CON_CHANNEL_SERVER,
@@ -713,7 +723,17 @@ int __cdecl Actor_BecomeCorpse(gentity_s *self)
     body->handler = ENT_HANDLER_PLAYER_CLONE;
     body->model = self->model;
     body->s.index.xmodel = self->s.index.xmodel;
-    body->s.lerp.u.actor.team = self->s.lerp.u.actor.team;
+    // SP converts the live actor entity in place, so its attached weapon and
+    // other model parts plus hide-part state naturally survive the transition.
+    // MP uses a reserved clone entity; carry those presentation fields across
+    // before rebuilding its DObj, otherwise the corpse can lose attached
+    // models or render parts differently from the actor that just died.
+    memcpy(body->attachModelNames, self->attachModelNames, sizeof(body->attachModelNames));
+    memcpy(body->attachTagNames, self->attachTagNames, sizeof(body->attachTagNames));
+    body->attachIgnoreCollision = self->attachIgnoreCollision;
+    memcpy(body->s.partBits, self->s.partBits, sizeof(body->s.partBits));
+    memcpy(&body->s.lerp.u.actor, &self->s.lerp.u.actor, sizeof(body->s.lerp.u.actor));
+    body->s.lerp.u.actor.corpseNum = corpseIndex;
     self->physicsObject = 1;
     if ( Com_IsRagdollTrajectory(&body->s.lerp.pos) )
     {
