@@ -34,6 +34,12 @@
 
 float g_entMoveTolVec[3] = { 16.0f, 16.0f, 16.0f };
 
+// The listen-server actor tree is authoritative, but the client DObj must
+// advance between snapshots at render-frame time. Track the last server
+// snapshot copied so we do not replace the client tree on every render.
+static int s_t4ActorAnimSyncServerTime[MAX_GENTITIES];
+static bool s_t4ActorAnimSyncValid[MAX_GENTITIES];
+
 void __cdecl CG_Player_PreControllers(DObj_s *obj, centity_s *cent)
 {
     clientInfo_t *ci; // [esp+Ch] [ebp-8h]
@@ -866,12 +872,12 @@ int32_t __cdecl CG_DObjGetWorldTagPos(const cpose_t *pose, DObj_s *obj, uint32_t
 
 cpose_t*__cdecl CG_GetPose(int32_t localClientNum, uint32_t handle)
 {
-    iassert(handle >= 0 && handle < (((1 << 10)) + 128));
+    iassert(handle >= 0 && handle < CLIENT_DOBJ_HANDLE_MAX);
 
-    if ((int)handle < 1024)
+    if ((int)handle < MAX_GENTITIES)
         return &CG_GetEntity(localClientNum, handle)->pose;
 
-    iassert(handle >= ((1 << 10)) && handle - ((1 << 10)) < 128);
+    iassert(handle >= MAX_GENTITIES && handle - MAX_GENTITIES < 128);
 
     return &CG_GetLocalClientGlobals(localClientNum)->viewModelPose;
 }
@@ -1437,6 +1443,7 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
         serverObj = Com_GetServerDObj(entnum);
     if (!serverObj)
     {
+        s_t4ActorAnimSyncValid[entnum] = false;
         cgs_t *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
         return CG_PreProcess_GetDObj(localClientNum, entnum, state.eType, cgs->gameModels[state.index.xmodel]);
     }
@@ -1461,43 +1468,72 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
     }
     if (serverTree)
     {
-        // Keep the full XAnim state, including simultaneous clips, blend
-        // weights and phase. Client copies never execute server notetracks.
-        XAnimClearTree(cent->tree);
-        XAnimCloneClientAnimTree(serverTree, cent->tree);
-        CG_DObjUpdateInfo(CG_GetLocalClientGlobals(localClientNum), obj, false);
+        if (!cent->tree)
+        {
+            cent->tree = XAnimCreateTree(serverTree->anims, (void *(__cdecl *)(int))CG_AllocAnimTree);
+            DObjSetTree(obj, cent->tree);
+        }
+
+        if (rebuildClientDObj || !s_t4ActorAnimSyncValid[entnum])
+        {
+            // Clone only when constructing the client tree. Re-cloning this
+            // every render frame reset clip time to the server's last tick,
+            // producing the visible stop-motion cadence.
+            XAnimCloneClientAnimTree(serverTree, cent->tree);
+            CG_DObjUpdateInfo(cgameGlob, obj, false);
+            s_t4ActorAnimSyncValid[entnum] = true;
+            s_t4ActorAnimSyncServerTime[entnum] = serverSnapshotTime;
+        }
     }
+    else
+        s_t4ActorAnimSyncValid[entnum] = false;
     return obj;
+}
+
+void __cdecl CG_T4ActorSyncAnimTree(const cg_s *cgameGlob, centity_s *cent)
+{
+    const entityState_s &state = cent->nextState;
+    const unsigned int entnum = state.number;
+    if (state.eType != ET_T4_ACTOR && state.eType != ET_T4_ACTOR_CORPSE)
+        return;
+
+    const int serverSnapshotTime = cgameGlob->nextSnap
+        ? cgameGlob->nextSnap->serverTime
+        : cgameGlob->time;
+    if (s_t4ActorAnimSyncValid[entnum]
+        && s_t4ActorAnimSyncServerTime[entnum] == serverSnapshotTime)
+        return;
+
+    if (!s_t4ActorAnimSyncValid[entnum]
+        || !com_sv_running
+        || !com_sv_running->current.enabled)
+        return;
+
+    const DObj_s *serverObj = Com_GetServerDObj(entnum);
+    DObj_s *clientObj = Com_GetClientDObj(entnum, cent->pose.localClientNum);
+    XAnimTree_s *clientTree = clientObj ? DObjGetTree(clientObj) : nullptr;
+    XAnimTree_s *serverTree = serverObj ? DObjGetTree(serverObj) : nullptr;
+    if (!serverTree || !clientTree || serverTree->anims != clientTree->anims)
+    {
+        s_t4ActorAnimSyncValid[entnum] = false;
+        return;
+    }
+
+    // MP advances the client tree by the full frametime immediately after this
+    // transfer in CG_UpdateEntInfo. SP passes only frametime - animFrametime
+    // here because its later DObj update consumes animFrametime; MP has no
+    // split animation delta, so the transfer's residual delta is zero.
+    DObjTransfer(serverObj, clientObj, 0.0f);
+    s_t4ActorAnimSyncServerTime[entnum] = serverSnapshotTime;
 }
 
 static void CG_T4Actor(int localClientNum, centity_s *cent)
 {
-    static bool s_t4ActorRenderDiagnostic[MAX_GENTITIES] = {};
-    const unsigned int entnum = cent->nextState.number;
-    const bool logRender = entnum < MAX_GENTITIES && !s_t4ActorRenderDiagnostic[entnum];
     if (cent->nextState.lerp.eFlags & 0x20)
-    {
-        if (logRender)
-        {
-            Com_Printf(CON_CHANNEL_DONT_FILTER,
-                "T4 client actor render skipped: entity %u has no-draw flag 0x%08x.\n",
-                entnum, cent->nextState.lerp.eFlags);
-            s_t4ActorRenderDiagnostic[entnum] = true;
-        }
         return;
-    }
     DObj_s *obj = CG_T4ActorDObj(localClientNum, cent);
     if (!obj)
-    {
-        if (logRender)
-        {
-            Com_Printf(CON_CHANNEL_DONT_FILTER,
-                "T4 client actor render skipped: entity %u has no DObj (flags 0x%08x, model index %u).\n",
-                entnum, cent->nextState.lerp.eFlags, cent->nextState.index.xmodel);
-            s_t4ActorRenderDiagnostic[entnum] = true;
-        }
         return;
-    }
 
     for (int i = 0; i < obj->numModels; ++i)
     {

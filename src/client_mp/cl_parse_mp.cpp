@@ -701,7 +701,7 @@ void __cdecl CL_ParsePacketEntities(
     }
     while (!msg->overflowed)
     {
-        newnum = MSG_ReadEntityIndex(msg, 0xAu);
+        newnum = MSG_ReadEntityIndex(msg, Com_CurrentEntityIndexBits());
 
         //vassert(newnum >= 0 && newnum < (1 << 10), "(newnum) = %i", newnum); // LWSS: changed to an actual error
 
@@ -819,7 +819,7 @@ void __cdecl CL_DeltaEntity(
     uint32_t newnum,
     const entityState_s *old)
 {
-    if (!MSG_ReadDeltaEntity(msg, time, old, &cl->parseEntities[cl->parseEntitiesNum & 0x7FF], newnum))
+    if (!MSG_ReadDeltaEntity(msg, time, old, &cl->parseEntities[cl->parseEntitiesNum & (MAX_PARSE_ENTITIES - 1)], newnum))
     {
         ++cl->parseEntitiesNum;
         ++frame->numEntities;
@@ -829,9 +829,9 @@ void __cdecl CL_DeltaEntity(
 void __cdecl CL_CopyOldEntity(clientActive_t *cl, clSnapshot_t *frame, const entityState_s *old)
 {
     memcpy(
-        &cl->parseEntities[cl->parseEntitiesNum++ & 0x7FF],
+        &cl->parseEntities[cl->parseEntitiesNum++ & (MAX_PARSE_ENTITIES - 1)],
         old,
-        sizeof(cl->parseEntities[cl->parseEntitiesNum++ & 0x7FF]));
+        sizeof(entityState_s));
     ++frame->numEntities;
 }
 
@@ -1110,7 +1110,7 @@ void __cdecl CL_ParseGamestate(int localClientNum, msg_t *msg)
 
             case svc_baseline:
             {
-                uint newnum = MSG_ReadEntityIndex(msg, 10);
+                uint newnum = MSG_ReadEntityIndex(msg, Com_CurrentEntityIndexBits());
                 if (newnum >= MAX_BASELINES)
                     Com_Error(ERR_DROP, "Baseline number out of range: %i", newnum);
 

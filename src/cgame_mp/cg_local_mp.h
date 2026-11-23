@@ -24,7 +24,7 @@
 
 #define MAX_COMPASS_ACTORS 64
 
-struct snapshot_s // sizeof=0x2307C
+struct snapshot_s // extended MP entity-index storage
 {                                       // ...
     int32_t snapFlags;
     int32_t ping;
@@ -32,7 +32,7 @@ struct snapshot_s // sizeof=0x2307C
     playerState_s ps;
     int32_t numEntities;
     int32_t numClients;
-    entityState_s entities[512];
+    entityState_s entities[MAX_GENTITIES];
     clientState_s clients[64];
     int32_t serverCommandSequence;
 };
@@ -61,7 +61,7 @@ struct score_t // sizeof=0x28
     Material* hRankIcon;
 };
 
-struct cg_s // sizeof=0xFF580
+struct cg_s // entity-index arrays are sized from MAX_GENTITIES
 {
     int32_t clientNum;
     int32_t localClientNum;
@@ -95,8 +95,8 @@ struct cg_s // sizeof=0xFF580
     float swayViewAngles[3];
     float swayAngles[3];
     float swayOffset[3];
-    int32_t iEntityLastType[1024];
-    XModel* pEntityLastXModel[1024];
+    int32_t iEntityLastType[MAX_GENTITIES];
+    XModel* pEntityLastXModel[MAX_GENTITIES];
     float zoomSensitivity;
     bool isLoading;
     char objectiveText[1024];
@@ -267,6 +267,7 @@ void __cdecl CG_AddPacketEntity(int32_t localClientNum, int32_t entnum);
 void __cdecl CG_UpdateClientDobjPartBits(centity_s *cent, int32_t entnum, int32_t localClientNum);
 int32_t __cdecl CG_AddPacketEntities(int32_t localClientNum);
 void __cdecl CG_DObjUpdateInfo(const cg_s *cgameGlob, DObj_s *obj, bool notify);
+void __cdecl CG_T4ActorSyncAnimTree(const cg_s *cgameGlob, centity_s *cent);
 int32_t __cdecl CG_DObjGetWorldBoneMatrix(
     const cpose_t *pose,
     DObj_s *obj,

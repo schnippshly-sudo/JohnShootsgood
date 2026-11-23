@@ -187,7 +187,7 @@ void __cdecl SV_EmitPacketEntities(
     int oldindex; // [esp+40h] [ebp-41Ch]
     int oldnum; // [esp+44h] [ebp-418h]
     int newindex; // [esp+48h] [ebp-414h]
-    bool entityFound[1024]; // [esp+4Ch] [ebp-410h] BYREF
+    bool entityFound[MAX_GENTITIES];
     const entityState_s *baseline; // [esp+450h] [ebp-Ch]
     const entityState_s *newent; // [esp+454h] [ebp-8h]
     int bitsStart; // [esp+458h] [ebp-4h]
@@ -229,13 +229,13 @@ void __cdecl SV_EmitPacketEntities(
         if (newnum <= oldnum)
         {
             number = newent->number;
-            if (newent->number < 0 || number >= 1024)
+            if (newent->number < 0 || number >= MAX_GENTITIES)
                 MyAssertHandler(
                     ".\\server_mp\\sv_snapshot_mp.cpp",
                     188,
                     0,
                     "%s\n\t(number) = %i",
-                    "(( number >= 0 && number < (1<<10) ))",
+                    "(( number >= 0 && number < MAX_GENTITIES ))",
                     number);
             if (entityFound[number])
             {
@@ -328,7 +328,7 @@ void __cdecl SV_EmitPacketEntities(
         }
     }
     SV_PacketDataIsHeader(snapInfo->clientNum, msg);
-    MSG_WriteEntityIndex(snapInfo, msg, ENTITYNUM_NONE, 10);
+    MSG_WriteEntityIndex(snapInfo, msg, ENTITYNUM_NONE, Com_CurrentEntityIndexBits());
     SV_TrackPacketData(snapInfo->clientNum, ANALYZE_SNAPSHOT_ALLENTITIES, 0, 0, bitsStart, msg);
 }
 
@@ -809,7 +809,7 @@ cachedSnapshot_t *__cdecl SV_GetCachedSnapshotInternal(int archivedFrame)
         MSG_ClearLastReferencedEntity(&msg);
         while (1)
         {
-            newnumc = MSG_ReadEntityIndex(&msg, 0xAu);
+            newnumc = MSG_ReadEntityIndex(&msg, Com_CurrentEntityIndexBits());
             if (newnumc == ENTITYNUM_NONE)
                 break;
             if (msg.overflowed)
@@ -927,7 +927,7 @@ cachedSnapshot_t *__cdecl SV_GetCachedSnapshotInternal(int archivedFrame)
         MSG_ClearLastReferencedEntity(&msg);
         while (1)
         {
-            newnuma = MSG_ReadEntityIndex(&msg, 0xAu);
+            newnuma = MSG_ReadEntityIndex(&msg, Com_CurrentEntityIndexBits());
             if (newnuma == ENTITYNUM_NONE)
                 break;
             if (msg.overflowed)
@@ -1256,7 +1256,7 @@ void __cdecl SV_AddCachedEntitiesVisibleFromPoint(
     int cluster; // [esp+8h] [ebp-112Ch]
     int lastLeaf; // [esp+Ch] [ebp-1128h] BYREF
     float fogOpaqueDistSqrd; // [esp+10h] [ebp-1124h]
-    uint32_t dst[1025]; // [esp+14h] [ebp-1120h] BYREF
+    uint32_t dst[MAX_GENTITIES]; // [esp+14h] [ebp-1120h] BYREF
     int v10; // [esp+1018h] [ebp-11Ch]
     uint16_t list[128]; // [esp+101Ch] [ebp-118h] BYREF
     int leafnum; // [esp+1120h] [ebp-14h]
@@ -1309,7 +1309,7 @@ void __cdecl SV_AddCachedEntitiesVisibleFromPoint(
 
 void __cdecl SV_AddArchivedEntToSnapshot(int e, snapshotEntityNumbers_t *eNums)
 {
-    if (eNums->numSnapshotEntities != 1024)
+    if (eNums->numSnapshotEntities < MAX_GENTITIES)
         eNums->snapshotEntities[eNums->numSnapshotEntities++] = e;
 }
 

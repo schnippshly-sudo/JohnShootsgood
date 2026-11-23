@@ -72,7 +72,7 @@ void __cdecl CG_SetInitialSnapshot(int localClientNum, snapshot_s *snap)
     clientViewOrigin[2] = clientViewOrigin[2] + snap->ps.viewHeightCurrent;
     AnglesToAxis(snap->ps.viewangles, clientViewAxis);
     SND_SetListener(localClientNum, snap->ps.clientNum, clientViewOrigin, clientViewAxis);
-    for (i = 0; i < 1024; ++i)
+    for (i = 0; i < MAX_GENTITIES; ++i)
     {
         iassert(!CG_GetEntity(localClientNum, i)->nextValid);
     }
@@ -105,7 +105,7 @@ void __cdecl CG_SetNextSnap(int localClientNum, snapshot_s *snap)
     float *v10; // [esp+60h] [ebp-1C8h]
     transPlayerState_t transPs; // [esp+64h] [ebp-1C4h] BYREF
     const char *tagName; // [esp+7Ch] [ebp-1ACh]
-    uint32_t centInPrevSnapshot[32]; // [esp+80h] [ebp-1A8h] BYREF
+    uint32_t centInPrevSnapshot[(MAX_GENTITIES + 31) / 32];
     cg_s *cgameGlob; // [esp+100h] [ebp-128h]
     centity_s *cent; // [esp+104h] [ebp-124h]
     const char *modelName; // [esp+108h] [ebp-120h]

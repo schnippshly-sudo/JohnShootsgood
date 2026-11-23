@@ -1667,6 +1667,8 @@ void __cdecl CG_UpdateEntInfo(int32_t localClientNum)
     for (num = 0; num < cgameGlob->nextSnap->numEntities; ++num)
     {
         entnum = cgameGlob->nextSnap->entities[num].number;
+        cent = CG_GetEntity(localClientNum, entnum);
+        CG_T4ActorSyncAnimTree(cgameGlob, cent);
         obj = Com_GetClientDObj(entnum, localClientNum);
         if (obj)
         {

@@ -14,7 +14,7 @@
 
 struct GfxConfiguration;
 
-#define MAX_PARSE_ENTITIES 2048
+#define MAX_PARSE_ENTITIES 4096
 #define MAX_PARSE_CLIENTS 2048
 static_assert(((MAX_PARSE_ENTITIES) & (MAX_PARSE_ENTITIES - 1)) == 0, "MAX_PARSE_ENTITIES must be power of 2");
 static_assert(((MAX_PARSE_CLIENTS) & (MAX_PARSE_CLIENTS - 1)) == 0, "MAX_PARSE_CLIENTS must be power of 2");
@@ -219,9 +219,9 @@ struct gclient_s // sizeof=0x3184
     int32_t lastStandTime;
 };
 
-#define MAX_BASELINES 1024 // LWSS: not a real name
+#define MAX_BASELINES MAX_GENTITIES // Maximum baseline index used by the MP client.
 
-struct clientActive_t // sizeof=0x1B1BDC
+struct clientActive_t // entity baseline and parse arrays use profile capacity
 {                                       // XREF: .data:clientActive_t * clients/r
     bool usingAds;
     // padding byte
@@ -286,7 +286,7 @@ struct clientActive_t // sizeof=0x1B1BDC
     clSnapshot_t snapshots[32];         // XREF: Sys_GetPhysicalCpuCount+131/o
                                         // RB_LogPrintState_0(int,int)+19D/o ...
     entityState_s entityBaselines[MAX_BASELINES];
-    entityState_s parseEntities[2048];  // XREF: CG_CompassUpdateActors(int)+540/o
+    entityState_s parseEntities[MAX_PARSE_ENTITIES];  // XREF: CG_CompassUpdateActors(int)+540/o
                                         // CountBitsEnabled(uint)+1B/o ...
     clientState_s parseClients[2048];   // XREF: AimTarget_ProcessEntity(int,centity_s const *)+133/o
                                         // AimTarget_IsTargetValid+228/o ...
