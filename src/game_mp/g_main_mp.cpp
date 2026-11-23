@@ -1088,6 +1088,7 @@ void __cdecl G_ShutdownGame(int32_t freeScripts)
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     if (DB_IsT4CoopSession())
         Path_Shutdown();
+    Actor_ResetSpeciesNames();
 #endif
 #ifdef KISAK_UNIFIED_RUNTIME
     T4Path_Shutdown();

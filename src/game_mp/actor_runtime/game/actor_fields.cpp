@@ -56,7 +56,27 @@ actor_fields_s aifield_delete =
 
 #define ACTOR_FIELD_OFFSET(member) static_cast<int>(offsetof(actor_s, member))
 
-const actor_fields_s aifields[80] =
+void __cdecl ActorScr_SetMaxHealth(actor_s *pSelf, const actor_fields_s *)
+{
+    if (!pSelf || !pSelf->ent)
+    {
+        Scr_Error("actor maxhealth field requires a live actor entity", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    pSelf->ent->maxHealth = Scr_GetInt(0, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetMaxHealth(actor_s *pSelf, const actor_fields_s *)
+{
+    if (!pSelf || !pSelf->ent)
+    {
+        Scr_Error("actor maxhealth field requires a live actor entity", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    Scr_AddInt(pSelf->ent->maxHealth);
+}
+
+const actor_fields_s aifields[81] =
 {
   { "type", ACTOR_FIELD_OFFSET(species), { 4 }, AF_INT, ActorScr_SetSpecies, ActorScr_GetSpecies },
   { "isdog", ACTOR_FIELD_OFFSET(species), { 4 }, AF_INT, ActorScr_ReadOnly, ActorScr_GetIsDog },
@@ -179,6 +199,7 @@ const actor_fields_s aifields[80] =
   { "goalangle", ACTOR_FIELD_OFFSET(scriptGoal.ang), { 12 }, AF_VECTOR, ActorScr_ReadOnly, NULL },
   { "ikpriority", ACTOR_FIELD_OFFSET(ikPriority), { 4 }, AF_INT, AIFIELD_NULLSUB, NULL },
   { "animtranslationscale", ACTOR_FIELD_OFFSET(fAnimTranslationScale), { 4 }, AF_FLOAT, NULL, NULL },
+  { "maxhealth", 0, { 4 }, AF_INT, ActorScr_SetMaxHealth, ActorScr_GetMaxHealth },
   { NULL, 0, { 0 }, AF_INT, NULL, NULL }
 };
 
@@ -189,11 +210,23 @@ actor_fields_s aifield_list =
 
 const unsigned __int16 *g_AISpeciesNames[MAX_AI_SPECIES] = {};
 static unsigned __int16 s_AISpeciesNameValues[MAX_AI_SPECIES] = {};
+static bool s_AISpeciesNamesInitialized = false;
+
+void Actor_ResetSpeciesNames()
+{
+    // SL_ShutdownSystem(1) releases game-script string IDs during map changes.
+    // Discard this cache before that happens so the next map interns fresh IDs.
+    for (int i = 0; i < MAX_AI_SPECIES; ++i)
+    {
+        g_AISpeciesNames[i] = nullptr;
+        s_AISpeciesNameValues[i] = 0;
+    }
+    s_AISpeciesNamesInitialized = false;
+}
 
 void Actor_InitSpeciesNames()
 {
-    static bool initialized = false;
-    if (initialized)
+    if (s_AISpeciesNamesInitialized)
         return;
 
     static char human[] = "human";
@@ -210,7 +243,7 @@ void Actor_InitSpeciesNames()
     s_AISpeciesNameValues[AI_SPECIES_ZOMBIE_DOG] = static_cast<unsigned __int16>(Scr_AllocString(zombieDog, 1));
     for (int i = 0; i < MAX_AI_SPECIES; ++i)
         g_AISpeciesNames[i] = &s_AISpeciesNameValues[i];
-    initialized = true;
+    s_AISpeciesNamesInitialized = true;
 }
 
 static bool Actor_IsWawZombieAitype(const gentity_s *ent)
@@ -854,7 +887,7 @@ void __cdecl Cmd_AI_EntityNumber(
                 Cmd_AI_Dispatch(argc, actor, fields, pField);
         }
     }
-    else if ( entnum < 0x400 )
+    else if ( entnum < MAX_GENTITIES )
     {
         if ( level.gentities[entnum].actor )
         {
@@ -1085,7 +1118,7 @@ void __cdecl Cmd_AI_DisplayValue(actor_s *pSelf, unsigned __int8 *pBase, const a
                 if ( !*(unsigned int *)&pBase[pField->ofs] )
                     goto LABEL_43;
                 i = (signed int)(*(unsigned int *)&pBase[pField->ofs] - (unsigned int)level.gentities) / 760;
-                if ( i >= 0x400
+                if ( i >= MAX_GENTITIES
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_fields.cpp",
                                 894,
@@ -1106,7 +1139,7 @@ void __cdecl Cmd_AI_DisplayValue(actor_s *pSelf, unsigned __int8 *pBase, const a
                     goto LABEL_43;
                 //i = EntHandle::entnum((EntHandle *)&pBase[pField->ofs]);
                 i = ((EntHandle *)&pBase[pField->ofs])->entnum();
-                if ( i >= 0x400
+                if ( i >= MAX_GENTITIES
                     && !Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_fields.cpp",
                                 908,
@@ -1481,6 +1514,32 @@ void __cdecl GScr_AddFieldsForActor()
         }
         Scr_AddClassField(0, (char *)f->name, (unsigned __int16)(f - aifields) | 0x8000, SCRIPTINSTANCE_SERVER);
     }
+
+    // CoD4 animscripts use camel-case direct entity spellings while the
+    // shared actor fields use lowercase WaW spellings. Keep both names bound
+    // to the same actor data so pain/death scripts read the hit that the
+    // actor runtime actually recorded.
+    const struct ActorFieldAlias
+    {
+        const char *alias;
+        const char *field;
+    } aliases[] = {
+        { "weapon", "aiweapon" },
+        { "damageTaken", "damagetaken" },
+        { "damageLocation", "damagelocation" },
+        { "damageYaw", "damageyaw" },
+        { "damageWeapon", "damageweapon" },
+        { "damageMod", "damagemod" },
+        { "maxHealth", "maxhealth" }
+    };
+    for (const ActorFieldAlias &alias : aliases)
+    {
+        const actor_fields_s *field = FindFieldForName(aifields, alias.field);
+        if (!field)
+            continue;
+        const unsigned __int16 offset = static_cast<unsigned __int16>(field - aifields) | 0x8000;
+        Scr_AddClassField(0, const_cast<char *>(alias.alias), offset, SCRIPTINSTANCE_SERVER);
+    }
 }
 
 void __cdecl Scr_SetActorField(actor_s *actor, unsigned int offset)
@@ -1489,7 +1548,7 @@ void __cdecl Scr_SetActorField(actor_s *actor, unsigned int offset)
 
     if ( !actor && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_fields.cpp", 1370, 0, "%s", "actor") )
         __debugbreak();
-    if ( offset >= 0x4F
+    if ( offset >= ARRAY_COUNT(aifields) - 1
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_fields.cpp",
                     1371,
@@ -1512,7 +1571,7 @@ void __cdecl Scr_GetActorField(actor_s *actor, unsigned int offset)
 
     if ( !actor && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_fields.cpp", 1394, 0, "%s", "actor") )
         __debugbreak();
-    if ( offset >= 0x4F
+    if ( offset >= ARRAY_COUNT(aifields) - 1
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_fields.cpp",
                     1395,
