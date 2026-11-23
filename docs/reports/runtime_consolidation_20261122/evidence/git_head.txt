@@ -1,1 +1,4 @@
-a197862c5abfd333bab3b8e4fafb01f22ee9c06d
+Audit snapshot HEAD: 4bd0919541f58ff785f3a17b1d0a1536255400a4
+Branch: codex/waw-zombies-hud
+Candidate build source HEAD: 322d196bcd780e66c2de9c411c08475f7edef4f2 (dirty source tree)
+The four-map candidate was built from the dirty source tree at the candidate-build HEAD above. Subsequent focused commits through audit HEAD 4bd0919541f58ff785f3a17b1d0a1536255400a4 changed audit/report artifacts; the candidate binary hashes are recorded in source_timestamp_vs_candidate_2026-11-23.txt.

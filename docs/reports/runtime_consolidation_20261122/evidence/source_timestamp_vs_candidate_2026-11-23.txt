@@ -1,0 +1,27 @@
+Capture HEAD: 4bd0919541f58ff785f3a17b1d0a1536255400a4
+Build record: post_checkpoint_scope_build_result_20261123.txt (CMake Release target KisakCOD-Unified, exit code 0, source base HEAD 322d196bcd780e66c2de9c411c08475f7edef4f2 with dirty tree).
+Deployment: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+EXE SHA-256: 00A653B7C2D1B0F19C2C4E94120F22A691A15C0BC86F3B92CB1EA83158CC54DA
+EXE LastWriteTime local: 2026-11-23 03:35:49
+MP runtime SHA-256: 5BF2BA807A17E1266BA2EE03FAA05C8E4B1371E9EA200F6D729A4CEE55B906B2
+MP runtime LastWriteTime local: 2026-11-23 09:01:52
+SP runtime present: False
+Current files below src/ or scripts/ with mtime later than EXE: 14. These are runtime inputs/manifests, not evidence that EXE code is stale; CMake defines the EXE with only src/unified/unified_host.cpp; that file was last written at 03:28:02 local, before the EXE at 03:35:49.
+Current files below src/ or scripts/ with mtime later than MP runtime DLL: 0.
+Files newer than EXE but compiled into the MP runtime by the unified MP source manifests:
+  src\cgame_mp\cg_draw_mp.cpp 2026-11-23 06:52:47
+  src\cgame_mp\cg_local_mp.h 2026-11-23 07:00:29
+  src\client_mp\client_mp.h 2026-11-23 07:00:29
+  src\game_mp\g_scr_main_mp.cpp 2026-11-23 09:00:03
+  src\game_mp\g_vehicles_mp.cpp 2026-11-23 07:08:24
+  src\game_mp\actor_runtime\game_mp\actor_mp.cpp 2026-11-23 06:51:20
+  src\script\scr_vm.cpp 2026-11-23 09:00:03
+  src\script\scr_vm.h 2026-11-23 09:00:03
+  src\server_mp\server_mp.h 2026-11-23 07:00:29
+  src\server_mp\sv_ccmds_mp.cpp 2026-11-23 09:00:02
+  src\server_mp\sv_main_mp.cpp 2026-11-23 09:00:02
+  scripts\common_files.cmake 2026-11-23 09:00:02
+  scripts\mp\mp_files.cmake 2026-11-23 09:00:02
+The 14 newer-than-EXE files all predate the MP DLL output time (latest input 09:00:03; DLL 09:01:52 local); zero src/scripts files are newer than the DLL. Host source groups listed above predate the EXE (03:35:49 local).
+Current focused source hashes are in key_source_sha256.txt.
+Limits: timestamps and hashes corroborate the recorded build but are not a compiler-produced complete input manifest. The build ran against a dirty tree; do not infer that every modified file was part of the build.

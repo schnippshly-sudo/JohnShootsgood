@@ -1,8 +1,18 @@
-Remaining dirty-file inventory after the final route retests. Captured before a documentation-only snapshot commit.
-Tested candidate source HEAD: dd2278702fc1b01fbe7739ee388dce48fa1a144a
-Snapshot commit before this file update: 209f4cef8d68f8e2d8b4f06e50303dbbab9f6a83
+Audit snapshot HEAD: 4bd0919541f58ff785f3a17b1d0a1536255400a4
+Branch: codex/waw-zombies-hud
+Porcelain status entries: 270
+Tracked modified/deleted/added paths: 135
+Untracked paths: 135
+Staged paths: 0
 
-git status --short --untracked-files=all (this inventory file is excluded):
+## codex/waw-zombies-hud
+ M docs/reports/runtime_consolidation_20261122/FINAL_SP_MP_PARITY_AND_UNIFIED_RUNTIME_REPORT_2026-11-23.md
+ M docs/reports/runtime_consolidation_20261122/evidence/campaign_map_compatibility_inventory_2026-11-23.json
+ M docs/reports/runtime_consolidation_20261122/evidence/feature_profile_matrix_2026-11-23.json
+ M docs/reports/runtime_consolidation_20261122/evidence/final_candidate_retest_2026-11-23.txt
+ M docs/reports/runtime_consolidation_20261122/evidence/git_head.txt
+ M docs/reports/runtime_consolidation_20261122/evidence/git_status.txt
+ M docs/reports/runtime_consolidation_20261122/evidence/manual_script_native_semantic_review_2026-11-23.json
  M scripts/common_files.cmake
  M scripts/launch-unified.ps1
  M scripts/mp/mp_files.cmake
@@ -10,7 +20,6 @@ git status --short --untracked-files=all (this inventory file is excluded):
  M src/EffectsCore/fx_dvars.cpp
  M src/EffectsCore/fx_system.cpp
  M src/EffectsCore/fx_system.h
- M src/bgame/bg_animation_mp.cpp
  M src/bgame/bg_local.h
  M src/bgame/bg_misc.cpp
  M src/bgame/bg_pmove.cpp
@@ -25,7 +34,6 @@ git status --short --untracked-files=all (this inventory file is excluded):
  M src/cgame_mp/cg_animtree_mp.cpp
  M src/cgame_mp/cg_client_side_effects_mp.cpp
  M src/cgame_mp/cg_consolecmds_mp.cpp
- M src/cgame_mp/cg_draw_mp.cpp
  M src/cgame_mp/cg_draw_net_mp.cpp
  M src/cgame_mp/cg_ents_mp.cpp
  M src/cgame_mp/cg_local_mp.h
@@ -33,18 +41,15 @@ git status --short --untracked-files=all (this inventory file is excluded):
  M src/cgame_mp/cg_players_mp.cpp
  M src/cgame_mp/cg_predict_mp.cpp
  M src/cgame_mp/cg_servercmds_mp.cpp
- M src/cgame_mp/cg_snapshot_mp.cpp
  M src/cgame_mp/cg_view_mp.cpp
  M src/client_mp/cl_cgame_mp.cpp
  M src/client_mp/cl_main_mp.cpp
- M src/client_mp/cl_parse_mp.cpp
  M src/client_mp/cl_scrn_mp.cpp
  M src/client_mp/client_mp.h
  M src/database/database.h
  M src/database/db_registry.cpp
  M src/database/db_t4.cpp
  M src/database/db_t4_oat_adapter.cpp
- M src/database/db_t4_oat_adapter.h
  M src/game/actor_aim.cpp
  M src/game/g_active.cpp
  M src/game/g_client.cpp
@@ -53,26 +58,19 @@ git status --short --untracked-files=all (this inventory file is excluded):
  M src/game/g_main.cpp
  M src/game/g_scr_main.cpp
  M src/game/g_scr_mover.cpp
- M src/game/g_scr_vehicle.cpp
- M src/game/g_vehicle_path.cpp
- M src/game/g_vehicle_path.h
  M src/game/g_weapon.cpp
  M src/game/game_public.h
  M src/game/sentient.h
  M src/game_mp/actor_runtime/game/actor.h
  M src/game_mp/actor_runtime/game/actor_aim.cpp
- M src/game_mp/actor_runtime/game/actor_animapi.cpp
  M src/game_mp/actor_runtime/game/actor_badplace.cpp
  M src/game_mp/actor_runtime/game/actor_badplace.h
- M src/game_mp/actor_runtime/game/actor_corpse.cpp
  M src/game_mp/actor_runtime/game/actor_dog_exposed.cpp
  M src/game_mp/actor_runtime/game/actor_dvars.cpp
  M src/game_mp/actor_runtime/game/actor_event_listeners.cpp
  M src/game_mp/actor_runtime/game/actor_events.cpp
  M src/game_mp/actor_runtime/game/actor_exposed.cpp
  M src/game_mp/actor_runtime/game/actor_exposed.h
- M src/game_mp/actor_runtime/game/actor_fields.cpp
- M src/game_mp/actor_runtime/game/actor_fields.h
  M src/game_mp/actor_runtime/game/actor_function_table.cpp
  M src/game_mp/actor_runtime/game/actor_navigation.cpp
  M src/game_mp/actor_runtime/game/actor_orientation.cpp
@@ -99,14 +97,11 @@ git status --short --untracked-files=all (this inventory file is excluded):
  M src/game_mp/g_combat_mp.cpp
  M src/game_mp/g_main_mp.cpp
  M src/game_mp/g_misc_mp.cpp
- M src/game_mp/g_player_corpse_mp.cpp
  M src/game_mp/g_public_mp.h
- M src/game_mp/g_scr_helicopter.cpp
  M src/game_mp/g_scr_main_mp.cpp
  M src/game_mp/g_spawn_mp.cpp
  M src/game_mp/g_utils_mp.cpp
  M src/game_mp/g_utils_mp.h
- M src/game_mp/g_vehicles_mp.cpp
  M src/gfx_d3d/r_material_load_obj.cpp
  M src/qcommon/cm_load.cpp
  M src/qcommon/cmd.cpp
@@ -134,7 +129,6 @@ git status --short --untracked-files=all (this inventory file is excluded):
  M src/server/sv_world.cpp
  M src/server_mp/server_mp.h
  M src/server_mp/sv_archive_mp.cpp
- M src/server_mp/sv_ccmds_mp.cpp
  M src/server_mp/sv_client_mp.cpp
  M src/server_mp/sv_init_mp.cpp
  M src/server_mp/sv_main_mp.cpp
@@ -143,18 +137,10 @@ git status --short --untracked-files=all (this inventory file is excluded):
  M src/sound/snd.cpp
  M src/sound/snd_public.h
  M src/ui/ui_expressions.cpp
- M src/ui_mp/ui_main_mp.cpp
- M src/unified/unified_host.cpp
- M src/unified/unified_runtime.cpp
- M src/unified/unified_runtime_api.h
  M src/unified/unified_shared_settings.h
- M src/universal/com_files.cpp
- M src/universal/com_files.h
  M src/universal/com_sndalias.cpp
  M src/universal/physicalmemory.cpp
- M src/universal/q_shared.h
  M src/xanim/xanim.cpp
- M tools/game_control/Program.cs
 ?? SPLITSCREEN_COOP_ARCHITECTURE_INVESTIGATION.md
 ?? UNIFIED_RUNTIME_CONSOLIDATION_RESEARCH_2026-11-17.md
 ?? WAW_CASTLE_NACHT_SESSION_ROSTER_REGRESSION_INVESTIGATION.md
@@ -162,38 +148,14 @@ git status --short --untracked-files=all (this inventory file is excluded):
 ?? docs/SP_MP_Unification_Architecture_Investigation_2026-11-22.md
 ?? docs/UNIFIED_GAMEPLAY_ARCHITECTURE_DIRECTION_2026-11-20.md
 ?? docs/fx/WAW_FX_REPAIR_REPORT_2026-11-18.md
-?? docs/fx/evidence-20261118/barrel-distortion-off-20261118.tga
-?? docs/fx/evidence-20261118/barrel-distortion-on-20261118.tga
-?? docs/fx/evidence-20261118/barrel-final.tga
-?? docs/fx/evidence-20261118/pending-capture.txt
-?? docs/fx/evidence-20261118/pre-cleanup.patch
+?? docs/fx/evidence-20261118/
 ?? docs/iw3_campaign_coop_compatibility.json
 ?? docs/iw3_campaign_coop_script_audit.baseline.md
 ?? docs/iw3_campaign_coop_script_audit.md
 ?? docs/reports/2026-11-21-johnshootsgood-runtime-status-audit.md
 ?? docs/reports/2026-11-22-johnshootsgood-actual-progress-handoff.md
-?? docs/reports/bog_b_spawn_fix/Bog_B_Spawn_Origin_Fix_Handoff.md
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_direct_candidate_run5.bmp
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_direct_candidate_run5_manifest.json
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_direct_candidate_run6.bmp
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_direct_candidate_run6_manifest.json
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_origin_before_after_excerpt.txt
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run1.png
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run1_console.txt
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run1_session_manifest.json
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run2.png
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run2_console.txt
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run2_session_manifest.json
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run2_vehicle_crop.png
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run3_post_restart.png
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run4_after_w_tap.png
-?? docs/reports/bog_b_spawn_fix/evidence/bog_b_spawn_fix_run4_user_requested_restart.png
-?? docs/reports/bog_b_spawn_fix/evidence/candidate_import_dependencies.txt
-?? docs/reports/bog_b_spawn_fix/evidence/direct_bog_b_launch_attempt.txt
-?? docs/reports/bog_b_spawn_fix/evidence/reported_friendly_fire_crash.png
-?? docs/reports/bog_b_spawn_fix/evidence/source_tree_status_snapshot.txt
+?? docs/reports/bog_b_spawn_fix/
 ?? docs/reports/runtime_consolidation_20261122/ACCEPTANCE_ADDENDUM_2026-11-22.md
-?? docs/reports/runtime_consolidation_20261122/REPORT.md
 ?? docs/reports/runtime_consolidation_20261122/evidence/build_configuration.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/candidate_file_listing.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/candidate_sha256.txt
@@ -211,6 +173,10 @@ git status --short --untracked-files=all (this inventory file is excluded):
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_ordered_mp_crash.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_ordered_nazi_zombie_prototype.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_ordered_test_observations.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/final_post_rebuild_ordered_bog_b_20261123.jpg
+?? docs/reports/runtime_consolidation_20261122/evidence/final_post_rebuild_ordered_mp_castle_20261123.jpg
+?? docs/reports/runtime_consolidation_20261122/evidence/final_post_rebuild_ordered_mp_crash_20261123.jpg
+?? docs/reports/runtime_consolidation_20261122/evidence/final_post_rebuild_ordered_nazi_zombie_prototype_20261123.jpg
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_process_check.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_build_result.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_mp_crash_first_person_movement_comparison.png
@@ -218,34 +184,62 @@ git status --short --untracked-files=all (this inventory file is excluded):
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_ordered_mp_castle.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_ordered_mp_crash.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_ordered_nazi_zombie_prototype.png
+?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_retest_bog_b_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_retest_mp_castle_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_retest_mp_crash_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_retest_nazi_zombie_prototype_20261123.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_runtime_module_snapshot.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_rebuilt_sp_frontend.png
+?? docs/reports/runtime_consolidation_20261122/evidence/final_retest_mp_backlot_20261123.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_runtime_consolidation_2026-11-23.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/final_runtime_module_snapshot.txt
-?? docs/reports/runtime_consolidation_20261122/evidence/git_head.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/game_control_build_result.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/iw3_campaign_map_script_closures_2026-11-23.json
+?? docs/reports/runtime_consolidation_20261122/evidence/iw3_campaign_map_script_closures_2026-11-23.md
 ?? docs/reports/runtime_consolidation_20261122/evidence/key_source_sha256.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/latest_adapter_mp_bog_b_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/latest_adapter_mp_castle_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/latest_adapter_mp_crash_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/latest_adapter_mp_nazi_zombie_prototype_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/latest_final_mp_bog_b_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/latest_final_mp_castle_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/latest_final_mp_crash_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/latest_final_mp_nazi_zombie_prototype_20261123.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/miles_runtime_evidence.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/mission_select_attempt_2026-11-23.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/mp_castle_final_candidate.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/mp_crash_final_candidate.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/nacht_final_candidate.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/ordered_bog_b_final.png
 ?? docs/reports/runtime_consolidation_20261122/evidence/ordered_test_observations.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/phaseA_mp_crash_targeted_check.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_bog_b_20261123.jpg
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_bog_b_20261123.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_build_result_20261123.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_deployment_listing_20261123.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_mp_castle_20261123.jpg
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_mp_castle_20261123.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_mp_crash_20261123.jpg
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_mp_crash_20261123.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_nacht_20261123.jpg
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_nacht_20261123.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/post_checkpoint_scope_ordered_retest_20261123.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/post_native_adapters_final_candidate_2026-11-23.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/protected_release_hash_check_2026-11-23.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/runtime_module_snapshot.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/runtime_module_snapshot_after_sp_request.txt
 ?? docs/reports/runtime_consolidation_20261122/evidence/singleplayer_request_from_nacht.png
-?? docs/reports/runtime_consolidation_20261122/evidence/sp_mp_native_handler_contracts_2026-11-23.csv
-?? docs/reports/runtime_consolidation_20261122/evidence/sp_mp_native_handler_contracts_2026-11-23.json
-?? docs/reports/runtime_consolidation_20261122/evidence/sp_mp_source_manifest_comparison_2026-11-23.json
-?? docs/reports/sp_mp_parity_audit_20261122/evidence/candidate_binary_inventory.txt
-?? docs/reports/sp_mp_parity_audit_20261122/evidence/initial_worktree_inventory.txt
-?? docs/reports/sp_mp_parity_audit_20261122/evidence/latest_source_mtimes.txt
-?? docs/reports/sp_mp_parity_audit_20261122/evidence/phaseA_rebuild_acceptance.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/source_final_candidate_retest_2026-11-23.txt
+?? docs/reports/runtime_consolidation_20261122/evidence/source_final_mp_bog_b_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/source_final_mp_castle_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/source_final_mp_crash_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/source_final_mp_nazi_zombie_prototype_20261123.png
+?? docs/reports/runtime_consolidation_20261122/evidence/source_timestamp_vs_candidate_2026-11-23.txt
+?? docs/reports/sp_mp_parity_audit_20261122/
 ?? src/game_mp/actor_runtime/game/actor_turret.cpp
 ?? src/game_mp/actor_runtime/game/actor_turret.h
 ?? src/game_mp/g_animscripted_mp.cpp
 ?? src/game_mp/g_animscripted_mp.h
-?? src/game_mp/iw3_campaign_coop.h
 ?? src/qcommon/session_roster.cpp
 ?? src/qcommon/session_roster.h
 ?? src/script/scr_checkpoint.cpp
@@ -254,7 +248,4 @@ git status --short --untracked-files=all (this inventory file is excluded):
 ?? src/server_mp/checkpoint_archive.h
 ?? src/server_mp/checkpoint_probe_mp.cpp
 ?? src/server_mp/checkpoint_probe_mp.h
-?? tests/checkpoint_archive_test.cpp
-?? tests/session_roster_test.cpp
-?? tools/iw3_campaign_coop_audit.mjs
-?? tools/sp_mp_native_contract_audit.mjs
+?? tests/
