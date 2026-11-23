@@ -186,7 +186,7 @@ namespace
     // not the MP client's session team or an arbitrary script string.
     constexpr uint32_t T4_COOP_SENTIENT_TEAM_FIELD = 0x4000;
 
-    const char *T4Coop_SentientTeamName(const gentity_s *ent)
+    const char *G_SentientTeamNameForScript(const gentity_s *ent)
     {
         if (!ent->sentient)
             return nullptr;
@@ -253,6 +253,19 @@ void __cdecl T4Actor_DuplicateScriptFieldsImpl(gentity_s *dest, const gentity_s 
     std::vector<std::string> s_t4CoopCustomScriptFieldNames;
     std::unordered_map<std::string, uint32_t> s_t4CoopCustomScriptFieldOffsets;
 
+    void T4Coop_DuplicateEntityScriptFieldStorage(const uint32_t destEntnum, const uint32_t sourceEntnum)
+    {
+        if (destEntnum >= s_t4CoopEntityScriptFields.size()
+            || sourceEntnum >= s_t4CoopEntityScriptFields.size())
+            return;
+
+        // Script-visible campaign metadata such as script_noteworthy and
+        // script_friendname lives beside, not inside, the VM entity object.
+        // Dynamic actor spawns must inherit it along with Scr_CopyEntityNum;
+        // otherwise isHero() misses Griggs and never starts his bullet shield.
+        s_t4CoopEntityScriptFields[destEntnum] = s_t4CoopEntityScriptFields[sourceEntnum];
+    }
+
     std::string T4Coop_NormalizeEntityFieldName(const char *fieldName)
     {
         std::string normalized = fieldName ? fieldName : "";
@@ -288,6 +301,7 @@ void __cdecl G_DuplicateEntityFields(gentity_s *dest, const gentity_s *source)
 void __cdecl G_DuplicateScriptFields(gentity_s *dest, const gentity_s *source)
 {
     T4Actor_DuplicateScriptFieldsImpl(dest, source);
+    T4Coop_DuplicateEntityScriptFieldStorage(dest->s.number, source->s.number);
 }
 #endif
 
@@ -368,6 +382,11 @@ const char *G_T4Coop_GetEntityCustomScriptField(const uint32_t entnum, const uin
 
 void G_T4Coop_AddEntityCustomScriptFields()
 {
+    // Register after the entity lump has been parsed: the T4 session and its
+    // script_noteworthy values are not available during the initial CoD4 VM
+    // field setup pass.
+    Scr_AddClassField(CLASS_NUM_ENTITY, const_cast<char *>("script_linkname"), T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME);
+    Scr_AddClassField(CLASS_NUM_ENTITY, const_cast<char *>("script_noteworthy"), T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY);
     for (uint32_t i = 0; i < s_t4CoopCustomScriptFieldNames.size(); ++i)
     {
         std::string &name = s_t4CoopCustomScriptFieldNames[i];
@@ -394,18 +413,21 @@ void __cdecl GScr_AddFieldsForEntity()
         Scr_AddClassField(CLASS_NUM_ENTITY, (char *)f->name, (uint16_t)(f - fields_1));
     }
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         // Match the SP entity-field encoding for SP-derived co-op actors.
         // Actor and sentient fields occupy 0x8000 and 0x4000 respectively;
         // custom WaW entity fields stay below those reserved namespaces.
         GScr_AddFieldsForActor();
-        GScr_AddFieldsForSentient();
+        if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+            GScr_AddFieldsForSentient();
+        // CoD4 SP's animscripts and sentient AI use a string-valued `team`
+        // entity field. Register it for campaign actors and players in the
+        // same reserved sentient slot used by WaW co-op.
+        Scr_AddClassField(CLASS_NUM_ENTITY, const_cast<char *>("team"), T4_COOP_SENTIENT_TEAM_FIELD);
     }
 #endif
     GScr_AddFieldsForClient();
-    if (DB_IsT4CoopSession())
-        Scr_AddClassField(CLASS_NUM_ENTITY, const_cast<char *>("team"), T4_COOP_SENTIENT_TEAM_FIELD);
 }
 
 void __cdecl GScr_AddFieldsForRadiant()
@@ -494,12 +516,13 @@ int32_t __cdecl Scr_SetEntityField(uint32_t entnum, uint32_t offset)
     const ent_field_t *f; // [esp+0h] [ebp-8h]
     gentity_s *ent; // [esp+4h] [ebp-4h]
 
-    if (entnum >= 0x400)
+    if (entnum >= MAX_GENTITIES)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 561, 0, "%s", "(unsigned)entnum < MAX_GENTITIES");
     ent = &g_entities[entnum];
     if (!ent->r.inuse)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 564, 0, "%s\n\t(ent->s.number) = %i", "(ent->r.inuse)", ent->s.number);
-    if (DB_IsT4CoopSession() && offset == T4_COOP_SENTIENT_TEAM_FIELD)
+    if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        && offset == T4_COOP_SENTIENT_TEAM_FIELD)
     {
         if (!ent->sentient)
             return 0;
@@ -514,7 +537,7 @@ int32_t __cdecl Scr_SetEntityField(uint32_t entnum, uint32_t offset)
             Scr_Error(va("unknown team '%s', should be axis, allies, or neutral", team));
         return 1;
     }
-    if (DB_IsT4CoopSession()
+    if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         && (offset == T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME || offset == T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY))
     {
         const uint32_t stringId = Scr_GetConstStringIncludeNull(0);
@@ -524,14 +547,15 @@ int32_t __cdecl Scr_SetEntityField(uint32_t entnum, uint32_t offset)
     // Client script fields use the 0xC000 offset range. Keep those out of the
     // WaW map-authored custom-entity field range so aliases such as playername
     // still reach Scr_SetClientField/Scr_GetClientField below.
-    if (DB_IsT4CoopSession() && offset >= T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN && offset < 0x4000)
+    if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        && offset >= T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN && offset < 0x4000)
     {
         const uint32_t stringId = Scr_GetConstStringIncludeNull(0);
         G_T4Coop_SetEntityCustomScriptFieldByOffset(entnum, offset, stringId ? SL_ConvertToString(stringId) : nullptr);
         return 1;
     }
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         switch (offset & 0xC000)
         {
@@ -577,24 +601,25 @@ void __cdecl Scr_GetEntityField(uint32_t entnum, uint32_t offset)
 {
     gentity_s *ent; // [esp+4h] [ebp-4h]
 
-    if (entnum >= 0x400)
+    if (entnum >= MAX_GENTITIES)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 664, 0, "%s", "(unsigned)entnum < MAX_GENTITIES");
     ent = &g_entities[entnum];
     if (!ent->r.inuse)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 667, 0, "%s\n\t(ent->s.number) = %i", "(ent->r.inuse)", ent->s.number);
-    if (DB_IsT4CoopSession() && offset == T4_COOP_SENTIENT_TEAM_FIELD)
+    if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        && offset == T4_COOP_SENTIENT_TEAM_FIELD)
     {
         if (ent->sentient)
         {
-            const char *team = T4Coop_SentientTeamName(ent);
+            const char *team = G_SentientTeamNameForScript(ent);
             if (!team)
-                Scr_Error("invalid WaW sentient team");
+                Scr_Error("invalid sentient team");
             else
                 Scr_AddString(team);
         }
         return;
     }
-    if (DB_IsT4CoopSession()
+    if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         && (offset == T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME || offset == T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY))
     {
         const char *value = G_T4Coop_GetEntityScriptField(entnum, offset);
@@ -602,7 +627,8 @@ void __cdecl Scr_GetEntityField(uint32_t entnum, uint32_t offset)
             Scr_AddString(value);
         return;
     }
-    if (DB_IsT4CoopSession() && offset >= T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN && offset < 0x4000)
+    if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        && offset >= T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN && offset < 0x4000)
     {
         const char *value = G_T4Coop_GetEntityCustomScriptField(entnum, offset);
         if (value)
@@ -610,7 +636,7 @@ void __cdecl Scr_GetEntityField(uint32_t entnum, uint32_t offset)
         return;
     }
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         switch (offset & 0xC000)
         {
@@ -727,7 +753,7 @@ void __cdecl Scr_FreeEntity(gentity_s *ent)
             ent - g_entities);
     if (!ent->r.inuse)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 805, 0, "%s\n\t(ent->s.number) = %i", "(ent->r.inuse)", ent->s.number);
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         G_T4Coop_SetEntityScriptField(ent->s.number, T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME, nullptr);
         G_T4Coop_SetEntityScriptField(ent->s.number, T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY, nullptr);
@@ -763,7 +789,7 @@ gentity_s *__cdecl Scr_GetEntityAllowNull(uint32_t index)
     entref = Scr_GetEntityRef(index);
     if (entref.classnum)
         return 0;
-    if (entref.entnum >= 0x400u)
+    if (entref.entnum >= MAX_GENTITIES)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 844, 0, "%s", "entref.entnum < MAX_GENTITIES");
     return &g_entities[entref.entnum];
 }
@@ -780,7 +806,7 @@ gentity_s *__cdecl Scr_GetEntity(uint32_t index)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 864, 0, "%s", "entref.entnum < MAX_GENTITIES");
         return &g_entities[entref.entnum];
     }
@@ -863,7 +889,7 @@ void __cdecl Scr_GetEnt()
     offset = Scr_GetOffset(0, key);
     if (offset >= 0)
     {
-        if (DB_IsT4CoopSession()
+        if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
             && (offset == T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME || offset == T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY
                 || offset == T4_COOP_SENTIENT_TEAM_FIELD
                 || (offset >= T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN && offset < 0x4000)))
@@ -875,7 +901,7 @@ void __cdecl Scr_GetEnt()
                 ent = &g_entities[i];
                 const char *value = nullptr;
                 if (ent->r.inuse)
-                    value = offset == T4_COOP_SENTIENT_TEAM_FIELD ? T4Coop_SentientTeamName(ent)
+                    value = offset == T4_COOP_SENTIENT_TEAM_FIELD ? G_SentientTeamNameForScript(ent)
                         : offset >= T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN ? G_T4Coop_GetEntityCustomScriptField(i, offset)
                         : G_T4Coop_GetEntityScriptField(i, offset);
                 if (value && searchValue && !strcmp(value, searchValue))
@@ -945,16 +971,16 @@ void __cdecl Scr_GetEntArray()
     {
         name = Scr_GetConstString(0);
         key = Scr_GetString(1);
+        queryName = SL_ConvertToString(name);
         if (DB_IsT4WorldWithIW3Gameplay())
         {
-            queryName = SL_ConvertToString(name);
             if (!strcmp(queryName, "mp_dm_spawn") || !strcmp(queryName, "mp_tdm_spawn"))
                 Com_Printf(CON_CHANNEL_SERVER, "T4 DM getentarray query: classname '%s', key '%s'.\n", queryName, key);
         }
         offset = Scr_GetOffset(0, key);
         if (offset >= 0)
         {
-            if (DB_IsT4CoopSession()
+            if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
                 && (offset == T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME || offset == T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY
                     || offset == T4_COOP_SENTIENT_TEAM_FIELD
                     || (offset >= T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN && offset < 0x4000)))
@@ -967,7 +993,7 @@ void __cdecl Scr_GetEntArray()
                     enta = &g_entities[ia];
                     const char *scriptField = nullptr;
                     if (enta->r.inuse)
-                        scriptField = offset == T4_COOP_SENTIENT_TEAM_FIELD ? T4Coop_SentientTeamName(enta)
+                        scriptField = offset == T4_COOP_SENTIENT_TEAM_FIELD ? G_SentientTeamNameForScript(enta)
                             : offset >= T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN ? G_T4Coop_GetEntityCustomScriptField(ia, offset)
                             : G_T4Coop_GetEntityScriptField(ia, offset);
                     if (scriptField && searchValue && !strcmp(scriptField, searchValue))
@@ -1253,7 +1279,7 @@ void __cdecl G_ParseEntityFields(gentity_s *ent)
 
     if (!level.spawnVar.spawnVarsValid)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 293, 0, "%s", "level.spawnVar.spawnVarsValid");
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         G_T4Coop_SetEntityScriptField(ent->s.number, T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME, nullptr);
         G_T4Coop_SetEntityScriptField(ent->s.number, T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY, nullptr);
@@ -1277,7 +1303,7 @@ void __cdecl G_ParseEntityField(const char *key, char *value, gentity_s *ent)
     float vec[3]; // [esp+10h] [ebp-10h] BYREF
     int32_t modelIndex; // [esp+1Ch] [ebp-4h]
 
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         if (!I_stricmp(key, "script_linkname"))
         {
@@ -1295,7 +1321,7 @@ void __cdecl G_ParseEntityField(const char *key, char *value, gentity_s *ent)
     {
         if (!f->name)
         {
-            if (DB_IsT4CoopSession())
+            if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
             {
                 int32_t type = 0;
                 const uint32_t fieldIndex = Scr_FindField(key, &type);
