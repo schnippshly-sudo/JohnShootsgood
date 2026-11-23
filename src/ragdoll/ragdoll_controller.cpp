@@ -16,14 +16,14 @@
 
 RagdollBody *__cdecl Ragdoll_HandleBody(int ragdollHandle)
 {
-    if ((uint32_t)(ragdollHandle - 1) >= 0x20)
+    if ((uint32_t)(ragdollHandle - 1) >= RAGDOLL_MAX_BODIES)
         MyAssertHandler(
             ".\\ragdoll\\ragdoll_controller.cpp",
             31,
             0,
             "ragdollHandle - 1 doesn't index RAGDOLL_MAX\n\t%i not in [0, %i)",
             ragdollHandle - 1,
-            32);
+            RAGDOLL_MAX_BODIES);
     return &ragdollBodies[ragdollHandle - 1];
 }
 

@@ -27,7 +27,8 @@ enum $A9FDED199653E5E1C469F04B28023DED : int32_t
     DB_ZONE_GAME       = (1 << 3),
     DB_ZONE_MOD        = (1 << 4),
     DB_ZONE_LOAD       = (1 << 5),
-    DB_ZONE_DEV        = (1 << 6)
+    DB_ZONE_DEV        = (1 << 6),
+    DB_ZONE_UNIFIED_FRONTEND = (1 << 7)
 };
 
 struct StreamDelayInfo // sizeof=0x8
@@ -119,6 +120,7 @@ XAssetHeader __cdecl DB_FindXAssetHeader(XAssetType type, const char *name);
 void __cdecl DB_Update();
 void __cdecl DB_SetInitializing(bool inUse);
 bool __cdecl DB_IsXAssetDefault(XAssetType type, const char *name);
+int __cdecl DB_SelectUnifiedFrontendMenuZone(const char *zoneName);
 int32_t __cdecl DB_GetAllXAssetOfType_FastFile(XAssetType type, XAssetHeader *assets, int32_t maxCount);
 void __cdecl DB_UpdateDebugZone();
 void __cdecl DB_SyncXAssets();
@@ -231,7 +233,7 @@ void __cdecl DB_LoadDObjs();
 
 extern const char *g_assetNames[ASSET_TYPE_COUNT];
 
-extern XAssetEntry *g_copyInfo[0x800];
+extern XAssetEntry *g_copyInfo[];
 extern uint32_t g_copyInfoCount;
 
 extern volatile uint32_t g_loadingAssets;

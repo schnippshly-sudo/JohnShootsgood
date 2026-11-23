@@ -484,7 +484,7 @@ char __fastcall Actor_SetMeleeAttackSpot(actor_s *self, const float *enemyPositi
     for ( i = 0; i < 4; ++i )
     {
         currentOccupier = enemy->meleeAttackerSpot[indices[i]];
-        if ( currentOccupier >= 1024
+        if ( currentOccupier >= MAX_GENTITIES
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_dog_exposed.cpp",
                         233,

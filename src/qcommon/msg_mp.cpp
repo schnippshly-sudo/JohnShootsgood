@@ -9,6 +9,21 @@
 #include <client_mp/client_mp.h>
 #include <cgame/cg_local.h>
 #include <database/db_t4_oat_adapter.h>
+#include <universal/com_files.h>
+
+static bool MSG_IsSessionEntityNumberField(const NetField *field)
+{
+    const char *name = field->name;
+    if (!strcmp(name, "groundEntityNum") && field->bits == -96)
+        return false; // entity-state ground links use the dedicated variable-width codec
+    return !strcmp(name, "groundEntityNum") || !strcmp(name, "otherEntityNum")
+        || !strcmp(name, "attackerEntityNum") || !strcmp(name, "killCamEntity")
+        || !strcmp(name, "throwBackGrenadeOwner") || !strcmp(name, "targetEntNum")
+        || !strcmp(name, "entNum")
+        || !strcmp(name, "clientNum") || !strcmp(name, "s.clientNum")
+        || !strcmp(name, "s.groundEntityNum") || !strcmp(name, "s.otherEntityNum")
+        || !strcmp(name, "s.attackerEntityNum");
+}
 
 #define NETF_OBJ(x) NETF_BASE(objective_t, x)
 
@@ -924,6 +939,8 @@ int __cdecl MSG_ReadEntityIndex(msg_t *msg, uint32_t indexBits)
             Com_Printf(CON_CHANNEL_SYSTEM, "Entity num: %i bits (delta)\n", 6);
         msg->lastEntityRef += MSG_ReadBits(msg, 4u);
     }
+    if (indexBits == (uint32_t)Com_CurrentEntityIndexBits())
+        msg->lastEntityRef = Com_EntityNumberFromWire(msg->lastEntityRef);
     if (msg_printEntityNums->current.enabled)
         Com_Printf(CON_CHANNEL_SYSTEM, "Read entity num %i\n", msg->lastEntityRef);
     if (msg->lastEntityRef < 0)
@@ -979,17 +996,35 @@ void __cdecl MSG_ReadDeltaField(
     int sgn; // [esp+4Ch] [ebp-Ch]
     int partialBits; // [esp+50h] [ebp-8h]
     int value; // [esp+54h] [ebp-4h]
+    int entityWireFrom;
+    const int *originalFromF;
+    bool entityNumberField;
+    NetField adjustedField;
 
     zeroVal = 0;
+    entityNumberField = MSG_IsSessionEntityNumberField(field);
+    originalFromF = (const int *)&from[field->offset];
     if (noXor)
         fromF = &zeroVal;
     else
-        fromF = (const int *)&from[field->offset];
+        fromF = originalFromF;
+    if (entityNumberField)
+    {
+        adjustedField = *field;
+        if (Com_CurrentEntityIndexBits() == 12)
+            adjustedField.bits = 12;
+        else if (!noXor)
+        {
+            entityWireFrom = Com_EntityNumberToWire(*fromF);
+            fromF = &entityWireFrom;
+        }
+        field = &adjustedField;
+    }
     toF = (int *)&to[field->offset];
     iassert( !msg->overflowed );
     if (field->changeHints != 2 && !MSG_ReadBit(msg))
     {
-        *toF = *fromF;
+        *toF = noXor ? *fromF : *originalFromF;
         return;
     }
     iassert( !msg->overflowed );
@@ -1201,6 +1236,8 @@ void __cdecl MSG_ReadDeltaField(
         }
         break;
     }
+    if (entityNumberField && Com_CurrentEntityIndexBits() != 12)
+        *toF = Com_EntityNumberFromWire(*toF);
 }
 
 int __cdecl MSG_ReadDeltaTime(msg_t *msg, int timeBase)
@@ -1213,17 +1250,25 @@ int __cdecl MSG_ReadDeltaTime(msg_t *msg, int timeBase)
 
 int __cdecl MSG_ReadDeltaGroundEntity(msg_t *msg)
 {
-    int j; // [esp+4h] [ebp-10h]
+    int bits;
+    int shift;
+    int chunk;
     int value; // [esp+10h] [ebp-4h]
 
     if (MSG_ReadBit(msg) == 1)
         return ENTITYNUM_WORLD;
     if (MSG_ReadBit(msg) == 1)
         return 0;
+    bits = Com_CurrentEntityIndexBits();
     value = MSG_ReadBits(msg, 2u);
-    for (j = 2; j < 10; j += 8)
-        value |= MSG_ReadByte(msg) << j;
-    return value;
+    for (shift = 2; shift < bits; shift += chunk)
+    {
+        chunk = bits - shift;
+        if (chunk > 8)
+            chunk = 8;
+        value |= MSG_ReadBits(msg, chunk) << shift;
+    }
+    return Com_EntityNumberFromWire(value);
 }
 
 int __cdecl MSG_ReadDeltaEventParamField(msg_t *msg)
@@ -1317,7 +1362,7 @@ int __cdecl MSG_ReadDeltaEntityStruct(msg_t *msg, int time, const char *from, ch
     uint32_t i; // [esp+54h] [ebp-4h]
     uint32_t ia; // [esp+54h] [ebp-4h]
 
-    iassert( number < (1 << GENTITYNUM_BITS) );
+    iassert( number < MAX_GENTITIES );
     if (MSG_ReadBit(msg) == 1)
     {
         if (cl_shownet && (cl_shownet->current.integer >= 2 || cl_shownet->current.integer == -1))
@@ -1422,7 +1467,7 @@ int __cdecl MSG_ReadDeltaArchivedEntity(
         (char *)to,
         number,
         numArchivedEntityFields,
-        10,
+        Com_CurrentEntityIndexBits(),
         archivedEntityFields,
         numArchivedEntityFields);
 }
@@ -1506,16 +1551,26 @@ int __cdecl MSG_ReadDeltaClient(msg_t *msg, int time, const clientState_s *from,
     {
         from = &dummy;
     }
-    return MSG_ReadDeltaStruct(
+    clientState_s wireFrom = *from;
+    wireFrom.attachedVehEntNum = Com_EntityNumberToWire(wireFrom.attachedVehEntNum);
+
+    NetField wireFields[numClientStateFields];
+    memcpy(wireFields, clientStateFields, sizeof(wireFields));
+    wireFields[5].bits = Com_CurrentEntityIndexBits();
+
+    const int result = MSG_ReadDeltaStruct(
         msg,
         time,
-        (const char *)from,
+        (const char *)&wireFrom,
         (char *)to,
         number,
         numClientStateFields,
         6,
-        clientStateFields,
+        wireFields,
         numClientStateFields);
+    if (to)
+        to->attachedVehEntNum = Com_EntityNumberFromWire(to->attachedVehEntNum);
+    return result;
 }
 
 static void __cdecl MSG_ReadDeltaFields(
@@ -1647,7 +1702,15 @@ void __cdecl MSG_ReadDeltaPlayerstate(
 
         for (uint32_t i = 0; i < lastChangedField; ++i)
         {
+            NetField extendedEntityField;
             const NetField *field = &playerStateFields[i];
+            if (Com_CurrentEntityIndexBits() > 10
+                && !strcmp(field->name, "cursorHintEntIndex"))
+            {
+                extendedEntityField = *field;
+                extendedEntityField.bits = 12;
+                field = &extendedEntityField;
+            }
 
             if (predictedFieldsIgnoreXor && lc && field->changeHints == 3)
                 MSG_ReadDeltaField(msg, time, (const char *)from, (char *)to, field, print, 1);

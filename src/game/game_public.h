@@ -281,6 +281,7 @@ void __cdecl Scr_FreeHudElemConstStrings(game_hudelem_s *hud);
 void __cdecl GScr_NewHudElem();
 void __cdecl GScr_NewDebugHudElem();
 void __cdecl GScr_NewClientHudElem();
+void __cdecl GScr_NewScoreHudElem();
 void __cdecl GScr_NewTeamHudElem();
 void __cdecl GScr_AddFieldsForHudElems();
 void __cdecl HECmd_SetText(scr_entref_t entref);
@@ -308,6 +309,9 @@ void __cdecl HECmd_SetPlayerNameString(scr_entref_t entref);
 void __cdecl HECmd_SetGameTypeString(scr_entref_t entref);
 void __cdecl HECmd_SetMapNameString(scr_entref_t entref);
 void __cdecl HECmd_SetPulseFX(scr_entref_t entref);
+#ifdef KISAK_MP
+void __cdecl HECmd_IW3CampaignChangeFontScaleOverTime(scr_entref_t entref);
+#endif
 VariableUnion __cdecl GetIntGTZero(uint32_t index);
 void(__cdecl *__cdecl HudElem_GetMethod(const char **pName))(scr_entref_t);
 #ifdef KISAK_MP

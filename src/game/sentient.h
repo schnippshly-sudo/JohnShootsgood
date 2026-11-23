@@ -13,7 +13,7 @@
 struct pathnode_t;
 
 #ifdef KISAK_MP
-#define MAX_SENTIENTS 48
+#define MAX_SENTIENTS 64
 #define SENTIENT_TEAM_DEAD 3
 #endif
 

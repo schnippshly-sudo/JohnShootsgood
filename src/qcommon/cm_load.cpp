@@ -10,6 +10,9 @@
 #include <database/db_t4_oat_adapter.h>
 #include <database/db_t4_collision.h>
 #endif
+#ifdef KISAK_MP
+#include <game_mp/iw3_campaign_coop.h>
+#endif
 
 //Line 53199 : 0006 : 006e75b8       struct clipMap_t cm        82e975b8     cm_load.obj
 clipMap_t cm;

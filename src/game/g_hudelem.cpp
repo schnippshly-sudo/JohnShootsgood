@@ -3,9 +3,11 @@
 #include <qcommon/mem_track.h>
 #include <script/scr_vm.h>
 #include <server/sv_game.h>
+#include <cmath>
 
 #ifdef KISAK_MP
 #include <database/db_t4_oat_adapter.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <game_mp/g_utils_mp.h>
 #include <game_mp/g_public_mp.h>
 #include <server_mp/server_mp.h>
@@ -56,6 +58,42 @@ const game_hudelem_field_t fields_0[] = // LWSS: should be called "fields"
 //Line 53047:  0006 : 00514eb0       struct game_hudelem_s *g_hudelems 82cc4eb0     g_hudelem.obj
 
 game_hudelem_s g_hudelems[MAX_HUDELEMS_TOTAL];
+
+#ifdef KISAK_MP
+struct IW3CampaignHudFontScaleTween
+{
+    float fromScale;
+    int startTime;
+    int duration;
+};
+
+static IW3CampaignHudFontScaleTween s_iw3CampaignHudFontScaleTweens[MAX_HUDELEMS_TOTAL]{};
+
+static size_t HudElem_Index(const game_hudelem_s *hud)
+{
+    const ptrdiff_t index = hud - g_hudelems;
+    iassert(index >= 0 && index < MAX_HUDELEMS_TOTAL);
+    return static_cast<size_t>(index);
+}
+
+static void IW3Campaign_ResetHudFontScaleTween(game_hudelem_s *hud)
+{
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        s_iw3CampaignHudFontScaleTweens[HudElem_Index(hud)] = {};
+}
+
+static float IW3Campaign_GetHudFontScaleAt(
+    const game_hudelem_s *hud, const IW3CampaignHudFontScaleTween &tween, int time)
+{
+    const int elapsed = time - tween.startTime;
+    if (tween.duration <= 0 || elapsed >= tween.duration)
+        return hud->elem.fontScale;
+
+    const int clampedElapsed = elapsed < 0 ? 0 : elapsed;
+    const float fraction = static_cast<float>(clampedElapsed) / tween.duration;
+    return (hud->elem.fontScale - tween.fromScale) * fraction + tween.fromScale;
+}
+#endif
 
 
 void __cdecl TRACK_g_hudelem()
@@ -121,8 +159,10 @@ void __cdecl HudElem_SetDefaults(game_hudelem_s *hud)
     hud->elem.moveTime = 0;
     // WaW/BO1 HUD elements default to scale 1.0; CoD4's MP snapshot path
     // retains its original zero default.
-    hud->elem.fontScale = DB_IsT4CoopSession() ? 1.0f : 0.0f;
+    hud->elem.fontScale = DB_IsT4CoopSession()
+        || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) ? 1.0f : 0.0f;
     hud->archived = 1;
+    IW3Campaign_ResetHudFontScaleTween(hud);
 #elif KISAK_SP
     hud->elem.color.rgba = -1;
     hud->elem.sort = 0.0;
@@ -199,6 +239,9 @@ void __cdecl HudElem_Free(game_hudelem_s *hud)
             hud->elem.type);
     Scr_FreeHudElem(hud);
     hud->elem.type = HE_TYPE_FREE;
+#ifdef KISAK_MP
+    IW3Campaign_ResetHudFontScaleTween(hud);
+#endif
 }
 
 #ifdef KISAK_MP
@@ -232,7 +275,16 @@ void __cdecl HudElem_DestroyAll()
 void __cdecl HudElem_SetLocalizedString(game_hudelem_s *hud, int32_t offset)
 {
 #ifdef KISAK_MP
-    *(int *)((char *)&hud->elem.type + fields_0[offset].ofs) = G_LocalizedStringIndex((char*)Scr_GetIString(0));
+    if (Scr_GetType(0) == VAR_INTEGER)
+    {
+        char numericLabel[16];
+        Com_sprintf(numericLabel, sizeof(numericLabel), "%d", Scr_GetInt(0));
+        *(int *)((char *)&hud->elem.type + fields_0[offset].ofs) = G_LocalizedStringIndex(numericLabel);
+    }
+    else
+    {
+        *(int *)((char *)&hud->elem.type + fields_0[offset].ofs) = G_LocalizedStringIndex((char*)Scr_GetIString(0));
+    }
 #elif KISAK_SP
     char string[1024]; // [esp+0h] [ebp-408h] BYREF
 
@@ -446,6 +498,29 @@ void __cdecl HudElem_SetFontScale(game_hudelem_s *hud, int32_t offset)
     hud->elem.fontScale = scale;
 }
 
+#ifdef KISAK_MP
+void __cdecl HECmd_IW3CampaignChangeFontScaleOverTime(scr_entref_t entref)
+{
+    game_hudelem_s *hud = HECmd_GetHudElem(entref);
+    const float seconds = Scr_GetFloat(0);
+    if (seconds <= 0.0f)
+    {
+        Scr_ParamError(0, va("scale time %g <= 0", seconds));
+        return;
+    }
+    if (seconds > 60.0f)
+    {
+        Scr_ParamError(0, va("scale time %g > 60", seconds));
+        return;
+    }
+
+    IW3CampaignHudFontScaleTween &tween = s_iw3CampaignHudFontScaleTweens[HudElem_Index(hud)];
+    tween.fromScale = IW3Campaign_GetHudFontScaleAt(hud, tween, level.time);
+    tween.startTime = level.time;
+    tween.duration = static_cast<int>(std::floor(seconds * 1000.0f + 0.5f));
+}
+#endif
+
 void __cdecl HudElem_SetFont(game_hudelem_s *hud, int32_t offset)
 {
     HudElem_SetEnumString(hud, &fields_0[offset], g_he_font, 6);
@@ -637,6 +712,26 @@ void __cdecl GScr_NewClientHudElem()
     hud = HudElem_Alloc(ent->s.number, 0);
     if (!hud)
         Scr_Error("out of hudelems");
+    Scr_AddHudElem(hud);
+}
+
+void __cdecl GScr_NewScoreHudElem()
+{
+    game_hudelem_s *hud;
+    gentity_s *ent;
+
+    ent = Scr_GetEntity(0);
+    iassert(ent);
+    iassert(ent->r.inuse);
+    if (!ent->client)
+        Scr_ParamError(0, "not a client");
+
+    hud = HudElem_Alloc(ent->s.number, 0);
+    if (!hud)
+        Scr_Error("out of hudelems");
+    // WaW's score element is a numeric text element. Translate it to the
+    // shared runtime's value type because IW3 assigns type 7 to timers.
+    hud->elem.type = HE_TYPE_VALUE;
     Scr_AddHudElem(hud);
 }
 
@@ -1310,6 +1405,7 @@ void __cdecl HudElem_UpdateClient(gclient_s *client, int32_t clientNum, hudelem_
     uint32_t i; // [esp+14h] [ebp-8h]
     hudelem_s *elem; // [esp+18h] [ebp-4h]
     const bool excludeDebugHudElems = DB_IsT4CoopSession();
+    const bool animateCampaignFontScale = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
 
     iassert((clientNum >= 0 && clientNum < level.maxclients));
     iassert(level.gentities[clientNum].r.inuse);
@@ -1335,6 +1431,9 @@ void __cdecl HudElem_UpdateClient(gclient_s *client, int32_t clientNum, hudelem_
                         ++archivalCount;
                     LABEL_23:
                         memcpy(elem, hud, sizeof(hudelem_s));
+                        if (animateCampaignFontScale)
+                            elem->fontScale = IW3Campaign_GetHudFontScaleAt(
+                                hud, s_iw3CampaignHudFontScaleTweens[i], level.time);
                     }
                 }
             }

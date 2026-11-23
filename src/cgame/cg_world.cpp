@@ -525,6 +525,10 @@ int32_t __cdecl CG_GetEntityBModelContents(const centity_s *cent)
         return CM_ContentsOfModel(cent->nextState.index.brushmodel);
     if (cent->nextState.eType == ET_PLAYER)
         return CONTENTS_PLAYER;
+#ifdef KISAK_MP
+    if (cent->nextState.eType == ET_T4_ACTOR)
+        return CONTENTS_ACTOR;
+#endif
     return 1;
 }
 
@@ -706,8 +710,39 @@ void __cdecl CG_PointTraceToEntity(const pointtrace_t *clip, uint32_t entIndex, 
                     }
                 }
             }
+#ifdef KISAK_MP
+            else if (p_nextState->eType == ET_T4_ACTOR
+                && (clip->contentmask & CONTENTS_ACTOR) != 0)
+            {
+                // T4 actor models do not carry IW3 XModel collision contents.
+                // Use their already-replicated render bounds for the shared
+                // actor-target trace when the normal DObj trace has no hit.
+                CG_GetEntityDobjBounds(cent, dobj, absMins, absMaxs);
+                if (!CM_TraceBox(&clip->extents, absMins, absMaxs, results->fraction))
+                {
+                    cmodel = CM_TempBoxModel(absMins, absMaxs, CONTENTS_ACTOR);
+                    oldFraction = results->fraction;
+                    CM_TransformedBoxTrace(
+                        results,
+                        clip->extents.start,
+                        clip->extents.end,
+                        vec3_origin,
+                        vec3_origin,
+                        cmodel,
+                        vec3_origin,
+                        vec3_origin);
+                    if (oldFraction > (double)results->fraction)
+                    {
+                        results->hitType = TRACE_HITTYPE_ENTITY;
+                        results->hitId = p_nextState->number;
+                        results->contents = CONTENTS_ACTOR;
+                        results->material = 0;
+                    }
+                }
+            }
+#endif
         }
-        else
+        else if (p_nextState->solid)
         {
             iassert(p_nextState->solid);
             if (p_nextState->solid != 0xFFFFFF || (p_nextState->lerp.eFlags & 1) == 0)

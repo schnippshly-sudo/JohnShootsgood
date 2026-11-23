@@ -6,6 +6,7 @@
 #include "cg_local_mp.h"
 #include "cg_public_mp.h"
 #include <qcommon/cmd.h>
+#include <xanim/xanim.h>
 
 
 void __cdecl CG_ScoresUp(int32_t localClientNum)
@@ -65,6 +66,83 @@ cmd_function_s muteplayer_VAR;
 cmd_function_s unmuteplayer_VAR;
 cmd_function_s VisionSetNaked_VAR;
 cmd_function_s VisionSetNight_VAR;
+cmd_function_s JSG_ClientActorAnimDump_VAR;
+cmd_function_s JSG_ClientActorAnimList_VAR;
+
+static void __cdecl CG_JSGClientActorAnimList_f()
+{
+    const cg_s *cgameGlob = CG_GetLocalClientGlobals(0);
+    if (!cgameGlob->nextSnap)
+    {
+        Com_Printf(CON_CHANNEL_ANIM, "JSG client actor animation list: no active snapshot.\n");
+        return;
+    }
+
+    unsigned int actorCount = 0;
+    Com_Printf(CON_CHANNEL_ANIM,
+        "JSG client actor animation list: snapshot=%d frame=%d ms entities=%d.\n",
+        cgameGlob->nextSnap->serverTime, cgameGlob->frametime, cgameGlob->nextSnap->numEntities);
+    for (int i = 0; i < cgameGlob->nextSnap->numEntities; ++i)
+    {
+        const int entnum = cgameGlob->nextSnap->entities[i].number;
+        centity_s *cent = CG_GetEntity(0, entnum);
+        if (!cent->nextValid
+            || (cent->nextState.eType != ET_T4_ACTOR && cent->nextState.eType != ET_T4_ACTOR_CORPSE))
+            continue;
+
+        const DObj_s *obj = Com_GetClientDObj(entnum, 0);
+        Com_Printf(CON_CHANNEL_ANIM,
+            "JSG client actor entity=%d type=%d origin=(%.1f %.1f %.1f) clientDObj=%d tree=%d models=%d.\n",
+            entnum, cent->nextState.eType,
+            cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2],
+            obj != nullptr, obj && DObjGetTree(obj) != nullptr, obj ? obj->numModels : 0);
+        ++actorCount;
+    }
+    Com_Printf(CON_CHANNEL_ANIM, "JSG client actor animation list end: actors/corpses=%u.\n", actorCount);
+}
+
+static void __cdecl CG_JSGClientActorAnimDump_f()
+{
+    if (Cmd_Argc() != 2)
+    {
+        Com_Printf(CON_CHANNEL_ANIM, "Usage: jsg_client_actor_anim_dump <entity number>\n");
+        return;
+    }
+
+    const int entnum = atoi(Cmd_Argv(1));
+    if (entnum < 0 || entnum >= MAX_GENTITIES)
+    {
+        Com_Printf(CON_CHANNEL_ANIM, "JSG client actor animation dump: entity %d is out of range.\n", entnum);
+        return;
+    }
+
+    const cg_s *cgameGlob = CG_GetLocalClientGlobals(0);
+    centity_s *cent = CG_GetEntity(0, entnum);
+    if (!cgameGlob->nextSnap || !cent->nextValid
+        || (cent->nextState.eType != ET_T4_ACTOR && cent->nextState.eType != ET_T4_ACTOR_CORPSE))
+    {
+        Com_Printf(CON_CHANNEL_ANIM,
+            "JSG client actor animation dump: entity %d is not an active actor/corpse in the current snapshot.\n",
+            entnum);
+        return;
+    }
+
+    const DObj_s *obj = Com_GetClientDObj(entnum, 0);
+    if (!obj)
+    {
+        Com_Printf(CON_CHANNEL_ANIM,
+            "JSG client actor animation dump: entity %d has no client DObj (snapshot %d, frame %d ms).\n",
+            entnum, cgameGlob->nextSnap->serverTime, cgameGlob->frametime);
+        return;
+    }
+
+    char animBuffer[4096]{};
+    DObjDisplayAnimToBuffer(obj, "JSG client actor animation:\n", animBuffer, sizeof(animBuffer));
+    Com_Printf(CON_CHANNEL_ANIM,
+        "JSG client actor animation entity=%d type=%d snapshot=%d frame=%d ms origin=(%.1f %.1f %.1f)\n%s",
+        entnum, cent->nextState.eType, cgameGlob->nextSnap->serverTime, cgameGlob->frametime,
+        cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2], animBuffer);
+}
 
 
 void __cdecl CG_InitConsoleCommands()
@@ -113,6 +191,8 @@ void __cdecl CG_InitConsoleCommands()
     Cmd_AddCommandInternal("unmuteplayer", 0, &unmuteplayer_VAR);
     Cmd_AddCommandInternal("VisionSetNaked", 0, &VisionSetNaked_VAR);
     Cmd_AddCommandInternal("VisionSetNight", 0, &VisionSetNight_VAR);
+    Cmd_AddCommandInternal("jsg_client_actor_anim_dump", CG_JSGClientActorAnimDump_f, &JSG_ClientActorAnimDump_VAR);
+    Cmd_AddCommandInternal("jsg_client_actor_anim_list", CG_JSGClientActorAnimList_f, &JSG_ClientActorAnimList_VAR);
 }
 
 void __cdecl CG_Viewpos_f()

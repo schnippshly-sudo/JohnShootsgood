@@ -85,6 +85,11 @@ extern scrVarPub_t scrVarPub;
 extern scrVarDebugPub_t scrVarDebugPubBuf;
 
 bool Scr_IsInOpcodeMemory(char const* pos);
+// Save code positions as byte offsets in the currently loaded script program.
+// -1 represents a null position. Match the saved program identity before decoding.
+// On failure the output is unchanged.
+bool Scr_TryEncodeCodePos(const char *pos, int32_t &offset);
+bool Scr_TryDecodeCodePos(int32_t offset, const char *&pos);
 bool Scr_IsIdentifier(char const* token);
 
 int Scr_GetFunctionHandle(char const*, char const*);

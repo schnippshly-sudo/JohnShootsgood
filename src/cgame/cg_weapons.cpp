@@ -24,6 +24,7 @@
 #include <game_mp/g_main_mp.h>
 #include <database/db_t4_oat_adapter.h>
 #include <gfx_d3d/r_t4_preview.h>
+#include <game_mp/iw3_campaign_coop.h>
 #elif KISAK_SP
 #include "cg_servercmds.h"
 #include "cg_ents.h"
@@ -387,6 +388,7 @@ XAnimTree_s *__cdecl CG_CreateWeaponViewModelXAnim(WeaponDef *weapDef)
 void __cdecl CG_UpdateWeaponViewmodels(int32_t localClientNum)
 {
     uint32_t weaponIndex; // [esp+8h] [ebp-4h]
+    static bool campaignViewmodelWarningLogged[128]{};
 
     cg_s *cgameGlob;
 
@@ -394,16 +396,44 @@ void __cdecl CG_UpdateWeaponViewmodels(int32_t localClientNum)
 
     for (weaponIndex = 1; weaponIndex < BG_GetNumWeapons(); ++weaponIndex)
     {
-        if (cg_weaponsArray[0][weaponIndex].weapModelIdx != cgameGlob->nextSnap->ps.weaponmodels[weaponIndex])
+        weaponInfo_s *weapInfo = &cg_weaponsArray[0][weaponIndex];
+        const uint8_t requestedModel = cgameGlob->nextSnap->ps.weaponmodels[weaponIndex];
+        if (weapInfo->weapModelIdx != requestedModel)
+        {
+#ifdef KISAK_MP
+            const char *mapName = Dvar_GetString("mapname");
+            if (Com_IsIW3CampaignCoopMap(mapName))
+            {
+                WeaponDef *weapDef = BG_GetWeaponDef(weaponIndex);
+                const uint32_t modelLimit = weapDef ? static_cast<uint32_t>(ARRAY_COUNT(weapDef->gunXModel)) : 0;
+                if (!weapDef || requestedModel >= modelLimit || !weapInfo->handModel)
+                {
+                    if (weaponIndex < ARRAY_COUNT(campaignViewmodelWarningLogged)
+                        && !campaignViewmodelWarningLogged[weaponIndex])
+                    {
+                        campaignViewmodelWarningLogged[weaponIndex] = true;
+                        Com_PrintWarning(CON_CHANNEL_CLIENT,
+                            "CoD4 campaign snapshot requested unusable viewmodel: map '%s', weapon %u ('%s'), model %u, model limit %u, current %u, registered %u, hand model %p, player weapon %u, pm_type %u; skipping this viewmodel update.\n",
+                            mapName ? mapName : "<unknown>", weaponIndex,
+                            weapDef ? weapDef->szInternalName : "<missing weapon definition>",
+                            requestedModel, modelLimit,
+                            weapInfo->weapModelIdx, weapInfo->registered, weapInfo->handModel,
+                            cgameGlob->nextSnap->ps.weapon, cgameGlob->nextSnap->ps.pm_type);
+                    }
+                    continue;
+                }
+            }
+#endif
             ChangeViewmodelDobj(
                 localClientNum,
                 weaponIndex,
-                cgameGlob->nextSnap->ps.weaponmodels[weaponIndex],
-                cg_weaponsArray[0][weaponIndex].handModel,
-                cg_weaponsArray[0][weaponIndex].gogglesModel,
-                cg_weaponsArray[0][weaponIndex].rocketModel,
-                cg_weaponsArray[0][weaponIndex].knifeModel,
+                requestedModel,
+                weapInfo->handModel,
+                weapInfo->gogglesModel,
+                weapInfo->rocketModel,
+                weapInfo->knifeModel,
                 1);
+        }
     }
 }
 
@@ -2698,6 +2728,13 @@ void __cdecl CG_FireWeapon(
 #ifdef KISAK_SP
             if (p_nextState->eType == ET_ACTOR)
                 WeaponFlash(localClientNum, p_nextState->number, weapon, 0, tagName);
+#elif defined(KISAK_MP)
+            // CoD4 campaign actors use the shared MP actor entity type. The
+            // SP renderer already flashes their weapon on EV_FIRE_WEAPON;
+            // keep that feedback for the optional human-actor MP capability.
+            if (p_nextState->eType == ET_T4_ACTOR
+                && DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+                WeaponFlash(localClientNum, p_nextState->number, weapon, 0, tagName);
 #endif
 
             if (p_nextState->eType == ET_MG42)
@@ -2870,7 +2907,11 @@ void __cdecl DrawBulletImpacts(
         }
         else
         {
-            if (ent->nextState.eType != ET_VEHICLE && ent->nextState.eType != ET_HELICOPTER)
+            const bool campaignActor = ent->nextState.eType == ET_T4_ACTOR
+                && DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
+            if (!campaignActor
+                && ent->nextState.eType != ET_VEHICLE
+                && ent->nextState.eType != ET_HELICOPTER)
             {
                 Com_PrintError(CON_CHANNEL_CLIENT, "Unknown eType %i in CG_DrawBulletImpacts()\n", ent->nextState.eType);
                 return;

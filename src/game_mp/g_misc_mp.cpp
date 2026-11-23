@@ -5,6 +5,7 @@
 #include <universal/q_shared.h>
 #include "g_public_mp.h"
 #include "g_utils_mp.h"
+#include <server/sv_game.h>
 #include <server/sv_world.h>
 #include <script/scr_vm.h>
 #include <xanim/dobj.h>
@@ -16,6 +17,24 @@
 void __cdecl SP_info_notnull(gentity_s *self)
 {
     G_SetOrigin(self, self->r.currentOrigin);
+}
+
+void __cdecl SP_info_volume(gentity_s *self)
+{
+    if (SV_SetBrushModel(self))
+    {
+        self->r.contents = 0;
+        self->r.svFlags = 1;
+        self->s.lerp.eFlags |= 1;
+        SV_LinkEntity(self);
+    }
+    else
+    {
+        Com_PrintError(CON_CHANNEL_ERROR,
+            "Killing info_volume at (%f %f %f) because the brush model is invalid.\n",
+            self->s.lerp.pos.trBase[0], self->s.lerp.pos.trBase[1], self->s.lerp.pos.trBase[2]);
+        G_FreeEntity(self);
+    }
 }
 
 void __cdecl SP_light(gentity_s *self)
@@ -147,6 +166,16 @@ void __cdecl G_InitTurrets()
 
     for (i = 0; i < 32; ++i)
         turretInfo[i].inuse = 0;
+}
+
+int __cdecl G_CanSpawnTurret()
+{
+    for (int32_t i = 0; i < 32; ++i)
+    {
+        if (!turretInfo[i].inuse)
+            return 1;
+    }
+    return 0;
 }
 
 void __cdecl G_ClientStopUsingTurret(gentity_s *self)
@@ -865,6 +894,52 @@ void __cdecl turret_think_init(gentity_s *self)
                     }
                 }
             }
+        }
+    }
+}
+
+void __cdecl G_RestoreDefaultDropPitch(gentity_s *self)
+{
+    if (!self || !self->pTurretInfo)
+        return;
+
+    DObjAnimMat *aimMtx = G_DObjGetLocalTagMatrix(self, scr_const.tag_aim);
+    if (!aimMtx)
+        return;
+    DObjAnimMat *weaponMtx = G_DObjGetLocalTagMatrix(self, scr_const.tag_butt);
+    if (!weaponMtx)
+        return;
+
+    float baseMtx[4][3];
+    float dir[3];
+    float start[3];
+    float angles[3];
+    float mtx[3][3];
+    float transformedDir[3];
+    float end[3];
+    trace_t trace;
+
+    AnglesToAxis(self->r.currentAngles, baseMtx);
+    baseMtx[3][0] = self->r.currentOrigin[0];
+    baseMtx[3][1] = self->r.currentOrigin[1];
+    baseMtx[3][2] = self->r.currentOrigin[2];
+    Vec3Sub(weaponMtx->trans, aimMtx->trans, dir);
+    MatrixTransformVector43(aimMtx->trans, reinterpret_cast<const mat4x3 &>(baseMtx), start);
+
+    for (int i = 0; i <= 30; ++i)
+    {
+        angles[0] = (-90.0f / 30.0f) * i;
+        angles[1] = 0.0f;
+        angles[2] = 0.0f;
+        AnglesToAxis(angles, mtx);
+        MatrixTransformVector(dir, mtx, transformedDir);
+        Vec3Add(aimMtx->trans, transformedDir, transformedDir);
+        MatrixTransformVector43(transformedDir, reinterpret_cast<const mat4x3 &>(baseMtx), end);
+        G_LocationalTrace(&trace, start, end, self->s.number, 2065, bulletPriorityMap);
+        if (trace.fraction < 1.0f)
+        {
+            self->pTurretInfo->dropPitch = angles[0] + self->s.lerp.u.turret.gunAngles[0];
+            return;
         }
     }
 }

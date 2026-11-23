@@ -11,6 +11,7 @@
 #include <qcommon/files.h>
 #include <universal/profile.h>
 #include <database/db_t4_oat_adapter.h>
+#include <game_mp/iw3_campaign_coop.h>
 
 serverStaticHeader_t svsHeader;
 //struct dvar_s const *const sv_clientArchive 84ff2600     sv_snapshot_mp.obj
@@ -1168,14 +1169,49 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
     gentity_s *ent; // [esp+30h] [ebp-10h]
     int i; // [esp+34h] [ebp-Ch]
     uint8_t *clientpvs; // [esp+3Ch] [ebp-4h]
+    const bool campaignCoopMap = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    bool campaignPvsUnavailable;
+    static char lastCampaignPvsFallbackMap[MAX_QPATH] = "";
 
     if (!SV_Loaded())
         MyAssertHandler(".\\server_mp\\sv_snapshot_mp.cpp", 907, 0, "%s", "SV_Loaded()");
     leafnum = CM_PointLeafnum(org);
     clientcluster = CM_LeafCluster(leafnum);
-    if (clientcluster >= 0)
+    campaignPvsUnavailable = campaignCoopMap
+        && (clientcluster < 0 || cm.numClusters <= 0 || clientcluster >= cm.numClusters);
+    if (clientcluster < 0 && !campaignCoopMap)
+        return;
+    if (campaignPvsUnavailable)
+    {
+        clientpvs = nullptr;
+        const char *mapName = Dvar_GetString("mapname");
+        if (I_stricmp(lastCampaignPvsFallbackMap, mapName))
+        {
+            I_strncpyz(lastCampaignPvsFallbackMap, mapName, sizeof(lastCampaignPvsFallbackMap));
+            Com_Printf(CON_CHANNEL_SERVER,
+                "CoD4 campaign map '%s' has no usable server PVS at observer cluster %d (map clusters %d, leaf %u); sending linked entities without PVS culling.\n",
+                mapName, clientcluster, cm.numClusters, leafnum);
+        }
+    }
+    else
     {
         clientpvs = CM_ClusterPVS(clientcluster);
+        if (campaignCoopMap && !clientpvs)
+        {
+            campaignPvsUnavailable = true;
+            const char *mapName = Dvar_GetString("mapname");
+            if (I_stricmp(lastCampaignPvsFallbackMap, mapName))
+            {
+                I_strncpyz(lastCampaignPvsFallbackMap, mapName, sizeof(lastCampaignPvsFallbackMap));
+                Com_Printf(CON_CHANNEL_DONT_FILTER,
+                    "CoD4 campaign map '%s' has no observer PVS at cluster %d; sending linked entities without PVS culling.\n",
+                    mapName, clientcluster);
+            }
+        }
+        else if (!clientpvs)
+            return;
+    }
+    {
         fogOpaqueDistSqrd = G_GetFogOpaqueDistSqrd();
         if (fogOpaqueDistSqrd == FLT_MAX)
             fogOpaqueDistSqrd = 0.0;
@@ -1188,6 +1224,14 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
             {
                 if (ent->s.number != e)
                 {
+                    if (campaignCoopMap)
+                    {
+                        Com_Printf(CON_CHANNEL_SERVER,
+                            "CoD4 campaign snapshot skipped misnumbered linked entity %d (state number %d, type %d, origin [%.1f %.1f %.1f]).\n",
+                            e, ent->s.number, ent->s.eType,
+                            ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
+                        continue;
+                    }
                     v3 = va(
                         "entnum: %d vs %d, eType: %d, origin: %f %f %f",
                         ent->s.number,
@@ -1213,12 +1257,36 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
                     if ((ent->r.svFlags & 0x18) != 0)
                         goto LABEL_36;
                     svEnt = SV_SvEntityForGentity(ent);
+                    if (campaignPvsUnavailable)
+                    {
+                        if (fogOpaqueDistSqrd == 0.0
+                            || !BoxDistSqrdExceeds(ent->r.absmin, ent->r.absmax, org, fogOpaqueDistSqrd))
+                        {
+                            goto LABEL_36;
+                        }
+                        continue;
+                    }
+                    if (campaignCoopMap && (svEnt->numClusters < 0 || svEnt->numClusters > cm.numClusters))
+                    {
+                        Com_Printf(CON_CHANNEL_SERVER,
+                            "CoD4 campaign snapshot included entity %d with invalid linked cluster count %d (map has %d clusters, last %d).\n",
+                            e, svEnt->numClusters, cm.numClusters, svEnt->lastCluster);
+                        goto LABEL_36;
+                    }
                     if (!svEnt->numClusters)
                         goto LABEL_36;
                     l = 0;
                     for (i = 0; i < svEnt->numClusters; ++i)
                     {
                         l = svEnt->clusternums[i];
+                        if (campaignCoopMap && (l < 0 || l >= cm.numClusters))
+                        {
+                            Com_Printf(CON_CHANNEL_SERVER,
+                                "CoD4 campaign snapshot included entity %d with invalid cluster %d of %d (count %d, last %d, type %d, origin [%.1f %.1f %.1f]).\n",
+                                e, l, cm.numClusters, svEnt->numClusters, svEnt->lastCluster, ent->s.eType,
+                                ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
+                            goto LABEL_36;
+                        }
                         if (((1 << (l & 7)) & clientpvs[l >> 3]) != 0)
                             break;
                     }
@@ -1226,8 +1294,20 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
                         goto LABEL_39;
                     if (svEnt->lastCluster)
                     {
-                        while (l <= svEnt->lastCluster && ((1 << (l & 7)) & clientpvs[l >> 3]) == 0)
+                        while (l <= svEnt->lastCluster)
+                        {
+                            if (campaignCoopMap && (l < 0 || l >= cm.numClusters))
+                            {
+                                Com_Printf(CON_CHANNEL_SERVER,
+                                    "CoD4 campaign snapshot included entity %d with invalid trailing cluster %d of %d (count %d, last %d, type %d, origin [%.1f %.1f %.1f]).\n",
+                                    e, l, cm.numClusters, svEnt->numClusters, svEnt->lastCluster, ent->s.eType,
+                                    ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
+                                goto LABEL_36;
+                            }
+                            if (((1 << (l & 7)) & clientpvs[l >> 3]) != 0)
+                                break;
                             ++l;
+                        }
                         if (l != svEnt->lastCluster)
                         {
                         LABEL_39:
@@ -1275,7 +1355,7 @@ void __cdecl SV_AddCachedEntitiesVisibleFromPoint(
         fogOpaqueDistSqrd = G_GetFogOpaqueDistSqrd();
         if (fogOpaqueDistSqrd == FLT_MAX)
             fogOpaqueDistSqrd = 0.0;
-        memset((uint8_t *)dst, 0, 0x1000u);
+        memset((uint8_t *)dst, 0, sizeof(dst));
         for (e = 0; e < from_num_entities; ++e)
         {
             v13 = &svs.cachedSnapshotEntities[(e + from_first_entity) % 0x4000];

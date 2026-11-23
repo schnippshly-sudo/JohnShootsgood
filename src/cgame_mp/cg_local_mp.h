@@ -500,6 +500,7 @@ void __cdecl CG_StopSoundsOnEnt(int32_t localClientNum, int32_t entitynum);
 void __cdecl CG_StopSoundAliasByName(int32_t localClientNum, int32_t entityNum, const char *aliasName);
 void __cdecl CG_StopClientSoundAliasByName(int32_t localClientNum, const char *aliasName);
 void __cdecl CG_SubtitleSndLengthNotify(int32_t msec, const snd_alias_t *lengthNotifyData);
+void __cdecl CG_ScriptNotifySndLengthNotify(int32_t msec, void *lengthNotifyData);
 void __cdecl CG_SubtitlePrint(int32_t msec, const snd_alias_t *alias);
 void __cdecl CG_AddFXSoundAlias(int32_t localClientNum, const float *origin, snd_alias_list_t *aliasList);
 int32_t __cdecl CG_PlaySoundAlias(int32_t localClientNum, int32_t entitynum, const float *origin, snd_alias_list_t *aliasList);
@@ -512,6 +513,7 @@ int32_t __cdecl CG_PlaySoundAliasAsMasterByName(
 void __cdecl CG_RestartSmokeGrenades(int32_t localClientNum);
 void __cdecl CG_InitVote(int32_t localClientNum);
 uint16_t __cdecl CG_GetWeaponAttachBone(clientInfo_t *ci, weapType_t weapType);
+XModel *__cdecl CG_GetPlayerWeaponWorldModel(clientInfo_t *ci);
 int32_t __cdecl CG_GetClientNum(int32_t localClientNum);
 void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t serverCommandSequence, int32_t clientNum);
 clientConnection_t *__cdecl CL_GetLocalClientConnection(int32_t localClientNum);
@@ -986,6 +988,8 @@ int32_t __cdecl CG_ItemListLocalClientNum();
 void __cdecl CG_ClearItemList();
 void __cdecl CG_BuildItemList(int32_t localClientNum, const snapshot_s *nextSnap);
 void __cdecl CG_PredictPlayerState(int32_t localClientNum);
+void __cdecl CG_SetDebugOrigin(const float *origin);
+void __cdecl CG_SetDebugAngles(const float *angles);
 void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum);
 void __cdecl CG_TouchItemPrediction(int32_t localClientNum);
 void __cdecl CG_TouchItem(cg_s *cgameGlob, centity_s *cent);
@@ -1396,15 +1400,19 @@ extern const dvar_t *cg_hudChatIntermissionPosition;
 extern const dvar_t *cg_hudVotePosition;
 extern const dvar_t *cg_fs_debug;
 
-extern float cg_entityOriginArray[1][1024][3];
+extern float cg_entityOriginArray[1][MAX_GENTITIES][3];
 extern weaponInfo_s cg_weaponsArray[1][128];
 extern cgMedia_t cgMedia;
-extern centity_s cg_entitiesArray[1][1024];
+extern centity_s cg_entitiesArray[1][MAX_GENTITIES];
 extern cg_s cgArray[1];
 extern cgs_t cgsArray[1];
 extern UiContext cgDC[1];
 
 extern vehicleEffects vehEffects[1][8];
+
+void CG_T4ResetScriptBlur(int32_t localClientNum);
+void CG_T4SetScriptBlur(int32_t localClientNum, int32_t durationMilliseconds, float blurRadius, int32_t priority);
+float CG_T4GetScriptBlurRadius(int32_t localClientNum);
 
 extern uint16_t *wheelTags[4];
 extern uint16_t *s_flashTags[];

@@ -24,6 +24,9 @@
 #include <game/g_bsp.h>
 #include <game_mp/t4_path_data.h>
 #include <database/db_t4_oat_adapter.h>
+#include <universal/com_files.h>
+#include <database/database.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <cstdint>
 #if defined(_MSC_VER)
 #include <intrin.h>
@@ -321,7 +324,7 @@ const pathnode_parent_t *__cdecl get_pathnode_parent(const pathnode_t *node)
         node_parent_world.origin_loc[0] = 0.0f;
         node_parent_world.origin_loc[1] = 0.0f;
         node_parent_world.origin_loc[2] = 0.0f;
-        node_parent_world.entnum = 1022;
+        node_parent_world.entnum = Com_CurrentEntityWorldNumber();
         node_parent_world.m_node = 0;
         node_parent_world.m_next = 0;
         first_time_called = 0;
@@ -470,7 +473,7 @@ void    node_droptofloor(pathnode_t *node)
         v10[2] = endpos[2];
         if ((node->constant.spawnflags & 0x100) != 0
             && save_hitType == TRACE_HITTYPE_ENTITY
-            && save_hitId < 0x3FEu
+            && save_hitId < ENTITYNUM_WORLD
             && enable_moving_paths->current.integer == 1)
         {
             gentnum = static_cast<int>(save_hitId);
@@ -1068,6 +1071,27 @@ void __cdecl Path_Init(int restart)
     }
 #endif
 
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        const std::string worldName = va("maps/%s.d3dbsp", Dvar_GetString("mapname"));
+        GameWorldSp *campaignWorld = DB_FindXAssetHeader(ASSET_TYPE_GAMEWORLD_SP, worldName.c_str()).gameWorldSp;
+        if (!campaignWorld || !campaignWorld->path.nodes)
+            Com_Error(ERR_DROP, "CoD4 campaign map '%s' has no loaded GameWorldSp path data", Dvar_GetString("mapname"));
+        gameWorldCurrent = campaignWorld;
+        memset(&g_path, 0, sizeof(g_path));
+        // Like the original SP path loader, begin before the entity-lump pass:
+        // G_SpawnPathnodeDynamic binds each authored entity's script fields to
+        // the corresponding compiled GameWorldSp node in source order.
+        g_path.actualNodeCount = 0;
+        debugPath = 0;
+        Path_InitBadPlaces();
+        Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign path graph bound: %u authored nodes.\n",
+            campaignWorld->path.nodeCount);
+        return;
+    }
+#endif
+
     if ( !useFastFile->current.enabled )
     {
         String = (char *)Dvar_GetString("mapname");
@@ -1261,7 +1285,7 @@ LABEL_6:
     {
         _mm_prefetch((const char *)&gameWorldCurrent->path.nodes[leafNodes[i]], 1);
         pnode = &gameWorldCurrent->path.nodes[leafNodes[i]];
-        if ( get_pathnode_parent(pnode)->entnum == 1022 )
+        if ( get_pathnode_parent(pnode)->entnum == Com_CurrentEntityWorldNumber() )
             Path_NodesInCylinder_process(pnode);
     }
 }
@@ -1359,6 +1383,7 @@ unsigned int Path_InitLinkCounts()
         gameWorldCurrent->path.nodes[i].dynamic.wLinkCount = gameWorldCurrent->path.nodes[i].constant.totalLinkCount;
         for ( j = 0; j < gameWorldCurrent->path.nodes[i].constant.totalLinkCount; ++j )
         {
+            gameWorldCurrent->path.nodes[i].constant.Links[j].disconnectCount = 0;
             for ( k = 0; k < 4; ++k )
                 gameWorldCurrent->path.nodes[i].constant.Links[j].ubBadPlaceCount[k] = 0;
         }
@@ -1418,10 +1443,16 @@ void __cdecl Path_InitPaths()
     {
         // T4Path_Init copied the compiled WaW links, visibility bitmap, chains,
         // and tree. Do not rebuild them from an IW3 BSP pathconnections lump.
+        Path_InitLinkCounts();
         Path_InitLinkInfoArray();
         Path_ValidateAllNodes();
         return;
     }
+#endif
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        Path_InitLinkCounts();
 #endif
 
     if ( !useFastFile->current.enabled )
@@ -1716,7 +1747,7 @@ void Path_DrawDebugNodeBox_0(const pathnode_t *node, float size, const float *co
     float boxsizeMin[3]; // [esp+6Ch] [ebp-1Ch] BYREF
     float color[4]; // [esp+78h] [ebp-10h] BYREF
 
-    if (get_pathnode_parent(node)->entnum == 1022)
+    if (get_pathnode_parent(node)->entnum == Com_CurrentEntityWorldNumber())
     {
         color[0] = *color_;
         color[1] = color_[1];
@@ -2947,6 +2978,9 @@ void __cdecl Path_RelinquishNode(sentient_s *claimer, int timeUntilRelinquished)
     }
     node->dynamic.iFreeTime = newFreeTime;
     PathNodeOwner(&node->dynamic).setSentient(newOwner);
+    if (claimActor && DB_IsT4CoopSession() && Dvar_GetBool("ai_traceCover"))
+        Com_Printf(CON_CHANNEL_SERVER, "Cover release: actor %d node %u cooldown %d ms\n",
+            claimer->ent->s.number, Path_ConvertNodeToIndex(node), timeUntilRelinquished);
     for ( i = 0; i < 2 && node->constant.wOverlapNode[i] >= 0; ++i )
     {
         otherNode = &gameWorldCurrent->path.nodes[node->constant.wOverlapNode[i]];
@@ -3311,8 +3345,8 @@ void __cdecl Path_DisconnectPathsForEntity(gentity_s *ent)
     clip.maxs[1] = disconnectMaxs[1];
     clip.maxs[2] = disconnectMaxs[2];
     clip.contentmask = 0x2820011;
-    clip.passEntityNum[1] = 1023;
-    clip.passEntityNum[0] = 1023;
+    clip.passEntityNum[1] = Com_CurrentEntityNoneNumber();
+    clip.passEntityNum[0] = Com_CurrentEntityNoneNumber();
     for ( i = 0; i < g_path.actualNodeCount; ++i )
     {
         node = &gameWorldCurrent->path.nodes[i];

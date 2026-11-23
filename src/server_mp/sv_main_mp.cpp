@@ -20,6 +20,10 @@
 #include <script/scr_debugger.h>
 #include <universal/profile.h>
 
+#include <array>
+#include <deque>
+#include <string>
+
 void T4Coop_NotifySnapshotAck();
 
 #ifdef WIN32
@@ -70,6 +74,96 @@ const dvar_t *sv_botsPressAttackBtn;
 const dvar_t *sv_serverid;
 const dvar_t *sv_mapRotation;
 
+namespace
+{
+constexpr size_t MAX_DEFERRED_SERVER_COMMANDS = 4096;
+
+struct deferredServerCommand_t
+{
+    svscmd_type type;
+    std::string command;
+};
+
+// Keep the MP wire window at MAX_RELIABLE_COMMANDS. Campaign startup can
+// register more configstrings in one server frame than that window holds, so
+// preserve the excess locally until the client acknowledges space in the
+// normal reliable-command ring.
+std::array<std::deque<deferredServerCommand_t>, MAX_CLIENTS> s_deferredServerCommands;
+
+std::deque<deferredServerCommand_t> *SV_GetDeferredServerCommandQueue(client_t *client)
+{
+    const ptrdiff_t clientNum = client - svs.clients;
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS)
+        return nullptr;
+    return &s_deferredServerCommands[static_cast<size_t>(clientNum)];
+}
+
+bool SV_DeferServerCommand(client_t *client, svscmd_type type, const char *cmd)
+{
+    auto *queue = SV_GetDeferredServerCommandQueue(client);
+    if (!queue)
+        return false;
+    if (queue->size() >= MAX_DEFERRED_SERVER_COMMANDS)
+    {
+        Com_PrintWarning(CON_CHANNEL_SERVER,
+            "Client %s exceeded the deferred reliable-command limit (%zu).\n",
+            client->name, MAX_DEFERRED_SERVER_COMMANDS);
+        NET_OutOfBandPrint(NS_SERVER, client->header.netchan.remoteAddress, "disconnect");
+        SV_DelayDropClient(client, "EXE_SERVERCOMMANDOVERFLOW");
+        return false;
+    }
+
+    std::string copy(cmd ? cmd : "");
+    if (copy.size() >= 1024)
+        copy.resize(1023);
+    queue->push_back({ type, std::move(copy) });
+    return true;
+}
+
+bool SV_TryAddServerCommand(client_t *client, svscmd_type type, const char *cmd)
+{
+    if (!client || client->bIsTestClient)
+        return true;
+
+    const bool canAddImmediately = client->reliableSequence - client->reliableAcknowledge < 64
+        && client->header.state == CS_ACTIVE;
+    if (!canAddImmediately)
+        SV_CullIgnorableServerCommands(client);
+
+    if (canAddImmediately || type)
+    {
+        const int to = SV_CanReplaceServerCommand(client, cmd);
+        if (to < 0)
+        {
+            // Packet parsing accepts only an acknowledged delta strictly
+            // smaller than MAX_RELIABLE_COMMANDS. Leave one ring slot unused
+            // so a pending client ack can always be decoded without ambiguity.
+            if (client->reliableSequence - client->reliableAcknowledge >= MAX_RELIABLE_COMMANDS - 1)
+                return false;
+            ++client->reliableSequence;
+        }
+        else
+        {
+            int toIndex = to;
+            for (int from = to + 1; from <= client->reliableSequence; ++from)
+            {
+                const int fromIndex = from & (MAX_RELIABLE_COMMANDS - 1);
+                const int destIndex = toIndex++ & (MAX_RELIABLE_COMMANDS - 1);
+                memcpy(&client->reliableCommandInfo[destIndex],
+                    &client->reliableCommandInfo[fromIndex], sizeof(client->reliableCommandInfo[destIndex]));
+            }
+        }
+
+        const int index = client->reliableSequence & (MAX_RELIABLE_COMMANDS - 1);
+        MSG_WriteReliableCommandToBuffer(cmd, client->reliableCommandInfo[index].cmd, 1024);
+        client->reliableCommandInfo[index].time = svs.time;
+        client->reliableCommandInfo[index].type = type;
+    }
+
+    return true;
+}
+}
+
 serverStatic_t svs;
 server_t sv;
 
@@ -84,6 +178,7 @@ namespace
         int buttons = 0;
         char forwardmove = 0;
         char rightmove = 0;
+        uint8_t weapon = 0;
     };
 
     BotUsercmdState s_botUsercmdStates[MAX_GENTITIES];
@@ -105,10 +200,6 @@ namespace
         return static_cast<char>(value);
     }
 
-    int BotAngleToShort(float angle)
-    {
-        return static_cast<int>(angle * (65536.0f / 360.0f)) & 0xffff;
-    }
 }
 
 void __cdecl SV_BotSetUsercmdMovement(int clientNum, int forward, int right)
@@ -135,6 +226,17 @@ void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed)
         state.buttons &= ~button;
 }
 
+bool __cdecl SV_BotSetUsercmdWeapon(int clientNum, int weaponIndex)
+{
+    if (!BotUsercmdSlotIsBot(clientNum) || weaponIndex <= 0 || weaponIndex > 255)
+        return false;
+
+    BotUsercmdState &state = s_botUsercmdStates[clientNum];
+    state.controlled = true;
+    state.weapon = static_cast<uint8_t>(weaponIndex);
+    return true;
+}
+
 void __cdecl SV_BotClearUsercmd(int clientNum)
 {
     if (clientNum < 0 || clientNum >= MAX_GENTITIES)
@@ -142,6 +244,13 @@ void __cdecl SV_BotClearUsercmd(int clientNum)
     s_botUsercmdStates[clientNum] = {};
     if (BotUsercmdSlotIsBot(clientNum))
         s_botUsercmdStates[clientNum].controlled = true;
+}
+
+void __cdecl SV_BotResetUsercmd(int clientNum)
+{
+    if (clientNum < 0 || clientNum >= MAX_GENTITIES)
+        return;
+    s_botUsercmdStates[clientNum] = {};
 }
 
 void __cdecl TRACK_sv_main()
@@ -180,53 +289,41 @@ char *__cdecl SV_ExpandNewlines(char *in)
     return string_2;
 }
 
+void __cdecl SV_ClearDeferredServerCommands(client_t *client)
+{
+    if (auto *queue = SV_GetDeferredServerCommandQueue(client))
+        queue->clear();
+}
+
+void __cdecl SV_DrainDeferredServerCommands(client_t *client)
+{
+    auto *queue = SV_GetDeferredServerCommandQueue(client);
+    if (!queue || client->dropReason || client->header.state == CS_ZOMBIE || client->header.state == CS_FREE)
+        return;
+
+    while (!queue->empty())
+    {
+        const deferredServerCommand_t &command = queue->front();
+        if (!SV_TryAddServerCommand(client, command.type, command.command.c_str()))
+            break;
+        queue->pop_front();
+    }
+}
+
 void __cdecl SV_AddServerCommand(client_t *client, svscmd_type type, char *cmd)
 {
-    int from; // [esp+8h] [ebp-10h]
-    int index; // [esp+Ch] [ebp-Ch]
-    int i; // [esp+10h] [ebp-8h]
-    int to; // [esp+14h] [ebp-4h]
+    if (!client || client->bIsTestClient || !cmd)
+        return;
 
-    if (!client->bIsTestClient)
+    auto *queue = SV_GetDeferredServerCommandQueue(client);
+    if (queue && !queue->empty())
     {
-        if (client->reliableSequence - client->reliableAcknowledge < 64 && client->header.state == CS_ACTIVE
-            || (SV_CullIgnorableServerCommands(client), type))
-        {
-            to = SV_CanReplaceServerCommand(client, cmd);
-            if (to < 0)
-            {
-                ++client->reliableSequence;
-            }
-            else
-            {
-                for (from = to + 1; from <= client->reliableSequence; ++from)
-                    memcpy(
-                        &client->reliableCommandInfo[to++ & 0x7F],
-                        &client->reliableCommandInfo[from & 0x7F],
-                        sizeof(client->reliableCommandInfo[to++ & 0x7F]));
-            }
-            if (client->reliableSequence - client->reliableAcknowledge == 129)
-            {
-                Com_Printf(CON_CHANNEL_SERVER, "===== pending server commands =====\n");
-                for (i = client->reliableAcknowledge + 1; i <= client->reliableSequence; ++i)
-                    Com_Printf(
-                        CON_CHANNEL_SERVER,
-                        "cmd %5d: %8d: %s\n",
-                        i,
-                        client->reliableCommandInfo[i & 0x7F].time,
-                        client->reliableCommandInfo[i & 0x7F].cmd);
-                Com_Printf(CON_CHANNEL_SERVER, "cmd %5d: %8d: %s\n", i, svs.time, cmd);
-                NET_OutOfBandPrint(NS_SERVER, client->header.netchan.remoteAddress, "disconnect");
-                SV_DelayDropClient(client, "EXE_SERVERCOMMANDOVERFLOW");
-                type = SV_CMD_RELIABLE;
-                cmd = va("%c \"EXE_SERVERCOMMANDOVERFLOW\"", 119);
-            }
-            index = client->reliableSequence & 0x7F;
-            MSG_WriteReliableCommandToBuffer(cmd, client->reliableCommandInfo[index].cmd, 1024);
-            client->reliableCommandInfo[index].time = svs.time;
-            client->reliableCommandInfo[index].type = type;
-        }
+        SV_DeferServerCommand(client, type, cmd);
+        return;
     }
+
+    if (!SV_TryAddServerCommand(client, type, cmd))
+        SV_DeferServerCommand(client, type, cmd);
 }
 
 int __cdecl SV_CanReplaceServerCommand(client_t *client, const char *cmd)
@@ -843,6 +940,7 @@ void __cdecl SV_PacketEvent(netadr_t from, msg_t *msg)
                             iassert(bgs == 0);
                             client->lastPacketTime = svs.time;
                             SV_ExecuteClientMessage(client, msg);
+                            SV_DrainDeferredServerCommands(client);
                             T4Coop_NotifySnapshotAck();
                         }
                     }
@@ -1120,15 +1218,22 @@ void __cdecl SV_BotUserMove(client_t *cl)
         if (!G_GetClientArchiveTime(cl - svs.clients))
         {
             const int clientNum = static_cast<int>(cl - svs.clients);
-            const BotUsercmdState &bot = s_botUsercmdStates[clientNum];
+            BotUsercmdState &bot = s_botUsercmdStates[clientNum];
             if (bot.controlled)
             {
                 nullcmd.serverTime = svs.time;
                 nullcmd.buttons = bot.buttons;
                 nullcmd.forwardmove = bot.forwardmove;
                 nullcmd.rightmove = bot.rightmove;
+                if (bot.weapon)
+                    nullcmd.weapon = bot.weapon;
+                // GSC setplayerangles updates delta_angles against the last
+                // usercmd angles. Reusing that command preserves the scripted
+                // absolute view angle; resending ps.viewangles double-applies
+                // the delta and makes the bot aim away from its target.
                 for (int axis = 0; axis < 3; ++axis)
-                    nullcmd.angles[axis] = BotAngleToShort(v1->viewangles[axis]);
+                    nullcmd.angles[axis] = cl->lastUsercmd.angles[axis];
+
             }
             else
             {
@@ -1178,7 +1283,9 @@ void __cdecl SV_UpdateBots()
     clients = svs.clients;
     while (i < sv_maxclients->current.integer)
     {
-        if (clients->header.state)
+        // A dropped test client retains NA_BOT while in CS_ZOMBIE. Do not
+        // feed it another simulated command after its game entity disconnects.
+        if (clients->header.state == CS_ACTIVE && clients->bIsTestClient)
         {
             if (clients->header.netchan.remoteAddress.type == NA_BOT)
                 SV_BotUserMove(clients);

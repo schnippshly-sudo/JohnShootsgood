@@ -23,6 +23,7 @@
 #include <game_mp/g_main_mp.h>
 #include <database/db_t4_oat_adapter.h>
 #include <gfx_d3d/r_t4_preview.h>
+#include <cmath>
 
 TestEffect s_testEffect[1];
 ClientViewParams clientViewParamsArray[1][1];
@@ -36,6 +37,99 @@ const dvar_t *cg_heliKillCamFarBlurStart;
 const dvar_t *cg_heliKillCamFarBlurDist;
 const dvar_t *cg_heliKillCamNearBlurStart;
 const dvar_t *cg_heliKillCamNearBlurEnd;
+
+struct T4ScriptBlurState
+{
+    float startRadius;
+    float targetRadius;
+    float currentRadius;
+    int32_t startTime;
+    int32_t endTime;
+    int32_t priority;
+    bool active;
+};
+
+static T4ScriptBlurState s_t4ScriptBlur{};
+
+void CG_T4ResetScriptBlur(int32_t localClientNum)
+{
+    iassert(localClientNum == 0);
+    s_t4ScriptBlur = {};
+}
+
+float CG_T4GetScriptBlurRadius(int32_t localClientNum)
+{
+    iassert(localClientNum == 0);
+    if (!DB_IsT4CoopSession())
+        return 0.0f;
+
+    if (!s_t4ScriptBlur.active)
+        return s_t4ScriptBlur.currentRadius;
+
+    const int32_t time = CG_GetLocalClientGlobals(localClientNum)->time;
+    if (time >= s_t4ScriptBlur.endTime)
+    {
+        s_t4ScriptBlur.currentRadius = s_t4ScriptBlur.targetRadius;
+        s_t4ScriptBlur.active = false;
+        s_t4ScriptBlur.priority = 0;
+        return s_t4ScriptBlur.currentRadius;
+    }
+
+    if (time <= s_t4ScriptBlur.startTime)
+    {
+        s_t4ScriptBlur.currentRadius = s_t4ScriptBlur.startRadius;
+        return s_t4ScriptBlur.currentRadius;
+    }
+
+    const float fraction = static_cast<float>(time - s_t4ScriptBlur.startTime)
+        / static_cast<float>(s_t4ScriptBlur.endTime - s_t4ScriptBlur.startTime);
+    s_t4ScriptBlur.currentRadius = s_t4ScriptBlur.startRadius
+        + (s_t4ScriptBlur.targetRadius - s_t4ScriptBlur.startRadius) * fraction;
+    return s_t4ScriptBlur.currentRadius;
+}
+
+void CG_T4SetScriptBlur(int32_t localClientNum, int32_t durationMilliseconds, float blurRadius, int32_t priority)
+{
+    iassert(localClientNum == 0);
+    if (!DB_IsT4CoopSession() || durationMilliseconds < 0 || !std::isfinite(blurRadius) || blurRadius < 0.0f
+        || priority < 0 || priority > 2)
+        return;
+
+    const float currentRadius = CG_T4GetScriptBlurRadius(localClientNum);
+    if (priority < s_t4ScriptBlur.priority)
+        return;
+
+    cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    s_t4ScriptBlur.startRadius = currentRadius;
+    s_t4ScriptBlur.targetRadius = blurRadius;
+    s_t4ScriptBlur.currentRadius = currentRadius;
+    s_t4ScriptBlur.startTime = cgameGlob->time;
+    s_t4ScriptBlur.endTime = cgameGlob->time + durationMilliseconds;
+    s_t4ScriptBlur.priority = priority;
+    s_t4ScriptBlur.active = durationMilliseconds > 0;
+    if (!s_t4ScriptBlur.active)
+    {
+        s_t4ScriptBlur.currentRadius = blurRadius;
+        s_t4ScriptBlur.priority = 0;
+    }
+}
+
+void __cdecl CG_SetDebugOrigin(const float *origin)
+{
+    if (cl_freemove && cl_freemove->current.integer)
+        Vec3Copy(origin, cgArray[0].predictedPlayerState.origin);
+}
+
+void __cdecl CG_SetDebugAngles(const float *angles)
+{
+    if (!cl_freemove || !cl_freemove->current.integer)
+        return;
+
+    playerState_s *ps = &cgArray[0].predictedPlayerState;
+    ps->delta_angles[0] += angles[0] - cgArray[0].refdefViewAngles[0];
+    ps->delta_angles[1] += angles[1] - cgArray[0].refdefViewAngles[1];
+    ps->delta_angles[2] += angles[2] - cgArray[0].refdefViewAngles[2];
+}
 const dvar_t *cg_airstrikeKillCamFov;
 const dvar_t *cg_airstrikeKillCamDist;
 const dvar_t *cg_airstrikeKillCamCloseXYDist;
@@ -602,7 +696,10 @@ void __cdecl CG_CalcViewValues(int32_t localClientNum)
     cgameGlob->refdef.time = cgameGlob->time;
     cgameGlob->refdef.localClientNum = localClientNum;
     uiBlurRadius = CL_GetMenuBlurRadius(localClientNum);
-    cgameGlob->refdef.blurRadius = sqrt(uiBlurRadius * uiBlurRadius + cgDC[localClientNum].blurRadiusOut * cgDC[localClientNum].blurRadiusOut);
+    const float scriptBlurRadius = CG_T4GetScriptBlurRadius(localClientNum);
+    cgameGlob->refdef.blurRadius = sqrt(uiBlurRadius * uiBlurRadius
+        + cgDC[localClientNum].blurRadiusOut * cgDC[localClientNum].blurRadiusOut
+        + scriptBlurRadius * scriptBlurRadius);
     CG_VisionSetApplyToRefdef(localClientNum);
     if (cgameGlob->cubemapShot)
     {
@@ -1656,6 +1753,7 @@ void __cdecl CG_KickAngles(cg_s *cgameGlob)
 void __cdecl CG_UpdateEntInfo(int32_t localClientNum)
 {
     DObj_s* obj; // [esp+30h] [ebp-10h]
+    centity_s *cent;
     int32_t num; // [esp+38h] [ebp-8h]
     uint32_t entnum; // [esp+3Ch] [ebp-4h]
 

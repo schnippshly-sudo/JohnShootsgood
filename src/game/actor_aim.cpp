@@ -688,7 +688,7 @@ void __cdecl Actor_Shoot(actor_s *self, float accuracyMod, float (*posOverride)[
 
     if (self->lastShotTime == level.time)
     {
-        Com_PrintError(CON_CHANNEL_AI, "ERROR: Attempt for same actor (entnum %d) to shoot/melee more than once in a frame.\n", ent->s.number);
+        Com_DPrintf(CON_CHANNEL_AI, "Suppressed duplicate actor attack for entnum %d in the same frame.\n", ent->s.number);
         return;
     }
 
@@ -785,9 +785,9 @@ void __cdecl Actor_ShootBlank(actor_s *self)
         MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\game\\actor_aim.cpp", 794, 0, "%s", "self->ent");
     if (self->lastShotTime == level.time)
     {
-        Com_PrintError(
+        Com_DPrintf(
             CON_CHANNEL_AI,
-            "ERROR: Attempt for same actor (entnum %d) to shoot/melee more than once in a frame.\n",
+            "Suppressed duplicate actor attack for entnum %d in the same frame.\n",
             self->ent->s.number);
     }
     else
@@ -851,9 +851,9 @@ gentity_s *__cdecl Actor_Melee(actor_s *self, const float *direction)
     WeaponIndexForName = G_GetWeaponIndexForName(v5);
     if (self->lastShotTime == level.time)
     {
-        Com_PrintError(
+        Com_DPrintf(
             CON_CHANNEL_AI,
-            "ERROR: Attempt for same actor (entnum %d) to shoot/melee more than once in a frame.\n",
+            "Suppressed duplicate actor attack for entnum %d in the same frame.\n",
             ent->s.number);
         return 0;
     }

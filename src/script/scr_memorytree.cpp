@@ -75,6 +75,25 @@ void* MT_Alloc(int numBytes, mtType_t type)
     return &scrMemTreeGlob.nodes[MT_AllocIndex(numBytes, type)];
 }
 
+size_t MT_GetAllocationCapacity(const void *address, mtType_t expectedType)
+{
+    const auto base = reinterpret_cast<uintptr_t>(scrMemTreeGlob.nodes);
+    const auto value = reinterpret_cast<uintptr_t>(address);
+    if (value <= base || value - base >= sizeof(scrMemTreeGlob.nodes)
+        || (value - base) % sizeof(MemoryNode) != 0)
+        return 0;
+
+    const auto node = (value - base) / sizeof(MemoryNode);
+    Sys_EnterCriticalSection(CRITSECT_MEMORY_TREE);
+    const uint8_t type = scrMemTreeDebugGlob.mt_usage[node];
+    const uint8_t shift = scrMemTreeDebugGlob.mt_usage_size[node];
+    Sys_LeaveCriticalSection(CRITSECT_MEMORY_TREE);
+    if (!type || (expectedType && type != expectedType) || shift > MEMORY_NODE_BITS)
+        return 0;
+    const size_t nodes = size_t{1} << shift;
+    return nodes <= MEMORY_NODE_COUNT - node ? nodes * sizeof(MemoryNode) : 0;
+}
+
 unsigned short MT_AllocIndex(int numBytes, mtType_t type)
 {
     uint32_t nodeNum; // [esp+4Ch] [ebp-Ch]

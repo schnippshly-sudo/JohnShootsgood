@@ -5,6 +5,7 @@
 #include <universal/q_shared.h>
 #include "server_mp.h"
 #include <qcommon/cmd.h>
+#include <qcommon/session_roster.h>
 #include <universal/com_files.h>
 #include <universal/q_parse.h>
 #include <game_mp/g_public_mp.h>
@@ -551,15 +552,32 @@ void __cdecl SV_CloseDownload(client_t *cl)
     }
 }
 
+static bool SV_RetireClientParticipant(int clientNum)
+{
+    session::SessionRoster &roster = session::GetSessionRoster();
+    session::Participant participant{};
+    if (!roster.FindByServerSlot(session::ServerSlotId{clientNum}, &participant))
+        return false;
+
+    roster.RemoveParticipant(participant.id);
+    Com_DPrintf(CON_CHANNEL_SERVER, "MP participant %u released server slot %i.\n",
+        participant.id.value, clientNum);
+    return true;
+}
+
 void __cdecl SV_FreeClient(client_t *cl)
 {
     if (cl->header.state < CS_CONNECTED)
         MyAssertHandler(".\\server_mp\\sv_client_mp.cpp", 686, 0, "%s", "cl->header.state >= CS_CONNECTED");
+    const int clientNum = static_cast<int>(cl - svs.clients);
+    SV_BotResetUsercmd(clientNum);
     SV_CloseDownload(cl);
     if (SV_Loaded())
-        ClientDisconnect(cl - svs.clients);
-    SV_SetUserinfo(cl - svs.clients, (char *)"");
+        ClientDisconnect(clientNum);
+    SV_RetireClientParticipant(clientNum);
+    SV_SetUserinfo(clientNum, (char *)"");
     SV_FreeClientScriptId(cl);
+    SV_ClearDeferredServerCommands(cl);
 }
 
 void __cdecl SV_FreeClients()
@@ -576,6 +594,23 @@ void __cdecl SV_FreeClients()
         ++i;
         ++clients;
     }
+}
+
+static void SV_RegisterClientParticipant(int clientNum)
+{
+    static_assert(ARRAYSIZE(svs.clients) <= session::SessionRoster::MaxParticipants);
+    session::SessionRoster &roster = session::GetSessionRoster();
+    session::ParticipantId participantId;
+    if (roster.RegisterParticipant(&participantId)
+        && roster.BindServerSlot(participantId, session::ServerSlotId{clientNum}))
+    {
+        Com_DPrintf(CON_CHANNEL_SERVER, "MP participant %u accepted on server slot %i.\n",
+            participantId.value, clientNum);
+        return;
+    }
+    if (participantId)
+        roster.RemoveParticipant(participantId);
+    Com_PrintWarning(CON_CHANNEL_SERVER, "Could not register an MP participant for server slot %i.\n", clientNum);
 }
 
 void __cdecl SV_DirectConnect(netadr_t from)
@@ -755,8 +790,12 @@ void __cdecl SV_DirectConnect(netadr_t from)
         clients->reliableAcknowledge = 0;
         clients->reliableSequence = 0;
     gotnewcl:
-        memset((uint8_t *)newcl, 0, sizeof(client_t));
         clientNum = newcl - svs.clients;
+        // This slot is being reused for a new connection, so any leftover
+        // participant from a previous connection must be invalidated.
+        if (SV_RetireClientParticipant(clientNum))
+            Com_PrintWarning(CON_CHANNEL_SERVER, "Cleared a stale MP participant from server slot %i.\n", clientNum);
+        memset((uint8_t *)newcl, 0, sizeof(client_t));
         ent = SV_GentityNum(clientNum);
         newcl->gentity = ent;
         if (newcl->scriptId)
@@ -799,6 +838,9 @@ void __cdecl SV_DirectConnect(netadr_t from)
         }
         else
         {
+            // The test-client flag is initialized after this function returns.
+            if (from.type != NA_BOT)
+                SV_RegisterClientParticipant(clientNum);
             Com_Printf(
                 CON_CHANNEL_SERVER,
                 "Going from CS_FREE to CS_CONNECTED for %s (num %i guid \"%s\")\n",
@@ -1163,7 +1205,7 @@ void __cdecl SV_SendClientGameState(client_t *client)
             "%s\n\t(clientNum) = %i",
             "(clientNum >= 0 && clientNum < 64)",
             clientNum);
-    for (start = 0; start < 1024; ++start)
+    for (start = 0; start < MAX_GENTITIES; ++start)
     {
         base = &sv.svEntities[start].baseline.s;
         if (base->number)
@@ -1208,19 +1250,42 @@ void __cdecl SV_SendClientGameState(client_t *client)
     SV_GetServerStaticHeader();
 }
 
+static void SV_BindClientParticipantEntity(int clientNum, session::EntityId entityId)
+{
+    session::SessionRoster &roster = session::GetSessionRoster();
+    session::Participant participant{};
+    if (!roster.FindByServerSlot(session::ServerSlotId{clientNum}, &participant))
+    {
+        Com_PrintWarning(CON_CHANNEL_SERVER, "Missing MP participant for active server slot %i.\n", clientNum);
+        return;
+    }
+    if (participant.hasEntity && participant.entity == entityId)
+        return;
+    if (roster.BindEntity(participant.id, entityId))
+    {
+        Com_DPrintf(CON_CHANNEL_SERVER, "MP participant %u entered the world on entity %i.\n",
+            participant.id.value, entityId.value);
+        return;
+    }
+    Com_PrintWarning(CON_CHANNEL_SERVER, "Could not bind MP participant %u to entity %i.\n",
+        participant.id.value, entityId.value);
+}
+
 void __cdecl SV_ClientEnterWorld(client_t *client, usercmd_s *cmd)
 {
-    gentity_s *v2; // eax
+    const int clientNum = static_cast<int>(client - svs.clients);
 
     Com_DPrintf(CON_CHANNEL_SERVER, "Going from CS_CLIENTLOADING to CS_ACTIVE for %s\n", client->name);
     client->header.state = CS_ACTIVE;
-    v2 = SV_GentityNum(client - svs.clients);
-    v2->s.number = client - svs.clients;
-    client->gentity = v2;
+    gentity_s *ent = SV_GentityNum(clientNum);
+    ent->s.number = clientNum;
+    client->gentity = ent;
+    if (!client->bIsTestClient && client->header.netchan.remoteAddress.type != NA_BOT)
+        SV_BindClientParticipantEntity(clientNum, session::EntityId{ent->s.number});
     client->header.deltaMessage = -1;
     client->nextSnapshotTime = svs.time;
     memcpy(&client->lastUsercmd, cmd, sizeof(client->lastUsercmd));
-    ClientBegin(client - svs.clients);
+    ClientBegin(clientNum);
 }
 
 void __cdecl SV_Disconnect_f(client_t *cl)
@@ -1315,16 +1380,35 @@ void __cdecl SV_ClientThink(client_t *cl, usercmd_s *cmd)
         memcpy(&cl->lastUsercmd, cmd, sizeof(cl->lastUsercmd));
         if (cl->header.state == CS_ACTIVE)
         {
-            if ((uint32_t)(cl - svs.clients) >= 0x40)
+            const int clientNum = static_cast<int>(cl - svs.clients);
+            if (clientNum < 0 || clientNum >= MAX_CLIENTS)
+            {
                 MyAssertHandler(
                     ".\\server_mp\\sv_client_mp.cpp",
                     2934,
                     0,
                     "%s\n\t(cl - svs.clients) = %i",
                     "(cl - svs.clients >= 0 && cl - svs.clients < 64)",
-                    cl - svs.clients);
-            G_SetLastServerTime(cl - svs.clients, cmd->serverTime);
-            ClientThink(cl - svs.clients);
+                    clientNum);
+                return;
+            }
+            if (!g_entities[clientNum].client)
+            {
+                // A stale usercmd can outlive the game-side entity while the
+                // server retires or restarts a client slot. Do not pass it to
+                // the game callbacks, which require a bound gclient.
+                static unsigned int missingClientWarnings = 0;
+                if (missingClientWarnings < 4)
+                {
+                    Com_PrintWarning(CON_CHANNEL_SERVER,
+                        "Ignoring active usercmd for server slot %d without a game client (time %d, server time %d).\n",
+                        clientNum, cmd->serverTime, svs.time);
+                    ++missingClientWarnings;
+                }
+                return;
+            }
+            G_SetLastServerTime(clientNum, cmd->serverTime);
+            ClientThink(clientNum);
         }
     }
     else

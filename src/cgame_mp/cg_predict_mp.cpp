@@ -71,7 +71,8 @@ void __cdecl CG_PredictPlayerState(int32_t localClientNum)
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     ps = &cgameGlob->predictedPlayerState;
     cgameGlob->lastFrame.aimSpreadScale = cgameGlob->predictedPlayerState.aimSpreadScale;
-    CG_PredictPlayerState_Internal(localClientNum);
+    if (!cl_freemove || !cl_freemove->current.integer)
+        CG_PredictPlayerState_Internal(localClientNum);
     Entity = CG_GetEntity(localClientNum, ps->clientNum);
     origin = ps->origin;
     Entity->pose.origin[0] = ps->origin[0];

@@ -11,6 +11,7 @@
 #include <server_mp/server_mp.h>
 #include <xanim/dobj.h>
 #include <database/db_t4_oat_adapter.h>
+#include "iw3_campaign_coop.h"
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include "actor_runtime/game_mp/actor_mp.h"
 #include <script/scr_stringlist.h>
@@ -684,7 +685,8 @@ void __cdecl G_DamageClient(
 
     if (targ->takedamage
         && damage > 0
-        && (!DB_IsT4CoopSession() || !(targ->client->ps.otherFlags & 1u))
+        && (!(DB_IsT4CoopSession() || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            || !(targ->client->ps.otherFlags & 1u))
         && !targ->client->noclip
         && !targ->client->ufo
         && targ->client->sess.connected == CON_CONNECTED
@@ -883,7 +885,7 @@ void __cdecl DamageNotify(
         Scr_AddConstString(partName);
     else
         Scr_AddString((char *)"");
-    if (modelIndex && DB_IsT4CoopSession())
+    if (modelIndex && (DB_IsT4CoopSession() || DB_IsIW3CampaignSession()))
     {
         // modelIndex 0 denotes the base model; later indices refer to the
         // entity's attachment arrays. Use typed access rather than the IW3

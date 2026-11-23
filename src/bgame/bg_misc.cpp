@@ -1057,7 +1057,8 @@ void __cdecl BG_RegisterDvars()
     bg_shock_sound = Dvar_RegisterBool("bg_shock_sound", 0, DVAR_CHEAT, "Play shell shock sound");
 #endif
     mincl.value.max = 1000.0f;
-    mincl.value.min = 0.001f;
+    // Retail CoD4 shock definitions use 0 for immediate sound transitions.
+    mincl.value.min = 0.0f;
     bg_shock_soundFadeInTime = Dvar_RegisterFloat(
         "bg_shock_soundFadeInTime",
         0.25,
@@ -1065,7 +1066,7 @@ void __cdecl BG_RegisterDvars()
         DVAR_CHEAT,
         "Shell shock sound fade in time in seconds");
     mincm.value.max = 1000.0f;
-    mincm.value.min = 0.001f;
+    mincm.value.min = 0.0f;
     bg_shock_soundFadeOutTime = Dvar_RegisterFloat(
         "bg_shock_soundFadeOutTime",
         2.5f,

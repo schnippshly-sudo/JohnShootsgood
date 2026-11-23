@@ -5,9 +5,9 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$runtime = 'C:\CODmashup\Runtime\JohnShootsgood'
-$app = Join-Path $runtime 'app'
-$runtimeHome = Join-Path $runtime 'home'
+$runtime = 'C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122'
+$app = Join-Path (Join-Path $runtime 'app') 'Release'
+$runtimeHome = Join-Path $runtime 'test-home'
 $cod4 = 'D:\SteamLibrary\steamapps\common\Call of Duty 4'
 $waw = 'D:\SteamLibrary\steamapps\common\Call of Duty World at War'
 $exe = Join-Path $app 'KisakCOD-Unified.exe'
@@ -16,10 +16,13 @@ if (Get-Process -Name 'KisakCOD-Unified' -ErrorAction SilentlyContinue) {
     throw 'Close the current unified game before launching another map.'
 }
 
-foreach ($name in 'KisakCOD-Unified.exe', 'KisakCOD-SpRuntime.dll', 'KisakCOD-MpRuntime.dll') {
+foreach ($name in 'KisakCOD-Unified.exe', 'KisakCOD-MpRuntime.dll') {
     if (!(Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) {
         throw "Missing runtime file: $name"
     }
+}
+if (Test-Path -LiteralPath (Join-Path $app 'KisakCOD-SpRuntime.dll')) {
+    throw 'The deployment contains retired KisakCOD-SpRuntime.dll; use a fresh MP-only deployment.'
 }
 
 $logDir = Join-Path $runtimeHome 'launch-logs'
@@ -38,7 +41,7 @@ $arguments = '--basepath "{0}" --wawpath "{1}" --homepath "{2}" --map {3}' -f $c
 $game = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $cod4 -PassThru
 "PID: $($game.Id)" | Add-Content -LiteralPath $log
 
-$expectedModule = if ($Map -eq 'bog_b') { 'KisakCOD-SpRuntime.dll' } else { 'KisakCOD-MpRuntime.dll' }
+$expectedModule = 'KisakCOD-MpRuntime.dll'
 $observed = $null
 for ($attempt = 0; $attempt -lt 40; ++$attempt) {
     $game.Refresh()

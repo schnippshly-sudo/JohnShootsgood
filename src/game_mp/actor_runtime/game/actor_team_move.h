@@ -25,7 +25,7 @@ struct team_move_context_t // sizeof=0x118
     int bFailedLookahead;               // XREF: Actor_GetTeamMoveStatus+C03/r
     float fDodgePosDeltaLengthSqrd;     // XREF: Actor_GetTeamMoveStatus+350/r
                                         // Actor_GetTeamMoveStatus+448/r ...
-    int dodgeEntities[48];              // XREF: Actor_GetTeamMoveStatus+6D2/o
+    int dodgeEntities[MAX_SENTIENTS];   // XREF: Actor_GetTeamMoveStatus+6D2/o
                                         // Actor_GetTeamMoveStatus+7CB/o
     int dodgeEntityCount;               // XREF: Actor_GetTeamMoveStatus+6CE/r
                                         // Actor_GetTeamMoveStatus+7C7/r

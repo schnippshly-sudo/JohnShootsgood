@@ -21,6 +21,7 @@
 #include <gfx_d3d/r_model.h>
 #include <gfx_d3d/r_primarylights.h>
 #include <qcommon/com_bsp.h>
+#include <cmath>
 
 // IW3 supports one local client; this is reset for each cgame initialization.
 bool g_t4ViewModelHidden = false;
@@ -230,6 +231,8 @@ void __cdecl CG_MapRestart(int32_t localClientNum, int32_t savepersist)
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     cgs = CG_GetLocalClientStaticGlobals(localClientNum);
+
+    CG_T4ResetScriptBlur(localClientNum);
 
     if (cg_showmiss->current.integer)
         Com_Printf(CON_CHANNEL_CLIENT, "CG_MapRestart\n");
@@ -490,7 +493,7 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
         if (Cmd_Argc() == 3)
         {
             const int entnum = atoi(Cmd_Argv(1));
-            if (entnum >= 0 && entnum < 1024)
+            if (entnum >= 0 && entnum < MAX_GENTITIES)
                 CG_StopSoundAliasByName(localClientNum, entnum, Cmd_Argv(2));
         }
         return;
@@ -500,8 +503,50 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
         if (Cmd_Argc() == 2)
         {
             const int entnum = atoi(Cmd_Argv(1));
-            if (entnum >= 0 && entnum < 1024)
+            if (entnum >= 0 && entnum < MAX_GENTITIES)
                 CG_StopSoundsOnEnt(localClientNum, entnum);
+        }
+        return;
+    }
+    if (DB_IsT4CoopSession() && !I_stricmp(cmd, "t4objectivepos"))
+    {
+        extern float g_t4ObjectivePositions[MAX_OBJECTIVES][8][3];
+        const unsigned int objective = atoi(Cmd_Argv(1));
+        if (objective < MAX_OBJECTIVES && Cmd_Argc() == 2)
+            memset(g_t4ObjectivePositions[objective], 0, sizeof(g_t4ObjectivePositions[objective]));
+        else if (objective < MAX_OBJECTIVES && (Cmd_Argc() - 2) % 4 == 0)
+        {
+            for (int arg = 2; arg + 3 < Cmd_Argc(); arg += 4)
+            {
+                const unsigned int position = atoi(Cmd_Argv(arg));
+                if (position < 8)
+                    for (int axis = 0; axis < 3; ++axis)
+                        g_t4ObjectivePositions[objective][position][axis] = atof(Cmd_Argv(arg + 1 + axis));
+            }
+        }
+        return;
+    }
+    if (DB_IsT4CoopSession() && !I_stricmp(cmd, "scr_blur"))
+    {
+        if (Cmd_Argc() == 5)
+        {
+            const int durationMilliseconds = atoi(Cmd_Argv(1));
+            const float blurRadius = static_cast<float>(atof(Cmd_Argv(2)));
+            const int timeMode = atoi(Cmd_Argv(3));
+            const int priority = atoi(Cmd_Argv(4));
+            if (durationMilliseconds >= 0 && std::isfinite(blurRadius) && blurRadius >= 0.0f
+                && timeMode == 0 && priority >= 0 && priority <= 2)
+            {
+                CG_T4SetScriptBlur(localClientNum, durationMilliseconds, blurRadius, priority);
+            }
+            else
+            {
+                Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid T4 scr_blur server command.\n");
+            }
+        }
+        else
+        {
+            Com_PrintError(CON_CHANNEL_CLIENT, "T4 scr_blur expected 4 arguments.\n");
         }
         return;
     }

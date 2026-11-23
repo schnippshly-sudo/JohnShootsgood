@@ -24,6 +24,7 @@
 
 #include "g_public_mp.h"
 #include "g_utils_mp.h"
+#include "iw3_campaign_coop.h"
 #include "../game/sentient.h"
 #include "actor_runtime/game/enthandle.h"
 
@@ -34,6 +35,7 @@
 #include <database/database.h>
 #include <database/db_t4_oat_adapter.h>
 #include <gfx_d3d/r_t4_preview.h>
+#include <EffectsCore/fx_system.h>
 
 #include <game/game_public.h>
 
@@ -47,6 +49,8 @@
 #include <qcommon/cmd.h>
 #include <qcommon/mem_track.h>
 #include <qcommon/threads.h>
+#include <xanim/dobj.h>
+#include <xanim/dobj_utils.h>
 
 #include <universal/com_files.h>
 #include <universal/com_sndalias.h>
@@ -70,6 +74,12 @@ const dvar_t *g_ScoresColor_Allies;
 
 static snd_alias_list_t *__cdecl G_FindAnimScriptSoundAlias(const char *aliasName)
 {
+    // Animation sound tables can contain an empty optional alias. That means
+    // this event has no sound to resolve; passing it to Com_FindSoundAlias
+    // reports a misleading "Missing soundalias \"\"" error on Bog B.
+    if (!aliasName || !aliasName[0])
+        return nullptr;
+
     if (DB_IsT4CoopSession())
     {
         if (snd_alias_list_t *aliasList = R_T4Preview_GetSoundAliasList(aliasName))
@@ -287,6 +297,358 @@ int32_t __cdecl G_IsServerGameSystem(int32_t clientNum)
     return 1;
 }
 
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+static bool G_SessionUsesActorRuntime()
+{
+    return DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
+        || DB_HasGameplayCapability(MAP_CAPABILITY_ZOMBIE_ACTORS);
+}
+
+static cmd_function_s s_t4ActorDumpCommand;
+static bool s_t4ActorDumpCommandRegistered;
+static cmd_function_s s_iw3CampaignVehicleDumpCommand;
+static bool s_iw3CampaignVehicleDumpCommandRegistered;
+static cmd_function_s s_t4DebugViewActorCommand;
+static bool s_t4DebugViewActorCommandRegistered;
+static cmd_function_s s_t4DebugRestoreViewCommand;
+static bool s_t4DebugRestoreViewCommandRegistered;
+static bool s_t4DebugViewRestoreValid;
+static int s_t4DebugViewRestoreClientNum;
+static float s_t4DebugViewRestoreOrigin[3];
+static float s_t4DebugViewRestoreAngles[3];
+
+static void __cdecl G_DebugViewT4Actor_f()
+{
+    if (!G_SessionUsesActorRuntime())
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "JSG debug actor view unavailable: this map has no actor runtime capability.\n");
+        return;
+    }
+
+    if (Cmd_Argc() < 2 || Cmd_Argc() > 3)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Usage: jsg_debug_view_actor <entity number|latest_corpse> [player|north|east|south|west]\n");
+        return;
+    }
+
+    int actorNum = -1;
+    if (I_stricmp(Cmd_Argv(1), "latest_corpse") == 0)
+    {
+        int newestCorpseTime = -1;
+        for (int entnum = 0; entnum < level.num_entities; ++entnum)
+        {
+            const gentity_s *candidate = &level.gentities[entnum];
+            if (!candidate->r.inuse || candidate->s.eType != ET_T4_ACTOR_CORPSE)
+                continue;
+
+            for (int slot = 0; slot < ARRAY_COUNT(g_actorCorpseInfo); ++slot)
+            {
+                const actorCorpseInfo_t &corpseInfo = g_actorCorpseInfo[slot];
+                if (corpseInfo.entnum == entnum && corpseInfo.tree && corpseInfo.time >= newestCorpseTime)
+                {
+                    actorNum = entnum;
+                    newestCorpseTime = corpseInfo.time;
+                    break;
+                }
+            }
+        }
+        if (actorNum < 0)
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "JSG debug actor view: no valid actor corpse is available.\n");
+            return;
+        }
+    }
+    else
+    {
+        actorNum = atoi(Cmd_Argv(1));
+    }
+
+    if (actorNum < 0 || actorNum >= level.num_entities)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "JSG debug actor view: entity %d is out of range.\n", actorNum);
+        return;
+    }
+
+    gentity_s *actorEnt = &level.gentities[actorNum];
+    const bool isLiveActor = actorEnt->r.inuse && actorEnt->s.eType == ET_T4_ACTOR
+        && actorEnt->actor && actorEnt->health > 0;
+    const bool isCorpse = actorEnt->r.inuse && actorEnt->s.eType == ET_T4_ACTOR_CORPSE;
+    if (!isLiveActor && !isCorpse)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "JSG debug actor view: entity %d is not a live T4 actor or corpse.\n", actorNum);
+        return;
+    }
+
+    gentity_s *player = nullptr;
+    for (int clientNum = 0; clientNum < level.maxclients; ++clientNum)
+    {
+        gentity_s *candidate = &level.gentities[clientNum];
+        if (candidate->r.inuse && candidate->client
+            && candidate->client->sess.sessionState == SESS_STATE_PLAYING)
+        {
+            player = candidate;
+            break;
+        }
+    }
+    if (!player)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "JSG debug actor view: no active local player was found.\n");
+        return;
+    }
+
+    if (!s_t4DebugViewRestoreValid)
+    {
+        s_t4DebugViewRestoreClientNum = player - g_entities;
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            s_t4DebugViewRestoreOrigin[axis] = player->r.currentOrigin[axis];
+            s_t4DebugViewRestoreAngles[axis] = player->client->ps.viewangles[axis];
+        }
+        s_t4DebugViewRestoreValid = true;
+    }
+
+    float fromActor[3] = {
+        player->r.currentOrigin[0] - actorEnt->r.currentOrigin[0],
+        player->r.currentOrigin[1] - actorEnt->r.currentOrigin[1],
+        0.0f
+    };
+    if (Cmd_Argc() == 3)
+    {
+        const char *viewSide = Cmd_Argv(2);
+        if (I_stricmp(viewSide, "north") == 0)
+        {
+            fromActor[0] = 0.0f;
+            fromActor[1] = 1.0f;
+        }
+        else if (I_stricmp(viewSide, "east") == 0)
+        {
+            fromActor[0] = 1.0f;
+            fromActor[1] = 0.0f;
+        }
+        else if (I_stricmp(viewSide, "south") == 0)
+        {
+            fromActor[0] = 0.0f;
+            fromActor[1] = -1.0f;
+        }
+        else if (I_stricmp(viewSide, "west") == 0)
+        {
+            fromActor[0] = -1.0f;
+            fromActor[1] = 0.0f;
+        }
+        else if (I_stricmp(viewSide, "player") != 0)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG debug actor view: side must be player, north, east, south, or west.\n");
+            return;
+        }
+    }
+    float horizontalLength = sqrtf(fromActor[0] * fromActor[0] + fromActor[1] * fromActor[1]);
+    if (horizontalLength < 1.0f)
+    {
+        fromActor[0] = 1.0f;
+        fromActor[1] = 0.0f;
+        horizontalLength = 1.0f;
+    }
+
+    float viewOrigin[3] = {
+        actorEnt->r.currentOrigin[0] + fromActor[0] * (192.0f / horizontalLength),
+        actorEnt->r.currentOrigin[1] + fromActor[1] * (192.0f / horizontalLength),
+        actorEnt->r.currentOrigin[2]
+    };
+    float directionToActor[3] = {
+        actorEnt->r.currentOrigin[0] - viewOrigin[0],
+        actorEnt->r.currentOrigin[1] - viewOrigin[1],
+        0.0f
+    };
+    float viewAngles[3] = {};
+    vectoangles(directionToActor, viewAngles);
+    viewAngles[0] = isCorpse ? 16.0f : 0.0f;
+    viewAngles[2] = 0.0f;
+
+    TeleportPlayer(player, viewOrigin, viewAngles);
+    Com_Printf(CON_CHANNEL_SERVER,
+        "JSG debug actor view: moved local player beside %s %d ('%s') at (%.1f %.1f %.1f), pitch %.1f yaw %.1f.\n",
+        isCorpse ? "corpse" : "actor", actorNum,
+        actorEnt->classname ? SL_ConvertToString(actorEnt->classname) : "<unnamed>",
+        viewOrigin[0], viewOrigin[1], viewOrigin[2], viewAngles[0], viewAngles[1]);
+}
+
+static void __cdecl G_DebugRestorePlayerView_f()
+{
+    if (!s_t4DebugViewRestoreValid)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "JSG debug actor view: no saved player view is available to restore.\n");
+        return;
+    }
+
+    const int clientNum = s_t4DebugViewRestoreClientNum;
+    if (clientNum < 0 || clientNum >= level.maxclients)
+    {
+        s_t4DebugViewRestoreValid = false;
+        Com_Printf(CON_CHANNEL_SERVER, "JSG debug actor view: saved player is no longer available.\n");
+        return;
+    }
+
+    gentity_s *player = &g_entities[clientNum];
+    if (!player->r.inuse || !player->client || player->client->sess.sessionState != SESS_STATE_PLAYING)
+    {
+        s_t4DebugViewRestoreValid = false;
+        Com_Printf(CON_CHANNEL_SERVER, "JSG debug actor view: saved player is no longer active.\n");
+        return;
+    }
+
+    float restoreOrigin[3];
+    float restoreAngles[3];
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        restoreOrigin[axis] = s_t4DebugViewRestoreOrigin[axis];
+        restoreAngles[axis] = s_t4DebugViewRestoreAngles[axis];
+    }
+    restoreOrigin[2] -= 1.0f;
+    TeleportPlayer(player, restoreOrigin, restoreAngles);
+    s_t4DebugViewRestoreValid = false;
+    Com_Printf(CON_CHANNEL_SERVER,
+        "JSG debug actor view: restored player %d to (%.1f %.1f %.1f), yaw %.1f.\n",
+        clientNum, restoreOrigin[0], restoreOrigin[1], restoreOrigin[2], restoreAngles[1]);
+}
+
+static void __cdecl G_DumpIW3CampaignVehicles_f()
+{
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "JSG campaign vehicle dump unavailable: this map is not CoD4 campaign co-op.\n");
+        return;
+    }
+    if (Cmd_Argc() > 2)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Usage: jsg_vehicle_dump [targetname]\n");
+        return;
+    }
+
+    const char *targetFilter = Cmd_Argc() == 2 ? Cmd_Argv(1) : nullptr;
+    unsigned vehicleCount = 0;
+    Com_Printf(CON_CHANNEL_SERVER, "JSG campaign vehicle dump begin: map '%s', entities %d, filter '%s'.\n",
+        Dvar_GetString("mapname"), level.num_entities, targetFilter ? targetFilter : "<all>");
+    for (int entnum = 0; entnum < level.num_entities; ++entnum)
+    {
+        const gentity_s *ent = &level.gentities[entnum];
+        if (!ent->r.inuse || !ent->scr_vehicle)
+            continue;
+
+        const char *targetname = ent->targetname ? SL_ConvertToString(ent->targetname) : "<none>";
+        if (targetFilter && I_stricmp(targetname, targetFilter))
+            continue;
+
+        const uint32_t packedTeam = static_cast<uint32_t>(ent->s.lerp.u.vehicle.teamAndOwnerIndex);
+        const char *modelName = ent->model ? SL_ConvertToString(G_ModelName(ent->model)) : "<none>";
+        ++vehicleCount;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "JSG campaign vehicle ent=%d target='%s' classname='%s' eType=%d packedTeam=%u owner=%u scriptTeam=%d moveState=%d info=%d speed=%.1f targetEnt=%d origin=(%.1f %.1f %.1f) model='%s'.\n",
+            entnum, targetname,
+            ent->classname ? SL_ConvertToString(ent->classname) : "<none>",
+            ent->s.eType, packedTeam & 3u, packedTeam >> 2,
+            ent->scr_vehicle->team, ent->scr_vehicle->moveState, ent->scr_vehicle->infoIdx,
+            ent->scr_vehicle->speed, ent->scr_vehicle->targetEnt,
+            ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2], modelName);
+    }
+    Com_Printf(CON_CHANNEL_SERVER, "JSG campaign vehicle dump end: vehicles=%u.\n", vehicleCount);
+}
+
+static void __cdecl G_DumpT4Actors_f()
+{
+    if (!G_SessionUsesActorRuntime())
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "JSG actor dump unavailable: this map has no actor runtime capability.\n");
+        return;
+    }
+
+    unsigned actorCount = 0;
+    unsigned corpseCount = 0;
+    Com_Printf(CON_CHANNEL_SERVER, "JSG actor dump begin: map '%s', entities %d.\n",
+        Dvar_GetString("mapname"), level.num_entities);
+
+    for (int entnum = 0; entnum < level.num_entities; ++entnum)
+    {
+        gentity_s *ent = &level.gentities[entnum];
+        if (!ent->r.inuse)
+            continue;
+
+        if (ent->s.eType == ET_T4_ACTOR && ent->actor)
+        {
+            const DObj_s *obj = Com_GetServerDObj(entnum);
+            const XModel *model = obj && DObjGetNumModels(obj) ? DObjGetModel(obj, 0) : nullptr;
+            const unsigned int stateLevel = ent->actor->stateLevel;
+            const char *classname = ent->classname ? SL_ConvertToString(ent->classname) : "<unnamed>";
+            const char *targetname = ent->targetname ? SL_ConvertToString(ent->targetname) : "<none>";
+            const int currentState = stateLevel < ARRAY_COUNT(ent->actor->eState)
+                ? ent->actor->eState[stateLevel]
+                : -1;
+            const int subState = stateLevel < ARRAY_COUNT(ent->actor->eSubState)
+                ? ent->actor->eSubState[ent->actor->stateLevel]
+                : -1;
+            unsigned attachmentCount = 0;
+            for (int attach = 0; attach < ARRAY_COUNT(ent->attachModelNames); ++attach)
+            {
+                if (!ent->attachModelNames[attach])
+                    break;
+                ++attachmentCount;
+            }
+            ++actorCount;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG actor ent=%d hp=%d team=%d class='%s' target='%s' state=%d sub=%d level=%u move=%d legsAnim=%d legsTimer=%d legsDuration=%d origin=(%.1f %.1f %.1f) model='%s' dobj=%d tree=%d attachments=%u hide=(%08x %08x %08x %08x) parts=(%08x %08x %08x %08x).\n",
+                entnum, ent->health, ent->s.lerp.u.actor.team, classname, targetname,
+                currentState, subState, stateLevel, ent->actor->moveMode,
+                ent->actor->legsAnim, ent->actor->legsTimer, ent->actor->legsAnimDuration,
+                ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+                model && model->name ? model->name : "<none>",
+                obj != nullptr, obj && DObjGetTree(obj) != nullptr,
+                attachmentCount,
+                obj ? obj->hidePartBits[0] : 0, obj ? obj->hidePartBits[1] : 0,
+                obj ? obj->hidePartBits[2] : 0, obj ? obj->hidePartBits[3] : 0,
+                ent->s.partBits[0], ent->s.partBits[1], ent->s.partBits[2], ent->s.partBits[3]);
+            continue;
+        }
+
+        if (ent->s.eType != ET_T4_ACTOR_CORPSE)
+            continue;
+
+        ++corpseCount;
+        const int corpseIndex = ent->s.lerp.u.actor.corpseNum;
+        const bool validCorpseIndex = corpseIndex >= 0 && corpseIndex < ARRAY_COUNT(g_actorCorpseInfo);
+        const actorCorpseInfo_t *corpseInfo = validCorpseIndex ? &g_actorCorpseInfo[corpseIndex] : nullptr;
+        const DObj_s *obj = Com_GetServerDObj(entnum);
+        const XAnimTree_s *dobjTree = obj ? DObjGetTree(obj) : nullptr;
+        const XAnimTree_s *poolTree = corpseInfo ? corpseInfo->tree : nullptr;
+        const XModel *model = obj && DObjGetNumModels(obj) ? DObjGetModel(obj, 0) : nullptr;
+        unsigned attachmentCount = 0;
+        for (int attach = 0; attach < ARRAY_COUNT(ent->attachModelNames); ++attach)
+        {
+            if (!ent->attachModelNames[attach])
+                break;
+            ++attachmentCount;
+        }
+        Com_Printf(CON_CHANNEL_SERVER,
+            "JSG corpse ent=%d slot=%d slotMatch=%d age=%d origin=(%.1f %.1f %.1f) model='%s' dobj=%d tree=%d poolTree=%d treeMatch=%d models=%d attachments=%u trajectory=%d ground=%d hide=(%08x %08x %08x %08x) parts=(%08x %08x %08x %08x).\n",
+            entnum, corpseIndex, corpseInfo && corpseInfo->entnum == entnum,
+            corpseInfo ? level.time - corpseInfo->time : -1,
+            ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+            model && model->name ? model->name : "<none>",
+            obj != nullptr, dobjTree != nullptr, poolTree != nullptr,
+            dobjTree && poolTree && dobjTree == poolTree,
+            obj ? DObjGetNumModels(obj) : 0, attachmentCount,
+            ent->s.lerp.pos.trType, ent->s.groundEntityNum,
+            obj ? obj->hidePartBits[0] : 0, obj ? obj->hidePartBits[1] : 0,
+            obj ? obj->hidePartBits[2] : 0, obj ? obj->hidePartBits[3] : 0,
+            ent->s.partBits[0], ent->s.partBits[1], ent->s.partBits[2], ent->s.partBits[3]);
+    }
+
+    Com_Printf(CON_CHANNEL_SERVER, "JSG actor dump end: live=%u corpses=%u.\n", actorCount, corpseCount);
+}
+
+#endif
+
 void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, int32_t savepersist)
 {
     com_parse_mark_t *v4; // edx
@@ -303,10 +665,39 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     Swap_Init();
     EntHandle::Init();
     memset((uint8_t *)&level, 0, sizeof(level));
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    s_t4DebugViewRestoreValid = false;
+#endif
+    GScr_ResetIW3CampaignLevelMain();
+    GScr_ClearIW3CampaignCommandNotifies();
+    Cmd_UnregisterAllNotifications();
     G_InitSentients();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (G_SessionUsesActorRuntime())
+    {
+        if (!s_t4ActorDumpCommandRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_actor_dump", G_DumpT4Actors_f, &s_t4ActorDumpCommand);
+            s_t4ActorDumpCommandRegistered = true;
+        }
+        if (!s_iw3CampaignVehicleDumpCommandRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_vehicle_dump", G_DumpIW3CampaignVehicles_f, &s_iw3CampaignVehicleDumpCommand);
+            s_iw3CampaignVehicleDumpCommandRegistered = true;
+        }
+        if (!s_t4DebugViewActorCommandRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_debug_view_actor", G_DebugViewT4Actor_f, &s_t4DebugViewActorCommand);
+            s_t4DebugViewActorCommandRegistered = true;
+        }
+        if (!s_t4DebugRestoreViewCommandRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_debug_restore_view", G_DebugRestorePlayerView_f, &s_t4DebugRestoreViewCommand);
+            s_t4DebugRestoreViewCommandRegistered = true;
+        }
         G_InitActors();
+        Actor_InitThreatBiasGroups();
+    }
 #endif
     SentientHandle::Init();
     if (DB_IsT4CoopSession())
@@ -333,6 +724,8 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     G_SetupWeaponDef();
     if (!restart || !savepersist)
         G_RegisterDvars();
+    if (DB_IsT4CoopSession())
+        FX_RegisterT4WindDvars();
     if (!Dvar_GetBool("sv_cheats") && !restart)
         Dvar_SetCheatState();
     G_ProcessIPBans();
@@ -389,6 +782,16 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         BG_LoadAnim();
         G_LoadAnimTreeInstances();
     }
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    if (G_SessionUsesActorRuntime())
+    {
+        // Map startup can run actor scripts and produce deaths before the
+        // first G_RunFrame. Initialize the corpse pool now, after the actor
+        // dvars and animation trees are available, instead of leaving its
+        // count at zero until the first frame.
+        G_UpdateActorCorpses();
+    }
+#endif
 
     SV_GetConfigstring(CS_MULTI_MAPWINNER, buffer, 1024);
     Info_SetValueForKey(buffer, "winner", "0");
@@ -397,11 +800,12 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     memset(g_entities, 0, sizeof(g_entities));
     level.gentities = g_entities;
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (G_SessionUsesActorRuntime())
     {
-        // WaW/BO1 actors treat ENTITYNUM_NONE as an obstacle sentinel while
-        // testing collision hits. Keep the original T4 bit scoped to T4
-        // sessions; CoD4 MP uses its own entity-flag meanings.
+        // The shared T4 actor runtime treats ENTITYNUM_NONE as an obstacle
+        // sentinel while testing collision hits. This also applies when the
+        // actor runtime is enabled on an IW3 campaign map; ordinary CoD4 MP
+        // still keeps its own entity-flag meanings.
         g_entities[ENTITYNUM_NONE].flags |= static_cast<gentityFlags_t>(0x04000000u);
     }
 #endif
@@ -412,23 +816,26 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         g_entities[i].client = &level.clients[i];
 
     // MP reserves 64 client entities and eight player-clone entities. T4
-    // Zombies also reserve BO1's eight actor-corpse clone slots before maps
-    // spawn entities.
-    level.num_entities = DB_IsT4CoopSession() ? 80 : 72;
+    // Zombies and CoD4 campaign human actors also use eight actor-corpse
+    // clones, so keep slots 72-79 out of map-entity allocation in both modes.
+    const bool reserveActorCorpseClones = DB_IsT4CoopSession()
+        || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
+    level.num_entities = reserveActorCorpseClones ? 80 : 72;
     level.currentActorClone = 0;
     level.firstFreeEnt = 0;
     level.lastFreeEnt = 0;
     SV_LocateGameData(level.gentities, level.num_entities, sizeof(gentity_s), &level.clients->ps, sizeof(gclient_s));
 
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (G_SessionUsesActorRuntime())
     {
         Path_Init(restart);
         Path_PreSpawnInitPaths();
 #if defined(KISAK_UNIFIED_RUNTIME)
         // Script functions are compiled before the T4 path graph is copied.
         // Bind their handles only after Path_Init has created the live nodes.
-        T4Coop_BindTraversalScriptsToPathNodes();
+        if (DB_IsT4CoopSession())
+            T4Coop_BindTraversalScriptsToPathNodes();
 #endif
     }
 #endif
@@ -441,11 +848,14 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     G_SpawnEntitiesFromString();
     G_SetupVehiclePaths();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (G_SessionUsesActorRuntime())
     {
-        // This runtime reconstructs a fresh graph on every level init. Drop
-        // it after map entities exist and before path and script initialization.
+        // Campaign and T4 path nodes are finalized after entity parsing.
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign path floor-drop begins.\n");
         G_DropPathnodesToFloor();
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign path floor-drop completed.\n");
 #if defined(KISAK_UNIFIED_RUNTIME)
         if (const PathData *path = T4Path_Get())
         {
@@ -459,8 +869,17 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
             }
         }
 #endif
+        const unsigned int parsedCampaignPathNodes = g_path.actualNodeCount;
         G_UpdateTrackExtraNodes();
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            Com_Printf(CON_CHANNEL_SERVER,
+                "CoD4 campaign path entity reconciliation: parsed %u of %u compiled nodes; ignored extras=%d.\n",
+                parsedCampaignPathNodes, gameWorldCurrent->path.nodeCount, g_path.extraNodes);
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign path link initialization begins.\n");
         Path_InitPaths();
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign path link initialization completed.\n");
     }
 #endif
     if (DB_IsT4WorldWithIW3Gameplay())
@@ -486,16 +905,29 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     Scr_AllocGameVariable();
     G_LoadStructs();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         T4Coop_RunAITypeLoadScripts();
 #endif
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: loading CoD4 gametype.\n");
-    if (!DB_IsT4CoopSession())
+    const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    if (!DB_IsT4CoopSession() && !iw3CampaignCoop)
         Scr_LoadGameType();
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: CoD4 gametype loaded; loading map script.\n");
-    Scr_LoadLevel();
+    if (iw3CampaignCoop)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "CoD4 campaign retail map main is deferred until ClientConnect initializes the player before gamestate.\n");
+    }
+    else
+    {
+        Scr_LoadLevel();
+    }
+    if (iw3CampaignCoop)
+        Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign map scripts compiled and awaiting player initialization.\n");
+    if (DB_IsT4CoopSession())
+        GScr_StartupT4BotWarfare();
     if (DB_IsT4CoopSession())
         Com_Printf(CON_CHANNEL_SERVER, "T4 co-op game init: retail map startup returned to G_InitGame.\n");
     if (DB_IsT4WorldWithIW3Gameplay())
@@ -503,7 +935,7 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     // WaW's SP/co-op startup loads CodeCallback_StartGameType but does not
     // invoke it. The map main owns Zombies initialization; only IW3 MP runs
     // the competitive gametype startup callback here.
-    if (!DB_IsT4CoopSession())
+    if (!DB_IsT4CoopSession() && !iw3CampaignCoop)
         Scr_StartupGameType();
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: CoD4 gametype startup complete.\n");
@@ -597,6 +1029,43 @@ const dvar_s *G_RegisterDvars()
         T4Actor_RegisterDvars();
 #endif
     }
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    else if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        // CoD4's SP map scripts and player lifecycle read these campaign
+        // settings directly. Keep them out of ordinary IW3 multiplayer.
+        const dvar_t *maxHealth = Dvar_RegisterInt("g_player_maxhealth", 100, 10, 2000, 0x62u,
+            "Player's maximum health");
+        Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign player health setting: %d.\n", maxHealth->current.integer);
+        Dvar_RegisterInt("mis_01", 0, 0, 20, DVAR_SAVED, "CoD4 campaign mission progress");
+        Dvar_RegisterString("mis_difficulty",
+            (char *)"00000000000000000000000000000000000000000000000000", DVAR_SAVED,
+            "CoD4 campaign per-mission difficulty history");
+        Dvar_RegisterString("ui_campaign", (char *)"american", DVAR_SAVED, "The current campaign");
+        Dvar_RegisterBool("sv_saveOnStartMap", false, DVAR_SAVED | DVAR_SERVERINFO,
+            "Save at the start of a level");
+        Dvar_RegisterBool("scr_dof_enable", true, DVAR_SAVED | DVAR_CHEAT | DVAR_USERINFO,
+            "Enable script-driven depth of field");
+        Dvar_RegisterInt("g_gameskill", 1, 0, 3, 0x64u, "Game skill level");
+        Dvar_RegisterFloat("ai_accuracyDistScale", 1.0f, FLT_MIN, FLT_MAX, 0x1082u,
+            "Distance scale for AI accuracy calculations. Higher = less accurate");
+        Dvar_RegisterFloat("player_damageMultiplier", 1.0f, 0.0f, 1000.0f, 0x1082u,
+            "Player damage is scaled by this amount; used by script for setting difficulty level");
+        Dvar_RegisterFloat("player_radiusDamageMultiplier", 1.0f, 0.0f, 1000.0f, 0x1082u,
+            "Radius damage to the player is scaled by this amount; used by script for setting difficulty level");
+        Dvar_RegisterFloat("player_meleeDamageMultiplier", 1.0f, 0.0f, 1000.0f, 0x1082u,
+            "Melee damage to the player is scaled by this amount; used by script for setting difficulty level");
+        Dvar_RegisterInt("player_deathInvulnerableTime", 1000, 0, 0x7FFFFFFF, 0x1082u,
+            "The time that the player is invulnerable before dying");
+        Dvar_RegisterFloat("player_maxGrenadeCatchHeight", 80.0f, 0.0f, 200.0f, 0x1082u,
+            "Maximum height difference at which the player can catch a grenade");
+        Dvar_RegisterBool("zombiemode", false, DVAR_SAVED,
+            "Current game is running campaign co-op scripting");
+        Dvar_RegisterBool("hud_showstance", true, DVAR_SAVED,
+            "Show the player stance indicator during campaign gameplay");
+        T4Actor_RegisterDvars();
+    }
+#endif
     min.integer.max = Dvar_RegisterInt(
         "ui_maxclients",
         32,
@@ -1004,13 +1473,13 @@ void G_LoadAnimTreeInstances()
     for (int i = 0; i < 8; ++i)
         g_scr_data.playerCorpseInfo[i].tree = XAnimCreateTree(level_bgs.generic_human.tree.anims, (void *(__cdecl *)(int))Hunk_AllocXAnimServer);
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
-        // BO1 MP keeps a separate animation-tree slot for each actor corpse.
-        // WaW zombies use the humanoid actor tree in this host.
+        // Actor corpses use a profile-specific human tree owned by this server.
         XAnim_s *actorAnims = T4Actor_GetGenericHumanAnimTree();
         if (!actorAnims)
-            Com_Error(ERR_DROP, "WaW actor corpse animation tree '%s' was not captured", "generic_human");
+            Com_Error(ERR_DROP, "%s actor corpse animation tree '%s' was not captured",
+                DB_IsT4CoopSession() ? "WaW" : "CoD4", "generic_human");
         for (int i = 0; i < ARRAY_COUNT(g_actorCorpseInfo); ++i)
         {
             g_actorCorpseInfo[i].tree = XAnimCreateTree(
@@ -1130,6 +1599,9 @@ void __cdecl G_ShutdownGame(int32_t freeScripts)
 
 int32_t G_FreeAnimTreeInstances()
 {
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    Actor_PredictionShutdown();
+#endif
     int32_t result; // eax
     int32_t i; // [esp+0h] [ebp-4h]
     int32_t ia; // [esp+0h] [ebp-4h]
@@ -1378,6 +1850,10 @@ void __cdecl G_RunThink(gentity_s *ent)
     void(__cdecl * think)(gentity_s *); // [esp+0h] [ebp-8h]
     int32_t thinktime; // [esp+4h] [ebp-4h]
 
+    if (ent->scripted && !ent->actor
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        IW3Campaign_AnimScriptedThink(ent);
+
     thinktime = ent->nextthink;
     if (thinktime > 0 && thinktime <= level.time)
     {
@@ -1437,7 +1913,7 @@ void __cdecl G_RunFrame(int32_t levelTime)
     gentity_s *other; // [esp+110h] [ebp-424h]
     trigger_info_t *trigger_info; // [esp+114h] [ebp-420h]
     uint8_t index; // [esp+11Bh] [ebp-419h]
-    uint8_t entIndex[1028]; // [esp+11Ch] [ebp-418h] BYREF
+    uint8_t entIndex[MAX_GENTITIES + 4];
     gentity_s *ent; // [esp+524h] [ebp-10h]
     int32_t bMoreTriggered; // [esp+528h] [ebp-Ch]
     int32_t i; // [esp+52Ch] [ebp-8h]
@@ -1454,6 +1930,8 @@ void __cdecl G_RunFrame(int32_t levelTime)
         G_UpdateActorCorpses();
 #endif
     if (DB_IsT4CoopSession()) T4Coop_CheckMissionFailure();
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        GScr_CheckIW3CampaignMissionFailure();
     level_bgs.time = levelTime;
     level_bgs.latestSnapshotTime = levelTime;
     level_bgs.frametime = levelTime - level.previousTime;
@@ -1490,7 +1968,7 @@ void __cdecl G_RunFrame(int32_t levelTime)
         }
     }
 
-    memset(entIndex, 0, 0x400u);
+    memset(entIndex, 0, MAX_GENTITIES);
     index = 0;
     {
         PROF_SCOPED("G_TriggerChecks");
@@ -1542,6 +2020,9 @@ void __cdecl G_RunFrame(int32_t levelTime)
 
         iassert(level.currentTriggerListSize == 0);
     }
+
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        GScr_ProcessIW3CampaignCommandNotifies();
 
     ent = g_entities;
     i = 0;
@@ -1615,7 +2096,7 @@ void __cdecl G_RunFrame(int32_t levelTime)
     SendScoreboardMessageToAllIntermissionClients();
     if (g_listEntity->current.enabled)
     {
-        for (i = 0; i < 1024; ++i)
+        for (i = 0; i < level.num_entities; ++i)
         {
             Com_Printf(CON_CHANNEL_SERVER, "%4i: %s\n", i, SL_ConvertToString(g_entities[i].classname));
         }
@@ -1773,6 +2254,7 @@ void __cdecl G_RunFrameForEntity(gentity_s *ent)
     if (ent->processedFrame != level.framenum)
     {
         ent->processedFrame = level.framenum;
+        G_RunSoundWait(ent);
         if (ent->tagInfo)
         {
             iassert(ent->tagInfo->parent);

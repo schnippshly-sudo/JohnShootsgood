@@ -15,6 +15,13 @@
 #include <server/sv_game.h>
 #include <universal/profile.h>
 
+#ifdef KISAK_MP
+#include <script/scr_stringlist.h>
+#include <script/scr_vm.h>
+#include <game_mp/iw3_campaign_coop.h>
+void G_AddIW3CampaignCommandNotify(uint16_t notify);
+#endif
+
 static cmd_function_s* cmd_functions = NULL;
 
 
@@ -1200,7 +1207,7 @@ void __cdecl Cmd_ExecuteSingleCommand(int32_t  localClientNum, int32_t  controll
         {
             cmd_args.localClientNum[cmd_args.nesting] = localClientNum;
             cmd_args.controllerIndex[cmd_args.nesting] = controllerIndex;
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
             Cmd_CheckNotify();
 #endif
             arg0 = Cmd_Argv(0);
@@ -1477,5 +1484,81 @@ void Cmd_UnregisterAllNotifications()
         SL_RemoveRefToString(cmd_notify[i].notify);
     }
     cmd_notifyCount = 0;
+}
+#endif
+
+#ifdef KISAK_MP
+namespace
+{
+struct IW3CampaignCmdScriptNotify
+{
+    uint16_t command;
+    uint16_t notify;
+};
+
+constexpr int IW3_CAMPAIGN_CMD_NOTIFY_MAX = 64;
+IW3CampaignCmdScriptNotify iw3CampaignCmdNotify[IW3_CAMPAIGN_CMD_NOTIFY_MAX]{};
+int iw3CampaignCmdNotifyCount = 0;
+}
+
+void Cmd_RegisterNotification(const char *commandString, const char *notifyString)
+{
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        return;
+
+    const uint32_t commandID = SL_GetLowercaseString(commandString, 0);
+    const uint32_t notifyID = SL_GetString(notifyString, 0);
+
+    for (int i = 0; i < iw3CampaignCmdNotifyCount; ++i)
+    {
+        if (iw3CampaignCmdNotify[i].command == commandID && iw3CampaignCmdNotify[i].notify == notifyID)
+        {
+            SL_RemoveRefToString(commandID);
+            SL_RemoveRefToString(notifyID);
+            return;
+        }
+    }
+
+    if (iw3CampaignCmdNotifyCount >= IW3_CAMPAIGN_CMD_NOTIFY_MAX)
+    {
+        Scr_Error(va("Cannot currently register more than %i campaign commands\n", IW3_CAMPAIGN_CMD_NOTIFY_MAX));
+        SL_RemoveRefToString(commandID);
+        SL_RemoveRefToString(notifyID);
+        return;
+    }
+
+    iassert(commandID == static_cast<uint16_t>(commandID));
+    iassert(notifyID == static_cast<uint16_t>(notifyID));
+    iw3CampaignCmdNotify[iw3CampaignCmdNotifyCount++] = {
+        static_cast<uint16_t>(commandID), static_cast<uint16_t>(notifyID)
+    };
+}
+
+void Cmd_CheckNotify()
+{
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || iw3CampaignCmdNotifyCount == 0)
+        return;
+
+    iassert(Sys_IsMainThread());
+    const uint32_t commandID = SL_FindLowercaseString(Cmd_Argv(0));
+    if (!commandID)
+        return;
+
+    for (int i = 0; i < iw3CampaignCmdNotifyCount; ++i)
+    {
+        if (iw3CampaignCmdNotify[i].command == commandID)
+            G_AddIW3CampaignCommandNotify(iw3CampaignCmdNotify[i].notify);
+    }
+}
+
+void Cmd_UnregisterAllNotifications()
+{
+    iassert(Sys_IsMainThread());
+    for (int i = 0; i < iw3CampaignCmdNotifyCount; ++i)
+    {
+        SL_RemoveRefToString(iw3CampaignCmdNotify[i].command);
+        SL_RemoveRefToString(iw3CampaignCmdNotify[i].notify);
+    }
+    iw3CampaignCmdNotifyCount = 0;
 }
 #endif

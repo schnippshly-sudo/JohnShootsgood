@@ -7,6 +7,7 @@
 
 #ifdef KISAK_MP
 #include <game_mp/g_utils_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <database/db_t4_oat_adapter.h>
 #elif KISAK_SP
 #include "g_main.h"
@@ -206,10 +207,12 @@ void __cdecl SP_script_brushmodel(gentity_s *self)
         if ((self->spawnflags & 1) != 0)
             self->flags |= FL_DYNAMICPATH | FL_AUTO_BLOCKPATHS;
 #elif defined(KISAK_MP)
-        // The WaW co-op actor runtime uses bit 0x800 for dynamic path blockers
-        // in its MP entity flags. The retail Zombies scripts call ConnectPaths
-        // on these barrier clips after tearing boards down or rebuilding them.
-        if (DB_IsT4CoopSession() && (self->spawnflags & 1) != 0)
+        // CoD4 campaign and WaW co-op script_brushmodels use spawnflag bit 0
+        // for dynamic path blocking. MP's flag value is FL_DYNAMICPATH (0x800).
+        // Retain the same authored behavior for campaign clips so ConnectPaths
+        // can restore nav links after destructible vehicle or door changes.
+        if ((DB_IsT4CoopSession() || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            && (self->spawnflags & 1) != 0)
             self->flags |= static_cast<gentityFlags_t>(0x800);
 #endif
     }
@@ -233,8 +236,11 @@ void __cdecl SP_script_model(gentity_s *pSelf)
     pSelf->r.contents = MASK_WEAPONCLIP;
     SV_LinkEntity(pSelf);
 #if defined(KISAK_MP)
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
     {
+        // WaW MakeFakeAI accepts script_model entities only after they have
+        // been marked as supporting the original scripted-animation path.
+        pSelf->flags |= FL_SUPPORTS_ANIMSCRIPTED;
         static unsigned int t4ScriptModelTraceCount = 0;
         if (t4ScriptModelTraceCount < 256)
         {

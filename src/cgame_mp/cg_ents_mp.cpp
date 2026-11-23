@@ -132,7 +132,8 @@ void __cdecl CG_mg42_PreControllers(DObj_s *obj, centity_s *cent)
     DObjGetBoneIndex(obj, scr_const.tag_aim, &cent->pose.turret.tag_aim);
     DObjGetBoneIndex(obj, scr_const.tag_aim_animated, &cent->pose.turret.tag_aim_animated);
     DObjGetBoneIndex(obj, scr_const.tag_flash, &cent->pose.turret.tag_flash);
-    DObjGetTree(obj);
+    if (!DObjGetTree(obj))
+        return;
     if ((cgameGlob->predictedPlayerState.eFlags & 0x300) != 0
         && cgameGlob->predictedPlayerState.viewlocked_entNum == cent->nextState.number)
     {
@@ -1318,14 +1319,27 @@ XAnim_s *__cdecl CG_GetMG42Anims(centity_s *cent)
 {
     WeaponDef *weapDef; // [esp+0h] [ebp-8h]
     XAnim_s *pAnims; // [esp+4h] [ebp-4h]
+    const char *idleAnim;
+    const char *fireAnim;
 
     iassert(cent->nextState.weapon);
     weapDef = BG_GetWeaponDef(cent->nextState.weapon);
+    idleAnim = weapDef->szXAnims[WEAP_ANIM_IDLE];
+    fireAnim = weapDef->szXAnims[WEAP_ANIM_FIRE];
+    if (!idleAnim || !*idleAnim || !fireAnim || !*fireAnim)
+    {
+        Com_PrintWarning(CON_CHANNEL_ANIM,
+            "MG42 entity %u weapon '%s' has no complete idle/fire animation pair; leaving it on its bone-controller path.\n",
+            cent->nextState.number,
+            weapDef->szInternalName ? weapDef->szInternalName : "<unnamed>");
+        return nullptr;
+    }
+
     pAnims = XAnimCreateAnims("MG42", 3u, (void *(__cdecl *)(int))Hunk_AllocXAnimClient);
     iassert(pAnims);
     XAnimBlend(pAnims, 0, "root", 1u, 2u, 0);
-    BG_CreateXAnim(pAnims, 1u, (char *)weapDef->szXAnims[WEAP_ANIM_IDLE]);
-    BG_CreateXAnim(pAnims, 2u, (char *)weapDef->szXAnims[WEAP_ANIM_FIRE]);
+    BG_CreateXAnim(pAnims, 1u, idleAnim);
+    BG_CreateXAnim(pAnims, 2u, fireAnim);
     return pAnims;
 }
 
@@ -1435,6 +1449,10 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
 {
     const entityState_s &state = cent->nextState;
     const unsigned int entnum = state.number;
+    cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    const int serverSnapshotTime = cgameGlob->nextSnap
+        ? cgameGlob->nextSnap->serverTime
+        : cgameGlob->time;
     const DObj_s *serverObj = nullptr;
     // MP advances the listen server before the client on the main thread.
     // Retain a distinct client DObj and copy the authoritative server tree,
@@ -1451,8 +1469,9 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
     XModel *model = DObjGetModel(serverObj, 0);
     XAnimTree_s *serverTree = DObjGetTree(serverObj);
     DObj_s *obj = Com_GetClientDObj(entnum, localClientNum);
-    if (!obj || Com_ServerDObjDirty(entnum)
-        || !CG_CheckDObjInfoMatches(localClientNum, entnum, state.eType, model))
+    const bool rebuildClientDObj = !obj || Com_ServerDObjDirty(entnum)
+        || !CG_CheckDObjInfoMatches(localClientNum, entnum, state.eType, model);
+    if (rebuildClientDObj)
     {
         FX_MarkEntDetachAll(localClientNum, entnum);
         CG_SafeDObjFree(localClientNum, entnum);
@@ -1542,29 +1561,7 @@ static void CG_T4Actor(int localClientNum, centity_s *cent)
             continue;
         std::string error;
         if (!DB_T4OatPrepareSkeletalXModelMaterials(model, error))
-        {
-            if (logRender)
-            {
-                Com_PrintWarning(CON_CHANNEL_GFX,
-                    "T4 client actor render skipped: entity %u model '%s': %s.\n",
-                    entnum, model && model->name ? model->name : "<missing>", error.c_str());
-                s_t4ActorRenderDiagnostic[entnum] = true;
-            }
             return;
-        }
-    }
-    if (logRender)
-    {
-        const XModel *model = obj->numModels ? DObjGetModel(obj, 0) : nullptr;
-        Com_Printf(CON_CHANNEL_DONT_FILTER,
-            "T4 client actor added to scene: entity %u model '%s' surfaces %u flags 0x%08x origin [%.1f %.1f %.1f].\n",
-            entnum, model && model->name ? model->name : "<missing>",
-            model ? model->numsurfs : 0, cent->nextState.lerp.eFlags,
-            cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2]);
-        char animBuffer[2052]{};
-        DObjDisplayAnimToBuffer(obj, "T4 client actor animation state:\n", animBuffer, sizeof(animBuffer));
-        Com_Printf(CON_CHANNEL_DONT_FILTER, "%s", animBuffer);
-        s_t4ActorRenderDiagnostic[entnum] = true;
     }
     float lightingOrigin[3];
     CG_LockLightingOrigin(cent, lightingOrigin);
@@ -1935,6 +1932,7 @@ void __cdecl CG_SoundBlend(int32_t localClientNum, centity_s *cent)
 {
     const char *ConfigString; // eax
     float lerp; // [esp+24h] [ebp-18h]
+    float volumeScale; // [esp+28h] [ebp-14h]
     snd_alias_t *alias1; // [esp+2Ch] [ebp-10h]
     snd_alias_t *alias0; // [esp+30h] [ebp-Ch]
 
@@ -1954,12 +1952,15 @@ void __cdecl CG_SoundBlend(int32_t localClientNum, centity_s *cent)
                     {
                         lerp = (cent->nextState.lerp.u.soundBlend.lerp - cent->currentState.u.soundBlend.lerp) * CG_GetLocalClientGlobals(localClientNum)->frameInterpolation
                             + cent->currentState.u.soundBlend.lerp;
+                        volumeScale = (cent->nextState.lerp.apos.trDuration - cent->currentState.apos.trDuration)
+                            * CG_GetLocalClientGlobals(localClientNum)->frameInterpolation
+                            + cent->currentState.apos.trDuration;
                         iassert((lerp >= 0.0f) && (lerp <= 1.0f));
                         SND_PlayBlendedSoundAliases(
                             alias0,
                             alias1,
                             lerp,
-                            1.0,
+                            volumeScale,
                             (SndEntHandle)cent->nextState.number,
                             cent->pose.origin,
                             0,

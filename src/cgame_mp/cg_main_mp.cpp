@@ -32,10 +32,19 @@
 bool g_mapLoaded;
 bool g_ambientStarted;
 
-float cg_entityOriginArray[1][1024][3];
+static XModel *s_t4PlayerWorldWeaponModels[128][16] = {};
+static bool s_t4PlayerWorldWeaponResolved[128][16] = {};
+
+static void CG_ResetT4PlayerWorldWeaponModels()
+{
+    memset(s_t4PlayerWorldWeaponModels, 0, sizeof(s_t4PlayerWorldWeaponModels));
+    memset(s_t4PlayerWorldWeaponResolved, 0, sizeof(s_t4PlayerWorldWeaponResolved));
+}
+
+float cg_entityOriginArray[1][MAX_GENTITIES][3];
 weaponInfo_s cg_weaponsArray[1][128];
 cgMedia_t cgMedia;
-centity_s cg_entitiesArray[1][1024];
+centity_s cg_entitiesArray[1][MAX_GENTITIES];
 cg_s cgArray[1];
 cgs_t cgsArray[1];
 UiContext cgDC[1];
@@ -1164,12 +1173,12 @@ void __cdecl CG_RegisterDvars()
 
 void __cdecl TRACK_cg_main()
 {
-    track_static_alloc_internal(cgDC, 5752, "cgDC", 34);
-    track_static_alloc_internal(cgArray, 1045888, "cgArray", 9);
-    track_static_alloc_internal(cgsArray, 14884, "cgsArray", 9);
-    track_static_alloc_internal(cg_entitiesArray, 487424, "cg_entitiesArray", 9);
-    track_static_alloc_internal(cg_weaponsArray, 8704, "cg_weaponsArray", 9);
-    track_static_alloc_internal(cg_entityOriginArray, 12288, "cg_entityOriginArray", 9);
+    track_static_alloc_internal(cgDC, sizeof(cgDC), "cgDC", 34);
+    track_static_alloc_internal(cgArray, sizeof(cgArray), "cgArray", 9);
+    track_static_alloc_internal(cgsArray, sizeof(cgsArray), "cgsArray", 9);
+    track_static_alloc_internal(cg_entitiesArray, sizeof(cg_entitiesArray), "cg_entitiesArray", 9);
+    track_static_alloc_internal(cg_weaponsArray, sizeof(cg_weaponsArray), "cg_weaponsArray", 9);
+    track_static_alloc_internal(cg_entityOriginArray, sizeof(cg_entityOriginArray), "cg_entityOriginArray", 9);
 }
 
 void __cdecl CG_GetDObjOrientation(int32_t localClientNum, int32_t dobjHandle, mat3x3 &axis, float *origin)
@@ -1177,13 +1186,13 @@ void __cdecl CG_GetDObjOrientation(int32_t localClientNum, int32_t dobjHandle, m
     centity_s *cent; // [esp+Ch] [ebp-4h]
     const cg_s *cgameGlob;
 
-    iassert(dobjHandle >= 0 && dobjHandle < (((1 << 10)) + 128));
+    iassert(dobjHandle >= 0 && dobjHandle < CLIENT_DOBJ_HANDLE_MAX);
     iassert(axis);
     iassert(origin);
 
-    if (dobjHandle >= 1024)
+    if (dobjHandle >= MAX_GENTITIES)
     {
-        iassert(dobjHandle >= ((1 << 10)) && dobjHandle - ((1 << 10)) < 128);
+        iassert(dobjHandle - MAX_GENTITIES < 128);
 
         cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
@@ -1489,6 +1498,11 @@ void __cdecl CG_SubtitleSndLengthNotify(int32_t msec, const snd_alias_t *lengthN
     CG_SubtitlePrint(msec, lengthNotifyData);
 }
 
+void __cdecl CG_ScriptNotifySndLengthNotify(int32_t msec, void *lengthNotifyData)
+{
+    CL_AddReliableCommand(0, va("sl %i %i", static_cast<int>(reinterpret_cast<intptr_t>(lengthNotifyData)), msec));
+}
+
 void __cdecl CG_SubtitlePrint(int32_t msec, const snd_alias_t *alias)
 {
     int32_t integer; // [esp+4h] [ebp-20h]
@@ -1547,7 +1561,9 @@ int32_t __cdecl CG_PlaySoundAliasByName(int32_t localClientNum, int32_t entitynu
     int32_t playbackId; // [esp+8h] [ebp-Ch]
     snd_alias_t *alias; // [esp+10h] [ebp-4h]
 
-    if (!aliasname || !CG_ShouldPlaySoundOnLocalClient())
+    // An empty string has no sound name to resolve. Keep real named-alias
+    // failures visible through the normal lookup path.
+    if (!aliasname || !aliasname[0] || !CG_ShouldPlaySoundOnLocalClient())
         return -1;
     alias = CL_PickSoundAlias(aliasname);
     if (!alias)
@@ -1651,6 +1667,56 @@ uint16_t __cdecl CG_GetWeaponAttachBone(clientInfo_t *ci, weapType_t weapType)
     return SL_FindString(cg_weaponrightbone->current.string);
 }
 
+XModel *__cdecl CG_GetPlayerWeaponWorldModel(clientInfo_t *ci)
+{
+    if (!ci || ci->iDObjWeapon <= 0 || ci->iDObjWeapon >= ARRAY_COUNT(s_t4PlayerWorldWeaponModels))
+        return nullptr;
+
+    WeaponDef *weapDef = BG_GetWeaponDef(ci->iDObjWeapon);
+    if (!weapDef)
+        return nullptr;
+
+    const uint8_t weaponModel = ci->weaponModel;
+    if (DB_IsT4CoopSession() && weaponModel < ARRAY_COUNT(s_t4PlayerWorldWeaponModels[0]))
+    {
+        XModel *&cachedModel = s_t4PlayerWorldWeaponModels[ci->iDObjWeapon][weaponModel];
+        bool &resolved = s_t4PlayerWorldWeaponResolved[ci->iDObjWeapon][weaponModel];
+        if (!resolved)
+        {
+            resolved = true;
+            T4OatWeaponGameplayData source;
+            if (DB_T4OatGetWeaponGameplayData(weapDef->szInternalName, source)
+                && weaponModel < source.worldModelNames.size())
+            {
+                const char *sourceModelName = source.worldModelNames[weaponModel];
+                if (sourceModelName && *sourceModelName)
+                {
+                    std::string error;
+                    XModel *sourceModel = DB_T4OatAcquireSkeletalXModel(sourceModelName, error);
+                    if (sourceModel && DB_T4OatPrepareSkeletalXModelMaterials(sourceModel, error))
+                    {
+                        cachedModel = sourceModel;
+                        Com_Printf(CON_CHANNEL_PLAYERWEAP,
+                            "T4 co-op world weapon '%s' uses original WaW model '%s'.\n",
+                            weapDef->szInternalName, sourceModelName);
+                    }
+                    else
+                    {
+                        Com_PrintWarning(CON_CHANNEL_PLAYERWEAP,
+                            "T4 co-op world weapon '%s' could not prepare original WaW model '%s': %s.\n",
+                            weapDef->szInternalName, sourceModelName,
+                            error.empty() ? "model conversion failed" : error.c_str());
+                    }
+                }
+            }
+        }
+        if (cachedModel)
+            return cachedModel;
+    }
+
+    return ci->weaponModel < ARRAY_COUNT(weapDef->worldModel) ? weapDef->worldModel[ci->weaponModel] : nullptr;
+}
+
 int32_t __cdecl CG_GetClientNum(int32_t localClientNum)
 {
     return CG_GetLocalClientGlobals(localClientNum)->clientNum;
@@ -1661,9 +1727,13 @@ void __cdecl CL_LoadSoundAliases(const char *loadspec)
     Com_LoadSoundAliases(loadspec, "all_mp", SASYS_CGAME);
 }
 
+float g_t4ObjectivePositions[MAX_OBJECTIVES][8][3];
+
 void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t serverCommandSequence, int32_t clientNum)
 {
+    memset(g_t4ObjectivePositions, 0, sizeof(g_t4ObjectivePositions));
     CG_T4ResetLastStandVision();
+    CG_ResetT4PlayerWorldWeaponModels();
     extern bool g_t4ViewModelHidden;
     g_t4ViewModelHidden = false;
     const char *s; // [esp+24h] [ebp-4Ch]
@@ -1677,8 +1747,9 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
     memset(cgs, 0, sizeof(cgs_t));
     memset(cgameGlob, 0, sizeof(cg_s));
     memset(&cgDC[localClientNum], 0, sizeof(UiContext));
-    memset(cg_entitiesArray[localClientNum], 0, sizeof(centity_s[1024]));
+    memset(cg_entitiesArray[localClientNum], 0, sizeof(cg_entitiesArray[localClientNum]));
     memset(cg_weaponsArray[localClientNum], 0, sizeof(weaponInfo_s[128]));
+    CG_T4ResetScriptBlur(localClientNum);
 
     cgDC[localClientNum].localClientNum = localClientNum;
     CG_ClearCompassPingData();
@@ -2047,11 +2118,12 @@ uint16_t __cdecl CG_AttachWeapon(DObjModel_s *dobjModels, uint16_t numModels, cl
     {
         weapDef = BG_GetWeaponDef(ci->iDObjWeapon);
         weaponModel = ci->weaponModel;
-        if (weapDef->worldModel[weaponModel] && !ci->hideWeapon)
+        XModel *worldModel = CG_GetPlayerWeaponWorldModel(ci);
+        if (worldModel && !ci->hideWeapon)
         {
             if (numModels >= 0x20u)
                 MyAssertHandler(".\\cgame_mp\\cg_main_mp.cpp", 1698, 0, "%s", "numModels < DOBJ_MAX_SUBMODELS");
-            dobjModels[numModels].model = weapDef->worldModel[weaponModel];
+            dobjModels[numModels].model = worldModel;
             dobjModels[numModels].boneName = CG_GetWeaponAttachBone(ci, weapDef->weapType);
             dobjModels[numModels++].ignoreCollision = 0;
         }
@@ -2112,7 +2184,7 @@ void __cdecl CG_InitEntities(int32_t localClientNum)
     int32_t entityIndex; // [esp+0h] [ebp-Ch]
     centity_s *cent; // [esp+8h] [ebp-4h]
 
-    for (entityIndex = 0; entityIndex < 1024; ++entityIndex)
+    for (entityIndex = 0; entityIndex < MAX_GENTITIES; ++entityIndex)
     {
         cent = CG_GetEntity(localClientNum, entityIndex);
         iassert(cent);
@@ -2183,7 +2255,7 @@ void __cdecl CG_Shutdown(int32_t localClientNum)
 
     R_TrackStatistics(0);
     SND_FadeAllSounds(1.0, 0);
-    for (entnum = 0; entnum < 1024; ++entnum)
+    for (entnum = 0; entnum < MAX_GENTITIES; ++entnum)
     {
         cent = CG_GetEntity(localClientNum, entnum);
         if (cent->pose.ragdollHandle && cent->pose.ragdollHandle != -1)

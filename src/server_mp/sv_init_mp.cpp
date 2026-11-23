@@ -13,6 +13,7 @@
 #include <database/db_t4_collision.h>
 #include <database/db_t4_oat_adapter.h>
 #include <game_mp/g_public_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <gfx_d3d/r_rendercmds.h>
 #include <gfx_d3d/r_t4_preview.h>
 #include <universal/com_files.h>
@@ -50,6 +51,17 @@ const dvar_t *sv_wwwBaseURL;
 const dvar_t *sv_wwwDlDisconnected;
 const dvar_t *sv_loadMyChanges;
 const dvar_t *sv_clientArchive;
+
+namespace
+{
+    char s_iw3CampaignCoopRestoreGametype[64]{};
+    bool s_iw3CampaignCoopRestoreGametypeValid = false;
+}
+
+const char *SV_GetIW3CampaignCoopRestoreGametype()
+{
+    return s_iw3CampaignCoopRestoreGametypeValid ? s_iw3CampaignCoopRestoreGametype : nullptr;
+}
 
 void __cdecl SV_SetConfigstring(int index, const char *val)
 {
@@ -410,6 +422,50 @@ void __cdecl SV_SpawnServer(char *mapname)
     Com_SyncThreads();
     Sys_BeginLoadThreadPriorities();
     t4WorldSession = DB_IsT4WorldSession(mapname);
+    const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(mapname);
+    if (iw3CampaignCoop)
+    {
+        if (!s_iw3CampaignCoopRestoreGametypeValid)
+        {
+            const char *currentGametype = sv_gametype && sv_gametype->current.string
+                ? sv_gametype->current.string : "war";
+            I_strncpyz(s_iw3CampaignCoopRestoreGametype, currentGametype,
+                sizeof(s_iw3CampaignCoopRestoreGametype));
+            s_iw3CampaignCoopRestoreGametypeValid = true;
+        }
+        if (sv_gametype && sv_gametype->current.string
+            && I_stricmp(sv_gametype->current.string, "coop"))
+            Dvar_SetString((dvar_s *)sv_gametype, (char *)"coop");
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "CoD4 campaign co-op selected its dedicated 'coop' game mode (previous IW3 mode '%s').\n",
+            s_iw3CampaignCoopRestoreGametype);
+    }
+    else if (s_iw3CampaignCoopRestoreGametypeValid)
+    {
+        if (sv_gametype)
+            Dvar_SetString((dvar_s *)sv_gametype, s_iw3CampaignCoopRestoreGametype);
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Leaving CoD4 campaign co-op; restoring IW3 game mode '%s'.\n",
+            s_iw3CampaignCoopRestoreGametype);
+        s_iw3CampaignCoopRestoreGametype[0] = '\0';
+        s_iw3CampaignCoopRestoreGametypeValid = false;
+    }
+    const char *mapGameDirectory = t4WorldSession ? "" : iw3CampaignCoop ? "mods/iw3_campaign_coop" : "mods/iw3_bot_warfare_kisak";
+    if (I_stricmp(fs_gameDirVar->current.string, mapGameDirectory))
+    {
+        Dvar_SetString((dvar_s *)fs_gameDirVar, (char *)mapGameDirectory);
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Selecting %s bot mod directory for MP map %s (fs_game='%s').\n",
+            t4WorldSession ? "T4SP" : iw3CampaignCoop ? "IW3 campaign" : "IW3", mapname,
+            mapGameDirectory[0] ? mapGameDirectory : "(base game)");
+    }
+    else
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "MP map %s already uses the %s bot mod directory (fs_game='%s').\n",
+            mapname, t4WorldSession ? "T4SP" : iw3CampaignCoop ? "IW3 campaign" : "IW3",
+            mapGameDirectory[0] ? mapGameDirectory : "(base game)");
+    }
     endingT4WorldSession = DB_IsT4WorldSession() && !t4WorldSession;
     if (endingT4WorldSession)
     {
@@ -420,20 +476,45 @@ void __cdecl SV_SpawnServer(char *mapname)
             "Leaving T4 world session; restoring the previous IW3 gametype '%s'.\n",
             savedGametype.empty() ? "(current)" : savedGametype.c_str());
     }
+    if (!t4WorldSession)
+    {
+        const std::string sessionGametype = iw3CampaignCoop && s_iw3CampaignCoopRestoreGametypeValid
+            ? s_iw3CampaignCoopRestoreGametype
+            : (sv_gametype && sv_gametype->current.string ? sv_gametype->current.string : "war");
+        DB_SelectIW3GameplaySession(mapname, iw3CampaignCoop, sessionGametype);
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Selected session '%s': content=IW3, rules=%s, scripts=%s, wire=%s, capabilities=0x%X, init=0x%X.\n",
+            DB_GetMapSessionDescriptor().contentProfile.c_str(),
+            iw3CampaignCoop ? "campaign" : "multiplayer",
+            iw3CampaignCoop ? "IW3 campaign" : "IW3 multiplayer",
+            iw3CampaignCoop ? "extended entity IDs" : "stock IW3",
+            DB_GetMapSessionDescriptor().gameplayCapabilities,
+            DB_GetMapSessionDescriptor().requiredInitializationResources);
+    }
     mapIsPreloaded = 0;
     if (IsFastFileLoad() && !com_dedicated->current.integer && !t4WorldSession)
     {
         DB_ResetZoneSize(0);
-        Com_sprintf(zoneName, 0x40u, "%s_load", mapname);
-        zoneInfo.name = zoneName;
-        zoneInfo.allocFlags = DB_ZONE_LOAD;
-        zoneInfo.freeFlags = DB_ZONE_LOAD | DB_ZONE_DEV;
-        DB_LoadXAssets(&zoneInfo, 1, 0);
+        // Retail IW3 campaign maps ship without the MP loading-screen zone.
+        if (!iw3CampaignCoop)
+        {
+            Com_sprintf(zoneName, 0x40u, "%s_load", mapname);
+            zoneInfo.name = zoneName;
+            zoneInfo.allocFlags = DB_ZONE_LOAD;
+            zoneInfo.freeFlags = DB_ZONE_LOAD | DB_ZONE_DEV;
+            DB_LoadXAssets(&zoneInfo, 1, 0);
+        }
     }
-    if (!DB_IsT4CoopSession(mapname))
+    if (!DB_IsT4CoopSession(mapname) && !iw3CampaignCoop)
     {
         Scr_ParseGameTypeList();
         SV_SetGametype();
+    }
+    else if (iw3CampaignCoop)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "CoD4 campaign co-op map %s bypasses multiplayer gametype scripts and team/class startup.\n",
+            mapname);
     }
 
     if (!mapIsPreloaded && !t4WorldSession)
@@ -540,13 +621,63 @@ void __cdecl SV_SpawnServer(char *mapname)
             CL_StartLoading();
         }
 
-        if (IsFastFileLoad() && !t4WorldSession)
+        if (IsFastFileLoad() && iw3CampaignCoop)
         {
-            PROF_SCOPED("Load fast file");
-            zoneInfo.name = mapname;
-            zoneInfo.allocFlags = DB_ZONE_GAME;
-            zoneInfo.freeFlags = DB_ZONE_GAME;
-            DB_LoadXAssets(&zoneInfo, 1, 0);
+            PROF_SCOPED("Load IW3 campaign fastfiles");
+            // Keep the ordinary MP player/type assets available to the MP
+            // game type while replacing its current map with the campaign BSP.
+#ifdef KISAK_UNIFIED_RUNTIME
+            constexpr int campaignReplaceFlags = DB_ZONE_GAME | DB_ZONE_UNIFIED_FRONTEND;
+#else
+            constexpr int campaignReplaceFlags = DB_ZONE_GAME;
+#endif
+            XZoneInfo campaignZones[] = {
+                {"common", DB_ZONE_GAME, campaignReplaceFlags},
+                // CoD4's MP character assets are map dependencies rather than
+                // common_mp assets. Load a model-only support zone from the
+                // isolated campaign mod directory; the active world remains mapname.
+                {"iw3_campaign_mp_models", DB_ZONE_COMMON, DB_ZONE_GAME},
+                // CoD4 SP campaign-only actor bodies stay separate from MP's
+                // reusable human actor model support zone.
+                {"iw3_campaign_sp_actor_models", DB_ZONE_COMMON, DB_ZONE_GAME},
+                // CoD4 campaign shellshock definitions are content dependencies;
+                // keep them out of ordinary MP startup.
+                {"iw3_campaign_mp_models_shocks", DB_ZONE_COMMON, DB_ZONE_GAME},
+                {mapname, DB_ZONE_GAME, 0},
+            };
+            DB_LoadXAssets(campaignZones, ARRAY_COUNT(campaignZones), 0);
+            DB_SyncXAssets();
+            DB_UpdateDebugZone();
+        }
+        else if (IsFastFileLoad() && !t4WorldSession)
+        {
+            const MapSessionDescriptor &session = DB_GetMapSessionDescriptor();
+            if (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+            {
+                PROF_SCOPED("Load IW3 multiplayer actor dependencies");
+                // CoD4's generic_human tree and human animscripts live in the
+                // original common zone. Load it alongside the selected MP map
+                // so actors use the same asset database as the authoritative
+                // MP runtime instead of requiring an SP gameplay DLL.
+                XZoneInfo actorZones[] = {
+                    {"common", DB_ZONE_GAME, DB_ZONE_GAME},
+                    {mapname, DB_ZONE_GAME, 0},
+                };
+                DB_LoadXAssets(actorZones, ARRAY_COUNT(actorZones), 0);
+                DB_SyncXAssets();
+                DB_UpdateDebugZone();
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Loaded IW3 multiplayer map '%s' with CoD4 human-actor support assets from common.ff.\n",
+                    session.mapName.c_str());
+            }
+            else
+            {
+                PROF_SCOPED("Load fast file");
+                zoneInfo.name = mapname;
+                zoneInfo.allocFlags = DB_ZONE_GAME;
+                zoneInfo.freeFlags = DB_ZONE_GAME;
+                DB_LoadXAssets(&zoneInfo, 1, 0);
+            }
             iassert(sv_loadMyChanges);
             if (sv_loadMyChanges->current.enabled)
             {
@@ -745,6 +876,8 @@ void __cdecl SV_Init()
     Dvar_RegisterString("sv_keywords", (char *)"", DVAR_SERVERINFO, "Server keywords");
     Dvar_RegisterInt("protocol", 1, (DvarLimits)0x100000001LL, DVAR_SERVERINFO | DVAR_ROM, "Protocol version");
     sv_mapname = Dvar_RegisterString("mapname", (char *)"", DVAR_SERVERINFO | DVAR_ROM, "Current map name");
+    Dvar_RegisterBool("kisak_mp_human_actors", false, DVAR_ARCHIVE,
+        "Opt ordinary IW3 multiplayer maps into the CoD4 human actor service and its content profile");
     sv_privateClients = Dvar_RegisterInt(
         "sv_privateClients",
         0,

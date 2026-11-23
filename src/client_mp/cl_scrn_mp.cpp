@@ -83,6 +83,13 @@ void SCR_UpdateFrame()
 {
     int refreshedUI; // [esp+8h] [ebp-4h]
 
+    // SCR_Init runs before the renderer is registered. Startup/loading screen
+    // updates can arrive in that interval, but SCR_DrawScreenField writes into
+    // renderer-owned command lists and is not safe until CL_InitRenderer has
+    // completed.
+    if (!cls.rendererStarted)
+        return;
+
     iassert(Sys_IsMainThread() || Sys_IsRenderThread());
 
     R_BeginFrame();

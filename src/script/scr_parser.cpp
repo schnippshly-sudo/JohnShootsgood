@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <fstream>
+#include <iterator>
 #include "scr_parsetree.h"
 
 
@@ -697,7 +699,42 @@ bool Scr_IsT4CoopScriptSource(const char *filename)
         || !_strnicmp(filename, "aitype/", 7) || !_strnicmp(filename, "character/", 10)
         || !_strnicmp(filename, "mptype/", 7)
         || !_strnicmp(filename, "xmodelalias/", 12)
-        || !_stricmp(filename, "codescripts/character.gsc"));
+        || !_stricmp(filename, "codescripts/character.gsc")
+        || !_stricmp(filename, "codescripts/delete.gsc")
+        || !_stricmp(filename, "codescripts/struct.gsc"));
+}
+
+// T4SP Bot Warfare is an optional T4 co-op script package kept alongside the
+// active game mod under the runtime home directory. It is read directly from
+// its own folder below; it is not part of fs_game and must not override the
+// unrelated IW3 Bot Warfare or ordinary WaW scripts.
+static bool Scr_IsT4BotWarfareScriptSource(const char *filename)
+{
+    return filename && ( !_strnicmp(filename, "maps/bots/", 10)
+        || !_stricmp(filename, "scripts/sp/bots.gsc")
+        || !_stricmp(filename, "scripts/sp/bots_debug.gsc")
+        || !_stricmp(filename, "scripts/sp/bots_adapter_pt4.gsc") );
+}
+
+static bool Scr_ReadT4BotWarfareScript(const char *filename, std::string &contents, std::string &source)
+{
+    if (!filename || !fs_homepath || !fs_homepath->current.string || !*fs_homepath->current.string)
+        return false;
+
+    char osPath[MAX_OSPATH];
+    // fs_homepath is already the active runtime's MP home directory.
+    FS_BuildOSPath(fs_homepath->current.string, "mods/t4sp_bot_warfare_kisak", filename, osPath);
+    std::ifstream input(osPath, std::ios::binary);
+    if (!input)
+    {
+        if (!_stricmp(filename, "scripts/sp/bots.gsc") || !_stricmp(filename, "scripts/sp/bots_adapter_pt4.gsc"))
+            Com_PrintWarning(CON_CHANNEL_PARSERSCRIPT, "T4SP Bot Warfare source file not found at: %s\n", osPath);
+        return false;
+    }
+
+    contents.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    source = osPath;
+    return true;
 }
 
 char *__cdecl Scr_ReadFile(const char *filename, char *extFilename, const char *codePos, bool archive)
@@ -711,8 +748,25 @@ char *__cdecl Scr_ReadFile(const char *filename, char *extFilename, const char *
 #ifdef KISAK_MP
     useT4Source = useT4Source || Scr_IsT4AnimTreeSource(extFilename);
 #endif
+    useT4Source = useT4Source || (DB_IsT4CoopSession() && Scr_IsT4BotWarfareScriptSource(extFilename));
     if (useT4Source)
     {
+        if (DB_IsT4CoopSession() && Scr_IsT4BotWarfareScriptSource(extFilename))
+        {
+            std::string botContents, botSource;
+            if (Scr_ReadT4BotWarfareScript(extFilename, botContents, botSource))
+            {
+                if (botContents.find('\0') != std::string::npos)
+                    Com_Error(ERR_DROP, "T4SP Bot Warfare script contains an unexpected embedded NUL: %s", extFilename);
+                char *buffer = reinterpret_cast<char *>(Hunk_AllocateTempMemoryHigh(static_cast<int>(botContents.size()) + 1, "T4SP Bot Warfare script"));
+                std::memcpy(buffer, botContents.data(), botContents.size());
+                buffer[botContents.size()] = '\0';
+                Com_Printf(CON_CHANNEL_PARSERSCRIPT, "T4SP Bot Warfare script source: %s (%u bytes)\n", botSource.c_str(), static_cast<unsigned>(botContents.size()));
+                Scr_AddSourceBufferInternal(extFilename, codePos, buffer, static_cast<int>(botContents.size()), 1, archive);
+                return buffer;
+            }
+        }
+
         std::string contents, source;
         if (!DB_T4OatReadRawFile(extFilename, contents, source))
         {

@@ -10,10 +10,26 @@
 #include <server_mp/server_mp.h>
 #include <universal/profile.h>
 #include <cgame/cg_local.h>
+#include <universal/com_files.h>
+#include <game_mp/iw3_campaign_coop.h>
 
 netFieldOrderInfo_t orderInfo;
 
 huffman_t msgHuff;
+
+static bool MSG_IsSessionEntityNumberField(const NetField *field)
+{
+    const char *name = field->name;
+    if (!strcmp(name, "groundEntityNum") && field->bits == -96)
+        return false; // entity-state ground links use the dedicated variable-width codec
+    return !strcmp(name, "groundEntityNum") || !strcmp(name, "otherEntityNum")
+        || !strcmp(name, "attackerEntityNum") || !strcmp(name, "killCamEntity")
+        || !strcmp(name, "throwBackGrenadeOwner") || !strcmp(name, "targetEntNum")
+        || !strcmp(name, "entNum")
+        || !strcmp(name, "clientNum") || !strcmp(name, "s.clientNum")
+        || !strcmp(name, "s.groundEntityNum") || !strcmp(name, "s.otherEntityNum")
+        || !strcmp(name, "s.attackerEntityNum");
+}
 
 #define	NETF(s) NETF_BASE(entityState_s, s)
 
@@ -938,6 +954,11 @@ void __cdecl MSG_WriteReliableCommandToBuffer(const char *pszCommand, char *pszB
 void __cdecl MSG_WriteEntityIndex(SnapshotInfo_s *snapInfo, msg_t *msg, int index, int indexBits)
 {
     iassert( !msg->readOnly );
+    if (indexBits == 10 || indexBits == 12)
+    {
+        indexBits = Com_CurrentEntityIndexBits();
+        index = Com_EntityNumberToWire(index);
+    }
 
     if (msg_printEntityNums->current.enabled && SV_IsPacketDataNetworkData())
         Com_Printf(CON_CHANNEL_SERVER, "Writing entity num %i\n", index);
@@ -1395,7 +1416,7 @@ void __cdecl MSG_WriteEntity(
             Com_Printf(CON_CHANNEL_SERVER, "Removing entity %i - object is type %i (%s)\n", from->number, from->eType, EntityTypeName);
         }
         snapInfo->packetEntityType = MSG_GetPacketEntityTypeForEType(from->eType);
-        MSG_WriteEntityRemoval(snapInfo, msg, (const uint8_t *)from, 10, 0);
+        MSG_WriteEntityRemoval(snapInfo, msg, (const uint8_t *)from, Com_CurrentEntityIndexBits(), 0);
     }
 }
 
@@ -1446,7 +1467,7 @@ void __cdecl MSG_WriteEntityDeltaForEType(
         (const uint8_t *)to,
         force,
         fieldList->count,
-        10,
+        Com_CurrentEntityIndexBits(),
         fieldList->array);
     SV_TrackETypeBytes(eType, bits);
     if (bits)
@@ -1595,14 +1616,33 @@ void __cdecl MSG_WriteDeltaField(
     float oldValue; // [esp+70h] [ebp-Ch]
     int partialBits; // [esp+74h] [ebp-8h]
     int value; // [esp+78h] [ebp-4h] BYREF
+    int entityWireFrom;
+    int entityWireTo;
+    bool entityNumberField;
+    NetField adjustedField;
 
     iassert( !msg->readOnly );
+    entityNumberField = MSG_IsSessionEntityNumberField(field);
+    if (entityNumberField)
+    {
+        adjustedField = *field;
+        if (Com_CurrentEntityIndexBits() == 12)
+            adjustedField.bits = 12;
+        field = &adjustedField;
+    }
     fromF = (const int *)&from[field->offset];
     toF = (const int *)&to[field->offset];
     if (forceSend)
     {
         zeroVal = 0;
         fromF = &zeroVal;
+    }
+    if (entityNumberField && Com_CurrentEntityIndexBits() != 12)
+    {
+        entityWireFrom = Com_EntityNumberToWire(*fromF);
+        entityWireTo = Com_EntityNumberToWire(*toF);
+        fromF = &entityWireFrom;
+        toF = &entityWireTo;
     }
     if (field->changeHints != 2)
     {
@@ -1993,8 +2033,10 @@ void __cdecl MSG_Write24BitFlag(int clientNum, msg_t *msg, int oldFlags, int new
 
 void __cdecl MSG_WriteGroundEntityNum(int clientNum, msg_t *msg, int groundEntityNum)
 {
-    int bits; // [esp+0h] [ebp-Ch]
-    int value; // [esp+8h] [ebp-4h]
+    int bits;
+    int shift;
+    int chunk;
+    int value;
 
     iassert( !msg->readOnly );
     if (groundEntityNum == ENTITYNUM_WORLD || (SV_PacketDataIsOverhead(clientNum, msg), MSG_WriteBit0(msg), !groundEntityNum))
@@ -2006,14 +2048,15 @@ void __cdecl MSG_WriteGroundEntityNum(int clientNum, msg_t *msg, int groundEntit
     {
         MSG_WriteBit0(msg);
         SV_PacketDataIsGroundEntity(clientNum, msg);
-        MSG_WriteBits(msg, groundEntityNum, 2u);
-        bits = 8;
-        value = groundEntityNum >> 2;
-        while (bits)
+        bits = Com_CurrentEntityIndexBits();
+        value = Com_EntityNumberToWire(groundEntityNum);
+        MSG_WriteBits(msg, value, 2u);
+        for (shift = 2; shift < bits; shift += chunk)
         {
-            MSG_WriteByte(msg, value);
-            value >>= 8;
-            bits -= 8;
+            chunk = bits - shift;
+            if (chunk > 8)
+                chunk = 8;
+            MSG_WriteBits(msg, value >> shift, chunk);
         }
     }
     SV_PacketDataIsUnknown(clientNum, msg);
@@ -2059,7 +2102,7 @@ void __cdecl MSG_WriteDeltaArchivedEntity(
         (const uint8_t *)to,
         force,
         69,
-        10,
+        Com_CurrentEntityIndexBits(),
         archivedEntityFields,
         0);
 }
@@ -2189,18 +2232,27 @@ void __cdecl MSG_WriteDeltaClient(
     }
     if (to)
     {
+        clientState_s wireFrom = *from;
+        clientState_s wireTo = *to;
+        wireFrom.attachedVehEntNum = Com_EntityNumberToWire(wireFrom.attachedVehEntNum);
+        wireTo.attachedVehEntNum = Com_EntityNumberToWire(wireTo.attachedVehEntNum);
+
+        NetField wireFields[24];
+        memcpy(wireFields, clientStateFields, sizeof(wireFields));
+        wireFields[5].bits = Com_CurrentEntityIndexBits();
+
         snapInfo->packetEntityType = ANALYZE_DATATYPE_ENTITYTYPE_CLIENTSTATE;
         snapInfo->fieldChanges = orderInfo.clientState;
         bits = MSG_WriteDeltaStruct(
             snapInfo,
             msg,
             time,
-            (const uint8_t *)from,
-            (const uint8_t *)to,
+            (const uint8_t *)&wireFrom,
+            (const uint8_t *)&wireTo,
             force,
             24,
             6,
-            clientStateFields,
+            wireFields,
             1);
         if (bits)
         {
@@ -2243,6 +2295,35 @@ void __cdecl MSG_WriteDeltaPlayerstate(
     int UsedBitCount; // [esp+3000h] [ebp-4h]
 
     iassert(!msg->readOnly);
+
+    static bool campaignSnapshotSummaryLogged[MAX_CLIENTS]{};
+    const char *campaignMapName = Dvar_GetString("mapname");
+    if (to && !snapInfo->archived && Com_IsIW3CampaignCoopMap(campaignMapName)
+        && snapInfo->clientNum >= 0 && snapInfo->clientNum < MAX_CLIENTS
+        && !campaignSnapshotSummaryLogged[snapInfo->clientNum])
+    {
+        campaignSnapshotSummaryLogged[snapInfo->clientNum] = true;
+        uint32_t nonzeroWeaponModelCount = 0;
+        for (uint32_t modelIndex = 0; modelIndex < ARRAY_COUNT(to->weaponmodels); ++modelIndex)
+        {
+            if (to->weaponmodels[modelIndex])
+                ++nonzeroWeaponModelCount;
+        }
+
+        Com_Printf(CON_CHANNEL_SERVER,
+            "CoD4 campaign outgoing playerstate: map '%s', client %i, pm_type %i, weapon %i, nonzero weaponmodels %u.\n",
+            campaignMapName ? campaignMapName : "<unknown>", snapInfo->clientNum,
+            to->pm_type, to->weapon, nonzeroWeaponModelCount);
+        for (uint32_t modelIndex = 0; modelIndex < ARRAY_COUNT(to->weaponmodels); ++modelIndex)
+        {
+            const uint8_t weaponModel = to->weaponmodels[modelIndex];
+            if (weaponModel)
+            {
+                Com_Printf(CON_CHANNEL_SERVER, "  weaponmodels[%u]=%u%s\n", modelIndex,
+                    weaponModel, weaponModel >= 16 ? " (outside gunXModel[16])" : "");
+            }
+        }
+    }
 
     PROF_SCOPED("WriteDeltaPlayerstate");
 
@@ -2319,6 +2400,16 @@ void __cdecl MSG_WriteDeltaPlayerstate(
     {
         if (field->changeHints == 2 || MSG_ShouldSendPSField(snapInfo, v23, to, from, field))
         {
+            NetField extendedEntityField;
+            const NetField *wireField = field;
+            if (Com_CurrentEntityIndexBits() > 10
+                && !strcmp(field->name, "cursorHintEntIndex"))
+            {
+                extendedEntityField = *field;
+                extendedEntityField.bits = 12;
+                wireField = &extendedEntityField;
+            }
+
             if (snapInfo->archived || field->changeHints != 3)
                 MSG_WriteDeltaField(
                     snapInfo,
@@ -2326,7 +2417,7 @@ void __cdecl MSG_WriteDeltaPlayerstate(
                     time,
                     (const uint8_t *)from,
                     (const uint8_t *)to,
-                    field,
+                    wireField,
                     fieldNum,
                     0);
             else
@@ -2336,7 +2427,7 @@ void __cdecl MSG_WriteDeltaPlayerstate(
                     time,
                     (const uint8_t *)from,
                     (const uint8_t *)to,
-                    field,
+                    wireField,
                     fieldNum,
                     1);
         }

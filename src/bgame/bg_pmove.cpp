@@ -3508,7 +3508,7 @@ void __cdecl PM_CheckDuck(pmove_t *pm, pml_t *pml)
         }
         else
         {
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || (defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME))
             if ((ps->pm_flags & PMF_SCRIPT_NO_PRONE) != 0)
                 pm->cmd.buttons &= ~BUTTON_PRONE;
             if ((ps->pm_flags & PMF_SCRIPT_NO_CROUCH) != 0)
@@ -3564,7 +3564,7 @@ void __cdecl PM_CheckDuck(pmove_t *pm, pml_t *pml)
             }
 #endif
             if ((ps->eFlags & 0x300) != 0
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || (defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME))
 			&& (ps->pm_flags & PMF_SCRIPT_NO_CROUCH) == 0
 #endif
 			)

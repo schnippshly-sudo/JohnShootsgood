@@ -1,4 +1,5 @@
 #include "actor_event_listeners.h"
+#include <universal/com_files.h>
 #include <game_mp/g_main_mp.h>
 #include <script/scr_vm.h>
 #include "../game_mp/g_spawn_mp.h"
@@ -65,7 +66,7 @@ void __cdecl RemoveSwapWithLast(unsigned int listenerIndex)
         array[2 * listenerIndex] = array[2 * g_listenerCount];
         removeIndex = g_listenerCount;
     }
-    g_AIEVlisteners[removeIndex].entIndex = 1023;
+    g_AIEVlisteners[removeIndex].entIndex = Com_CurrentEntityNoneNumber();
     array[2 * removeIndex] = 0;
 }
 

@@ -4,9 +4,11 @@
 
 #include <universal/q_shared.h>
 #include "g_utils_mp.h"
+#include "g_animscripted_mp.h"
 #include "../game/sentient.h"
 #include <qcommon/mem_track.h>
 #include <universal/com_constantconfigstrings.h>
+#include <universal/com_files.h>
 #include <client_mp/client_mp.h>
 #include <server_mp/server_mp.h>
 
@@ -23,14 +25,23 @@
 #include "g_main_mp.h"
 #include <database/database.h>
 #include <database/db_t4_oat_adapter.h>
+#include "iw3_campaign_coop.h"
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include "actor_runtime/game/actor_corpse.h"
+#include "actor_runtime/game_mp/actor_mp.h"
 #endif
 #include "g_public_mp.h"
 #include <server/sv_world.h>
 #include <universal/profile.h>
 
 XModel *cached_models[512];
+
+static int G_GetEntityAttachmentCapacity()
+{
+    // CoD4 campaign destructibles use the SP limit of 31 attachments. Keep
+    // stock MP at its original 19 while sharing the same backing entity layout.
+    return Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) ? 31 : 19;
+}
 
 void __cdecl G_EntityCentroidWithBounds(const gentity_s *ent, const float *mins, const float *maxs, float *centroid)
 {
@@ -415,6 +426,7 @@ void __cdecl G_DObjUpdate(gentity_s *ent)
     int i; // [esp+Ch] [ebp-108h]
     int modelIndex; // [esp+10h] [ebp-104h]
     int modelIndexa; // [esp+10h] [ebp-104h]
+    XAnimTree_s *animTree;
     DObjModel_s dobjModels[32]; // [esp+14h] [ebp-100h] BYREF
 
     if (!ent->client)
@@ -439,7 +451,7 @@ void __cdecl G_DObjUpdate(gentity_s *ent)
             {
                 ent->s.un2.hintString = modelIndex;
             }
-            for (i = 0; i < 19; ++i)
+            for (i = 0; i < G_GetEntityAttachmentCapacity(); ++i)
             {
                 modelIndexa = ent->attachModelNames[i];
                 if (!ent->attachModelNames[i])
@@ -455,9 +467,20 @@ void __cdecl G_DObjUpdate(gentity_s *ent)
                 dobjModels[numModels++].ignoreCollision = (ent->attachIgnoreCollision & (1 << i)) != 0;
             }
             // Script-owned entity trees are held by gentity_s and must be
-            // attached to the rebuilt server DObj. This is also the path
-            // used when WaW scripts change an entity's animation tree.
-            dobj = Com_ServerDObjCreate(dobjModels, numModels, ent->pAnimTree, ent->s.number);
+            // attached to the rebuilt server DObj. Actor corpses instead use
+            // the pooled tree cloned from the dying actor, matching SP.
+            animTree = ent->pAnimTree;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+            if (ent->s.eType == ET_T4_ACTOR_CORPSE)
+            {
+                const int corpseIndex = G_GetActorCorpseIndex(ent);
+                if (corpseIndex < 0 || corpseIndex >= ARRAY_COUNT(g_actorCorpseInfo)
+                    || !g_actorCorpseInfo[corpseIndex].tree)
+                    Com_Error(ERR_DROP, "Campaign actor corpse %u has no compatible animation tree", ent->s.number);
+                animTree = g_actorCorpseInfo[corpseIndex].tree;
+            }
+#endif
+            dobj = Com_ServerDObjCreate(dobjModels, numModels, animTree, ent->s.number);
             DObjSetHidePartBits(dobj, ent->s.partBits);
             G_UpdateTagInfoOfChildren(ent, 1);
         }
@@ -520,7 +543,7 @@ int __cdecl G_EntAttach(gentity_s *ent, char *modelName, uint32_t tagName, int i
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 542, 0, "%s", "!G_EntDetach( ent, modelName, tagName )");
     for (i = 0; ; ++i)
     {
-        if (i >= 19)
+        if (i >= G_GetEntityAttachmentCapacity())
             return 0;
         if (!ent->attachModelNames[i])
             break;
@@ -555,7 +578,7 @@ int __cdecl G_EntDetach(gentity_s *ent, const char *modelName, uint32_t tagName)
         return 0;
     for (i = 0; ; ++i)
     {
-        if (i >= 19)
+        if (i >= G_GetEntityAttachmentCapacity())
             return 0;
         if (ent->attachTagNames[i] == tagName && G_ModelName(ent->attachModelNames[i]) == modelNameString)
             break;
@@ -564,7 +587,7 @@ int __cdecl G_EntDetach(gentity_s *ent, const char *modelName, uint32_t tagName)
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 592, 0, "%s", "ent->attachModelNames[i]");
     ent->attachModelNames[i] = 0;
     Scr_SetString(&ent->attachTagNames[i], 0);
-    while (i < 18)
+    while (i < G_GetEntityAttachmentCapacity() - 1)
     {
         ent->attachModelNames[i] = ent->attachModelNames[i + 1];
         ent->attachTagNames[i] = ent->attachTagNames[i + 1];
@@ -586,7 +609,7 @@ void __cdecl G_EntDetachAll(gentity_s *ent)
 {
     int i; // [esp+0h] [ebp-4h]
 
-    for (i = 0; i < 19; ++i)
+    for (i = 0; i < ARRAY_COUNT(ent->attachModelNames); ++i)
     {
         ent->attachModelNames[i] = 0;
         Scr_SetString(&ent->attachTagNames[i], 0);
@@ -1208,6 +1231,8 @@ void __cdecl G_InitGentity(gentity_s *e)
 
     e->eventTime = 0;
     e->freeAfterEvent = 0;
+    e->scripted = nullptr;
+    e->angleLerpRate = 540.0f;
 }
 
 void __cdecl G_PrintEntities()
@@ -1246,7 +1271,7 @@ gentity_s *__cdecl G_Spawn()
     }
     else
     {
-        if (level.num_entities >= ENTITYNUM_WORLD)
+        if (level.num_entities >= Com_EntityAllocationLimit())
         {
             G_PrintEntities();
             Com_Error(ERR_DROP, "G_Spawn: no free entities");
@@ -1262,7 +1287,7 @@ bool __cdecl G_MaySpawnEntity(gentity_s *e)
 {
     if (!e)
         return 0;
-    return level.time - e->eventTime >= 500 || level.num_entities >= ENTITYNUM_WORLD;
+    return level.time - e->eventTime >= 500 || level.num_entities >= Com_EntityAllocationLimit();
 }
 
 gentity_s *__cdecl G_SpawnPlayerClone()
@@ -1362,9 +1387,11 @@ void __cdecl G_FreeEntity(gentity_s *ed)
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     // Keep the WaW actor-corpse table in sync with the reserved clone entity
     // pool. Corpses can be freed by clone reuse as well as by corpse eviction.
-    if (DB_IsT4CoopSession() && static_cast<int>(ed->s.eType) == static_cast<int>(ET_T4_ACTOR_CORPSE))
+    if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        && static_cast<int>(ed->s.eType) == static_cast<int>(ET_T4_ACTOR_CORPSE))
         ActorCorpse_Free(ed);
 #endif
+    IW3Campaign_AnimScriptedStop(ed);
     G_EntUnlink(ed);
     while (ed->tagChildren)
         G_EntUnlink(ed->tagChildren);
@@ -1378,6 +1405,17 @@ void __cdecl G_FreeEntity(gentity_s *ed)
         Com_XAnimFreeSmallTree(ed->pAnimTree);
         ed->pAnimTree = nullptr;
     }
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    // Match the shared SP entity teardown contract: actor-owned animation,
+    // sentient state and pool ownership must be released before generic entity
+    // cleanup clears the entity's remaining references.
+    if (ed->actor)
+    {
+        Actor_Free(ed->actor);
+        if (ed->actor)
+            MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 1445, 0, "%s", "ed->actor == NULL");
+    }
+#endif
     G_FreeEntityRefs(ed);
     if (ed->pTurretInfo)
     {
@@ -1392,6 +1430,11 @@ void __cdecl G_FreeEntity(gentity_s *ed)
         G_VehFreeEntity(ed);
         if (ed->scr_vehicle)
             MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 1522, 0, "%s", "ed->scr_vehicle == NULL");
+    }
+    if (ed->snd_wait.notifyString)
+    {
+        Scr_Notify(ed, ed->snd_wait.notifyString, 0);
+        Scr_SetString(&ed->snd_wait.notifyString, 0);
     }
     if (ed->sentient)
         Sentient_Free(ed->sentient);
@@ -1409,11 +1452,13 @@ void __cdecl G_FreeEntity(gentity_s *ed)
     useCount = ed->useCount;
     memset((uint8_t *)ed, 0, sizeof(gentity_s));
     ed->eventTime = level.time;
-    // T4 co-op reserves 72-79 for actor corpse clones, just as the stock MP
-    // runtime reserves 64-71 for player corpse clones. Never put those slots
-    // on the general spawn free list: G_SpawnActorClone reinitializes them
-    // directly, so leaving them queued lets G_Spawn allocate a live clone.
-    const int firstReusableEntity = DB_IsT4CoopSession() ? 80 : 72;
+    // T4 co-op and CoD4 campaign actor maps reserve 72-79 for actor corpse
+    // clones, just as stock MP reserves 64-71 for player corpse clones.
+    // G_SpawnActorClone reinitializes its slots directly, so keep them out of
+    // the general spawn free list in every mode that uses actor corpses.
+    const bool reserveActorCorpseClones = DB_IsT4CoopSession()
+        || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
+    const int firstReusableEntity = reserveActorCorpseClones ? 80 : 72;
     if (ed - level.gentities >= firstReusableEntity)
     {
         if (level.lastFreeEnt)
@@ -1508,6 +1553,63 @@ void __cdecl G_PlaySoundAlias(gentity_s *ent, uint8_t index)
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 1760, 0, "%s", "ent");
     if (index)
         G_AddEvent(ent, EV_SOUND_ALIAS, index);
+}
+
+void __cdecl G_RegisterSoundWait(gentity_s *ent, uint16_t index, uint32_t notifyString, int stoppable)
+{
+    if (!ent || !notifyString || !index)
+        return;
+
+    if (ent->snd_wait.notifyString)
+    {
+        const uint16_t oldNotify = ent->snd_wait.notifyString;
+        Scr_Notify(ent, oldNotify, 0);
+        if (!ent->snd_wait.stoppable || !stoppable)
+        {
+            Scr_Error(va("issued a second playsound with notification string before the first finished on entity %i",
+                ent->s.number));
+            return;
+        }
+    }
+
+    Scr_SetString(&ent->snd_wait.notifyString, notifyString);
+    ent->snd_wait.index = index;
+    ent->snd_wait.stoppable = static_cast<uint8_t>(stoppable != 0);
+    ent->snd_wait.duration = -1;
+    ent->snd_wait.basetime = level.time;
+}
+
+void __cdecl G_PlaySoundAliasWithNotify(
+    gentity_s *ent, uint16_t index, uint32_t notifyString, int stoppable, bool asMaster)
+{
+    if (!ent || !index)
+        return;
+
+    if (notifyString)
+    {
+        G_AddEvent(ent, asMaster ? EV_SOUND_ALIAS_NOTIFY_AS_MASTER : EV_SOUND_ALIAS_NOTIFY, index);
+        G_RegisterSoundWait(ent, index, notifyString, stoppable);
+    }
+    else
+    {
+        G_AddEvent(ent, asMaster ? EV_SOUND_ALIAS_AS_MASTER : EV_SOUND_ALIAS, index);
+    }
+}
+
+void __cdecl G_RunSoundWait(gentity_s *ent)
+{
+    if (!ent || !ent->snd_wait.notifyString)
+        return;
+
+    const int duration = ent->snd_wait.duration < 0 ? 5000 : ent->snd_wait.duration;
+    if (level.time - ent->snd_wait.basetime < duration)
+        return;
+
+    const uint16_t notifyString = ent->snd_wait.notifyString;
+    Scr_Notify(ent, notifyString, 0);
+    Scr_SetString(&ent->snd_wait.notifyString, 0);
+    ent->snd_wait.index = 0;
+    ent->snd_wait.duration = 0;
 }
 
 int __cdecl G_AnimScriptSound(int client, snd_alias_list_t *aliasList)

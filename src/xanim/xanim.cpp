@@ -503,9 +503,19 @@ void __cdecl XAnimResetAnimMap_r(XModelNameMap* modelMap, uint32_t infoIndex)
     XAnimInfo* info; // [esp+0h] [ebp-8h]
     uint32_t childInfoIndex; // [esp+4h] [ebp-4h]
 
-    iassert(infoIndex && (infoIndex < 4096));
+    if (!modelMap || !infoIndex || infoIndex >= ARRAYSIZE(g_xAnimInfo))
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "XAnimResetAnimMap_r rejected model map %p, info index %u.\n", modelMap, infoIndex);
+        Com_Error(ERR_FATAL, "XAnimResetAnimMap_r: invalid info index %u", infoIndex);
+        return;
+    }
     info = &g_xAnimInfo[infoIndex];
-    iassert(info->inuse);
+    if (!info->inuse)
+    {
+        Com_Error(ERR_FATAL, "XAnimResetAnimMap_r: info index %u is not in use", infoIndex);
+        return;
+    }
     if (info->animToModel)
     {
         iassert(!info->children);
@@ -515,8 +525,20 @@ void __cdecl XAnimResetAnimMap_r(XModelNameMap* modelMap, uint32_t infoIndex)
     {
         for (childInfoIndex = info->children; childInfoIndex; childInfoIndex = g_xAnimInfo[childInfoIndex].next)
         {
-            iassert(childInfoIndex && (childInfoIndex < 4096));
-            iassert(g_xAnimInfo[childInfoIndex].inuse);
+            if (childInfoIndex >= ARRAYSIZE(g_xAnimInfo))
+            {
+                Com_Error(ERR_FATAL,
+                    "XAnimResetAnimMap_r: child info index %u is out of range (parent %u)",
+                    childInfoIndex, infoIndex);
+                return;
+            }
+            if (!g_xAnimInfo[childInfoIndex].inuse)
+            {
+                Com_Error(ERR_FATAL,
+                    "XAnimResetAnimMap_r: child info index %u is not in use (parent %u)",
+                    childInfoIndex, infoIndex);
+                return;
+            }
             XAnimResetAnimMap_r(modelMap, childInfoIndex);
         }
     }

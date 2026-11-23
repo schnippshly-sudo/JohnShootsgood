@@ -1,4 +1,5 @@
 #include "actor_script_cmd.h"
+#include <universal/com_files.h>
 #include <game_mp/g_main_mp.h>
 #include <script/scr_vm.h>
 #include "actor_state.h"
@@ -11,6 +12,7 @@
 #include "actor_lookat.h"
 #include "actor_senses.h"
 #include "actor_threat.h"
+#include "actor_dvars.h"
 #include <game/game_public.h>
 #include "actor_navigation.h"
 #include <game_mp/g_utils_mp.h>
@@ -18,8 +20,10 @@
 #include "actor_spawner.h"
 #include <script/scr_stringlist.h>
 #include <bgame/bg_public.h>
+#include <game/bullet.h>
 #include <database/db_t4_oat_adapter.h>
 #include <server/sv_game.h>
+#include <xanim/xmodel.h>
 #include "actor_events.h"
 #include "actor_dog_exposed.h"
 #include "../game_mp/g_combat_mp.h"
@@ -29,6 +33,528 @@
 #include "g_scr_mover.h"
 
 static unsigned int s_t4ZombieScriptGoalLogCount[MAX_GENTITIES] = {};
+
+static bool ActorCmd_TraceBogBActor(const actor_s *self)
+{
+    return self && self->ent
+        && !I_stricmp(Dvar_GetString("mapname"), "bog_b")
+        && ai_debugThreatSelection->current.enabled
+        && ai_debugEntIndex->current.integer == self->ent->s.number;
+}
+
+static bool __cdecl ActorCmd_CheckGrenadeThrowToss(
+    actor_s *self, const float *start, const float *target, const char *method, float *velocity)
+{
+    const float gravity = g_gravity ? g_gravity->current.value : 0.0f;
+    if (gravity <= 0.0f)
+        return false;
+
+    const float dx = target[0] - start[0];
+    const float dy = target[1] - start[1];
+    const float dz = target[2] - start[2];
+    const float distanceSq = dx * dx + dy * dy + dz * dz;
+    if (distanceSq < 1.0f)
+        return false;
+
+    float flightTime = 0.0f;
+    const float speedLimit = 900.0f;
+    if (!I_stricmp(method, "min energy"))
+    {
+        if ((dz + sqrtf(distanceSq)) * gravity > speedLimit * speedLimit)
+            return false;
+        flightTime = sqrtf(2.0f * sqrtf(distanceSq) / gravity);
+    }
+    else
+    {
+        const float speedSq = speedLimit * speedLimit;
+        const float base = speedSq - gravity * dz;
+        const float discriminant = base * base - gravity * gravity * distanceSq;
+        if (discriminant < 0.0f)
+            return false;
+        const bool lob = !I_stricmp(method, "max time");
+        const float verticalTerm = lob ? base + sqrtf(discriminant) : base - sqrtf(discriminant);
+        if (verticalTerm <= 0.0f)
+            return false;
+        flightTime = sqrtf(2.0f * verticalTerm) / gravity;
+    }
+    if (flightTime <= 0.0f)
+        return false;
+
+    velocity[0] = dx / flightTime;
+    velocity[1] = dy / flightTime;
+    velocity[2] = dz / flightTime + gravity * flightTime * 0.5f;
+
+    // Validate the authored ballistic arc through the same MP collision world
+    // used by missile simulation. Sample the parabola at fixed intervals and
+    // sweep the grenade-sized hull through each segment.
+    const float mins[3] = { -1.0f, -1.0f, -1.0f };
+    const float maxs[3] = { 1.0f, 1.0f, 1.0f };
+    float previous[3] = { start[0], start[1], start[2] };
+    constexpr int kArcSegments = 12;
+    for (int segment = 1; segment <= kArcSegments; ++segment)
+    {
+        const float t = flightTime * (static_cast<float>(segment) / kArcSegments);
+        float next[3] = {
+            start[0] + velocity[0] * t,
+            start[1] + velocity[1] * t,
+            start[2] + velocity[2] * t - 0.5f * gravity * t * t
+        };
+        trace_t trace{};
+        G_TraceCapsule(&trace, previous, mins, maxs, next, self->ent->s.number, 42004625);
+        if (trace.fraction < 1.0f && segment < kArcSegments)
+            return false;
+        Vec3Copy(next, previous);
+    }
+    return true;
+}
+
+static void __cdecl ActorCmd_CheckGrenadeThrow(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (!self->sentient)
+    {
+        Scr_Error("checkGrenadeThrow requires an actor sentient.\n");
+        return;
+    }
+    const sentient_s *targetSentient = Actor_GetTargetSentient(self);
+    if (!targetSentient || !self->iGrenadeAmmo || self->iGrenadeWeaponIndex == 0
+        || self->pGrenade.isDefined())
+        return;
+
+    float target[3];
+    float targetVelocity[3];
+    float stand[3];
+    Sentient_GetOrigin(targetSentient, target);
+    Sentient_GetVelocity(targetSentient, targetVelocity);
+    for (int i = 0; i < 3; ++i)
+    {
+        target[i] += targetVelocity[i];
+        self->vGrenadeTargetPos[i] = target[i];
+        stand[i] = self->ent->r.currentOrigin[i];
+    }
+    self->bGrenadeTargetValid = 1;
+
+    const unsigned int methodId = Scr_GetConstString(1, SCRIPTINSTANCE_SERVER);
+    const char *method = SL_ConvertToString(methodId);
+    const float randomRange = Scr_GetFloat(2, SCRIPTINSTANCE_SERVER);
+    if (!I_stricmp(method, "min energy") || !I_stricmp(method, "min time")
+        || !I_stricmp(method, "max time"))
+    {
+        if (randomRange != 0.0f)
+        {
+            target[0] = G_flrand(target[0] - randomRange, target[0] + randomRange);
+            target[1] = G_flrand(target[1] - randomRange, target[1] + randomRange);
+        }
+
+        const WeaponDef *weaponDef = BG_GetWeaponDef(self->iGrenadeWeaponIndex);
+        sentient_s *nearby = Sentient_FirstSentient(~(1 << Sentient_EnemyTeam(self->sentient->eTeam)));
+        const float safeRadius = weaponDef ? weaponDef->iExplosionRadius * 1.1f : 0.0f;
+        for (; nearby; nearby = Sentient_NextSentient(nearby, ~(1 << Sentient_EnemyTeam(self->sentient->eTeam))))
+        {
+            float friendOrigin[3];
+            Sentient_GetOrigin(nearby, friendOrigin);
+            const float x = target[0] - friendOrigin[0];
+            const float y = target[1] - friendOrigin[1];
+            const float z = target[2] - friendOrigin[2];
+            if (x * x + y * y + z * z <= safeRadius * safeRadius)
+                return;
+        }
+
+        float axes[3][3];
+        float offset[3];
+        float tossStart[3];
+        Scr_GetVector(0, offset, SCRIPTINSTANCE_SERVER);
+        AnglesToAxis(self->ent->r.currentAngles, axes);
+        MatrixTransformVector(offset, axes, tossStart);
+        for (int i = 0; i < 3; ++i)
+            tossStart[i] += stand[i];
+
+        if (ActorCmd_CheckGrenadeThrowToss(self, tossStart, target, method, self->vGrenadeTossVel))
+        {
+            Vec3Copy(tossStart, self->vGrenadeTossPos);
+            self->bGrenadeTossValid = 1;
+            Scr_SetString(&self->GrenadeTossMethod, methodId);
+            Scr_AddVector(self->vGrenadeTossVel, SCRIPTINSTANCE_SERVER);
+        }
+        else
+        {
+            self->bGrenadeTossValid = 0;
+        }
+    }
+    else
+    {
+        Scr_Error(va("checkGrenadeThrow: unsupported toss method '%s'.", method));
+    }
+}
+
+// CoD4's combat_utility script asks the actor to release either a newly
+// spawned grenade or the live grenade it caught during a grenade response.
+// Keep the throw tied to the actor runtime's toss solution and the MP missile
+// system so the entity is replicated and simulated by the active game path.
+static void __cdecl ActorCmd_ThrowGrenade(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (self->ent->health > 0 && (self->pGrenade.isDefined() || self->bGrenadeTossValid))
+    {
+        float start[3];
+        float velocity[3];
+        Vec3Copy(self->vGrenadeTossPos, start);
+        Vec3Copy(self->vGrenadeTossVel, velocity);
+
+        if (self->pGrenade.isDefined() && self->eState[self->stateLevel] == AIS_GRENADE_RESPONSE)
+        {
+            gentity_s *grenade = self->pGrenade.ent();
+            WeaponDef *weaponDef = BG_GetWeaponDef(grenade->s.weapon);
+            if (!weaponDef || !weaponDef->worldModel[grenade->s.weaponModel])
+            {
+                Scr_Error("Actor grenade response has no valid grenade model.\n");
+                return;
+            }
+
+            const char *modelName = XModelGetName(weaponDef->worldModel[grenade->s.weaponModel]);
+            const unsigned int handTag = SL_GetString("tag_inhand", 0);
+            G_EntDetach(self->ent, modelName, handTag);
+            const bool hasHandPosition = G_DObjGetWorldTagPos(self->ent, handTag, start) != 0;
+            SL_RemoveRefToString(handTag);
+            if (!hasHandPosition)
+            {
+                Scr_Error("Actor grenade response is missing its grenade hand tag.\n");
+                return;
+            }
+            G_InitGrenadeEntity(self->ent, grenade);
+            G_InitGrenadeMovement(grenade, start, velocity, 1);
+        }
+        else
+        {
+            if (!self->iGrenadeWeaponIndex)
+            {
+                Scr_Error(va("Actor [%s] doesn't have a grenade weapon set.",
+                    SL_ConvertToString(self->ent->classname)));
+                return;
+            }
+            const WeaponDef *weaponDef = BG_GetWeaponDef(self->iGrenadeWeaponIndex);
+            if (!weaponDef)
+            {
+                Scr_Error("Actor grenade weapon is invalid.\n");
+                return;
+            }
+            G_FireGrenade(self->ent, start, velocity, self->iGrenadeWeaponIndex, 0, 1, weaponDef->aiFuseTime);
+            if (self->iGrenadeAmmo > 0)
+                --self->iGrenadeAmmo;
+        }
+    }
+
+    self->bGrenadeTossValid = 0;
+    Scr_SetString(&self->GrenadeTossMethod, 0);
+}
+
+static void __cdecl ActorCmd_PickUpGrenade(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (!self->pGrenade.isDefined())
+        return;
+
+    gentity_s *grenade = self->pGrenade.ent();
+    WeaponDef *weaponDef = BG_GetWeaponDef(grenade->s.weapon);
+    if (!weaponDef || grenade->s.weaponModel >= ARRAY_COUNT(weaponDef->worldModel)
+        || !weaponDef->worldModel[grenade->s.weaponModel])
+    {
+        Scr_Error("Actor grenade pickup has no valid world model.\n");
+        return;
+    }
+
+    const char *modelName = XModelGetName(weaponDef->worldModel[grenade->s.weaponModel]);
+    if (!modelName || !*modelName)
+    {
+        Scr_Error("Actor grenade pickup has no model name.\n");
+        return;
+    }
+
+    const unsigned int handTag = SL_GetString("grenade_return_hand_tag", 0);
+    G_EntDetach(self->ent, modelName, handTag);
+    G_EntAttach(self->ent, const_cast<char *>(modelName), handTag, 0);
+    SL_RemoveRefToString(handTag);
+    if (self->vGrenadeTossVel[0] != 0.0f || self->vGrenadeTossVel[1] != 0.0f)
+        Actor_FaceVector(&self->CodeOrient, self->vGrenadeTossVel);
+    Actor_SetOrientMode(self, AI_ORIENT_DONT_CHANGE);
+
+    grenade->s.lerp.pos.trType = TR_STATIONARY;
+    grenade->r.svFlags |= 1;
+    grenade->parent.setEnt(self->ent);
+}
+
+static void __cdecl ActorCmd_CheckGrenadeThrowPos(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    float offset[3];
+    float target[3];
+    Scr_GetVector(0, offset, SCRIPTINSTANCE_SERVER);
+    const unsigned int methodId = Scr_GetConstString(1, SCRIPTINSTANCE_SERVER);
+    Scr_GetVector(2, target, SCRIPTINSTANCE_SERVER);
+    if (self->iGrenadeAmmo <= 0 || self->iGrenadeWeaponIndex == 0 || !self->sentient)
+        return;
+
+    Vec3Copy(target, self->vGrenadeTargetPos);
+    self->bGrenadeTargetValid = 1;
+    float stand[3];
+    Vec3Copy(self->ent->r.currentOrigin, stand);
+    float tossStart[3];
+    float axes[3][3];
+    AnglesToAxis(self->ent->r.currentAngles, axes);
+    MatrixTransformVector(offset, axes, tossStart);
+    for (int i = 0; i < 3; ++i)
+        tossStart[i] += stand[i];
+
+    const char *method = SL_ConvertToString(methodId);
+    const WeaponDef *weaponDef = BG_GetWeaponDef(self->iGrenadeWeaponIndex);
+    const int enemyTeam = Sentient_EnemyTeam(self->sentient->eTeam);
+    const int friendMask = ~(1 << enemyTeam);
+    const float safeRadius = weaponDef ? weaponDef->iExplosionRadius * 1.1f : 0.0f;
+    for (sentient_s *friendSentient = Sentient_FirstSentient(friendMask); friendSentient;
+        friendSentient = Sentient_NextSentient(friendSentient, friendMask))
+    {
+        float friendOrigin[3];
+        Sentient_GetOrigin(friendSentient, friendOrigin);
+        const float x = target[0] - friendOrigin[0];
+        const float y = target[1] - friendOrigin[1];
+        const float z = target[2] - friendOrigin[2];
+        if (x * x + y * y + z * z <= safeRadius * safeRadius)
+            return;
+    }
+
+    if (ActorCmd_CheckGrenadeThrowToss(self, tossStart, target, method, self->vGrenadeTossVel))
+    {
+        Vec3Copy(tossStart, self->vGrenadeTossPos);
+        self->bGrenadeTossValid = 1;
+        Scr_SetString(&self->GrenadeTossMethod, methodId);
+        Scr_AddVector(self->vGrenadeTossVel, SCRIPTINSTANCE_SERVER);
+    }
+    else
+    {
+        self->bGrenadeTossValid = 0;
+    }
+}
+
+static void __cdecl ActorCmd_CanShoot(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (ActorCmd_TraceBogBActor(self))
+        Com_Printf(CON_CHANNEL_AI, "BogB canShoot enter actor %u time %d.\n",
+            self->ent->s.number, level.time);
+    float target[3];
+    float muzzle[3];
+    Scr_GetVector(0, target, SCRIPTINSTANCE_SERVER);
+    if (!Actor_GetMuzzleInfo(self, muzzle, nullptr))
+    {
+        Scr_Error(va("Couldn't find tag_flash in entity %d", self->ent->s.number));
+        return;
+    }
+    if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) > 1)
+    {
+        float offset[3];
+        Scr_GetVector(1, offset, SCRIPTINSTANCE_SERVER);
+        Vec3Add(muzzle, offset, muzzle);
+    }
+
+    trace_t trace{};
+    G_TraceCapsule(&trace, muzzle, vec3_origin, vec3_origin, target, self->ent->s.number, 33605729);
+    bool canShoot = trace.fraction == 1.0f;
+    unsigned int hitEntity = ENTITYNUM_NONE;
+    if (!canShoot)
+    {
+        hitEntity = Trace_GetEntityHitId(&trace);
+        if (self->sentient && self->sentient->targetEnt.isDefined()
+            && self->sentient->targetEnt.entnum() == hitEntity)
+            canShoot = true;
+        else if (hitEntity < MAX_GENTITIES && g_entities[hitEntity].sentient)
+            canShoot = g_entities[hitEntity].sentient->eTeam != self->sentient->eTeam;
+    }
+    if (ActorCmd_TraceBogBActor(self))
+        Com_Printf(CON_CHANNEL_AI,
+            "BogB canShoot actor %u target [%.1f %.1f %.1f] muzzle [%.1f %.1f %.1f] fraction %.3f hit %u result %d.\n",
+            self->ent->s.number, target[0], target[1], target[2], muzzle[0], muzzle[1], muzzle[2],
+            trace.fraction, hitEntity, canShoot);
+    Scr_AddInt(canShoot, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_Shoot(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    gentity_s *ent = self->ent;
+    const int numParams = Scr_GetNumParam(SCRIPTINSTANCE_SERVER);
+    if (ActorCmd_TraceBogBActor(self))
+        Com_Printf(CON_CHANNEL_AI, "BogB actor shoot enter actor %u params %d time %d.\n",
+            self->ent->s.number, numParams, level.time);
+    float accuracyMod = 1.0f;
+    float targetPosition[3];
+    float (*positionOverride)[3] = nullptr;
+    if (numParams == 1)
+    {
+        accuracyMod = Scr_GetFloat(0, SCRIPTINSTANCE_SERVER);
+        if (accuracyMod < 0.0f)
+        {
+            Scr_ParamError(0, "accuracy mod must be nonnegative");
+            return;
+        }
+    }
+    if (numParams >= 2)
+    {
+        Scr_GetVector(1, targetPosition, SCRIPTINSTANCE_SERVER);
+        positionOverride = &reinterpret_cast<float (*)[3]>(targetPosition)[0];
+    }
+    if (self->lastShotTime == level.time)
+    {
+        if (ActorCmd_TraceBogBActor(self))
+            Com_Printf(CON_CHANNEL_AI, "BogB actor shoot skipped actor %u: already shot at time %d.\n",
+                self->ent->s.number, level.time);
+        return;
+    }
+    self->lastShotTime = level.time;
+
+    const unsigned int weapon = G_GetWeaponIndexForName(SL_ConvertToString(self->weaponName));
+    if (!weapon)
+    {
+        Scr_Error("Actor shoot requires a valid weapon.\n");
+        return;
+    }
+    weaponParms wp{};
+    Actor_InitWeaponParms(self, weapon, &wp);
+    gentity_s *targetEntity = Actor_GetTargetEntity(self);
+    if (ActorCmd_TraceBogBActor(self))
+        Com_Printf(CON_CHANNEL_AI,
+            "BogB actor shoot actor %u weapon %s index %u target %d params %d muzzle [%.1f %.1f %.1f].\n",
+            self->ent->s.number, SL_ConvertToString(self->weaponName), weapon,
+            targetEntity ? targetEntity->s.number : -1, numParams,
+            wp.muzzleTrace[0], wp.muzzleTrace[1], wp.muzzleTrace[2]);
+    if (positionOverride)
+    {
+        Vec3Sub(*positionOverride, wp.muzzleTrace, wp.forward);
+        Vec3Normalize(wp.forward);
+    }
+    else if (targetEntity)
+    {
+        float point[3];
+        if (targetEntity->sentient)
+            Sentient_GetThirdPersonEyePosition(targetEntity->sentient, point);
+        else
+            G_EntityCentroid(targetEntity, point);
+        Vec3Sub(point, wp.muzzleTrace, wp.forward);
+        Vec3Normalize(wp.forward);
+    }
+    else
+    {
+        Vec3Copy(wp.gunForward, wp.forward);
+    }
+
+    // Campaign actors keep the original 15 degree clamp around their weapon
+    // axis, even when an animscript supplies a point to fire toward.
+    if (Vec3Dot(wp.gunForward, wp.forward) < 0.96591997f)
+    {
+        float planeNormal[3];
+        float clampedForward[3];
+        Vec3Cross(wp.gunForward, wp.forward, planeNormal);
+        const float normalLengthSq = Vec3Dot(planeNormal, planeNormal);
+        if (normalLengthSq > 0.0001f)
+        {
+            Vec3Scale(planeNormal, 1.0f / sqrtf(normalLengthSq), planeNormal);
+            RotatePointAroundVector(clampedForward, planeNormal, wp.gunForward, 15.0f);
+            Vec3Copy(clampedForward, wp.forward);
+        }
+    }
+
+    ent->s.weapon = weapon;
+    if (wp.weapDef->weapType == WEAPTYPE_BULLET)
+    {
+        Bullet_Fire(ent, 0.0f, &wp, ent, level.time);
+        G_AddEvent(ent, EV_FIRE_WEAPON, 0);
+        if (ActorCmd_TraceBogBActor(self))
+            Com_Printf(CON_CHANNEL_AI, "BogB actor bullet fired actor %u target %d time %d.\n",
+                self->ent->s.number, targetEntity ? targetEntity->s.number : -1, level.time);
+    }
+    else if (wp.weapDef->weapType == WEAPTYPE_PROJECTILE)
+    {
+        Weapon_RocketLauncher_Fire(ent, weapon, 0.0f, &wp, vec3_origin, targetEntity, nullptr);
+        G_AddEvent(ent, EV_FIRE_WEAPON, 0);
+        if (ActorCmd_TraceBogBActor(self))
+            Com_Printf(CON_CHANNEL_AI, "BogB actor projectile fired actor %u target %d time %d.\n",
+                self->ent->s.number, targetEntity ? targetEntity->s.number : -1, level.time);
+    }
+    else
+    {
+        Scr_Error("Actor shoot supports bullet and projectile weapons only.\n");
+    }
+    (void)accuracyMod;
+}
+
+static void __cdecl ActorCmd_ShootBlank(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (self->lastShotTime == level.time)
+        return;
+    const unsigned int weapon = G_GetWeaponIndexForName(SL_ConvertToString(self->weaponName));
+    const WeaponDef *weaponDef = BG_GetWeaponDef(weapon);
+    if (!weaponDef || weaponDef->weapType != WEAPTYPE_BULLET)
+    {
+        Scr_Error("ShootBlank() only works with bullet weapons.");
+        return;
+    }
+    self->lastShotTime = level.time;
+    weaponParms wp{};
+    Actor_InitWeaponParms(self, weapon, &wp);
+    self->ent->s.weapon = weapon;
+    Vec3Copy(wp.gunForward, wp.forward);
+    G_AddEvent(self->ent, EV_FIRE_WEAPON, 0);
+}
+
+static void __cdecl ActorCmd_DropWeapon(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    const char *weaponName = Scr_GetString(0, SCRIPTINSTANCE_SERVER);
+    if (!I_stricmp(weaponName, "none"))
+        return;
+
+    const unsigned int positionId = Scr_GetConstString(1, SCRIPTINSTANCE_SERVER);
+    const float speed = Scr_GetFloat(2, SCRIPTINSTANCE_SERVER);
+    const unsigned int weapon = G_GetWeaponIndexForName(weaponName);
+    if (!weapon)
+    {
+        Scr_Error(va("unknown weapon '%s' in dropWeapon", weaponName));
+        return;
+    }
+
+    unsigned int tag = 0;
+    const char *position = SL_ConvertToString(positionId);
+    if (!I_stricmp(position, "left"))
+        tag = SL_GetString("tag_weapon_left", 0);
+    else if (!I_stricmp(position, "right"))
+        tag = SL_GetString("tag_weapon_right", 0);
+
+    gentity_s *droppedWeapon = Drop_Weapon(self->ent, weapon, 0, tag);
+    if (tag)
+        SL_RemoveRefToString(tag);
+    if (!droppedWeapon || speed == 0.0f)
+    {
+        if (droppedWeapon)
+        {
+            droppedWeapon->s.lerp.pos.trDelta[0] = 0.0f;
+            droppedWeapon->s.lerp.pos.trDelta[1] = 0.0f;
+        }
+        return;
+    }
+
+    const float centerHeight = (self->ent->r.maxs[2] - self->ent->r.mins[2]) * 0.5f
+        + self->ent->r.currentOrigin[2];
+    float direction[3] = {
+        droppedWeapon->r.currentOrigin[0] - self->ent->r.currentOrigin[0],
+        droppedWeapon->r.currentOrigin[1] - self->ent->r.currentOrigin[1],
+        droppedWeapon->r.currentOrigin[2] - centerHeight + 2.0f
+    };
+    const float length = Vec3Length(direction);
+    if (length > 0.0f)
+        Vec3Scale(direction, 1.0f / length, direction);
+    Vec3Scale(direction, speed, droppedWeapon->s.lerp.pos.trDelta);
+    droppedWeapon->s.lerp.pos.trTime = level.time;
+}
 
 static void __cdecl ActorCmd_IsSuppressed(scr_entref_t entref)
 {
@@ -67,12 +593,27 @@ static void __cdecl ActorCmd_GetClosestEnemySqDist(scr_entref_t entref)
     Scr_AddFloat(closest, SCRIPTINSTANCE_SERVER);
 }
 
+void __cdecl ActorCmd_SetTurretAnim(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    XAnimTree_s *tree = G_GetActorAnimTree(self);
+    self->turretAnim = Scr_GetAnim(0, tree, SCRIPTINSTANCE_SERVER).index;
+    self->turretAnimSet = 1;
+}
 
 static const BuiltinMethodDef actorMethods[] =
 {
   { "startcoverarrival", &ActorCmd_StartCoverArrival, 0 },
   { "starttraversearrival", &ActorCmd_StartTraverseArrival, 0 },
   { "melee", &ActorCmd_Melee, 0 },
+  { "shoot", &ActorCmd_Shoot, 0 },
+  { "shootblank", &ActorCmd_ShootBlank, 0 },
+  { "dropweapon", &ActorCmd_DropWeapon, 0 },
+  { "canshoot", &ActorCmd_CanShoot, 0 },
+  { "checkgrenadethrow", &ActorCmd_CheckGrenadeThrow, 0 },
+  { "checkgrenadethrowpos", &ActorCmd_CheckGrenadeThrowPos, 0 },
+  { "throwgrenade", &ActorCmd_ThrowGrenade, 0 },
+    { "pickupgrenade", &ActorCmd_PickUpGrenade, 0 },
   { "reacquirestep", &ActorCmd_ReacquireStep, 0 },
   { "findreacquirenode", &ActorCmd_FindReacquireNode, 0 },
   { "getreacquirenode", &ActorCmd_GetReacquireNode, 0 },
@@ -106,6 +647,8 @@ static const BuiltinMethodDef actorMethods[] =
   { "lerpposition", &ActorCmd_LerpPosition, 0 },
   { "predictoriginandangles", &ActorCmd_PredictOriginAndAngles, 0 },
   { "predictanim", &ActorCmd_PredictAnim, 0 },
+  { "beginprediction", &ActorCmd_BeginPrediction, 0 },
+  { "endprediction", &ActorCmd_EndPrediction, 0 },
   { "gethitenttype", &ActorCmd_GetHitEntType, 0 },
   { "gethityaw", &ActorCmd_GetHitYaw, 0 },
   { "getgroundenttype", &ActorCmd_GetGroundEntType, 0 },
@@ -151,6 +694,7 @@ static const BuiltinMethodDef actorMethods[] =
   { "clearentityowner", &ActorCmd_ClearEntityOwner, 0 },
   { "setanimstate", &ActorCmd_SetAnimState, 0 },
   { "setaimanimweights", &ActorCmd_SetAimAnimWeights, 0 },
+  { "setturretanim", &ActorCmd_SetTurretAnim, 0 },
   { "finishactordamage", &ActorCmd_finishActorDamage, 0 }
 };
 
@@ -173,6 +717,16 @@ void(__cdecl *__cdecl Actor_GetMethod(const char **pName))(scr_entref_t)
     return 0;
 }
 
+void __cdecl ActorCmd_BeginPrediction(scr_entref_t entref)
+{
+    Actor_BeginPrediction(Actor_Get(entref));
+}
+
+void __cdecl ActorCmd_EndPrediction(scr_entref_t entref)
+{
+    Actor_EndPrediction(Actor_Get(entref));
+}
+
 void __cdecl ActorCmd_StartCoverArrival(scr_entref_t entref)
 {
     actor_s *self; // [esp+8h] [ebp-4h]
@@ -185,7 +739,7 @@ actor_s *__fastcall Actor_Get(scr_entref_t entref)
 {
     if ( !entref.classnum )
     {
-        if ( entref.entnum >= 0x400u
+        if ( entref.entnum >= MAX_GENTITIES
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_script_cmd.cpp",
                         89,
@@ -472,6 +1026,9 @@ void __cdecl ActorCmd_CanSee(scr_entref_t entref)
     {
         bVisible = Actor_CanSeeEntity(self, pOther);
     }
+    if (ActorCmd_TraceBogBActor(self))
+        Com_Printf(CON_CHANNEL_AI, "BogB canSee actor %u target %u result %d time %d.\n",
+            self->ent->s.number, pOther->s.number, bVisible, level.time);
     Scr_AddBool(bVisible, SCRIPTINSTANCE_SERVER);
 }
 
@@ -1173,7 +1730,7 @@ void __cdecl ActorCmd_LerpPosition(scr_entref_t entref)
     ent->r.currentOrigin[0] = origin[0];
     v1[1] = origin[1];
     v1[2] = origin[2];
-    self->Physics.groundEntNum = 1023;
+    self->Physics.groundEntNum = Com_CurrentEntityNoneNumber();
 }
 
 void __cdecl ActorCmd_PredictOriginAndAngles(scr_entref_t entref)
@@ -1225,7 +1782,7 @@ void __cdecl Actor_GetEntType(int entnum)
 {
     unsigned __int16 obstacle; // [esp+2h] [ebp-2h]
 
-    if ( entnum == 1023 )
+    if ( entnum == Com_CurrentEntityNoneNumber() )
     {
         Scr_AddConstString(scr_const.none, SCRIPTINSTANCE_SERVER);
     }
@@ -1246,7 +1803,7 @@ void __cdecl ActorCmd_GetHitYaw(scr_entref_t entref)
     actor_s *self; // [esp+14h] [ebp-4h]
 
     self = Actor_Get(entref);
-    if ( self->Physics.iHitEntnum == 1023 )
+    if ( self->Physics.iHitEntnum == Com_CurrentEntityNoneNumber() )
         Scr_Error("nothing was hit", 0);
     normal[0] = -self->Physics.vHitNormal[0];
     normal[1] = -self->Physics.vHitNormal[1];
@@ -2083,8 +2640,8 @@ void __cdecl ActorCmd_finishActorDamage(scr_entref_t entref)
     const float *point; // [esp+64h] [ebp-4h]
 
     self = Actor_Get(entref);
-    inflictor = &g_entities[1022];
-    attacker = &g_entities[1022];
+    inflictor = &g_entities[Com_CurrentEntityWorldNumber()];
+    attacker = &g_entities[Com_CurrentEntityWorldNumber()];
     dir = 0;
     point = 0;
     tempBulletHitEntity = 0;

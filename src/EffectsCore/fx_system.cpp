@@ -609,12 +609,16 @@ FxEffect* __cdecl FX_SpawnEffect(
     LONG oldStatusValue; // [esp+30h] [ebp-10h]
     char isSpotLightEffect; // [esp+3Bh] [ebp-5h]
     uint32_t elemClass; // [esp+3Ch] [ebp-4h]
-
     iassert(system);
     iassert(!system->isArchiving);
     iassert(remoteDef);
     iassert(origin);
     iassert(axis);
+
+    // Missing child FX references can be present in content. Treat them as an
+    // absent optional effect instead of dereferencing a null definition.
+    if (!system || !remoteDef || !origin || !axis)
+        return 0;
 
     if (fx_cull_effect_spawn->current.enabled && FX_CullEffectForSpawn(&system->cameraPrev, remoteDef, origin))
         return 0;
@@ -639,7 +643,9 @@ FxEffect* __cdecl FX_SpawnEffect(
         remoteEffect->firstSortedElemHandle = -1;
 
         if ((remoteDef->flags & 1) != 0)
+        {
             remoteEffect->packedLighting = FX_CalculatePackedLighting(origin);
+        }
         else
             remoteEffect->packedLighting = 255;
 
@@ -1730,6 +1736,20 @@ void __cdecl FX_SpawnRunner(
     FX_GetSpawnOrigin(effectFrameWhenPlayed, remoteElemDef, randomSeed, spawnOrigin);
     FX_OffsetSpawnOrigin(effectFrameWhenPlayed, remoteElemDef, randomSeed, spawnOrigin);
     effectDef = FX_GetElemVisuals(remoteElemDef, randomSeed).effectDef.handle;
+    if (!effectDef)
+    {
+        static volatile LONG missingRunnerWarningIssued = 0;
+        if (InterlockedCompareExchange(&missingRunnerWarningIssued, 1, 0) == 0)
+        {
+            Com_PrintWarning(CON_CHANNEL_FX,
+                "Skipping runner with unresolved FX reference in '%s' element %td (visuals=%u, seed=%d).\n",
+                effect->def && effect->def->name ? effect->def->name : "<unknown>",
+                remoteElemDef - effect->def->elemDefs,
+                remoteElemDef->visualCount,
+                randomSeed);
+        }
+        return;
+    }
     UnitQuatToAxis(effectFrameWhenPlayed->quat, axis);
     if ((remoteElemDef->flags & 8) != 0)
     {

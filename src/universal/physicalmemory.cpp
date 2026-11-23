@@ -13,10 +13,15 @@ int g_overAllocatedSize;
 
 void __cdecl PMem_Init()
 {
-    uint8_t *memory; // [esp+0h] [ebp-4h]
-
-    memory = (uint8_t *)VirtualAlloc(0, 0x8000000u, 0x1000u, 4u);
-    PMem_InitPhysicalMemory(&g_mem, memory, 0x8000000u);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+    // The retained IW3 MP common zones plus War Pig's retail campaign zone need
+    // additional temporary asset memory while the native MP server loads it.
+    constexpr uint32_t arenaSize = 256 * 1024 * 1024;
+#else
+    constexpr uint32_t arenaSize = 128 * 1024 * 1024;
+#endif
+    auto *memory = static_cast<uint8_t *>(VirtualAlloc(nullptr, arenaSize, MEM_COMMIT, PAGE_READWRITE));
+    PMem_InitPhysicalMemory(&g_mem, memory, arenaSize);
 }
 
 void __cdecl PMem_DumpMemStats()

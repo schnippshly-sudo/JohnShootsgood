@@ -209,6 +209,7 @@ extern FxSystemBuffers fx_systemBufferPool[1];
 
 // fx_Dvars
 void __cdecl FX_RegisterDvars(void);
+void __cdecl FX_RegisterT4WindDvars(void);
 void FX_ApplyT4Wind(float influence, float seconds, float position[3]);
 
 extern const dvar_t *fx_mark_profile;

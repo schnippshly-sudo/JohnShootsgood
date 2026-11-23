@@ -101,7 +101,7 @@ int32_t __cdecl CL_GetSnapshot(int32_t localClientNum, int32_t snapshotNumber, s
     const char *v4; // eax
     uint32_t number; // [esp+8h] [ebp-418h]
     clientActive_t *LocalClientGlobals; // [esp+Ch] [ebp-414h]
-    bool entityFound[1024]; // [esp+10h] [ebp-410h] BYREF
+    bool entityFound[MAX_GENTITIES];
     const clSnapshot_t *clSnap; // [esp+414h] [ebp-Ch]
     int32_t i; // [esp+418h] [ebp-8h]
     int32_t count; // [esp+41Ch] [ebp-4h]
@@ -114,7 +114,7 @@ int32_t __cdecl CL_GetSnapshot(int32_t localClientNum, int32_t snapshotNumber, s
     clSnap = &LocalClientGlobals->snapshots[snapshotNumber & 0x1F];
     if (!clSnap->valid)
         return 0;
-    if (LocalClientGlobals->parseEntitiesNum - clSnap->parseEntitiesNum >= 2048)
+    if (LocalClientGlobals->parseEntitiesNum - clSnap->parseEntitiesNum >= MAX_PARSE_ENTITIES)
         return 0;
     if (LocalClientGlobals->parseClientsNum - clSnap->parseClientsNum >= 2048)
         return 0;
@@ -124,30 +124,22 @@ int32_t __cdecl CL_GetSnapshot(int32_t localClientNum, int32_t snapshotNumber, s
     snapshot->serverTime = clSnap->serverTime;
     memcpy((uint8_t *)&snapshot->ps, (uint8_t *)&clSnap->ps, sizeof(snapshot->ps));
     count = clSnap->numEntities;
-    if (count > 512)
-    {
-        if (com_statmon->current.enabled)
-            StatMon_Warning(4, 3000, "code_warning_snapshotents");
-        else
-            Com_DPrintf(CON_CHANNEL_CLIENT, "CL_GetSnapshot: truncated %i entities to %i\n", count, 512);
-        count = 512;
-    }
     snapshot->numEntities = count;
     memset((uint8_t *)entityFound, 0, sizeof(entityFound));
     for (i = 0; i < count; ++i)
     {
         memcpy(
             &snapshot->entities[i],
-            &LocalClientGlobals->parseEntities[((_WORD)i + (uint16_t)clSnap->parseEntitiesNum) & 0x7FF],
+            &LocalClientGlobals->parseEntities[((_WORD)i + (uint16_t)clSnap->parseEntitiesNum) & (MAX_PARSE_ENTITIES - 1)],
             sizeof(snapshot->entities[i]));
         number = snapshot->entities[i].number;
-        if (number >= 0x400)
+        if (number >= MAX_GENTITIES)
             MyAssertHandler(
                 ".\\client_mp\\cl_cgame_mp.cpp",
                 221,
                 0,
                 "%s\n\t(number) = %i",
-                "(( number >= 0 && number < (1<<10) ))",
+                "(( number >= 0 && number < MAX_GENTITIES ))",
                 number);
         if (entityFound[number])
         {
@@ -393,6 +385,8 @@ void __cdecl CL_ConfigstringModified(int32_t localClientNum)
         if (index == 1)
             CL_SystemInfoChanged(localClientNum);
     }
+    if (index == CS_MAPCENTER)
+        CL_ParseMapCenter(localClientNum);
 
     //LargeLocal::~LargeLocal(&oldGs_large_local);
 }

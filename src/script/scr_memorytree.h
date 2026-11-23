@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstddef>
 
 // Not a real enum - Derived from "mt_type_names"
 enum mtType_t : int
@@ -100,6 +101,9 @@ bool MT_Realloc(int oldNumBytes, int newNumbytes);
 void MT_Init(void);
 unsigned short MT_AllocIndex(int numBytes, mtType_t type);
 void* MT_Alloc(int numBytes, mtType_t type);
+// Returns the capacity of a live allocation at its starting address, or zero.
+// The caller must hold a live reference while reading the allocation.
+size_t MT_GetAllocationCapacity(const void *address, mtType_t expectedType = {});
 
 //void TRACK_scr_memorytree(void);
 //uint32_t Scr_GetStringUsage(void);

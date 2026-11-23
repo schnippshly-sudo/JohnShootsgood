@@ -26,8 +26,12 @@ team_t __cdecl Sentient_EnemyTeam(unsigned int eTeam)
         return TEAM_FREE;
     }
 
+    // Match the CoD4 SP actor policy: Axis actors treat Allies as enemies and
+    // Allied actors treat Axis as enemies. The previous BO1-derived fallback
+    // mapped each team to itself, which made IW3 campaign actors ignore the
+    // opposing player/faction (or classify their own side as hostile).
     static const team_t enemyTeam[TEAM_NUM_TEAMS] = {
-        TEAM_FREE, TEAM_AXIS, TEAM_ALLIES, TEAM_FREE
+        TEAM_FREE, TEAM_ALLIES, TEAM_AXIS, TEAM_FREE
     };
     iassert(eTeam < TEAM_NUM_TEAMS);
     return enemyTeam[eTeam];
@@ -456,7 +460,7 @@ sentient_s *__fastcall Sentient_FirstSentient(int iTeamFlags)
     {
         __debugbreak();
     }
-    for ( i = 0; i < 48; ++i )
+    for ( i = 0; i < MAX_SENTIENTS; ++i )
     {
         if ( level.sentients[i].inuse
             && ((iTeamFlags & (1 << level.sentients[i].eTeam)) != 0 || level.sentients[i].eTeam == TEAM_FREE) )
@@ -486,7 +490,7 @@ sentient_s *__fastcall Sentient_NextSentient(sentient_s *pPrevSentient, int iTea
     {
         __debugbreak();
     }
-    if ( (pPrevSentient < level.sentients || pPrevSentient >= &level.sentients[48])
+    if ( (pPrevSentient < level.sentients || pPrevSentient >= &level.sentients[MAX_SENTIENTS])
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game\\sentient.cpp",
                     711,
@@ -506,7 +510,7 @@ sentient_s *__fastcall Sentient_NextSentient(sentient_s *pPrevSentient, int iTea
     {
         __debugbreak();
     }
-    for ( i = pPrevSentient - level.sentients + 1; i < 48; ++i )
+    for ( i = pPrevSentient - level.sentients + 1; i < MAX_SENTIENTS; ++i )
     {
         if ( level.sentients[i].inuse
             && ((iTeamFlags & (1 << level.sentients[i].eTeam)) != 0 || level.sentients[i].eTeam == TEAM_FREE) )
@@ -699,7 +703,7 @@ void __cdecl G_InitSentients()
     glob.playerTrail[1][2] = 0.0;
     glob.sampleTime[0] = 0;
     glob.sampleTime[1] = 0;
-    for ( i = 0; i < 48; ++i )
+    for ( i = 0; i < MAX_SENTIENTS; ++i )
         level.sentients[i].inuse = 0;
     Actor_InitThreatBiasGroups();
 }

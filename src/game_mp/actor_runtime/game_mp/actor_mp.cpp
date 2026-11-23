@@ -42,6 +42,25 @@
 // BO1/WaW FL_OBSTACLE. IW3's 0x400 bit is FL_NO_HEADCHECK and is not compatible.
 static constexpr gentityFlags_t T4_FL_OBSTACLE = static_cast<gentityFlags_t>(0x04000000u);
 static T4ActorScriptExtension s_t4ActorScriptExtensions[MAX_ACTORS]{};
+struct ActorPredictionBackup
+{
+    XAnimTree_s *animTree;
+    XAnim_s *anims;
+    ai_animmode_t animMode;
+    ai_animmode_t scriptSetAnimMode;
+    bool useGoalWeight;
+    actor_physics_t physics;
+    ai_orient_t scriptOrient;
+    ai_orient_t codeOrient;
+    float desiredBodyYaw;
+    float currentOrigin[3];
+    float currentAngles[3];
+    float lookForward[3];
+    float lookRight[3];
+    float lookUp[3];
+};
+static ActorPredictionBackup s_actorPredictionBackups[MAX_ACTORS]{};
+static actor_s *s_actorPredictionActor = nullptr;
 static bool s_t4ZombieRootDeltaLogged[MAX_ACTORS]{};
 static bool s_t4ZombieAnimTreeDumped[MAX_ACTORS]{};
 static bool s_t4ZombieGoalNotifyLogged[MAX_GENTITIES]{};
@@ -273,8 +292,13 @@ int __cdecl SP_actor(gentity_s *ent, SpawnVar *spawnVar)
     actor_s *actor; // [esp+3Ch] [ebp-8h]
     int savedregs; // [esp+44h] [ebp+0h] BYREF
 
+    const bool traceT4Spawn = DB_IsT4CoopSession() && ent;
+    if (traceT4Spawn)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor enter %u flags 0x%x origin [%.1f %.1f %.1f].\n",
+            ent->s.number, ent->spawnflags, ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
     ent->model = 0;
-    if ( ai_disableSpawn->current.enabled || !DB_IsT4CoopSession() )
+    if (ai_disableSpawn->current.enabled
+        || (!DB_IsT4CoopSession() && !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)))
     {
 LABEL_2:
         G_FreeEntity(ent);
@@ -283,7 +307,11 @@ LABEL_2:
     if ( (ent->spawnflags & 1) != 0 && spawnVar )
         return SP_actor_spawner(ent, spawnVar);
     Actor_droptofloor(ent);
+    if (traceT4Spawn)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor floor drop complete %u.\n", ent->s.number);
     actor = Actor_Alloc();
+    if (traceT4Spawn)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor allocation %u -> %p.\n", ent->s.number, actor);
     if ( !actor && (ent->spawnflags & 2) != 0 )
     {
         Actor_FreeExpendable();
@@ -304,7 +332,9 @@ LABEL_2:
         ent->takedamage = 1;
         ent->maxHealth = 100;
         ent->health = 100;
-        ent->flags |= FL_NO_AUTO_ANIM_UPDATE;
+        // Match CoD4 SP actor initialization's link capability for campaign
+        // vehicle-seat animation scripts.
+        ent->flags |= FL_NO_AUTO_ANIM_UPDATE | FL_SUPPORTS_LINKTO;
         ent->r.mins[0] = actorMins[0];
         ent->r.mins[1] = -15.0;
         ent->r.mins[2] = 0.0;
@@ -403,8 +433,14 @@ LABEL_2:
         ent->pAnimTree = Com_XAnimCreateSmallTree(actorAnims);
         if (!ent->pAnimTree)
             Com_Error(ERR_DROP, "Could not allocate actor animation tree '%s'", "generic_human");
+        if (traceT4Spawn)
+            Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor animation tree allocated %u.\n", ent->s.number);
         G_DObjUpdate(ent);
+        if (traceT4Spawn)
+            Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor DObj updated %u.\n", ent->s.number);
         SV_LinkEntity(ent);
+        if (traceT4Spawn)
+            Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor linked %u.\n", ent->s.number);
         Sentient_NearestNode(sentient);
         return 1;
     }
@@ -432,7 +468,7 @@ void __cdecl Actor_InitActorState(gentity_s *ent)
         __debugbreak();
     }
     actorNum = G_GetActorIndex(actor);
-    if ( actorNum >= 0x10
+    if ( actorNum >= MAX_ACTORS
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     221,
@@ -461,7 +497,7 @@ actor_s *__cdecl Actor_Alloc()
     {
         __debugbreak();
     }
-    for ( i = 0; i < 16; ++i )
+    for ( i = 0; i < MAX_ACTORS; ++i )
     {
         actor = &level.actors[i];
         if ( !actor->inuse )
@@ -509,7 +545,7 @@ void __cdecl Actor_Free(actor_s *actor)
     {
         __debugbreak();
     }
-    if ( (actor < level.actors || actor >= &level.actors[16])
+    if ( (actor < level.actors || actor >= &level.actors[MAX_ACTORS])
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     521,
@@ -557,15 +593,15 @@ void __cdecl Actor_Free(actor_s *actor)
         Actor_KillAnimScript(actor);
     Sentient_Dissociate(actor->sentient);
     entnum = ent->s.number;
-    for ( i = 0; i < 16; ++i )
+    for ( i = 0; i < MAX_ACTORS; ++i )
     {
         other = &level.actors[i];
         if ( other->inuse )
         {
             if ( other->Path.wDodgeEntity == entnum )
-                other->Path.wDodgeEntity = 1023;
+                other->Path.wDodgeEntity = Com_CurrentEntityNoneNumber();
             if ( other->Physics.iHitEntnum == entnum )
-                other->Physics.iHitEntnum = 1023;
+                other->Physics.iHitEntnum = Com_CurrentEntityNoneNumber();
             if ( other->pPileUpActor == actor )
                 Actor_ClearPileUp(other);
         }
@@ -574,7 +610,7 @@ void __cdecl Actor_Free(actor_s *actor)
     Sentient_Free(actor->sentient);
     actor->sentient = 0;
     Scr_FreeActorFields(actor);
-    ent->s.lerp.u.actor.actorNum = 16;
+    ent->s.lerp.u.actor.actorNum = MAX_ACTORS;
     memset(actor, 0xF0u, sizeof(actor_s));
     actor->inuse = 0;
 }
@@ -593,10 +629,12 @@ void __cdecl Actor_FreeExpendable()
     actor_s *pExpendable; // [esp+34h] [ebp-18h]
     actor_s *actor; // [esp+38h] [ebp-14h]
     gentity_s *player; // [esp+3Ch] [ebp-10h]
+    gentity_s *expendableEnt;
+    sentient_s *expendableSentient;
     float vDelta[3]; // [esp+40h] [ebp-Ch]
 
     Com_Printf(18, "^3trying to delete somebody to make room for spawned AI (time %d)\n", level.time);
-    player = G_Find(0, 356, scr_const.player);
+    player = G_Find(0, offsetof(gentity_s, classname), scr_const.player);
     if ( !player && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp", 634, 0, "%s", "player") )
         __debugbreak();
     if ( !player->client
@@ -732,11 +770,15 @@ void __cdecl Actor_FreeExpendable()
     }
     if ( !pExpendable )
         Com_Error(ERR_DROP, "Tried to force spawning of an AI when all AI slots are used by undeletable AI");
-    Com_Printf(18, "^3deleting entity %i\n", pExpendable->ent->s.number);
+    expendableEnt = pExpendable->ent;
+    expendableSentient = pExpendable->sentient;
+    Com_Printf(18, "^3deleting entity %i\n", expendableEnt->s.number);
     Actor_ClearPath(pExpendable);
-    Scr_Notify(pExpendable->ent, scr_const.death, 0);
-    G_FreeEntity(pExpendable->ent);
-    if ( pExpendable->ent->actor
+    Scr_Notify(expendableEnt, scr_const.death, 0);
+    // G_FreeEntity only releases the entity and sentient. Release the actor-pool
+    // slot through Actor_Free first so the next Actor_Alloc cannot reuse live state.
+    Actor_Free(pExpendable);
+    if ( expendableEnt->actor
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     753,
@@ -746,7 +788,7 @@ void __cdecl Actor_FreeExpendable()
     {
         __debugbreak();
     }
-    if ( pExpendable->ent->sentient
+    if ( expendableEnt->sentient
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     754,
@@ -766,7 +808,7 @@ void __cdecl Actor_FreeExpendable()
     {
         __debugbreak();
     }
-    if ( pExpendable->sentient->inuse
+    if ( expendableSentient->inuse
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     757,
@@ -776,6 +818,7 @@ void __cdecl Actor_FreeExpendable()
     {
         __debugbreak();
     }
+    G_FreeEntity(expendableEnt);
 }
 
 bool __cdecl Actor_IsDeletable(actor_s *actor)
@@ -815,7 +858,7 @@ int __cdecl G_GetActorIndex(actor_s *actor)
     {
         __debugbreak();
     }
-    if ( actor - level.actors >= 16
+    if ( actor - level.actors >= MAX_ACTORS
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     782,
@@ -854,10 +897,105 @@ XAnimTree_s *__cdecl G_GetActorAnimTree(actor_s *actor)
     return actor->ent->pAnimTree;
 }
 
+void __cdecl Actor_BeginPrediction(actor_s *actor)
+{
+    if (!actor || !actor->inuse || !actor->ent)
+        Scr_Error("beginPrediction requires a live actor");
+    if (s_actorPredictionActor)
+        Scr_Error("beginPrediction already called");
+
+    const unsigned int actorIndex = G_GetActorIndex(actor);
+    XAnimTree_s *animTree = G_GetActorAnimTree(actor);
+    if (!animTree || !animTree->anims)
+        Scr_Error("beginPrediction requires an actor animation tree");
+
+    ActorPredictionBackup &backup = s_actorPredictionBackups[actorIndex];
+    if (backup.animTree && backup.anims != animTree->anims)
+    {
+        XAnimFreeTree(backup.animTree, nullptr);
+        backup.animTree = nullptr;
+        backup.anims = nullptr;
+    }
+    if (!backup.animTree)
+    {
+        backup.animTree = XAnimCreateTree(
+            animTree->anims, (void *(__cdecl *)(int))Hunk_AllocXAnimServer);
+        if (!backup.animTree)
+            Com_Error(ERR_DROP, "Could not allocate actor prediction animation tree");
+        backup.anims = animTree->anims;
+    }
+
+    XAnimCloneAnimTree(animTree, backup.animTree);
+    backup.animMode = actor->eAnimMode;
+    backup.scriptSetAnimMode = actor->eScriptSetAnimMode;
+    backup.useGoalWeight = actor->bUseGoalWeight;
+    backup.physics = actor->Physics;
+    backup.scriptOrient = actor->ScriptOrient;
+    backup.codeOrient = actor->CodeOrient;
+    backup.desiredBodyYaw = actor->fDesiredBodyYaw;
+    Vec3Copy(actor->ent->r.currentOrigin, backup.currentOrigin);
+    Vec3Copy(actor->ent->r.currentAngles, backup.currentAngles);
+    Vec3Copy(actor->vLookForward, backup.lookForward);
+    Vec3Copy(actor->vLookRight, backup.lookRight);
+    Vec3Copy(actor->vLookUp, backup.lookUp);
+    s_actorPredictionActor = actor;
+}
+
+void __cdecl Actor_EndPrediction(actor_s *actor)
+{
+    if (!actor || s_actorPredictionActor != actor)
+        Scr_Error("endPrediction does not match beginPrediction");
+
+    const unsigned int actorIndex = G_GetActorIndex(actor);
+    ActorPredictionBackup &backup = s_actorPredictionBackups[actorIndex];
+    XAnimTree_s *animTree = G_GetActorAnimTree(actor);
+    if (!backup.animTree || !animTree || backup.anims != animTree->anims)
+        Com_Error(ERR_DROP, "Actor prediction animation tree changed before endPrediction");
+
+    XAnimCloneAnimTree(backup.animTree, animTree);
+    XAnimClearTree(backup.animTree);
+    actor->eAnimMode = backup.animMode;
+    actor->eScriptSetAnimMode = backup.scriptSetAnimMode;
+    actor->bUseGoalWeight = backup.useGoalWeight;
+    actor->Physics = backup.physics;
+    actor->ScriptOrient = backup.scriptOrient;
+    actor->CodeOrient = backup.codeOrient;
+    actor->fDesiredBodyYaw = backup.desiredBodyYaw;
+    Vec3Copy(backup.currentOrigin, actor->ent->r.currentOrigin);
+    Vec3Copy(backup.currentAngles, actor->ent->r.currentAngles);
+    Vec3Copy(backup.lookForward, actor->vLookForward);
+    Vec3Copy(backup.lookRight, actor->vLookRight);
+    Vec3Copy(backup.lookUp, actor->vLookUp);
+    s_actorPredictionActor = nullptr;
+}
+
+void __cdecl Actor_PredictionShutdown()
+{
+    if (s_actorPredictionActor)
+    {
+        ActorPredictionBackup &backup = s_actorPredictionBackups[G_GetActorIndex(s_actorPredictionActor)];
+        if (backup.animTree)
+            XAnimClearTree(backup.animTree);
+        s_actorPredictionActor = nullptr;
+    }
+    for (ActorPredictionBackup &backup : s_actorPredictionBackups)
+    {
+        if (backup.animTree)
+        {
+            XAnimFreeTree(backup.animTree, nullptr);
+            backup.animTree = nullptr;
+            backup.anims = nullptr;
+        }
+    }
+}
+
 void __cdecl Actor_SetDefaults(actor_s *actor)
 {
     Actor_SetDefaultState(actor);
     actor->species = AI_SPECIES_HUMAN;
+    // Match stock CoD4 Actor_Alloc: actors may choose any stance unless a
+    // map script or the current path explicitly restricts them.
+    actor->eAllowedStances = STANCE_ANY;
     actor->talkToSpecies = -1;
     // BO1 actor_mp.cpp's SP/MP defaults both use this collision content mask.
     actor->deathContents = 0x04002000;
@@ -995,6 +1133,9 @@ void __cdecl Actor_InitAnimScript(actor_s *self)
         __debugbreak();
     }
     ent = self->ent;
+    Com_Printf(CON_CHANNEL_SERVER,
+        "T4 actor anim init enter: entity %u species %d state %d stateLevel %d.\n",
+        ent->s.number, self->species, self->eState[0], self->stateLevel);
     // WaW's zombie aitype scripts expose the stock script species "human".
     // ActorScr_SetSpecies normally translates that value to the zombie
     // thinker, but some map-spawned actors reach finish-spawning before that
@@ -1020,7 +1161,11 @@ void __cdecl Actor_InitAnimScript(actor_s *self)
             self->species, classname);
     }
     hThread = Scr_ExecEntThread(self->ent, g_animScriptTable[self->species]->init.func, 0);
+    Com_Printf(CON_CHANNEL_SERVER, "T4 actor anim init script returned: entity %u thread %u.\n", ent->s.number, hThread);
     Scr_FreeThread(hThread, SCRIPTINSTANCE_SERVER);
+    Com_Printf(CON_CHANNEL_SERVER,
+        "T4 actor anim init script freed: entity %u species %d state %d stateLevel %d.\n",
+        ent->s.number, self->species, self->eState[0], self->stateLevel);
     if ( self->stateLevel
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
@@ -1107,7 +1252,7 @@ actor_s *__fastcall Actor_FirstActor(int iTeamFlags)
     {
         __debugbreak();
     }
-    for ( i = 0; i < 16; ++i )
+    for ( i = 0; i < MAX_ACTORS; ++i )
     {
         if ( level.actors[i].inuse )
         {
@@ -1147,7 +1292,7 @@ actor_s *__fastcall Actor_NextActor(actor_s *pPrevActor, int iTeamFlags)
     {
         __debugbreak();
     }
-    if ( (pPrevActor < level.actors || pPrevActor >= &level.actors[16])
+    if ( (pPrevActor < level.actors || pPrevActor >= &level.actors[MAX_ACTORS])
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     1017,
@@ -1167,7 +1312,7 @@ actor_s *__fastcall Actor_NextActor(actor_s *pPrevActor, int iTeamFlags)
     {
         __debugbreak();
     }
-    for ( i = pPrevActor - level.actors + 1; i < 16; ++i )
+    for ( i = pPrevActor - level.actors + 1; i < MAX_ACTORS; ++i )
     {
         if ( level.actors[i].inuse )
         {
@@ -1455,13 +1600,11 @@ void __cdecl Actor_Think(gentity_s *self)
     actor_s *actor; // [esp+58h] [ebp-8h]
     bool anglesChanged; // [esp+5Fh] [ebp-1h]
     int savedregs; // [esp+60h] [ebp+0h] BYREF
-
     callThinkCounter = 0;
     if ( g_ai->current.enabled )
     {
         iassert(self);
         actor = self->actor;
-
         iassert(actor);
         iassert(actor->inuse);
 
@@ -1486,6 +1629,15 @@ void __cdecl Actor_Think(gentity_s *self)
             while ( result == ACTOR_THINK_REPEAT )
             {
                 result = Actor_CallThink(actor);
+                if (!actor->inuse || actor->ent != self || self->actor != actor || !self->r.inuse
+                    || !actor->sentient || self->sentient != actor->sentient
+                    || !actor->sentient->inuse || actor->sentient->ent != self)
+                {
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "Actor_Think stopped after entity %u was removed during its think callback at time %d.\n",
+                        self->s.number, level.time);
+                    return;
+                }
                 callThinkCounter++;
                 iassert(callThinkCounter < ACTOR_CALL_THINK_REPEAT_MAX);
             }
@@ -1520,7 +1672,6 @@ void __cdecl Actor_Think(gentity_s *self)
                 SV_LinkEntity(self);
                 Actor_PostPhysics(&actor->Physics);
             }
-
             if ( Sentient_NearestNodeDirty(actor->sentient, originChanged) )
                 Sentient_InvalidateNearestNode(actor->sentient);
 
@@ -1924,7 +2075,7 @@ int __cdecl Actor_UpdateActorInfo(gentity_s *ent)
         __debugbreak();
     }
     actorNum = G_GetActorIndex(actor);
-    if ( actorNum >= 0x10
+    if ( actorNum >= MAX_ACTORS
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     1523,
@@ -2840,8 +2991,8 @@ void __fastcall Actor_InitMove(actor_s *self)
         __debugbreak();
     }
     self->Physics.iTraceMask = 0x2820011;
-    self->Physics.iHitEntnum = 1023;
-    self->Physics.groundEntNum = 1022;
+    self->Physics.iHitEntnum = Com_CurrentEntityNoneNumber();
+    self->Physics.groundEntNum = Com_CurrentEntityWorldNumber();
     mins = self->ent->r.mins;
     self->Physics.vMins[0] = *mins;
     self->Physics.vMins[1] = mins[1];
@@ -3097,7 +3248,7 @@ int __fastcall Actor_PhysicsAndDodge(actor_s *self)
         self->ent->flags &= static_cast<gentityFlags_t>(0xE7FFFFFFu);
         return 0;
     }
-    if ( self->Physics.iHitEntnum == 1023 )
+    if ( self->Physics.iHitEntnum == Com_CurrentEntityNoneNumber() )
     {
         self->ent->flags &= static_cast<gentityFlags_t>(0xE7FFFFFFu);
         return 1;
@@ -3165,7 +3316,7 @@ int __fastcall Actor_PhysicsAndDodge(actor_s *self)
         bDoFailsafe = 0;
     }
     self->ent->flags |= static_cast<gentityFlags_t>(newFlags);
-    if ( self->Physics.iHitEntnum == 1023 )
+    if ( self->Physics.iHitEntnum == Com_CurrentEntityNoneNumber() )
     {
 LABEL_56:
         self->Physics.iHitEntnum = iHitEntnum;
@@ -3202,7 +3353,7 @@ LABEL_56:
         self->Path.wDodgeCount = -1;
     if ( !bDoFailsafe )
     {
-        self->Physics.iHitEntnum = 1023;
+        self->Physics.iHitEntnum = Com_CurrentEntityNoneNumber();
         return 1;
     }
     if ( level.gentities[iHitEntnum].sentient )
@@ -3365,14 +3516,14 @@ int __fastcall Actor_PhysicsMoveAway(actor_s *self)
         {
             return 1;
         }
-        else if ( self->Physics.groundEntNum == 1023 )
+        else if ( self->Physics.groundEntNum == Com_CurrentEntityNoneNumber() )
         {
             return 1;
         }
         else
         {
             NUM_ATTEMPTS = 2;
-            for ( i = 0; i < 2 && self->Physics.iHitEntnum != 1023; ++i )
+            for ( i = 0; i < 2 && self->Physics.iHitEntnum != Com_CurrentEntityNoneNumber(); ++i )
             {
                 Vec2Normalize(self->Physics.vHitNormal);
                 length = length * 0.75;
@@ -3497,7 +3648,7 @@ int __cdecl Actor_MoveAwayNoWorse(actor_s *self)
     int i; // [esp+28h] [ebp-4h]
 
     bResult = 1;
-    for ( i = 0; i < 16; ++i )
+    for ( i = 0; i < MAX_ACTORS; ++i )
     {
         other = &level.actors[i];
         if ( other->inuse
@@ -3835,7 +3986,7 @@ bool __fastcall Actor_FindPathToGoalDirectInternal(actor_s *self)
     else
         stepheight = 18.0f;
     pNodeTo2 = Path_FindCloseNode(eTeam, pNodeTo, vNewGoalPos, 1);
-    Path_PredictionTrace(pNodeTo2->constant.vOrigin, vNewGoalPos, 1023, 0x820011, vGoalPos, stepheight, 1);
+    Path_PredictionTrace(pNodeTo2->constant.vOrigin, vNewGoalPos, Com_CurrentEntityNoneNumber(), 0x820011, vGoalPos, stepheight, 1);
     if ( Actor_PointAtGoal(vGoalPos, &self->codeGoal) )
     {
         pNodeTo = pNodeTo2;
@@ -4558,7 +4709,7 @@ bool __fastcall Actor_SkipPathEndActions(actor_s *self)
     }
     if ( self->Path.iPathEndTime )
         return 0;
-    if ( !self->Physics.bHasGroundPlane && self->Physics.groundEntNum == 1023 )
+    if ( !self->Physics.bHasGroundPlane && self->Physics.groundEntNum == Com_CurrentEntityNoneNumber() )
         return 1;
     if ( !Path_AttemptedCompleteLookahead(&self->Path) )
         return 1;
@@ -4732,7 +4883,7 @@ void __fastcall Actor_CheckCollisions(actor_s *self)
         vOrgSelf[2] = currentOrigin[2];
         v1 = self->pAnimScriptFunc == &g_animScriptTable[self->species]->grenade_cower || Actor_AtClaimNode(self);
         bDontDisturb = v1;
-        for ( i = 0; i < 16; ++i )
+        for ( i = 0; i < MAX_ACTORS; ++i )
         {
             other = &level.actors[i];
             if ( other->inuse

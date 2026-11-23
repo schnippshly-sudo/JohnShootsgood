@@ -336,7 +336,7 @@ char __fastcall Actor_GetAnglesToLikelyEnemyPath(actor_s *self)
     pFacingEnemy = 0;
     fMinDistSqrd = FLT_MAX;
     enemy = level.sentients;
-    for ( i = 0; i < 48; ++i )
+    for ( i = 0; i < MAX_SENTIENTS; ++i )
     {
         if ( enemy->inuse
             && ((1 << eTeam) & (1 << enemy->eTeam)) != 0

@@ -12,6 +12,7 @@
 
 #ifdef KISAK_MP
 #include <game_mp/g_main_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <cgame_mp/cg_local_mp.h>
 #elif KISAK_SP
 #include <game/g_local.h>
@@ -40,6 +41,9 @@ uint32_t bg_lastParsedWeaponIndex;
 
 namespace
 {
+    bool bg_weaponDefStringRefsOwnedByFileLoader[ARRAY_COUNT(bg_weaponDefs)] = {};
+    bool s_lastWeaponDefLoadOwnsFileStrings = false;
+
     WeaponDef *BG_BuildT4GameplayWeaponDef(const char *requestedName)
     {
         T4OatWeaponGameplayData source;
@@ -123,6 +127,8 @@ namespace
 
         if (source.penetrateType < PENETRATE_TYPE_NONE || source.penetrateType >= PENETRATE_TYPE_COUNT
             || source.offhandClass < OFFHAND_CLASS_NONE || source.offhandClass >= OFFHAND_CLASS_COUNT
+            || source.ammoCounterClip < AMMO_COUNTER_CLIP_NONE
+            || source.ammoCounterClip >= AMMO_COUNTER_CLIP_COUNT
             || source.stance < WEAPSTANCE_STAND || source.stance >= WEAPSTANCE_NUM
             || source.locationDamageMultipliers.size()
                 != sizeof(((WeaponDef *)nullptr)->locationDamageMultipliers) / sizeof(float))
@@ -196,6 +202,7 @@ namespace
         out->inventoryType = inventoryType;
         out->fireType = fireType;
         out->offhandClass = static_cast<OffhandClass>(source.offhandClass);
+        out->ammoCounterClip = static_cast<ammoCounterClipType_t>(source.ammoCounterClip);
         out->stance = static_cast<weapStance_t>(source.stance);
         out->playerAnimType = source.playerAnimType;
         out->iStartAmmo = source.script.startAmmo;
@@ -452,6 +459,9 @@ void __cdecl BG_FreeWeaponDefStrings()
 
     for (i = 1; i <= bg_lastParsedWeaponIndex; ++i)
     {
+        if (!bg_weaponDefStringRefsOwnedByFileLoader[i])
+            continue;
+
         weapDef = bg_weaponDefs[i];
         iassert(weapDef);
 
@@ -467,6 +477,7 @@ void __cdecl BG_FreeWeaponDefStrings()
             if (weapDef->notetrackSoundMapValues[ja])
                 SL_RemoveRefToString(weapDef->notetrackSoundMapValues[ja]);
         }
+        bg_weaponDefStringRefsOwnedByFileLoader[i] = false;
     }
 }
 
@@ -485,6 +496,8 @@ void __cdecl BG_ClearWeaponDef()
     int itemIdx; // [esp+0h] [ebp-4h]
 
     iassert(bg_lastParsedWeaponIndex == 0);
+    memset(bg_weaponDefStringRefsOwnedByFileLoader, 0,
+        sizeof(bg_weaponDefStringRefsOwnedByFileLoader));
 
     bg_weaponDefs[0] = BG_LoadDefaultWeaponDef();
     bg_weapAmmoTypes[0] = bg_weaponDefs[0];
@@ -708,6 +721,7 @@ uint32_t __cdecl BG_SetupWeaponDef(WeaponDef *weapDef, void(__cdecl *regWeap)(ui
 
     weapIndex = bg_lastParsedWeaponIndex;
     bg_weaponDefs[bg_lastParsedWeaponIndex] = weapDef;
+    bg_weaponDefStringRefsOwnedByFileLoader[weapIndex] = s_lastWeaponDefLoadOwnsFileStrings;
     BG_SetupWeaponIndex(weapIndex);
     BG_SetupWeaponAlts(weapIndex, regWeap);
 
@@ -4833,6 +4847,8 @@ bool __cdecl BG_ThrowingBackGrenade(const playerState_s *ps)
 
 WeaponDef *__cdecl BG_LoadWeaponDef(const char *name)
 {
+    s_lastWeaponDefLoadOwnsFileStrings = false;
+
     // WaW co-op is hosted by the MP executable, whose ordinary load-object
     // path only searches CoD4 weapons/mp. Prefer the retained native T4 asset
     // and adapt its real gameplay values before either engine loader can
@@ -4840,9 +4856,20 @@ WeaponDef *__cdecl BG_LoadWeaponDef(const char *name)
     if (DB_IsT4CoopSession() && DB_T4OatFindWeapon(name))
         return BG_BuildT4GameplayWeaponDef(name);
 
+#ifdef KISAK_MP
+    // IW3 campaign weapons are supplied by retail fastfiles. The campaign
+    // mod directory holds support zones, so its presence must not select the
+    // load-object path, which falls back to defaultweapon_mp for these assets.
+    if (IsFastFileLoad() && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        return BG_LoadWeaponDef_FastFile(name);
+#endif
+
 #ifndef DEDICATED
     if (*(_BYTE *)fs_gameDirVar->current.integer || !IsFastFileLoad())
+    {
+        s_lastWeaponDefLoadOwnsFileStrings = true;
         return BG_LoadWeaponDef_LoadObj(name);
+    }
     else
         return BG_LoadWeaponDef_FastFile(name);
 #else

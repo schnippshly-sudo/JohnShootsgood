@@ -17,6 +17,54 @@
 #include <game/g_local.h>
 #endif
 
+const statement_s *g_releaseBuildStatement;
+static const statement_s *s_reportedExpressionErrors[32];
+static int s_reportedExpressionErrorCount;
+
+static void UI_LogExpressionErrorContext(const char *reason)
+{
+    const statement_s *statement = g_releaseBuildStatement;
+    if (!statement || !statement->entries || s_reportedExpressionErrorCount >= ARRAYSIZE(s_reportedExpressionErrors))
+        return;
+
+    for (int i = 0; i < s_reportedExpressionErrorCount; ++i)
+    {
+        if (s_reportedExpressionErrors[i] == statement)
+            return;
+    }
+    s_reportedExpressionErrors[s_reportedExpressionErrorCount++] = statement;
+
+    Com_PrintError(CON_CHANNEL_UI, "UI expression failure (%s): statement %p, %d entries\n",
+        reason, statement, statement->numEntries);
+    for (int i = 0; i < statement->numEntries; ++i)
+    {
+        const expressionEntry *entry = statement->entries[i];
+        if (!entry)
+            continue;
+        if (entry->type == 0)
+        {
+            const int op = entry->data.op;
+            Com_PrintError(CON_CHANNEL_UI, "  expression token %d: operator %d (%s)\n",
+                i, op, op >= 0 && op < 81 && g_expOperatorNames[op] ? g_expOperatorNames[op] : "invalid");
+        }
+        else if (entry->type == 1)
+        {
+            const Operand &operand = entry->data.operand;
+            if (operand.dataType == VAL_STRING)
+                Com_PrintError(CON_CHANNEL_UI, "  expression token %d: string '%s'\n", i,
+                    operand.internals.string ? operand.internals.string : "<null>");
+            else if (operand.dataType == VAL_FLOAT)
+                Com_PrintError(CON_CHANNEL_UI, "  expression token %d: float %.6g\n", i, operand.internals.floatVal);
+            else
+                Com_PrintError(CON_CHANNEL_UI, "  expression token %d: integer %d\n", i, operand.internals.intVal);
+        }
+        else
+        {
+            Com_PrintError(CON_CHANNEL_UI, "  expression token %d: unknown entry type %d\n", i, entry->type);
+        }
+    }
+}
+
 int s_operatorPrecedence[81] =
 {
   2147483647,
@@ -573,6 +621,7 @@ char __cdecl GetOperand(OperandStack *dataStack, Operand *data)
     }
     else
     {
+            UI_LogExpressionErrorContext("missing operand");
         Com_PrintError(CON_CHANNEL_UI, "Error: Invalid operation - missing parameter inside function or parenthesis\n");
         dataStack->numOperandLists = 1;
         dataStack->stack[0].operandCount = 1;
@@ -601,6 +650,7 @@ char __cdecl GetOperandList(OperandStack *dataStack, OperandList *list)
     }
     else
     {
+        UI_LogExpressionErrorContext("missing operand list");
         Com_PrintError(CON_CHANNEL_UI, "Error: Invalid operation - missing parameter inside function or parenthesis\n");
         dataStack->numOperandLists = 1;
         memcpy(list, dataStack, sizeof(OperandList));
@@ -669,7 +719,10 @@ void __cdecl RunOp(int localClientNum, OperatorStack *opStack, OperandStack *dat
             RunOp(localClientNum, opStack, dataStack);
         } while (!OpPairsWithRightParen(op));
         if (!OpPairsWithRightParen(op))
+        {
+            UI_LogExpressionErrorContext("unmatched right parenthesis");
             Com_PrintError(CON_CHANNEL_UI, "Error: found ')' but couldn't find what it was closing\n");
+        }
         return;
     case OP_MULTIPLY:
     case OP_DIVIDE:
@@ -2585,7 +2638,6 @@ char *__cdecl GetExpressionResultString(int localClientNum, const statement_s *s
     return resultString_2;
 }
 
-const statement_s *g_releaseBuildStatement;
 Operand *__cdecl EvaluateExpression(int localClientNum, const statement_s *statement, Operand *result)
 {
     expressionEntry *v4; // [esp+0h] [ebp-14BCh]
@@ -2633,6 +2685,7 @@ Operand *__cdecl EvaluateExpression(int localClientNum, const statement_s *state
             }
             else
             {
+                UI_LogExpressionErrorContext("stray operands");
                 Com_PrintError(CON_CHANNEL_UI, "Error: More than one operand in expression result\n");
                 return 0;
             }
@@ -2646,6 +2699,7 @@ Operand *__cdecl EvaluateExpression(int localClientNum, const statement_s *state
     }
     else
     {
+        UI_LogExpressionErrorContext("stray operands");
         Com_PrintError(CON_CHANNEL_UI, "Error: stray operands in expression\n");
         return 0;
     }

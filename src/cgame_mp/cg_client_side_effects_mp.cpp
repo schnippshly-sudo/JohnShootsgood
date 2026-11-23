@@ -47,7 +47,8 @@ void __cdecl CG_StartClientSideEffects(int32_t localClientNum)
         mapname = Dvar_GetString("mapname");
         if (!mapname || !*mapname)
             MyAssertHandler(".\\cgame_mp\\cg_client_side_effects_mp.cpp", 563, 0, "%s", "mapname && mapname[0]");
-        Com_sprintf(fxfilename, 0x100u, "maps/mp/%s_fx.gsc", mapname);
+        const char *mapFxNamespace = DB_IsIW3CampaignSession() ? "maps" : "maps/mp";
+        Com_sprintf(fxfilename, sizeof(fxfilename), "%s/%s_fx.gsc", mapFxNamespace, mapname);
         CG_LoadClientEffectMapping(fxfilename);
         Com_sprintf(fxfilename, 0x100u, "maps/createfx/%s_fx.gsc", mapname);
         CG_LoadClientEffects(localClientNum, fxfilename);
@@ -79,6 +80,8 @@ void __cdecl CG_LoadClientEffects(int32_t localClientNum, const char *filename)
         CG_LoadClientEffects_LoadObj(localClientNum, filename);
 }
 
+const char *__cdecl CG_SkipClientExploderEntry(const char *line);
+
 void __cdecl CG_ParseClientEffects(int32_t localClientNum, char *buffer)
 {
     char errorText[128]; // [esp+0h] [ebp-88h] BYREF
@@ -97,21 +100,30 @@ void __cdecl CG_ParseClientEffects(int32_t localClientNum, char *buffer)
                     line = CG_SkipLineStartingWith((char *)line, "//");
                 while (line && *line != 125 && *line)
                 {
-                    if (CG_MatchLineStartingWith(line, "ent = maps\\mp\\_createfx::createLoopSound();"))
+                    if (CG_MatchLineStartingWith(line, "ent = maps\\mp\\_createfx::createLoopSound();") ||
+                        CG_MatchLineStartingWith(line, "ent = maps\\_createfx::createLoopSound();"))
                     {
                         line = CG_ParseSound(localClientNum, (char *)line);
                         if (!line)
                             return;
                     }
+                    else if (CG_MatchLineStartingWith(line, "ent = maps\\_utility::createExploder( "))
+                    {
+                        // Exploder entries register server-triggered effects. They are
+                        // driven by the campaign script and are not client-side placements.
+                        line = CG_SkipClientExploderEntry(line);
+                        if (!line)
+                            return;
+                    }
                     else
                     {
-                        if (!CG_MatchLineStartingWith(line, "ent = maps\\mp\\_utility::createOneshotEffect( "))
+                        if (!CG_MatchLineStartingWith(line, "ent = maps\\mp\\_utility::createOneshotEffect( ") &&
+                            !CG_MatchLineStartingWith(line, "ent = maps\\_utility::createOneshotEffect( "))
                         {
                             I_strncpyz(errorText, (char *)line, 128);
                             Com_PrintError(
                                 CON_CHANNEL_ERROR,
-                                "Expected 'ent = maps\\mp\\_createfx::createLoopSound();' or 'ent = maps\\mp\\_utility::createOneshotEffe"
-                                "ct' instead of '%s' in map's effect file\n",
+                                "Expected a supported client effect entry instead of '%s' in map's effect file\n",
                                 errorText);
                             return;
                         }
@@ -188,6 +200,14 @@ bool __cdecl CG_MatchLineStartingWith(const char *line, const char *startLine)
     return I_strncmp(startLine, line, strlen(startLine)) == 0;
 }
 
+const char *__cdecl CG_SkipClientExploderEntry(const char *line)
+{
+    line = CG_SkipRestOfLine(line);
+    while (line && *line && *line != '}' && !CG_MatchLineStartingWith(line, "ent = "))
+        line = CG_SkipRestOfLine(line);
+    return line;
+}
+
 const char *__cdecl CG_ParseSound(int32_t localClientNum, char *line)
 {
     float origin[3]; // [esp+0h] [ebp-11Ch] BYREF
@@ -201,7 +221,10 @@ const char *__cdecl CG_ParseSound(int32_t localClientNum, char *line)
     char *linef; // [esp+128h] [ebp+Ch]
     const char *lineg; // [esp+128h] [ebp+Ch]
 
-    linea = (char *)CG_SkipLine(line, "ent = maps\\mp\\_createfx::createLoopSound();");
+    if (CG_MatchLineStartingWith(line, "ent = maps\\mp\\_createfx::createLoopSound();"))
+        linea = (char *)CG_SkipLine(line, "ent = maps\\mp\\_createfx::createLoopSound();");
+    else
+        linea = (char *)CG_SkipLine(line, "ent = maps\\_createfx::createLoopSound();");
     if (!linea)
         return 0;
     lineb = CG_SkipText(linea, "ent.v[ \"origin\" ] = (");
@@ -313,7 +336,10 @@ char *__cdecl CG_ParseEffect(int32_t localClientNum, char *line)
     char *linei; // [esp+294h] [ebp+Ch]
     char *linej; // [esp+294h] [ebp+Ch]
 
-    linea = (char *)CG_SkipLineStartingWith(line, "ent = maps\\mp\\_utility::createOneshotEffect( ");
+    if (CG_MatchLineStartingWith(line, "ent = maps\\mp\\_utility::createOneshotEffect( "))
+        linea = (char *)CG_SkipLineStartingWith(line, "ent = maps\\mp\\_utility::createOneshotEffect( ");
+    else
+        linea = (char *)CG_SkipLineStartingWith(line, "ent = maps\\_utility::createOneshotEffect( ");
     if (!linea)
         return 0;
     lineb = CG_SkipText(linea, "ent.v[ \"origin\" ] = (");
@@ -447,6 +473,13 @@ void __cdecl CG_ParseClientEffectMapping(const char *buffer)
             if (!line)
                 return;
             line = CG_SkipWhiteSpace(line);
+            if (CG_MatchLineStartingWith(line, "["))
+            {
+                // Nested campaign effect dictionaries are consumed by the GSC
+                // runtime. The client mapping table only stores flat effect IDs.
+                line = CG_SkipRestOfLine(line);
+                continue;
+            }
             line = CG_SkipText((char *)line, "=");
             if (!line)
                 return;

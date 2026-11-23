@@ -858,6 +858,8 @@ struct server_t // server entity table uses MAX_GENTITIES for the active profile
 void __cdecl TRACK_sv_main();
 char *__cdecl SV_ExpandNewlines(char *in);
 void __cdecl SV_AddServerCommand(client_t *client, svscmd_type type, char *cmd);
+void __cdecl SV_ClearDeferredServerCommands(client_t *client);
+void __cdecl SV_DrainDeferredServerCommands(client_t *client);
 int __cdecl SV_CanReplaceServerCommand(client_t *client, const char *cmd);
 bool __cdecl SV_IsFirstTokenEqual(const char *str1, const char *str2);
 void __cdecl SV_CullIgnorableServerCommands(client_t *client);
@@ -877,7 +879,9 @@ void __cdecl SV_UpdatePerformanceFrame(float time);
 void __cdecl SV_BotUserMove(client_t *cl);
 void __cdecl SV_BotSetUsercmdMovement(int clientNum, int forward, int right);
 void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed);
+bool __cdecl SV_BotSetUsercmdWeapon(int clientNum, int weaponIndex);
 void __cdecl SV_BotClearUsercmd(int clientNum);
+void __cdecl SV_BotResetUsercmd(int clientNum);
 void __cdecl SV_UpdateBots();
 void __cdecl SV_WaitServer();
 void __cdecl SV_InitSnapshot();

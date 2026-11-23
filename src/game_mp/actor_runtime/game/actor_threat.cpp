@@ -6,6 +6,7 @@
 #include <game_mp/g_utils_mp.h>
 #include <game/bullet.h>
 #include <game/game_public.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include "actor_pain.h"
 #include "g_debug.h"
 
@@ -187,11 +188,16 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
     int iTeamFlags; // [esp+88h] [ebp-10h]
     sentient_info_t *pInfo; // [esp+8Ch] [ebp-Ch]
     int threat; // [esp+94h] [ebp-4h]
+    const bool allowCampaignActorEnemies = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
 
     PROF_SCOPED("Actor_UpdateThreat");
 
     iassert(self);
     iassert(self->sentient);
+
+    const bool traceCampaignThreat = allowCampaignActorEnemies
+        && ai_debugThreatSelection->current.enabled
+        && ai_debugEntIndex->current.integer == self->ent->s.number;
 
     if ( ai_threatUpdateInterval->current.integer )
     {
@@ -204,6 +210,16 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
     if ( ai_showPotentialThreatDir->current.enabled )
         Actor_PotentialThreat_Debug(self);
     scriptTargetEnt = Actor_GetScriptTargetEntity(self);
+    if (traceCampaignThreat)
+    {
+        const gentity_s *currentTarget = Actor_GetTargetEntity(self);
+        Com_Printf(CON_CHANNEL_AI,
+            "BogB threat update actor %u team %d state %d level %d ignoreAll=%d scriptTarget=%d currentTarget=%d weapon=%s time=%d.\n",
+            self->ent->s.number, self->sentient->eTeam, self->eState[self->stateLevel], self->stateLevel,
+            self->sentient->bIgnoreAll, scriptTargetEnt ? scriptTargetEnt->s.number : -1,
+            currentTarget ? currentTarget->s.number : -1,
+            self->weaponName ? SL_ConvertToString(self->weaponName) : "<none>", level.time);
+    }
     if ( self->sentient->bIgnoreAll )
     {
         if ( Actor_GetTargetEntity(self) )
@@ -228,6 +244,12 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
         return;
     }
     iTeamFlags = 1 << Sentient_EnemyTeam(self->sentient->eTeam);
+    if (traceCampaignThreat)
+    {
+        Com_Printf(CON_CHANNEL_AI,
+            "BogB threat actor %u team %d scans enemy team mask 0x%x at %d.\n",
+            self->ent->s.number, self->sentient->eTeam, iTeamFlags, level.time);
+    }
     maxThreat = -2147483647;
     pScariestEnemy = 0;
     goodEnemyOnly = 0;
@@ -235,13 +257,34 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
     for ( enemy = Sentient_FirstSentient(iTeamFlags); enemy; enemy = Sentient_NextSentient(enemy, iTeamFlags) )
     {
         pInfo = &self->sentientInfo[enemy - level.sentients];
+        bool sameScriptOwnerActor = false;
+        if (traceCampaignThreat)
+        {
+            Com_Printf(CON_CHANNEL_AI,
+                "BogB threat candidate actor %u -> entity %u class %s team %d actor=%d known=%d visible=%d ignoreMe=%d groups=%d/%d groupBias=%d flags=0x%x.\n",
+                self->ent->s.number, enemy->ent->s.number,
+                enemy->ent->classname ? SL_ConvertToString(enemy->ent->classname) : "<none>",
+                enemy->eTeam, enemy->ent->actor != nullptr, pInfo->lastKnownPosTime > 0,
+                pInfo->VisCache.bVisible, enemy->bIgnoreMe, enemy->iThreatBiasGroupIndex,
+                self->sentient->iThreatBiasGroupIndex,
+                Actor_GetThreatBias(enemy->iThreatBiasGroupIndex, self->sentient->iThreatBiasGroupIndex),
+                enemy->ent->flags);
+        }
         if ( self->sentientInfo[enemy - level.sentients].lastKnownPosTime <= 0 )
         {
             DebugThreatStringSimple(self, enemy->ent, (char*)"unaware", colorRed);
             continue;
         }
         if ( (enemy->ent->flags & 4) != 0 || Actor_CheckIgnore(self->sentient, enemy) )
+        {
+            if (traceCampaignThreat)
+                Com_Printf(CON_CHANNEL_AI,
+                    "BogB threat rejected actor %u -> entity %u: notarget=%d ignoreMe=%d groupBias=%d.\n",
+                    self->ent->s.number, enemy->ent->s.number, (enemy->ent->flags & 4) != 0,
+                    enemy->bIgnoreMe,
+                    Actor_GetThreatBias(enemy->iThreatBiasGroupIndex, self->sentient->iThreatBiasGroupIndex));
             goto LABEL_77;
+        }
         if ( enemy->ent->client && enemy->ent->client->sess.sessionState )
         {
             DebugThreatStringSimple(self, enemy->ent, (char *)"client not-playing", colorRed);
@@ -257,16 +300,23 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
                 DebugThreatStringSimple(self, enemy->ent, (char *)"client is owner", colorRed);
                 continue;
             }
-            if ( enemy->ent->actor
-                //&& EntHandle::isDefined(&self->sentient->scriptOwner)
+            sameScriptOwnerActor = enemy->ent->actor
                 && self->sentient->scriptOwner.isDefined()
-                //&& EntHandle::isDefined(&enemy->scriptOwner)
                 && enemy->scriptOwner.isDefined()
-                //&& (v3 = EntHandle::ent(&self->sentient->scriptOwner), v3 == EntHandle::ent(&enemy->scriptOwner))
-                && (v3 = self->sentient->scriptOwner.ent(), v3 == enemy->scriptOwner.ent())
-                || enemy->ent->actor )
+                && self->sentient->scriptOwner.ent() == enemy->scriptOwner.ent();
+            // The MP actor port inherited a multiplayer filter that rejects
+            // every actor entity as a threat. That is appropriate for the
+            // original MP actor modes, where actor targets are not used, but
+            // prevents CoD4 campaign Marines and Arabs from fighting each
+            // other. Campaign threat iteration has already restricted this
+            // list to Sentient_EnemyTeam; retain the same-owner safety check
+            // and admit hostile campaign actors through the normal SP threat
+            // scoring path.
+            if ( sameScriptOwnerActor || (enemy->ent->actor && !allowCampaignActorEnemies) )
             {
-                DebugThreatStringSimple(self, enemy->ent, (char *)"same owner so friendly", colorRed);
+                DebugThreatStringSimple(self, enemy->ent,
+                    sameScriptOwnerActor ? (char *)"same owner so friendly" : (char *)"actor target disabled",
+                    colorRed);
                 continue;
             }
             // These BO1 MP filters are for remote-control vehicles and the
@@ -288,6 +338,11 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
                 continue;
             }
             threat = Actor_UpdateSingleThreat(self, enemy);
+            if (traceCampaignThreat)
+                Com_Printf(CON_CHANNEL_AI,
+                    "BogB threat score actor %u -> entity %u score %d current=%d.\n",
+                    self->ent->s.number, enemy->ent->s.number, threat,
+                    enemy == Actor_GetTargetSentient(self));
             if ( threat == 0x80000000 )
             {
 LABEL_77:
@@ -334,6 +389,12 @@ LABEL_77:
         DebugThreatStringSimple(self, pScariestEnemy, (char *)"enemy", colorGreen);
     }
     Sentient_SetEnemy(self->sentient, pScariestEnemy, 1);
+    if (traceCampaignThreat)
+        Com_Printf(CON_CHANNEL_AI,
+            "BogB threat selected actor %u -> entity %d team %d.\n",
+            self->ent->s.number,
+            pScariestEnemy ? pScariestEnemy->s.number : -1,
+            pScariestEnemy && pScariestEnemy->sentient ? pScariestEnemy->sentient->eTeam : TEAM_FREE);
 }
 
 void __cdecl DebugThreatStringSimple(const actor_s *self, gentity_s *enemy, char *string, const float *color)

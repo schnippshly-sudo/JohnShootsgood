@@ -76,7 +76,8 @@ void __cdecl SV_LinkEntity(gentity_s *gEnt)
     {
         gEnt->s.solid = 0xFFFFFF;
     }
-    else if ((gEnt->r.contents & 0x2000001) != 0)
+    else if ((gEnt->r.contents & 0x2000001) != 0
+        || (gEnt->r.contents & CONTENTS_ACTOR) != 0)
     {
         i = (int)gEnt->r.maxs[0];
         if (i < 1)

@@ -1262,7 +1262,7 @@ void __cdecl G_SpawnItem(gentity_s *ent, const gitem_s *item)
 #ifdef KISAK_MP
     ent->r.contents = CONTENTS_ITEM | CONTENTS_ANY_TRIGGER;
     ent->r.contents |= CONTENTS_USE;
-    ent->s.index.brushmodel = LOWORD(ent->missile.travelDist);
+    ent->s.index.brushmodel = ent->item[0].index;
 #elif KISAK_SP
     ent->r.contents = CONTENTS_ITEM | CONTENTS_USE | CONTENTS_ANY_TRIGGER;
     ent->s.index.item = ent->item->index;

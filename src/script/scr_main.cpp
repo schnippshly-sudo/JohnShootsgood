@@ -14,11 +14,59 @@
 
 #undef GetObject
 
+namespace
+{
+    constexpr int32_t NullCodePos = -1;
+
+    bool TryGetOpcodeOffset(const char *pos, uint32_t &offset)
+    {
+        const auto start = reinterpret_cast<uintptr_t>(scrVarPub.programBuffer);
+        const auto address = reinterpret_cast<uintptr_t>(pos);
+        if (!start || address < start || address - start >= scrCompilePub.programLen)
+            return false;
+
+        offset = static_cast<uint32_t>(address - start);
+        return true;
+    }
+}
+
 bool Scr_IsInOpcodeMemory(char const* pos)
 {
     iassert(scrVarPub.programBuffer);
     iassert(pos);
-    return pos - scrVarPub.programBuffer < scrCompilePub.programLen;
+    uint32_t offset;
+    return TryGetOpcodeOffset(pos, offset);
+}
+
+bool Scr_TryEncodeCodePos(const char *pos, int32_t &offset)
+{
+    if (!pos)
+    {
+        offset = NullCodePos;
+        return true;
+    }
+
+    uint32_t byteOffset;
+    if (!TryGetOpcodeOffset(pos, byteOffset) || byteOffset > INT32_MAX)
+        return false;
+
+    offset = static_cast<int32_t>(byteOffset);
+    return true;
+}
+
+bool Scr_TryDecodeCodePos(int32_t offset, const char *&pos)
+{
+    if (offset == NullCodePos)
+    {
+        pos = nullptr;
+        return true;
+    }
+
+    if (!scrVarPub.programBuffer || offset < 0 || static_cast<uint32_t>(offset) >= scrCompilePub.programLen)
+        return false;
+
+    pos = scrVarPub.programBuffer + offset;
+    return true;
 }
 
 bool Scr_IsIdentifier(char const* token)

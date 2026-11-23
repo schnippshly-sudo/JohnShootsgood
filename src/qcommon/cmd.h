@@ -92,11 +92,16 @@ const char **__cdecl Cmd_GetAutoCompleteFileList(const char *cmdName, int *fileC
 
 int Cmd_LocalClientNum();
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
 void Cmd_RegisterNotification(const char *commandString, const char *notifyString);
 void Cmd_CheckNotify();
+#endif
+
+#ifdef KISAK_SP
 void Cmd_LoadNotifications(struct MemoryFile *memFile);
 void Cmd_SaveNotifications(struct MemoryFile *memFile);
+void Cmd_UnregisterAllNotifications();
+#elif defined(KISAK_MP)
 void Cmd_UnregisterAllNotifications();
 #endif
 

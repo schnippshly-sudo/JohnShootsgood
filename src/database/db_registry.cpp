@@ -50,13 +50,28 @@ struct DBReorderAssetEntry // sizeof=0x10
 #define POOLSIZE_XMODELPIECES   64
 #define POOLSIZE_PHYSPRESET     64
 #define POOLSIZE_XANIMPARTS     4096
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+// The MP bootstrap, IW3 campaign common zone, and a campaign map coexist.
+#define POOLSIZE_XMODEL         1536
+#define POOLSIZE_LOADED_SOUND   2048
+#define POOLSIZE_LOCALIZE_ENTRY 8192
+#define POOLSIZE_FX             640
+static GameWorldSp g_campaignGameWorld;
+#else
 #define POOLSIZE_XMODEL         1000
+#define POOLSIZE_LOADED_SOUND   1200
+#define POOLSIZE_LOCALIZE_ENTRY 6144
+#define POOLSIZE_FX             400
+#endif
 #define POOLSIZE_MATERIAL       2048
 #define POOLSIZE_TECHNIQUE_SET  1024 // 512 on SP (XBox?)
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+#define POOLSIZE_IMAGE          4096
+#else
 #define POOLSIZE_IMAGE          2400
+#endif
 #define POOLSIZE_SOUND          16'000
 #define POOLSIZE_SOUND_CURVE    64
-#define POOLSIZE_LOADED_SOUND   1200
 #define POOLSIZE_CLIPMAP        1
 #define POOLSIZE_CLIPMAP_PVS    1
 #define POOLSIZE_COMWORLD       1
@@ -68,14 +83,16 @@ struct DBReorderAssetEntry // sizeof=0x10
 #define POOLSIZE_UI_MAP         0
 #define POOLSIZE_FONT           16
 #define POOLSIZE_MENULIST       128
+#ifdef KISAK_UNIFIED_RUNTIME
+#define POOLSIZE_MENU           1024 // Keep both frontend menu sets resident across switches.
+#else
 #define POOLSIZE_MENU           640 // 512 on SP
-#define POOLSIZE_LOCALIZE_ENTRY 6144
+#endif
 // Unified CoD4/T4 sessions can have both games' weapon XAssets resident at
 // once. The gameplay/network weapon index remains capped separately at 128;
 // this pool only stores distinct database asset definitions.
 #define POOLSIZE_WEAPON         512
 #define POOLSIZE_SNDDRIVER_GLOBALS 1
-#define POOLSIZE_FX             400
 #define POOLSIZE_IMPACT_FX      4
 #define POOLSIZE_AITYPE         0
 #define POOLSIZE_MPTYPE         0
@@ -399,7 +416,12 @@ uint32_t volatile g_mainThreadBlocked;
 XAssetEntryPoolEntry *g_freeAssetEntryHead;
 
 uint16_t db_hashTable[32768];
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+// Loading IW3 campaign common over the MP bootstrap queues thousands of overrides.
+XAssetEntry *g_copyInfo[0x2000];
+#else
 XAssetEntry *g_copyInfo[0x800];
+#endif
 uint32_t g_copyInfoCount;
 XZone g_zones[ASSET_TYPE_COUNT]{ 0 };
 uint8_t g_zoneHandles[32];
@@ -582,7 +604,11 @@ void *DB_XAssetPool[ASSET_TYPE_COUNT] =
   &cm,
   &comWorld,
 #ifdef KISAK_MP
+#ifdef KISAK_UNIFIED_RUNTIME
+  &g_campaignGameWorld, // GAMEWORLD_SP
+#else
   NULL,         // GAMEWORLD_SP
+#endif
   &gameWorldMp, // GAMEWORLD_MP
 #elif KISAK_SP
   &gameWorldSp, // GAMEWORLD_SP
@@ -611,28 +637,28 @@ void *DB_XAssetPool[ASSET_TYPE_COUNT] =
 void __cdecl TRACK_db_registry()
 {
     track_static_alloc_internal(db_hashTable, 0x10000, "db_hashTable", 10);
-    track_static_alloc_internal(g_copyInfo, 0x2000, "g_copyInfo", 10);
+    track_static_alloc_internal(g_copyInfo, sizeof(g_copyInfo), "g_copyInfo", 10);
     track_static_alloc_internal(g_zones, 5544, "g_zones", 10);
     track_static_alloc_internal(g_zoneHandles, 32, "g_zoneHandles", 10);
     track_static_alloc_internal(g_zoneNameList, 2080, "g_zoneNameList", 10);
     track_static_alloc_internal(&g_XModelPiecesPool, 772, "g_XModelPiecesPool", 10);
     track_static_alloc_internal(&g_PhysPresetPool, 2820, "g_PhysPresetPool", 10);
     track_static_alloc_internal(&g_XAnimPartsPool, 360452, "g_XAnimPartsPool", 10);
-    track_static_alloc_internal(&g_XModelPool, 220004, "g_XModelPool", 10);
+    track_static_alloc_internal(&g_XModelPool, sizeof(g_XModelPool), "g_XModelPool", 10);
     track_static_alloc_internal(&g_MaterialPool, 163848, "g_MaterialPool", 10);
     track_static_alloc_internal(&g_MaterialTechniqueSetPool, 151556, "g_MaterialTechniqueSetPool", 10);
-    track_static_alloc_internal(&g_GfxImagePool, 86404, "g_GfxImagePool", 10);
+    track_static_alloc_internal(&g_GfxImagePool, sizeof(g_GfxImagePool), "g_GfxImagePool", 10);
     track_static_alloc_internal(&g_SoundPool, 192004, "g_SoundPool", 10);
     track_static_alloc_internal(&g_SndCurvePool, 4612, "g_SndCurvePool", 10);
-    track_static_alloc_internal(&g_LoadedSoundPool, 52804, "g_LoadedSoundPool", 10);
+    track_static_alloc_internal(&g_LoadedSoundPool, sizeof(g_LoadedSoundPool), "g_LoadedSoundPool", 10);
     track_static_alloc_internal(&g_MapEntsPool, 28, "g_MapEntsPool", 10);
     track_static_alloc_internal(&g_GfxLightDefPool, 516, "g_GfxLightDefPool", 10);
     track_static_alloc_internal(&g_FontPool, 388, "g_FontPool", 10);
     track_static_alloc_internal(&g_MenuListPool, 1540, "g_MenuListPool", 10);
     track_static_alloc_internal(&g_MenuPool, 181764, "g_MenuPool", 10);
-    track_static_alloc_internal(&g_LocalizeEntryPool, 49156, "g_LocalizeEntryPool", 10);
+    track_static_alloc_internal(&g_LocalizeEntryPool, sizeof(g_LocalizeEntryPool), "g_LocalizeEntryPool", 10);
     track_static_alloc_internal(&g_WeaponDefPool, 277508, "g_WeaponDefPool", 10);
-    track_static_alloc_internal(&g_FxEffectDefPool, 12804, "g_FxEffectDefPool", 10);
+    track_static_alloc_internal(&g_FxEffectDefPool, sizeof(g_FxEffectDefPool), "g_FxEffectDefPool", 10);
     track_static_alloc_internal(&g_FxImpactTablePool, 36, "g_FxImpactTablePool", 10);
     track_static_alloc_internal(&g_RawFilePool, 12292, "g_RawFilePool", 10);
     track_static_alloc_internal(&g_StringTablePool, 804, "g_StringTablePool", 10);
@@ -654,14 +680,20 @@ void __cdecl DB_GetVertexBufferAndOffset(uint8_t zoneHandle, _BYTE *verts, void 
 
 void __cdecl DB_BuildOSPath_Mod(const char *zoneName, uint32_t size, char *filename)
 {
-    char *v3; // eax
     const char *string; // [esp-8h] [ebp-8h]
+    const char *installPath;
 
     if (!*(_BYTE *)fs_gameDirVar->current.integer)
         MyAssertHandler(".\\database\\db_registry.cpp", 3204, 0, "%s", "IsUsingMods()");
     string = fs_gameDirVar->current.string;
-    v3 = Sys_DefaultInstallPath();
-    Com_sprintf(filename, size, "%s\\%s\\%s.ff", v3, string, zoneName);
+    installPath = Sys_DefaultInstallPath();
+    if (!I_stricmp(string, "mods/iw3_campaign_coop"))
+    {
+        const char *homePath = Dvar_GetString("fs_homepath");
+        if (homePath && *homePath)
+            installPath = homePath;
+    }
+    Com_sprintf(filename, size, "%s\\%s\\%s.ff", installPath, string, zoneName);
 }
 
 bool __cdecl DB_ModFileExists()
@@ -830,23 +862,27 @@ void __cdecl Mark_LoadedSoundAsset(LoadedSound *loadSnd)
     DB_GetXAsset(ASSET_TYPE_LOADED_SOUND, (XAssetHeader)loadSnd);
 }
 
+#ifdef KISAK_MP
 void __cdecl Load_ClipMapAsset(XAssetHeader *clipMap)
 {
-#ifdef KISAK_MP
     clipMap->clipMap = DB_AddXAsset(ASSET_TYPE_CLIPMAP_PVS, (XAssetHeader)clipMap->clipMap).clipMap;
-#elif KISAK_SP
-    clipMap->clipMap = DB_AddXAsset(ASSET_TYPE_CLIPMAP, (XAssetHeader)clipMap->clipMap).clipMap;
-#endif
 }
 
 void __cdecl Mark_ClipMapAsset(clipMap_t *clipMap)
 {
-#ifdef KISAK_MP
     DB_GetXAsset(ASSET_TYPE_CLIPMAP_PVS, (XAssetHeader)clipMap);
-#elif KISAK_SP
-    DB_GetXAsset(ASSET_TYPE_CLIPMAP, (XAssetHeader)clipMap);
-#endif
 }
+#elif KISAK_SP
+void __cdecl Load_ClipMapAsset(XAssetHeader *clipMap)
+{
+    clipMap->clipMap = DB_AddXAsset(ASSET_TYPE_CLIPMAP, (XAssetHeader)clipMap->clipMap).clipMap;
+}
+
+void __cdecl Mark_ClipMapAsset(clipMap_t *clipMap)
+{
+    DB_GetXAsset(ASSET_TYPE_CLIPMAP, (XAssetHeader)clipMap);
+}
+#endif
 
 void __cdecl DB_RemoveLoadedSound(XAssetHeader header)
 {
@@ -1902,6 +1938,58 @@ bool __cdecl DB_IsXAssetDefault(XAssetType type, const char *name)
     return 1;
 }
 
+int __cdecl DB_SelectUnifiedFrontendMenuZone(const char *zoneName)
+{
+    uint32_t bucket;
+    int selectedCount = 0;
+
+    if (!zoneName || (I_stricmp(zoneName, "ui") && I_stricmp(zoneName, "ui_mp")))
+        return 0;
+    if (!Sys_IsMainThread())
+        MyAssertHandler(".\\database\\db_registry.cpp", 1908, 0, "%s", "Sys_IsMainThread()");
+
+    Sys_LockWrite(&db_hashCritSect);
+    for (bucket = 0; bucket < ARRAY_COUNT(db_hashTable); ++bucket)
+    {
+        uint32_t entryIndex;
+        for (entryIndex = db_hashTable[bucket]; entryIndex; entryIndex = g_assetEntryPool[entryIndex].entry.nextHash)
+        {
+            XAssetEntry *entry = &g_assetEntryPool[entryIndex].entry;
+            if (entry->asset.type != ASSET_TYPE_MENU)
+                continue;
+
+            if (entry->zoneIndex && !I_stricmp(g_zones[entry->zoneIndex].name, zoneName))
+            {
+                ++selectedCount;
+                continue;
+            }
+
+            uint16_t *overrideIndex = &entry->nextOverride;
+            while (*overrideIndex)
+            {
+                XAssetEntry *overrideEntry = &g_assetEntryPool[*overrideIndex].entry;
+                if (!I_stricmp(g_zones[overrideEntry->zoneIndex].name, zoneName))
+                {
+                    const XAssetHeader activeHeader = entry->asset.header;
+                    const uint8_t activeZone = entry->zoneIndex;
+                    const bool activeInUse = entry->inuse;
+                    entry->asset.header = overrideEntry->asset.header;
+                    entry->zoneIndex = overrideEntry->zoneIndex;
+                    entry->inuse = overrideEntry->inuse;
+                    overrideEntry->asset.header = activeHeader;
+                    overrideEntry->zoneIndex = activeZone;
+                    overrideEntry->inuse = activeInUse;
+                    ++selectedCount;
+                    break;
+                }
+                overrideIndex = &overrideEntry->nextOverride;
+            }
+        }
+    }
+    Sys_UnlockWrite(&db_hashCritSect);
+    return selectedCount;
+}
+
 int32_t __cdecl DB_GetAllXAssetOfType_FastFile(XAssetType type, XAssetHeader *assets, int32_t maxCount)
 {
     uint32_t hash; // [esp+4h] [ebp-10h]
@@ -2044,7 +2132,12 @@ XAssetEntryPoolEntry *__cdecl DB_LinkXAssetEntry(XAssetEntryPoolEntry *newEntry,
                 g_zones[existingEntry->entry.zoneIndex].name,
                 g_zones[newEntry->entry.zoneIndex].name);
         }
-        if (!DB_OverrideAsset(newEntry->entry.zoneIndex, existingEntry->entry.zoneIndex))
+        const bool preserveUnifiedFrontendMenu = type == ASSET_TYPE_MENU &&
+            (!I_stricmp(g_zones[newEntry->entry.zoneIndex].name, "ui") ||
+                !I_stricmp(g_zones[newEntry->entry.zoneIndex].name, "ui_mp")) &&
+            (!I_stricmp(g_zones[existingEntry->entry.zoneIndex].name, "ui") ||
+                !I_stricmp(g_zones[existingEntry->entry.zoneIndex].name, "ui_mp"));
+        if (!DB_OverrideAsset(newEntry->entry.zoneIndex, existingEntry->entry.zoneIndex) || preserveUnifiedFrontendMenu)
         {
             for (pOverrideAssetEntryIndex = &existingEntry->entry.nextOverride;
                 *pOverrideAssetEntryIndex;
@@ -2183,10 +2276,10 @@ void __cdecl DB_DelayedCloneXAsset(XAssetEntry *newEntry)
     }
     else
     {
-        if (g_copyInfoCount >= 0x800)
+        if (g_copyInfoCount >= ARRAY_COUNT(g_copyInfo))
         {
             Com_Printf(CON_CHANNEL_DONT_FILTER, "g_copyInfo exceeded\n"); // LWSS: if this hits, it means that PostLoadXZone isn't setting back to zero (prob not being called)
-            for (i = 0; i < 0x800; ++i)
+            for (i = 0; i < g_copyInfoCount; ++i)
             {
                 XAssetName = DB_GetXAssetName(&g_copyInfo[i]->asset);
                 XAssetTypeName = DB_GetXAssetTypeName(g_copyInfo[i]->asset.type);
@@ -2359,6 +2452,7 @@ void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, uint32_t zoneCount, int32_t syn
             DB_UnloadXAssetsMemoryForZone(zoneInfo[ja].freeFlags, DB_ZONE_GAME);
             DB_UnloadXAssetsMemoryForZone(zoneInfo[ja].freeFlags, DB_ZONE_COMMON);
             DB_UnloadXAssetsMemoryForZone(zoneInfo[ja].freeFlags, DB_ZONE_COMMON_LOC);
+            DB_UnloadXAssetsMemoryForZone(zoneInfo[ja].freeFlags, DB_ZONE_UNIFIED_FRONTEND);
         }
         Sys_UnlockWrite(&db_hashCritSect);
         DB_UnarchiveAssets();

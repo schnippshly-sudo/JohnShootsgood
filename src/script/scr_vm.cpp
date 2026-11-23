@@ -2529,8 +2529,13 @@ SafeSetVariableFieldCached0:
             iassert(fs.top->type != VAR_CODEPOS);
             if (fs.top->type == VAR_PRECODEPOS)
             {
-                if (scrVarPub.numScriptValues > 0xF37E || scrVarPub.numScriptObjects > 0x7380)
+                if (scrVarPub.numScriptValues > SCR_MAX_SCRIPT_VALUES
+                    || scrVarPub.numScriptObjects > SCR_MAX_SCRIPT_OBJECTS)
                 {
+                    Com_Printf(CON_CHANNEL_DONT_FILTER,
+                        "Script variable limit: values %u/%u, objects %u/%u.\n",
+                        scrVarPub.numScriptValues, SCR_MAX_SCRIPT_VALUES,
+                        scrVarPub.numScriptObjects, SCR_MAX_SCRIPT_OBJECTS);
                     if (scrVmPub.showError)
                     {
                         Scr_DumpScriptThreads();
@@ -3023,8 +3028,13 @@ function_call:
 
 #define INFINITE_LOOP_TIMEOUT 5000
         case OP_jumpback:
-            if (scrVarPub.numScriptValues > 0xF37E || scrVarPub.numScriptObjects > 0x7380)
+            if (scrVarPub.numScriptValues > SCR_MAX_SCRIPT_VALUES
+                || scrVarPub.numScriptObjects > SCR_MAX_SCRIPT_OBJECTS)
             {
+                Com_Printf(CON_CHANNEL_DONT_FILTER,
+                    "Script variable limit: values %u/%u, objects %u/%u.\n",
+                    scrVarPub.numScriptValues, SCR_MAX_SCRIPT_VALUES,
+                    scrVarPub.numScriptObjects, SCR_MAX_SCRIPT_OBJECTS);
                 if (scrVmPub.showError)
                 {
                     Scr_DumpScriptThreads();
@@ -3591,17 +3601,37 @@ uint16_t __cdecl Scr_ExecEntThreadNum(
         MyAssertHandler(".\\script\\scr_vm.cpp", 4100, 0, "%s", "Scr_IsInOpcodeMemory( pos )");
     varUsagePos = scrVarPub.varUsagePos;
     scrVarPub.varUsagePos = pos + 1;
+    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: resolving script entity.\n", entnum);
     objId = Scr_GetEntityId(entnum, classnum);
+    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: object id %u.\n", entnum, objId);
     AddRefToObject(objId);
+    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: allocating thread.\n", entnum);
     v4 = AllocThread(objId);
+    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: thread id %u, executing bytecode.\n", entnum, v4);
     id = VM_Execute(v4, pos, paramcount);
+    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: bytecode returned thread id %u.\n", entnum, id);
     scrVarPub.varUsagePos = varUsagePos;
+    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: usage position restored.\n", entnum);
     if (scrVarDebugPub)
+    {
+        if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+            Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: incrementing external ref count.\n", entnum);
         ++scrVarDebugPub->extRefCount[id];
+    }
+    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: removing return value type %d.\n", entnum, scrVmPub.top->type);
     RemoveRefToValue(scrVmPub.top->type, scrVmPub.top->u);
     scrVmPub.top->type = VAR_UNDEFINED;
     --scrVmPub.top;
     --scrVmPub.inparamcount;
+    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: stack/result cleanup complete.\n", entnum);
     if (!scrVmPub.function_count)
     {
         //Profile_EndInternal(0);
@@ -3651,13 +3681,23 @@ void __cdecl Scr_AddExecThread(int handle, uint32_t paramcount)
 
 void __cdecl Scr_FreeThread(uint16_t handle)
 {
+    if (handle >= 4870 && handle <= 4880)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM free-thread %u: entered.\n", handle);
     if (!scrVarPub.timeArrayId)
         MyAssertHandler(".\\script\\scr_vm.cpp", 4236, 0, "%s", "scrVarPub.timeArrayId");
     if (!handle)
         MyAssertHandler(".\\script\\scr_vm.cpp", 4237, 0, "%s", "handle");
     if (scrVarDebugPub)
+    {
+        if (handle >= 4870 && handle <= 4880)
+            Com_Printf(CON_CHANNEL_SERVER, "T4 VM free-thread %u: ext refs before %d.\n", handle, scrVarDebugPub->extRefCount[handle]);
         --scrVarDebugPub->extRefCount[handle];
+    }
+    if (handle >= 4870 && handle <= 4880)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM free-thread %u: removing object ref.\n", handle);
     RemoveRefToObject(handle);
+    if (handle >= 4870 && handle <= 4880)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 VM free-thread %u: object ref removed.\n", handle);
     --scrVarPub.ext_threadcount;
 }
 
@@ -3754,6 +3794,10 @@ void __cdecl Scr_ShutdownSystem(uint8_t sys, int bComplete)
     uint32_t idb; // [esp+8h] [ebp-4h]
 
     iassert(sys == SCR_SYS_GAME);
+    Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+        "Script shutdown: values %u/%u, objects %u/%u.\n",
+        scrVarPub.numScriptValues, SCR_MAX_SCRIPT_VALUES,
+        scrVarPub.numScriptObjects, SCR_MAX_SCRIPT_OBJECTS);
     scrVarPub.varUsagePos = "<script shutdown variable>";
     Scr_ShutdownDebuggerSystem(0);
     Scr_FreeEntityList();

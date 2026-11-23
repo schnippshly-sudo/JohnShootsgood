@@ -11,6 +11,16 @@
 
 #include <type_traits> // used for enum operators
 
+// Server-owned sound completion state. MP keeps this at the end of its entity
+// record so the shared campaign sound-notify path does not move existing fields.
+struct gentity_s_tag
+{
+    uint16_t notifyString;
+    uint16_t index;
+    uint8_t stoppable;
+    int basetime;
+    int duration;
+};
 
 #ifdef KISAK_MP
 enum perksEnum : __int32
@@ -127,7 +137,12 @@ enum entity_event_t : __int32
     //...28 surface types
     EV_LANDING_PAIN_LAST = 0x86,  // 134
 
-    EV_MAX_EVENTS = 0x87,
+    // Extended campaign events used by the unified MP-hosted script VM.
+    EV_SOUND_ALIAS_NOTIFY = 0x87,
+    EV_SOUND_ALIAS_NOTIFY_AS_MASTER = 0x88,
+    EV_SOUND_ALIAS_ADD_NOTIFY = 0x89,
+
+    EV_MAX_EVENTS = 0x8A,
 };
 #elif KISAK_SP
 enum entity_event_t : __int32
@@ -665,6 +680,10 @@ enum gentityFlags_t : __int32 // LWSS: not a real enum name, used to force usage
     FL_USE_TURRET           = 0x400'000,
     FL_MISSILE_ATTRACTOR    = 0x800'000,
     FL_WEAPON_BEING_GRABBED = 0x1'000'000,
+    FL_BADPLACE_VOLUME     = 0x2'000'000,
+    // Keep the CoD4 scripted-model capability distinct from MP's
+    // FL_NO_AUTO_ANIM_UPDATE bit, which occupies the SP numeric value 0x2000.
+    FL_SUPPORTS_ANIMSCRIPTED = 0x2000'0000,
 };
 
 // Enable bitwise operators for gentityFlags_t ( All Enum operators generated with Aislop )
@@ -720,6 +739,7 @@ inline gentityFlags_t &operator^=(gentityFlags_t &lhs, gentityFlags_t rhs)
 
 struct actor_s;
 struct sentient_s;
+struct animscripted_s;
 
 struct gentity_s
 {                                       // ...
@@ -767,8 +787,11 @@ struct gentity_s
     EntHandle missileTargetEnt;
     tagInfo_s *tagInfo;
     gentity_s *tagChildren;
-    uint16_t attachModelNames[19]; // ...
-    uint16_t attachTagNames[19];
+    // The shared DObj accepts 32 models total (base model plus 31 attachments).
+    // Keep MP entity attachment storage aligned with the SP entity path so
+    // campaign destructibles can install their complete authored model set.
+    uint16_t attachModelNames[31]; // ...
+    uint16_t attachTagNames[31];
     int32_t useCount;
     gentity_s *nextFree;
     // Multiplayer-owned gameplay state stays at the tail so existing MP
@@ -784,6 +807,11 @@ struct gentity_s
     uint16_t actorRuntimePadding;
     int32_t iDisconnectTime;
 #endif
+    gentity_s_tag snd_wait;
+    // CoD4 campaign script_model/script_vehicle animations use the SP state
+    // lifetime, stored at the MP-only tail to preserve every existing offset.
+    struct animscripted_s *scripted;
+    float angleLerpRate;
 };
 #elif KISAK_SP
 
@@ -804,15 +832,6 @@ struct missile_ent_t // sizeof=0x54
     MissileFlightMode flightMode;
 };
 static_assert(sizeof(missile_ent_t) == 0x54);
-
-struct gentity_s_tag
-{
-    uint16_t notifyString;
-    uint16_t index;
-    uint8_t stoppable;
-    int basetime;
-    int duration;
-};
 
 struct TurretInfo
 {

@@ -1783,9 +1783,17 @@ void __cdecl CG_CompassDrawTickertape(
             for (objIdx = 0; objIdx < MAX_OBJECTIVES; ++objIdx)
             {
 #ifdef KISAK_MP
+                extern float g_t4ObjectivePositions[MAX_OBJECTIVES][8][3];
                 objective = &cgameGlob->nextSnap->ps.objective[objIdx];
                 if (objective->state == OBJST_CURRENT || objective->state == OBJST_ACTIVE)
                 {
+                  for (int orgIdx = -1; orgIdx < 8; ++orgIdx)
+                  {
+                    if (orgIdx >= 0)
+                    {
+                        goalOrig = g_t4ObjectivePositions[objIdx][orgIdx];
+                    }
+                    else
                     if (objective->entNum == ENTITYNUM_NONE)
                     {
                         goalOrig = objective->origin;
@@ -1870,9 +1878,7 @@ void __cdecl CG_CompassDrawTickertape(
                         DrawTickerTapeObjectivePing(localClientNum, objective, color, defAlpha, rect, iconX, iconY);
 #endif
                     }
-#ifdef KISAK_SP
                   }
-#endif
                 }
             }
 

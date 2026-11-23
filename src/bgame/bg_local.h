@@ -857,7 +857,15 @@ enum pmflags_t : __int32 // (MP/SP same)
     PMF_NO_SPRINT = 1 << 18,
     PMF_NO_JUMP = 1 << 19,
 #ifdef KISAK_MP
-    PMF_VEHICLE_ATTACHED = 1 << 20
+    PMF_VEHICLE_ATTACHED = 1 << 20,
+#ifdef KISAK_UNIFIED_RUNTIME
+    // CoD4 SP script stance permissions share player movement with MP in the
+    // unified runtime. Keep them in otherwise-unused high bits so MP's
+    // vehicle-attached flag retains its original meaning.
+    PMF_SCRIPT_NO_STAND = 1 << 27,
+    PMF_SCRIPT_NO_CROUCH = 1 << 28,
+    PMF_SCRIPT_NO_PRONE = 1 << 29
+#endif
 #elif KISAK_SP
     PMF_SCRIPT_NO_STAND = 1 << 20,
     PMF_SCRIPT_NO_CROUCH = 1 << 21,

@@ -14,6 +14,7 @@ struct sentient_fields_s // sizeof=0x18
 };
 
 void __cdecl SentientScr_ReadOnly(sentient_s *pSelf, const sentient_fields_s *pField);
+void __cdecl SentientScr_SetAttacker(sentient_s *pSelf, const sentient_fields_s *pField);
 void __cdecl SentientScr_GetPathNode(sentient_s *pSelf, const sentient_fields_s *pField);
 void __cdecl SentientScr_GetPrevPathNode(sentient_s *pSelf, const sentient_fields_s *pField);
 void __cdecl SentientScr_SetTeam(sentient_s *pSelf, const sentient_fields_s *pField);

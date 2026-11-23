@@ -5,6 +5,7 @@
 #include <universal/q_shared.h>
 #include "g_public_mp.h"
 #include "g_utils_mp.h"
+#include "iw3_campaign_coop.h"
 #include "../game/sentient.h"
 #include <server_mp/server_mp.h>
 #include <server/sv_game.h>
@@ -259,6 +260,7 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     clientInfo_t *ci; // [esp+420h] [ebp-Ch]
     gentity_s *ent; // [esp+424h] [ebp-8h]
     const char *value; // [esp+428h] [ebp-4h]
+    const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
 
     if (!scriptPersId)
         MyAssertHandler(".\\game_mp\\g_client_mp.cpp", 302, 0, "%s", "scriptPersId");
@@ -291,11 +293,11 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     G_InitGentity(ent);
     ent->handler = ENT_HANDLER_NULL;
     ent->client = client;
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || iw3CampaignCoop)
     {
         sentient_s *sentient = Sentient_Alloc();
         if (!sentient)
-            Com_Error(ERR_DROP, "No sentient available for T4 co-op player %u.\n", clientNum);
+            Com_Error(ERR_DROP, "No sentient available for co-op player %u.\n", clientNum);
         ent->sentient = sentient;
         sentient->ent = ent;
         // SP player sentients start on the allied side before the connecting
@@ -304,9 +306,9 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
         sentient->maxVisibleDist = 8192.0f;
         sentient->attackerAccuracy = 1.0f;
     }
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || iw3CampaignCoop)
     {
-        // The SP-derived callbacks read health before their script-led spawn.
+        // The CoD4 SP startup scripts read health before the campaign spawn.
         // Seed it at connect so maxhealth = health doesn't clamp to one.
         const int maxHealth = Dvar_GetInt("g_player_maxhealth");
         client->sess.maxHealth = maxHealth;
@@ -331,7 +333,8 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
         || !I_stricmp(g_password->current.string, "none")
         || !strcmp(g_password->current.string, value))
     {
-        Scr_PlayerConnect(ent);
+        if (!iw3CampaignCoop)
+            Scr_PlayerConnect(ent);
         CalculateRanks();
         return 0;
     }
@@ -347,15 +350,66 @@ void __cdecl ClientClearFields(gclient_s *client)
     client->useHoldEntity.setEnt(NULL);
 }
 
+namespace
+{
+class ScopedServerBgsContext
+{
+public:
+    explicit ScopedServerBgsContext(bgs_t *context) : previous_(bgs)
+    {
+        bgs = context;
+    }
+
+    ~ScopedServerBgsContext()
+    {
+        bgs = previous_;
+    }
+
+private:
+    bgs_t *previous_;
+};
+}
+
 void __cdecl ClientBegin(int32_t clientNum)
 {
+    extern void G_T4_SendCampaignObjectives(int clientNum);
     gclient_s *client; // [esp+0h] [ebp-4h]
 
     client = &level.clients[clientNum];
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        float spawnOrigin[3];
+        float spawnAngles[3];
+        const int wasInitializing = level.initializing;
+
+        // Match the campaign host lifecycle: establish the participant at its
+        // authored start in ClientBegin, then run the retail map main once.
+        client->sess.connected = CON_CONNECTED;
+        client->sess.sessionState = SESS_STATE_PLAYING;
+        client->sess.cs.team = TEAM_FREE;
+        client->sess.maxHealth = Dvar_GetInt("g_player_maxhealth");
+        client->ps.pm_type = PM_NORMAL;
+        if (!G_GetIW3CampaignSpawnPoint(spawnOrigin, spawnAngles))
+            Com_Error(ERR_DROP, "CoD4 campaign map %s cannot initialize its player without info_player_start.\n",
+                Dvar_GetString("mapname"));
+
+        level.initializing = 1;
+        ClientSpawn(&g_entities[clientNum], spawnOrigin, spawnAngles);
+        CalculateRanks();
+        if (GScr_RunIW3CampaignLevelMain())
+            Scr_SetLoading(0);
+        level.initializing = wasInitializing;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "CoD4 campaign player initialized in ClientBegin: client %d connected %d, session %d, team %d, pm_type %d, health %d, weapon %d, origin [%.1f %.1f %.1f].\n",
+            clientNum, client->sess.connected, client->sess.sessionState, client->sess.cs.team, client->ps.pm_type,
+            g_entities[clientNum].health, client->ps.weapon, client->ps.origin[0], client->ps.origin[1], client->ps.origin[2]);
+        return;
+    }
     client->sess.connected = CON_CONNECTED;
     client->ps.pm_type = PM_SPECTATOR;
     CalculateRanks();
     Scr_Notify(&g_entities[clientNum], scr_const.begin, 0);
+    G_T4_SendCampaignObjectives(clientNum);
     if (svs.clients[clientNum].bIsTestClient)
     {
         Com_Printf(CON_CHANNEL_SERVER,
@@ -369,12 +423,17 @@ void __cdecl ClientBegin(int32_t clientNum)
 
 void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float *spawn_angles)
 {
+    // Initial campaign ClientBegin can reach ClientEndFrame before the first
+    // G_RunFrame establishes the shared animation globals. Keep spawn-time
+    // player animation on this server level's BGS context as well.
+    ScopedServerBgsContext bgsContext(&level_bgs);
     gclient_s *client; // [esp+14h] [ebp-12Ch]
     int32_t index; // [esp+18h] [ebp-128h]
     int32_t iFlags; // [esp+1Ch] [ebp-124h]
     clientSession_t savedSess; // [esp+20h] [ebp-120h] BYREF
     int32_t savedSpawnCount; // [esp+138h] [ebp-8h]
     int32_t savedServerTime; // [esp+13Ch] [ebp-4h]
+    const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
 
     index = ent - g_entities;
     client = ent->client;
@@ -396,11 +455,16 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     ent->s.groundEntityNum = ENTITYNUM_NONE;
     Scr_SetString(&ent->classname, scr_const.player);
     ent->clipmask = MASK_PLAYERSOLID;
-    ent->r.svFlags |= 1u;
-    ent->takedamage = 0;
+    if (iw3CampaignCoop)
+        ent->r.svFlags &= ~1u;
+    else
+        ent->r.svFlags |= 1u;
+    ent->takedamage = iw3CampaignCoop ? 1 : 0;
     G_SetClientContents(ent);
-    ent->handler = ENT_HANDLER_CLIENT_SPECTATOR;
-    ent->flags = FL_SUPPORTS_LINKTO;
+    ent->handler = iw3CampaignCoop ? ENT_HANDLER_CLIENT : ENT_HANDLER_CLIENT_SPECTATOR;
+    ent->flags = iw3CampaignCoop
+        ? static_cast<gentityFlags_t>(FL_SUPPORTS_LINKTO | 0x400u) // CoD4 SP FL_OBSTACLE
+        : FL_SUPPORTS_LINKTO;
     ent->r.mins[0] = -15.0f;
     ent->r.mins[1] = -15.0f;
     ent->r.mins[2] = 0.0f;
@@ -418,7 +482,7 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     client->spectatorClient = -1;
     client->ps.stats[STAT_SPAWN_COUNT] = savedSpawnCount + 1;
     client->ps.stats[STAT_MAX_HEALTH] = client->sess.maxHealth;
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() || iw3CampaignCoop)
     {
         // Honor maxhealth already set by the original player script. IW3 MP
         // normally supplies health from its competitive gametype instead.
@@ -426,6 +490,8 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
         ent->health = client->sess.maxHealth;
         client->ps.stats[STAT_HEALTH] = ent->health;
     }
+    if (iw3CampaignCoop)
+        client->ps.pm_type = PM_NORMAL;
     client->ps.eFlags = iFlags;
     client->sess.cs.clientIndex = index;
     client->sess.cs.attachedVehEntNum = ENTITYNUM_NONE;
@@ -446,6 +512,8 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     client->ps.origin[0] = *spawn_origin;
     client->ps.origin[1] = spawn_origin[1];
     client->ps.origin[2] = spawn_origin[2];
+    if (iw3CampaignCoop && !ent->r.linked)
+        SV_LinkEntity(ent);
     client->ps.pm_flags |= PMF_RESPAWNED;
     SetClientViewAngle(ent, spawn_angles);
     client->inactivityTime = level.time + 1000 * g_inactivity->current.integer;
@@ -524,7 +592,7 @@ void __cdecl ClientDisconnect(int32_t clientNum)
     ent = &g_entities[clientNum];
     if (!ent->r.inuse)
         MyAssertHandler(".\\game_mp\\g_client_mp.cpp", 570, 0, "%s", "ent->r.inuse");
-    if (Scr_IsSystemActive())
+    if (Scr_IsSystemActive() && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
     {
         Scr_AddString("disconnect");
         Scr_AddString("-1");
@@ -542,7 +610,7 @@ void __cdecl ClientDisconnect(int32_t clientNum)
     if (ent->client != client)
         MyAssertHandler(".\\game_mp\\g_client_mp.cpp", 592, 0, "%s", "ent->client == client");
     HudElem_ClientDisconnect(ent);
-    if (Scr_IsSystemActive())
+    if (Scr_IsSystemActive() && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
         Scr_PlayerDisconnect(ent);
     G_FreeEntity(ent);
     ent->client = client;

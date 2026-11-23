@@ -1,7 +1,9 @@
 <Project>
   <PropertyGroup>
-    <BaseIntermediateOutputPath>C:\CODmashup\Build\JohnShootsgood\game-control\obj\</BaseIntermediateOutputPath>
-    <MSBuildProjectExtensionsPath>C:\CODmashup\Build\JohnShootsgood\game-control\obj\</MSBuildProjectExtensionsPath>
-    <OutputPath>C:\CODmashup\Build\JohnShootsgood\game-control\bin\</OutputPath>
+    <JohnShootsgoodBuildRoot Condition="'$(JOHNSHOOTSGOOD_BUILD_ROOT)' != ''">$(JOHNSHOOTSGOOD_BUILD_ROOT)</JohnShootsgoodBuildRoot>
+    <JohnShootsgoodBuildRoot Condition="'$(JohnShootsgoodBuildRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\..\Build\JohnShootsgood'))</JohnShootsgoodBuildRoot>
+    <BaseIntermediateOutputPath>$(JohnShootsgoodBuildRoot)\game-control\obj\</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(JohnShootsgoodBuildRoot)\game-control\obj\</MSBuildProjectExtensionsPath>
+    <OutputPath>$(JohnShootsgoodBuildRoot)\game-control\bin\</OutputPath>
   </PropertyGroup>
 </Project>

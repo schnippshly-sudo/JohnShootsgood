@@ -477,6 +477,8 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                     CG_SpawnTracer(localClientNum, cent->nextState.lerp.pos.trBase, cent->nextState.lerp.u.turret.gunAngles);
                 }
                 return;
+#endif
+#if defined(KISAK_SP) || defined(KISAK_UNIFIED_RUNTIME)
             case EV_SOUND_ALIAS_NOTIFY:
             case EV_SOUND_ALIAS_NOTIFY_AS_MASTER:
                 if (cent->nextState.eventParm)

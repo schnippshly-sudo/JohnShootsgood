@@ -1,4 +1,5 @@
 #include "actor_navigation.h"
+#include <universal/com_files.h>
 #include <game_mp/g_main_mp.h>
 #include "../game_mp/actor_mp.h"
 #include "actor_senses.h"
@@ -3044,7 +3045,7 @@ void __fastcall Path_Begin(path_t *pPath)
 {
     memset(pPath, 0, sizeof(path_t));
     pPath->fLookaheadAmount = 21845.334f;
-    pPath->wDodgeEntity = 1023;
+    pPath->wDodgeEntity = Com_CurrentEntityNoneNumber();
 }
 
 void __fastcall Path_Clear(path_t *pPath)
@@ -3442,8 +3443,8 @@ PredictionTraceResult __fastcall Path_PredictionTraceCheckForEntities(
     clip.maxs[1] = PREDICTION_TRACE_MAX[1];
     clip.maxs[2] = PREDICTION_TRACE_MAX[2];
     clip.contentmask = -1;
-    clip.passEntityNum[1] = 1023;
-    clip.passEntityNum[0] = 1023;
+    clip.passEntityNum[1] = Com_CurrentEntityNoneNumber();
+    clip.passEntityNum[0] = Com_CurrentEntityNoneNumber();
     for ( entityIndex = 0; entityIndex < entityCount; ++entityIndex )
     {
         ent = &level.gentities[entities[entityIndex]];
@@ -3581,16 +3582,16 @@ bool __fastcall Path_LookaheadPredictionTrace(path_t *pPath, float *vStartPos, f
 
     //mask = (int)&loc_82000C + 5;
     mask = 0x820011;
-    if ( pPath->wDodgeCount && pPath->wDodgeEntity != 1023 )
+    if ( pPath->wDodgeCount && pPath->wDodgeEntity != Com_CurrentEntityNoneNumber() )
     {
         if ( level.gentities[pPath->wDodgeEntity].actor )
         {
             entities[0] = pPath->wDodgeEntity;
-            return Path_PredictionTraceCheckForEntities(vStartPos, vEndPos, entities, 1, 1023, mask, vTraceEndPos) == 0;
+            return Path_PredictionTraceCheckForEntities(vStartPos, vEndPos, entities, 1, Com_CurrentEntityNoneNumber(), mask, vTraceEndPos) == 0;
         }
         mask = 0x2820011;
     }
-    return Path_PredictionTrace(vStartPos, vEndPos, 1023, mask, vTraceEndPos, 18.0, 1);
+    return Path_PredictionTrace(vStartPos, vEndPos, Com_CurrentEntityNoneNumber(), mask, vTraceEndPos, 18.0, 1);
 }
 
 int __fastcall Path_IsTrimmed(path_t *pPath)

@@ -94,6 +94,7 @@ const dvar_t *cl_shownuments;
 const dvar_t *splitscreen;
 const dvar_t *onlineunreankedgameandhost;
 const dvar_t *cl_freelook;
+const dvar_t *cl_freemove;
 const dvar_t *cl_shownet;
 
 const dvar_t *cl_updateavailable;
@@ -2683,7 +2684,7 @@ void __cdecl CL_Record_f()
                 svsHeader.mapCenter[1] = cls.mapCenter[1];
                 svsHeader.mapCenter[2] = cls.mapCenter[2];
                 memset(&snapInfo, 0, sizeof(snapInfo));
-                for (i = 0; i < 1024; ++i)
+                for (i = 0; i < MAX_BASELINES; ++i)
                 {
                     ent = &LocalClientGlobals->entityBaselines[i];
                     if (ent->number)
@@ -3522,6 +3523,10 @@ void __cdecl CL_InitOnceForAllClients()
     minf.value.min = 0.0f;
     cl_mouseAccel = Dvar_RegisterFloat("cl_mouseAccel", 0.0f, minf, DVAR_ARCHIVE, "Mouse acceleration");
     cl_freelook = Dvar_RegisterBool("cl_freelook", true, DVAR_ARCHIVE, "Enable looking with mouse");
+    DvarLimits freeMoveRange;
+    freeMoveRange.integer.min = 0;
+    freeMoveRange.integer.max = 3;
+    cl_freemove = Dvar_RegisterInt("cl_freemove", 0, freeMoveRange, DVAR_CHEAT, "Campaign debug camera movement mode");
     cl_showMouseRate = Dvar_RegisterBool(
         "cl_showmouserate",
         false,

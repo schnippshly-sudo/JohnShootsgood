@@ -3,6 +3,7 @@
 #endif
 
 #include <universal/q_shared.h>
+#include <universal/com_files.h>
 #include "server_mp.h"
 
 #include <cgame_mp/cg_local_mp.h>
@@ -306,7 +307,7 @@ void __cdecl SV_ArchiveSnapshot(msg_t *msg)
     if (++svsHeader.nextCachedSnapshotFrames >= 2147483646)
         Com_Error(ERR_FATAL, "svsHeader.nextCachedSnapshotFrames wrapped");
 skipDelta:
-    MSG_WriteEntityIndex(&snapInfo, msg, ENTITYNUM_NONE, 10);
+    MSG_WriteEntityIndex(&snapInfo, msg, ENTITYNUM_NONE, Com_CurrentEntityIndexBits());
     SV_PacketDataIsUnknown(clientNum, msg);
 }
 

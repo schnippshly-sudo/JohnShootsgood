@@ -9,6 +9,7 @@
 #include <game/g_local.h>
 #include "sv_public.h"
 #include <EffectsCore/fx_system.h>
+#include <qcommon/session_roster.h>
 
 void __cdecl SV_DirectConnect()
 {
@@ -38,10 +39,26 @@ void __cdecl SV_SendGameState()
 
 void __cdecl SV_ClientEnterWorld(client_t *client)
 {
+    const ptrdiff_t slotOffset = client - svs.clients;
+    if (slotOffset < 0 || slotOffset >= 1)
+    {
+        Com_Error(ERR_DROP, "legacy campaign server client pointer is outside its single allocated slot");
+        return;
+    }
+    const int clientNum = static_cast<int>(slotOffset);
+
     if (client->state != 1)
         MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\server\\sv_client.cpp", 87, 0, "%s", "client->state == CS_ACTIVE");
-    ClientConnect(0);
-    client->gentity = SV_GentityNum(client - svs.clients);
+    ClientConnect(clientNum);
+
+    session::Participant participant{};
+    if (!session::GetSessionRoster().FindByServerSlot(session::ServerSlotId{clientNum}, &participant)
+        || !participant.hasEntity)
+    {
+        Com_Error(ERR_DROP, "campaign server client has no participant/entity ownership binding");
+        return;
+    }
+    client->gentity = SV_GentityNum(participant.entity.value);
 }
 
 float __cdecl SV_FX_GetVisibility(const float *start, const float *end)
@@ -62,26 +79,38 @@ float __cdecl SV_FX_GetVisibility(const float *start, const float *end)
 
 void __cdecl SV_ExecuteClientCommand(const char *s)
 {
+    // The SP command queue is still physically local-client-zero only. Resolve
+    // that legacy ingress through the session roster before entering game code.
+    session::Participant participant{};
     if (!SV_Loaded())
         MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\server\\sv_client.cpp", 140, 0, "%s", "SV_Loaded()");
-    if (svs.clients->state != 1)
+    if (!session::GetSessionRoster().FindByServerSlot(session::ServerSlotId{0}, &participant)
+        || !participant.hasServerSlot
+        || participant.serverSlot.value >= 1
+        || svs.clients[participant.serverSlot.value].state != 1)
+    {
         MyAssertHandler(
             "c:\\trees\\cod3\\cod3src\\src\\server\\sv_client.cpp",
             141,
             0,
             "%s",
             "svs.clients[0].state == CS_ACTIVE");
-    ClientCommand(0, s);
+        return;
+    }
+    ClientCommand(participant.serverSlot.value, s);
 }
 
 void __cdecl SV_ClientThink(usercmd_s *cmd)
 {
-    client_t *clients; // r11
+    session::Participant participant{};
 
     if (!SV_Loaded())
         MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\server\\sv_client.cpp", 155, 0, "%s", "SV_Loaded()");
-    clients = svs.clients;
-    if (svs.clients->state != 1)
+    if (!session::GetSessionRoster().FindByServerSlot(session::ServerSlotId{0}, &participant)
+        || !participant.hasServerSlot
+        || !participant.hasEntity
+        || participant.serverSlot.value >= 1
+        || svs.clients[participant.serverSlot.value].state != 1)
     {
         MyAssertHandler(
             "c:\\trees\\cod3\\cod3src\\src\\server\\sv_client.cpp",
@@ -89,10 +118,11 @@ void __cdecl SV_ClientThink(usercmd_s *cmd)
             0,
             "%s",
             "svs.clients[0].state == CS_ACTIVE");
-        clients = svs.clients;
+        return;
     }
-    memcpy(&clients->lastUsercmd, cmd, sizeof(clients->lastUsercmd));
-    ClientThink(0);
+    client_t *client = &svs.clients[participant.serverSlot.value];
+    memcpy(&client->lastUsercmd, cmd, sizeof(client->lastUsercmd));
+    ClientThink(participant.serverSlot.value);
 }
 
 // attributes: thunk

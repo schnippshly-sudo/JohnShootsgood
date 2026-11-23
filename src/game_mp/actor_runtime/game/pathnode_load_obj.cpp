@@ -11,6 +11,7 @@
 #include <game/g_bsp.h>
 #include <game_mp/t4_path_data.h>
 #include <database/db_t4_oat_adapter.h>
+#include <universal/com_files.h>
 
 const float nodeAttackOffset[21] =
 {
@@ -1287,7 +1288,7 @@ char __cdecl Path_AttemptLink(pathnode_t *pNodeFrom, pathnode_t *pNodeTo, pathli
         p1ent = get_pathnode_parent(pNodeFrom)->entnum;
         if ( p1ent != get_pathnode_parent(pNodeTo)->entnum )
             return 0;
-        if ( p1ent != 1022 && g_oldContents )
+        if ( p1ent != Com_CurrentEntityWorldNumber() && g_oldContents )
         {
             contents_restore_ent = p1ent;
             if ( (p1ent < 0 || p1ent >= level.num_entities)
@@ -1415,12 +1416,12 @@ bool __cdecl Path_CanLinkNodes(pathnode_t *pNodeFrom, pathnode_t *pNodeTo, float
                 phys.vOrigin[1] = pNodeFrom->constant.vOrigin[1];
                 phys.vOrigin[2] = pNodeFrom->constant.vOrigin[2];
                 memset(phys.vVelocity, 0, sizeof(phys.vVelocity));
-                phys.groundEntNum = 1022;
+                phys.groundEntNum = Com_CurrentEntityWorldNumber();
                 phys.vWishDelta[0] = 4.0 * vMoveDir[0];
                 phys.vWishDelta[1] = 4.0 * vMoveDir[1];
                 phys.vWishDelta[2] = 0.0f;
                 phys.bIsAlive = 1;
-                phys.iEntNum = 1023;
+                phys.iEntNum = Com_CurrentEntityNoneNumber();
                 phys.ePhysicsType = AIPHYS_NORMAL_ABSOLUTE;
                 phys.fGravity = g_gravity->current.value;
                 phys.iMsec = 50;
@@ -1454,7 +1455,7 @@ bool __cdecl Path_CanLinkNodes(pathnode_t *pNodeFrom, pathnode_t *pNodeTo, float
                        // phys.proximity_data.__vftable = (colgeom_visitor_inlined_t<200>_vtbl *)&visitor_base_t::`vftable';
                         return 0;
                     }
-                    if ( phys.iHitEntnum != 1023
+                    if ( phys.iHitEntnum != Com_CurrentEntityNoneNumber()
                         && (phys_ai_collision_mode->current.integer != 1
                          || !isDeflectionOK(pNodeFrom->constant.vOrigin, phys.vOrigin, vMoveDir)) )
                     {
@@ -1475,7 +1476,7 @@ bool __cdecl Path_CanLinkNodes(pathnode_t *pNodeFrom, pathnode_t *pNodeTo, float
                     //phys.proximity_data.__vftable = (colgeom_visitor_inlined_t<200>_vtbl *)&visitor_base_t::`vftable';
                     return 0;
                 }
-                if ( phys.iHitEntnum != 1023 )
+                if ( phys.iHitEntnum != Com_CurrentEntityNoneNumber() )
                 {
                     if ( phys_ai_collision_mode->current.integer != 1 )
                     {

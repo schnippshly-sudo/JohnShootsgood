@@ -59,7 +59,7 @@ void __cdecl CG_FreeEntityDObjInfo(int32_t localClientNum)
 {
     int32_t i; // [esp+0h] [ebp-4h]
 
-    for (i = 64; i < 1024; ++i)
+    for (i = 64; i < MAX_GENTITIES; ++i)
         CG_SafeDObjFree(localClientNum, i);
 }
 

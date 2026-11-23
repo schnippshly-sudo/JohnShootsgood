@@ -446,7 +446,7 @@ void __cdecl AttemptLiveGrenadePickup(gentity_s *clientEnt)
         MyAssertHandler(".\\game_mp\\g_active_mp.cpp", 410, 0, "%s", "clientEnt");
     if (!clientEnt->client)
         MyAssertHandler(".\\game_mp\\g_active_mp.cpp", 411, 0, "%s", "clientEnt->client");
-    if (clientEnt->client->ps.cursorHintEntIndex >= 0x400u)
+    if (clientEnt->client->ps.cursorHintEntIndex >= MAX_GENTITIES)
         MyAssertHandler(
             ".\\game_mp\\g_active_mp.cpp",
             412,

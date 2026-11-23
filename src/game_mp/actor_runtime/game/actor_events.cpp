@@ -87,7 +87,7 @@ void __fastcall Actor_WasAttackedBy(actor_s *self, sentient_s *pOther)
         __debugbreak();
     if ( !pOther && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_events.cpp", 163, 0, "%s", "pOther") )
         __debugbreak();
-    if ( (pOther < level.sentients || pOther >= &level.sentients[48])
+    if ( (pOther < level.sentients || pOther >= &level.sentients[MAX_SENTIENTS])
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_events.cpp",
                     164,

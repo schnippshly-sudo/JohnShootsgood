@@ -2,6 +2,8 @@
 
 set(SRCROOT
     "${SRC_DIR}/buildnumber.cpp"
+    "${SRC_DIR}/qcommon/session_roster.cpp"
+    "${SRC_DIR}/qcommon/session_roster.h"
 )
 
 set(DYNENTITY

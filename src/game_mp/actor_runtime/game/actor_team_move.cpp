@@ -1,4 +1,5 @@
 #include "actor_team_move.h"
+#include <universal/com_files.h>
 #include <game_mp/g_main_mp.h>
 #include "actor_navigation.h"
 #include "actor_animapi.h"
@@ -186,7 +187,7 @@ ai_teammove_t __fastcall Actor_GetTeamMoveStatus(actor_s *self, bool bUseInterva
     if ( Actor_TeamMoveCalcMovementDir(&context, &eResult) )
         return eResult;
     Actor_TeamMoveInitializeContext(self, bUseInterval, bAllowGoalPileUp, &context);
-    for ( other = level.sentients; other < &level.sentients[48]; ++other )
+    for ( other = level.sentients; other < &level.sentients[MAX_SENTIENTS]; ++other )
     {
         if ( other->inuse )
         {
@@ -826,7 +827,7 @@ ai_teammove_t __cdecl Actor_TeamMoveNoDodge(team_move_context_t *context, ai_tea
                                                                             + (float)(context->vVelSlowDownOther[1] * context->vVelSlowDownOther[1])) )
     {
         if ( !context->self->Path.wDodgeCount
-            || context->self->Path.wDodgeEntity == 1023
+            || context->self->Path.wDodgeEntity == Com_CurrentEntityNoneNumber()
             || (context->self->Path.wDodgeCount >= 0 || context->self->Path.fLookaheadDist >= 37.5 ? (v4 = 0) : (v4 = 1),
                     v4
              || (currentOrigin = level.gentities[context->self->Path.wDodgeEntity].r.currentOrigin,
@@ -837,8 +838,8 @@ ai_teammove_t __cdecl Actor_TeamMoveNoDodge(team_move_context_t *context, ai_tea
         {
             if ( context->self->Path.wDodgeCount < 0 )
                 context->self->Path.wDodgeCount = 0;
-            if ( pPath->wDodgeEntity == 1023
-                || (pPath->wDodgeEntity = 1023, self->moveMode)
+            if ( pPath->wDodgeEntity == Com_CurrentEntityNoneNumber()
+                || (pPath->wDodgeEntity = Com_CurrentEntityNoneNumber(), self->moveMode)
                 || level.time < self->iTeamMoveDodgeTime )
             {
                 self->iTeamMoveDodgeTime = 0;

@@ -121,7 +121,7 @@ void __cdecl CG_DrawSnapshotAnalysis(int32_t localClientNum)
                         (uint8_t *)cgameGlob->numEntFields[arrayFramea],
                         0,
                         sizeof(cgameGlob->numEntFields[arrayFramea]));
-                    for (entity = 0; entity < 1024; ++entity)
+                    for (entity = 0; entity < MAX_GENTITIES; ++entity)
                     {
                         bitsUsed = g_currentSnapshotPerEntity[client][entity];
                         if (bitsUsed)

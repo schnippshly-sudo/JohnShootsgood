@@ -224,6 +224,10 @@ void __fastcall Actor_UpdateVisCache(actor_s *self, const gentity_s *ent, sentie
     VisCache_Update(&pInfo->VisCache, bVisible);
     if ( bVisible )
     {
+        pInfo->attackTime = 0;
+        // Update while the target sentient is live. The notification below
+        // can run campaign scripts that remove or recycle entities.
+        Actor_UpdateLastKnownPos(self, ent->sentient);
         if ( !wasVisible )
         {
             if ( g_dumpAIEvents->current.integer == self->ent->s.number )
@@ -231,8 +235,6 @@ void __fastcall Actor_UpdateVisCache(actor_s *self, const gentity_s *ent, sentie
             if ( ent == Actor_GetTargetEntity(self) )
                 Scr_Notify(self->ent, actor_scr_const.enemy_visible, 0);
         }
-        pInfo->attackTime = 0;
-        Actor_UpdateLastKnownPos(self, ent->sentient);
     }
 }
 
@@ -253,6 +255,10 @@ char __fastcall Actor_CanSeeEntityEx(actor_s *self, const gentity_s *ent, float 
     float fovDotUse; // [esp+54h] [ebp-14h]
     float vDestPos[3]; // [esp+58h] [ebp-10h] BYREF
     int bCacheable; // [esp+64h] [ebp-4h]
+    gentity_s *observerEnt;
+    sentient_s *observerSentient;
+    int observerUseCount;
+    int targetUseCount;
 
     if ( !self && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_senses.cpp", 325, 0, "%s", "self") )
         __debugbreak();
@@ -285,6 +291,10 @@ char __fastcall Actor_CanSeeEntityEx(actor_s *self, const gentity_s *ent, float 
     {
         __debugbreak();
     }
+    observerEnt = self->ent;
+    observerSentient = self->sentient;
+    observerUseCount = observerEnt ? observerEnt->useCount : 0;
+    targetUseCount = ent->useCount;
     sentient = ent->sentient;
     if ( sentient )
     {
@@ -349,7 +359,22 @@ char __fastcall Actor_CanSeeEntityEx(actor_s *self, const gentity_s *ent, float 
     }
     bCacheable = v9;
     if ( v9 && sentient )
+    {
         Actor_UpdateVisCache(self, ent, pInfo, bVisible);
+        // enemy_visible may run script callbacks synchronously. Revalidate both
+        // sides before reciprocal visibility touches their actor/sentient data.
+        if (!observerEnt || !observerSentient || !self->inuse || self->ent != observerEnt
+            || !observerEnt->r.inuse || observerEnt->useCount != observerUseCount
+            || observerEnt->sentient != observerSentient || !observerSentient->inuse
+            || observerSentient->ent != observerEnt || !ent->r.inuse
+            || ent->useCount != targetUseCount || ent->sentient != sentient)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Actor sight stopped after entity lifecycle changed during visibility notification: observer %d target %d time %d.\n",
+                observerEnt ? observerEnt->s.number : -1, ent->s.number, level.time);
+            return 0;
+        }
+    }
     if ( !bVisible )
         return 0;
     if ( ent->actor )
@@ -428,7 +453,7 @@ void __fastcall Actor_UpdateSight(actor_s *self)
     int iTeamFlags; // [esp+70h] [ebp-19Ch]
     int i; // [esp+74h] [ebp-198h]
     float v[3]; // [esp+78h] [ebp-194h] BYREF
-    sentient_sort_t check[48]; // [esp+84h] [ebp-188h] BYREF
+    sentient_sort_t check[MAX_SENTIENTS]; // [esp+84h] [ebp-188h] BYREF
     int iCheckCount; // [esp+208h] [ebp-4h]
 
     PROF_SCOPED("Actor_UpdateSight");
@@ -499,7 +524,7 @@ void __fastcall Actor_UpdateLastKnownPos(actor_s *self, sentient_s *other)
         __debugbreak();
     if ( !other && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_senses.cpp", 777, 0, "%s", "other") )
         __debugbreak();
-    if ( (other < level.sentients || other >= &level.sentients[48])
+    if ( (other < level.sentients || other >= &level.sentients[MAX_SENTIENTS])
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_senses.cpp",
                     778,

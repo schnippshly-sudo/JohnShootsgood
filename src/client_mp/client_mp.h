@@ -738,6 +738,7 @@ extern const dvar_t *cl_shownuments;
 extern const dvar_t *splitscreen;
 extern const dvar_t *onlineunreankedgameandhost;
 extern const dvar_t *cl_freelook;
+extern const dvar_t *cl_freemove;
 extern const dvar_t *cl_shownet;
 
 extern const dvar_t *cl_updateavailable;

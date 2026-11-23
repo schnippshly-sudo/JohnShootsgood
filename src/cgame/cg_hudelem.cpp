@@ -1307,7 +1307,8 @@ void __cdecl DrawHudElemMaterial(int32_t localClientNum, const hudelem_s *elem, 
     char materialName[64]; // [esp+38h] [ebp-48h] BYREF
     float y; // [esp+7Ch] [ebp-4h]
 
-    iassert(cghe->color[3]);
+    if (cghe->color[3] <= 0.0f)
+        return;
     if (CG_ServerMaterialName(localClientNum, elem->materialIndex, materialName, 0x40u))
     {
         material = Material_RegisterHandle(materialName, IMAGE_TRACK_HUD);

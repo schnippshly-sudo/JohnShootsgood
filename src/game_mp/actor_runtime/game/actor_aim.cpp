@@ -122,9 +122,9 @@ gentity_s *__cdecl Actor_Melee(actor_s *self, const float *direction)
     weapon = G_GetWeaponIndexForName(v2);
     if ( self->lastShotTime == level.time )
     {
-        Com_PrintError(
+        Com_DPrintf(
             18,
-            "ERROR: Attempt for same actor (entnum %d) to shoot/melee more than once in a frame.\n",
+            "Suppressed duplicate actor attack for entnum %d in the same frame.\n",
             ent->s.number);
         return 0;
     }

@@ -4,15 +4,21 @@
 
 #include <universal/q_shared.h>
 #include "g_public_mp.h"
+#include <bgame/bg_local.h>
+#include <client/client.h>
 
 #include <script/scr_vm.h>
+#include <script/scr_stringlist.h>
 #include <server/sv_game.h>
 #include <server/sv_world.h>
 #include <server_mp/server_mp.h>
+#include <sound/snd_public.h>
 #include <qcommon/msg_mp.h>
+#include <qcommon/cmd.h>
 #include "g_utils_mp.h"
 #include <xanim/dobj.h>
 #include <database/db_t4_oat_adapter.h>
+#include "iw3_campaign_coop.h"
 #include <unordered_map>
 #include <cmath>
 #include <cstring>
@@ -27,6 +33,18 @@ namespace
     // schema. Until a WaW profile provider exists this store is session-only.
     std::unordered_map<int, uint32_t> s_t4SessionStats[64];
     bool s_t4BeingRevived[64]{};
+
+    struct IW3CampaignQueuedCommandNotify
+    {
+        uint16_t notify;
+        uint16_t argc;
+        uint16_t args[10];
+    };
+
+    constexpr int IW3_CAMPAIGN_QUEUED_COMMAND_NOTIFY_MAX = 32;
+    IW3CampaignQueuedCommandNotify s_iw3CampaignQueuedCommandNotifies[IW3_CAMPAIGN_QUEUED_COMMAND_NOTIFY_MAX]{};
+    uint32_t s_iw3CampaignCommandNotifyRead = 0;
+    uint32_t s_iw3CampaignCommandNotifyWrite = 0;
 
     bool T4_ValidatePlayer(scr_entref_t entref)
     {
@@ -155,36 +173,141 @@ namespace
             va("t4laststandvision %s %i", name, static_cast<int>(seconds * 1000.0f)));
     }
 
-    void __cdecl T4_IsThrowingGrenade(scr_entref_t entref)
+    playerState_s *Player_GetScriptState(scr_entref_t entref)
     {
-        if (!T4_ValidatePlayer(entref)) return;
-        const weaponstate_t state = g_entities[entref.entnum].client->ps.weaponstate;
-        Scr_AddBool(state >= WEAPON_OFFHAND_INIT && state <= WEAPON_OFFHAND_END);
+        if (entref.classnum || entref.entnum >= MAX_GENTITIES || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("player method requires a player entity");
+            return nullptr;
+        }
+        return &g_entities[entref.entnum].client->ps;
     }
 
-    void __cdecl T4_IsFiring(scr_entref_t entref)
+    void __cdecl PlayerCmd_IsThrowingGrenade(scr_entref_t entref)
     {
-        if (!T4_ValidatePlayer(entref)) return;
-        const weaponstate_t state = g_entities[entref.entnum].client->ps.weaponstate;
+        if (const playerState_s *ps = Player_GetScriptState(entref))
+            Scr_AddBool(ps->weaponstate >= WEAPON_OFFHAND_INIT && ps->weaponstate <= WEAPON_OFFHAND_END);
+    }
+
+    void __cdecl PlayerCmd_IsFiring(scr_entref_t entref)
+    {
+        const playerState_s *ps = Player_GetScriptState(entref);
+        if (!ps) return;
+        const weaponstate_t state = ps->weaponstate;
+        // The campaign query includes weapon recovery and melee phases.
         Scr_AddBool(state == WEAPON_FIRING || state == WEAPON_RECHAMBERING || state == WEAPON_MELEE_INIT
             || state == WEAPON_MELEE_FIRE || state == WEAPON_MELEE_END);
     }
 
-    void __cdecl T4_IsMeleeing(scr_entref_t entref)
+    void __cdecl PlayerCmd_IsMeleeing(scr_entref_t entref)
     {
-        if (!T4_ValidatePlayer(entref)) return;
-        const weaponstate_t state = g_entities[entref.entnum].client->ps.weaponstate;
-        Scr_AddBool(state >= WEAPON_MELEE_INIT && state <= WEAPON_MELEE_END);
+        if (const playerState_s *ps = Player_GetScriptState(entref))
+            Scr_AddBool(ps->weaponstate >= WEAPON_MELEE_INIT && ps->weaponstate <= WEAPON_MELEE_END);
     }
 
-    void __cdecl T4_EnableInvulnerability(scr_entref_t entref)
+    void __cdecl PlayerCmd_GetCurrentWeaponClipAmmo(scr_entref_t entref)
     {
-        if (T4_ValidatePlayer(entref)) g_entities[entref.entnum].client->ps.otherFlags |= 1u;
+        if (const playerState_s *ps = Player_GetScriptState(entref))
+            Scr_AddInt(ps->weapon ? ps->ammoclip[BG_ClipForWeapon(ps->weapon)] : 0);
     }
 
-    void __cdecl T4_DisableInvulnerability(scr_entref_t entref)
+    void __cdecl PlayerCmd_GetPlayerViewHeight(scr_entref_t entref)
     {
-        if (T4_ValidatePlayer(entref)) g_entities[entref.entnum].client->ps.otherFlags &= ~1u;
+        if (const playerState_s *ps = Player_GetScriptState(entref))
+            Scr_AddFloat(ps->viewHeightCurrent);
+    }
+
+    void __cdecl PlayerCmd_EnableInvulnerability(scr_entref_t entref)
+    {
+        if (playerState_s *ps = Player_GetScriptState(entref)) ps->otherFlags |= 1u;
+    }
+
+    void __cdecl PlayerCmd_DisableInvulnerability(scr_entref_t entref)
+    {
+        if (playerState_s *ps = Player_GetScriptState(entref)) ps->otherFlags &= ~1u;
+    }
+
+    void __cdecl IW3Campaign_SetEQLerp(scr_entref_t entref)
+    {
+        if (!Player_GetScriptState(entref))
+            return;
+
+        const uint32_t count = Scr_GetNumParam();
+        if (count < 1 || count > 2)
+        {
+            Scr_Error("seteqlerp requires a lerp and optional EQ index");
+            return;
+        }
+
+        float lerp = Scr_GetFloat(0);
+        if (!std::isfinite(lerp) || lerp < 0.0f || lerp > 1.0f)
+        {
+            Scr_Error("eq lerp must be between 0 and 1");
+            return;
+        }
+        if (count == 2)
+        {
+            const int eqIndex = Scr_GetInt(1);
+            if (eqIndex < 0 || eqIndex > 1)
+            {
+                Scr_Error("eqIndex must be between 0 and 1");
+                return;
+            }
+            if (eqIndex == 1)
+                lerp = 1.0f - lerp;
+        }
+
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE, va("eqLerp %g", lerp));
+    }
+
+    void __cdecl IW3Campaign_SetEQ(scr_entref_t entref)
+    {
+        if (!Player_GetScriptState(entref))
+            return;
+        if (Scr_GetNumParam() != 7)
+        {
+            Scr_Error("seteq requires channel, index, band, type, gain, frequency, and Q");
+            return;
+        }
+
+        const char *typeName = Scr_GetString(3);
+        SND_EQTYPE eqType = SND_EQTYPE_INVALID;
+        if (!I_stricmp(typeName, "lowpass")) eqType = SND_EQTYPE_LOWPASS;
+        else if (!I_stricmp(typeName, "highpass")) eqType = SND_EQTYPE_HIGHPASS;
+        else if (!I_stricmp(typeName, "lowshelf")) eqType = SND_EQTYPE_LOWSHELF;
+        else if (!I_stricmp(typeName, "highshelf")) eqType = SND_EQTYPE_HIGHSHELF;
+        else if (!I_stricmp(typeName, "bell")) eqType = SND_EQTYPE_BELL;
+        else
+        {
+            Scr_Error("Unknown eq filter type\n");
+            return;
+        }
+
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE,
+            va("eq \"%s\" %i %i %i %g %g %g", Scr_GetString(0), Scr_GetInt(1),
+                Scr_GetInt(2), static_cast<int>(eqType), Scr_GetFloat(4), Scr_GetFloat(5), Scr_GetFloat(6)));
+    }
+
+    void __cdecl IW3Campaign_DeactivateEQ(scr_entref_t entref)
+    {
+        if (!Player_GetScriptState(entref))
+            return;
+        const uint32_t count = Scr_GetNumParam();
+        if (count < 1 || count > 3)
+        {
+            Scr_Error("deactivateeq accepts one to three parameters");
+            return;
+        }
+
+        const int eqIndex = Scr_GetInt(0);
+        if (count == 1)
+            SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE, va("deactivateeq %i", eqIndex));
+        else if (count == 2)
+            SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE,
+                va("deactivateeq %i \"%s\"", eqIndex, Scr_GetString(1)));
+        else
+            SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE,
+                va("deactivateeq %i \"%s\" %i", eqIndex, Scr_GetString(1), Scr_GetInt(2)));
     }
 
     void __cdecl T4_UnsupportedBerserker(scr_entref_t)
@@ -200,6 +323,82 @@ namespace
     void __cdecl T4_UnsupportedAllowMelee(scr_entref_t)
     {
         Scr_Error("WaW allowmelee is not implemented for co-op player prediction");
+    }
+
+    void __cdecl IW3Campaign_AllowMelee(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_GENTITIES || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("allowMelee requires a player entity");
+            return;
+        }
+
+        constexpr uint32_t noMeleeFlag = 0x02000000u;
+        gclient_s *client = g_entities[entref.entnum].client;
+        if (Scr_GetInt(0))
+            client->ps.pm_flags &= ~noMeleeFlag;
+        else
+            client->ps.pm_flags |= noMeleeFlag;
+    }
+
+    void IW3Campaign_SetStancePermission(scr_entref_t entref, uint32_t noStanceFlag)
+    {
+        if (entref.classnum || entref.entnum >= MAX_GENTITIES || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("stance permission requires a player entity");
+            return;
+        }
+        gclient_s *client = g_entities[entref.entnum].client;
+        if (Scr_GetInt(0))
+            client->ps.pm_flags &= ~noStanceFlag;
+        else
+            client->ps.pm_flags |= noStanceFlag;
+    }
+
+    void __cdecl IW3Campaign_AllowStand(scr_entref_t entref)
+    {
+        IW3Campaign_SetStancePermission(entref, PMF_SCRIPT_NO_STAND);
+    }
+
+    void __cdecl IW3Campaign_AllowCrouch(scr_entref_t entref)
+    {
+        IW3Campaign_SetStancePermission(entref, PMF_SCRIPT_NO_CROUCH);
+    }
+
+    void __cdecl IW3Campaign_AllowProne(scr_entref_t entref)
+    {
+        IW3Campaign_SetStancePermission(entref, PMF_SCRIPT_NO_PRONE);
+    }
+
+    void __cdecl IW3Campaign_EnableHealthShield(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_GENTITIES || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("enablehealthshield requires a player entity");
+            return;
+        }
+
+        gclient_s *client = g_entities[entref.entnum].client;
+        if (Scr_GetInt(0))
+            client->ps.otherFlags |= 1u;
+        else
+            client->ps.otherFlags &= ~1u;
+    }
+
+    void __cdecl IW3Campaign_NotifyOnCommand(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_GENTITIES || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("notifyOnCommand requires a player entity");
+            return;
+        }
+        if (Scr_GetNumParam() != 2)
+        {
+            Scr_Error("USAGE: <player> notifyOnCommand( <notify>, <command> )\n");
+            return;
+        }
+
+        Cmd_RegisterNotification(Scr_GetString(1), Scr_GetString(0));
     }
 
     void __cdecl T4_UnsupportedStancePermission(scr_entref_t)
@@ -234,6 +433,85 @@ namespace
     {
         Scr_Error("WaW arcade leaderboard access is not implemented in the co-op runtime");
     }
+}
+
+void GScr_ClearIW3CampaignCommandNotifies()
+{
+    while (s_iw3CampaignCommandNotifyRead != s_iw3CampaignCommandNotifyWrite)
+    {
+        IW3CampaignQueuedCommandNotify &queued = s_iw3CampaignQueuedCommandNotifies[
+            s_iw3CampaignCommandNotifyRead % IW3_CAMPAIGN_QUEUED_COMMAND_NOTIFY_MAX];
+        SL_RemoveRefToString(queued.notify);
+        for (uint16_t i = 0; i < queued.argc; ++i)
+            SL_RemoveRefToString(queued.args[i]);
+        ++s_iw3CampaignCommandNotifyRead;
+    }
+    s_iw3CampaignCommandNotifyRead = 0;
+    s_iw3CampaignCommandNotifyWrite = 0;
+}
+
+void G_AddIW3CampaignCommandNotify(uint16_t notify)
+{
+    iassert(Sys_IsMainThread());
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        return;
+
+    if (s_iw3CampaignCommandNotifyWrite - s_iw3CampaignCommandNotifyRead
+        >= IW3_CAMPAIGN_QUEUED_COMMAND_NOTIFY_MAX)
+    {
+        Com_PrintWarning(CON_CHANNEL_SERVER, "Dropped CoD4 campaign command notify: queue is full.\n");
+        return;
+    }
+
+    const int nesting = cmd_args.nesting;
+    if (nesting < 0 || nesting >= CMD_MAX_NESTING)
+        return;
+
+    IW3CampaignQueuedCommandNotify &queued = s_iw3CampaignQueuedCommandNotifies[
+        s_iw3CampaignCommandNotifyWrite % IW3_CAMPAIGN_QUEUED_COMMAND_NOTIFY_MAX];
+    queued.notify = notify;
+    SL_AddRefToString(notify);
+    int argc = cmd_args.argc[nesting];
+    if (argc > 10)
+        argc = 10;
+    queued.argc = static_cast<uint16_t>(argc);
+    for (int i = 0; i < argc; ++i)
+    {
+        const uint32_t arg = SL_GetString(Cmd_Argv(i), 0);
+        iassert(arg == static_cast<uint16_t>(arg));
+        queued.args[i] = static_cast<uint16_t>(arg);
+    }
+    ++s_iw3CampaignCommandNotifyWrite;
+}
+
+void GScr_ProcessIW3CampaignCommandNotifies()
+{
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || !Scr_IsSystemActive())
+    {
+        GScr_ClearIW3CampaignCommandNotifies();
+        return;
+    }
+
+    bool processed = false;
+    while (s_iw3CampaignCommandNotifyRead != s_iw3CampaignCommandNotifyWrite)
+    {
+        IW3CampaignQueuedCommandNotify &queued = s_iw3CampaignQueuedCommandNotifies[
+            s_iw3CampaignCommandNotifyRead % IW3_CAMPAIGN_QUEUED_COMMAND_NOTIFY_MAX];
+        for (uint16_t i = 0; i < queued.argc; ++i)
+        {
+            Scr_AddConstString(queued.args[i]);
+            SL_RemoveRefToString(queued.args[i]);
+        }
+        Scr_Notify(&g_entities[0], queued.notify, queued.argc);
+        SL_RemoveRefToString(queued.notify);
+        ++s_iw3CampaignCommandNotifyRead;
+        processed = true;
+    }
+    s_iw3CampaignCommandNotifyRead = 0;
+    s_iw3CampaignCommandNotifyWrite = 0;
+
+    if (processed)
+        Scr_RunCurrentThreads();
 }
 
 bool T4Coop_IsBeingRevived(unsigned int clientNum)
@@ -410,7 +688,7 @@ void __cdecl PlayerCmd_takeWeapon(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 151, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -437,7 +715,7 @@ void __cdecl PlayerCmd_takeAllWeapons(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 164, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -465,7 +743,7 @@ void __cdecl PlayerCmd_getCurrentWeapon(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 192, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -512,7 +790,7 @@ void __cdecl PlayerCmd_getCurrentOffhand(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 218, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -545,7 +823,7 @@ void __cdecl PlayerCmd_setOffhandSecondaryClass(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 242, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -588,7 +866,7 @@ void __cdecl PlayerCmd_getOffhandSecondaryClass(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 265, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -629,7 +907,7 @@ void __cdecl PlayerCmd_hasWeapon(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 284, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -666,7 +944,7 @@ void __cdecl PlayerCmd_switchToWeapon(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 301, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -921,7 +1199,7 @@ void __cdecl PlayerCmd_setOrigin(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 452, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -958,7 +1236,7 @@ void __cdecl PlayerCmd_GetVelocity(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 476, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -983,7 +1261,7 @@ void __cdecl PlayerCmd_setAngles(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 486, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1079,6 +1357,22 @@ void __cdecl PlayerCmd_isbot(scr_entref_t entref)
     Scr_AddBool(player && BotCommand_IsBot(player->s.number));
 }
 
+void __cdecl PlayerCmd_ishost(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player)
+    {
+        Scr_AddBool(false);
+        return;
+    }
+
+    const int clientNum = player->s.number;
+    const bool isLoopbackHost = clientNum >= 0 && clientNum < sv_maxclients->current.integer
+        && svs.clients
+        && svs.clients[clientNum].header.netchan.remoteAddress.type == NA_LOOPBACK;
+    Scr_AddBool(isLoopbackHost);
+}
+
 void __cdecl PlayerCmd_getAngles(scr_entref_t entref)
 {
     const char *v1; // eax
@@ -1091,7 +1385,7 @@ void __cdecl PlayerCmd_getAngles(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 498, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1115,7 +1409,7 @@ void __cdecl PlayerCmd_useButtonPressed(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 516, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1142,7 +1436,7 @@ void __cdecl PlayerCmd_attackButtonPressed(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 537, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1169,7 +1463,7 @@ void __cdecl PlayerCmd_adsButtonPressed(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 558, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1196,7 +1490,7 @@ void __cdecl PlayerCmd_meleeButtonPressed(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 579, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1223,7 +1517,7 @@ void __cdecl PlayerCmd_fragButtonPressed(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 600, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1250,7 +1544,7 @@ void __cdecl PlayerCmd_secondaryOffhandButtonPressed(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 621, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1270,6 +1564,38 @@ void __cdecl PlayerCmd_buttonPressedDEVONLY(scr_entref_t entref)
     Scr_AddInt(0);
 }
 
+void __cdecl PlayerCmd_buttonPressed(scr_entref_t entref)
+{
+    if (entref.classnum)
+    {
+        Scr_ObjectError("not an entity");
+        return;
+    }
+    if (entref.entnum >= MAX_GENTITIES)
+    {
+        MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1568, 0, "%s", "entref.entnum < MAX_GENTITIES");
+        return;
+    }
+
+    gentity_s *player = &g_entities[entref.entnum];
+    if (!player->client)
+    {
+        Scr_ObjectError(va("entity %i is not a player", entref.entnum));
+        return;
+    }
+
+    const char *keyName = Scr_GetString(0);
+    if (!keyName || !*keyName)
+        Scr_ParamError(0, "usage: buttonPressed(<button name>)");
+
+    // CoD4 campaign scripts use this native to poll local physical keys
+    // (for example, the authored vehicle dump/editor shortcuts). Preserve
+    // the MP dev-only false result in ordinary multiplayer sessions.
+    const bool pressed = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && CL_IsKeyPressed(0, keyName) != 0;
+    Scr_AddInt(pressed ? 1 : 0);
+}
+
 void __cdecl PlayerCmd_playerADS(scr_entref_t entref)
 {
     const char *v1; // eax
@@ -1282,7 +1608,7 @@ void __cdecl PlayerCmd_playerADS(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 674, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1306,7 +1632,7 @@ void __cdecl PlayerCmd_isOnGround(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 682, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1333,7 +1659,7 @@ void __cdecl PlayerCmd_pingPlayer(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 710, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1396,7 +1722,7 @@ void __cdecl PlayerCmd_GetViewmodel(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 750, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1421,7 +1747,7 @@ void __cdecl PlayerCmd_showScoreboard(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 768, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1839,7 +2165,7 @@ void __cdecl PlayerCmd_Suicide(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1184, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -1947,7 +2273,7 @@ void __cdecl PlayerCmd_CloseMenu(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1245, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -1971,7 +2297,7 @@ void __cdecl PlayerCmd_CloseInGameMenu(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1268, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -2235,7 +2561,7 @@ void __cdecl iclientprintln(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1435, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -2259,7 +2585,7 @@ void __cdecl iclientprintlnbold(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1448, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -2286,7 +2612,7 @@ void __cdecl PlayerCmd_spawn(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1462, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -2356,7 +2682,7 @@ void __cdecl PlayerCmd_setEnterTime(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1472, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -2394,7 +2720,7 @@ void __cdecl PlayerCmd_ClonePlayer(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1510, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -2574,7 +2900,7 @@ void __cdecl PlayerCmd_SetClientDvars(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1636, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -2625,7 +2951,7 @@ void __cdecl PlayerCmd_IsTalking(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1688, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -2653,7 +2979,7 @@ void __cdecl PlayerCmd_FreezeControls(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1700, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -2677,7 +3003,7 @@ void __cdecl PlayerCmd_DisableWeapons(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1707, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -2701,7 +3027,7 @@ void __cdecl PlayerCmd_EnableWeapons(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1714, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -2730,7 +3056,7 @@ void __cdecl PlayerCmd_SetReverb(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1728, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -2842,7 +3168,7 @@ void __cdecl PlayerCmd_SetChannelVolumes(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1806, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -3006,7 +3332,7 @@ void __cdecl PlayerCmd_SayAll(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1934, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3035,7 +3361,7 @@ void __cdecl PlayerCmd_SayTeam(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1958, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3062,7 +3388,7 @@ void __cdecl PlayerCmd_AllowADS(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1969, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3101,7 +3427,7 @@ void __cdecl PlayerCmd_AllowJump(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 1991, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3128,7 +3454,7 @@ void __cdecl PlayerCmd_AllowSprint(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2002, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3157,7 +3483,7 @@ void __cdecl PlayerCmd_SetSpreadOverride(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2015, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3205,7 +3531,7 @@ void __cdecl PlayerCmd_ResetSpreadOverride(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2043, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3234,7 +3560,7 @@ void __cdecl PlayerCmd_AllowSpectateTeam(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2071, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3282,7 +3608,7 @@ void __cdecl PlayerCmd_GetGuid(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2098, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -3306,7 +3632,7 @@ void __cdecl PlayerCmd_GetXuid(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2113, 0, "%s", "entref.entnum < MAX_GENTITIES");
         if (!g_entities[entref.entnum].client)
         {
@@ -3336,7 +3662,7 @@ void __cdecl PlayerCmd_BeginLocationSelection(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2143, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3415,7 +3741,7 @@ void __cdecl PlayerCmd_EndLocationSelection(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2181, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3522,7 +3848,7 @@ void __cdecl PlayerCmd_GetWeaponsList(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2247, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3563,7 +3889,7 @@ void __cdecl PlayerCmd_GetWeaponsListPrimaries(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2271, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3644,7 +3970,7 @@ void __cdecl PlayerCmd_HasPerk(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2337, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3732,7 +4058,7 @@ void __cdecl PlayerCmd_ClearPerks(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2388, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3766,7 +4092,7 @@ void __cdecl PlayerCmd_UpdateScores(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2409, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3800,7 +4126,7 @@ void __cdecl PlayerCmd_UpdateDMScores(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2437, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3847,7 +4173,7 @@ void __cdecl PlayerCmd_SetRank(scr_entref_t entref)
     }
     else
     {
-        if (entref.entnum >= 0x400u)
+        if (entref.entnum >= MAX_GENTITIES)
             MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2483, 0, "%s", "entref.entnum < MAX_GENTITIES");
         pSelf = &g_entities[entref.entnum];
         if (!pSelf->client)
@@ -3881,7 +4207,7 @@ void __cdecl PlayerCmd_SetRank(scr_entref_t entref)
     }
 }
 
-const BuiltinMethodDef methods[87] =
+const BuiltinMethodDef methods[88] =
 {
   { "giveweapon", &PlayerCmd_giveWeapon, 0 },
   { "takeweapon", &PlayerCmd_takeWeapon, 0 },
@@ -3918,7 +4244,7 @@ const BuiltinMethodDef methods[87] =
   { "getoffhandsecondaryclass", &PlayerCmd_getOffhandSecondaryClass, 0 },
   { "beginlocationselection", &PlayerCmd_BeginLocationSelection, 0 },
   { "endlocationselection", &PlayerCmd_EndLocationSelection, 0 },
-  { "buttonpressed", &PlayerCmd_buttonPressedDEVONLY, 0 },
+  { "buttonpressed", &PlayerCmd_buttonPressed, 0 },
   { "sayall", &PlayerCmd_SayAll, 0 },
   { "sayteam", &PlayerCmd_SayTeam, 0 },
   { "showscoreboard", &PlayerCmd_showScoreboard, 0 },
@@ -3973,14 +4299,69 @@ const BuiltinMethodDef methods[87] =
   { "botaction", &PlayerCmd_botaction, 0 },
   { "botstop", &PlayerCmd_botstop, 0 },
   { "botmovement", &PlayerCmd_botmovement, 0 },
+  { "ishost", &PlayerCmd_ishost, 0 },
   { "isbot", &PlayerCmd_isbot, 0 }
 }; // idb
+
+static const BuiltinMethodDef coopPlayerMethods[] =
+{
+    { "isthrowinggrenade", PlayerCmd_IsThrowingGrenade, 0 },
+    { "isfiring", PlayerCmd_IsFiring, 0 },
+    { "ismeleeing", PlayerCmd_IsMeleeing, 0 },
+    { "enableinvulnerability", PlayerCmd_EnableInvulnerability, 0 },
+    { "disableinvulnerability", PlayerCmd_DisableInvulnerability, 0 },
+};
 
 void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
 {
     uint32_t i; // [esp+18h] [ebp-4h]
 
-    if (DB_IsT4CoopSession())
+    const bool iw3Campaign = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    const bool t4Coop = DB_IsT4CoopSession();
+    const bool humanActorSession = DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
+    if (iw3Campaign || t4Coop || humanActorSession)
+    {
+        for (const auto &method : coopPlayerMethods)
+        {
+            if (!strcmp(*pName, method.actionString))
+            {
+                *pName = method.actionString;
+                return method.actionFunc;
+            }
+        }
+    }
+    if (iw3Campaign)
+    {
+        if (!strcmp(*pName, "seteq")) return IW3Campaign_SetEQ;
+        if (!strcmp(*pName, "deactivateeq")) return IW3Campaign_DeactivateEQ;
+        if (!strcmp(*pName, "seteqlerp")) return IW3Campaign_SetEQLerp;
+        if (!strcmp(*pName, "getcurrentweaponclipammo")) return PlayerCmd_GetCurrentWeaponClipAmmo;
+        if (!strcmp(*pName, "getplayerviewheight")) return PlayerCmd_GetPlayerViewHeight;
+        if (!strcmp(*pName, "allowmelee")) return IW3Campaign_AllowMelee;
+        if (!strcmp(*pName, "allowstand")) return IW3Campaign_AllowStand;
+        if (!strcmp(*pName, "allowcrouch")) return IW3Campaign_AllowCrouch;
+        if (!strcmp(*pName, "allowprone")) return IW3Campaign_AllowProne;
+        if (!strcmp(*pName, "enablehealthshield")) return IW3Campaign_EnableHealthShield;
+        if (!I_stricmp(*pName, "notifyoncommand")) return IW3Campaign_NotifyOnCommand;
+        // CoD4 compiles the optional arcade script library with campaign
+        // scripts. Keep its leaderboard-only method recognized; the existing
+        // handler reports an error only if arcade mode actually invokes it.
+        if (!strcmp(*pName, "uploadscore") || !strcmp(*pName, "getcurrentarcadehighscore"))
+            return T4_UnsupportedArcadeLeaderboard;
+    }
+    if (humanActorSession)
+    {
+        if (!strcmp(*pName, "allowmelee")) return IW3Campaign_AllowMelee;
+        if (!strcmp(*pName, "allowstand")) return IW3Campaign_AllowStand;
+        if (!strcmp(*pName, "allowcrouch")) return IW3Campaign_AllowCrouch;
+        if (!strcmp(*pName, "allowprone")) return IW3Campaign_AllowProne;
+        if (!strcmp(*pName, "enablehealthshield")) return IW3Campaign_EnableHealthShield;
+        if (!I_stricmp(*pName, "notifyoncommand")) return IW3Campaign_NotifyOnCommand;
+    }
+    if (humanActorSession
+        && (!strcmp(*pName, "uploadscore") || !strcmp(*pName, "getcurrentarcadehighscore")))
+        return T4_UnsupportedArcadeLeaderboard;
+    if (t4Coop)
     {
         if (!strcmp(*pName, "getscoremultiplier")) return T4_GetScoreMultiplier;
         if (!strcmp(*pName, "setscoremultiplier")) return T4_SetScoreMultiplier;
@@ -3991,11 +4372,6 @@ void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
         if (!strcmp(*pName, "startrevive")) return T4_StartRevive;
         if (!strcmp(*pName, "stoprevive")) return T4_StopRevive;
         if (!strcmp(*pName, "visionsetlaststand")) return T4_VisionSetLastStand;
-        if (!strcmp(*pName, "isthrowinggrenade")) return T4_IsThrowingGrenade;
-        if (!strcmp(*pName, "isfiring")) return T4_IsFiring;
-        if (!strcmp(*pName, "ismeleeing")) return T4_IsMeleeing;
-        if (!strcmp(*pName, "enableinvulnerability")) return T4_EnableInvulnerability;
-        if (!strcmp(*pName, "disableinvulnerability")) return T4_DisableInvulnerability;
         if (!strcmp(*pName, "showviewmodel")) return T4_ShowViewModel;
         if (!strcmp(*pName, "hideviewmodel")) return T4_HideViewModel;
         if (!strcmp(*pName, "enablehealthshield")) return T4_UnsupportedHealthShield;

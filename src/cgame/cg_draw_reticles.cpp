@@ -484,6 +484,9 @@ void __cdecl CG_CalcCrosshairColor(int32_t localClientNum, float alpha, float *c
 {
     WeaponDef *weapDef; // [esp+14h] [ebp-4h]
     cg_s *cgameGlob;
+#ifdef KISAK_MP
+    static int32_t lastCrosshairColorDiagnosticTime = -1;
+#endif
 
     iassert(cg_crosshairAlpha);
     iassert(cg_crosshairEnemyColor);
@@ -513,7 +516,10 @@ void __cdecl CG_CalcCrosshairColor(int32_t localClientNum, float alpha, float *c
             )
         {
 #ifdef KISAK_MP
-            Dvar_GetUnpackedColorByName("g_TeamColor_EnemyTeam", color);
+            // Keep the SP identification palette in the unified MP HUD.
+            color[0] = 1.0f;
+            color[1] = 0.25f;
+            color[2] = 0.25f;
 #elif KISAK_SP
             // enemy target -> red
             color[0] = 1.0f;
@@ -532,7 +538,9 @@ void __cdecl CG_CalcCrosshairColor(int32_t localClientNum, float alpha, float *c
 #ifdef KISAK_MP
     if (cgameGlob->crosshairClientLastTime - cgameGlob->crosshairClientStartTime < cg_friendlyNameFadeIn->current.integer)
         goto LABEL_21;
-    Dvar_GetUnpackedColorByName("g_TeamColor_MyTeam", color);
+    color[0] = 0.25f;
+    color[1] = 1.0f;
+    color[2] = 0.25f;
 #elif KISAK_SP
     // friendly target -> green
     color[0] = 0.25f;
@@ -541,6 +549,25 @@ void __cdecl CG_CalcCrosshairColor(int32_t localClientNum, float alpha, float *c
 #endif
 LABEL_22:
     color[3] = alpha * cg_crosshairAlpha->current.value;
+#ifdef KISAK_MP
+    if (lastCrosshairColorDiagnosticTime < 0
+        || cgameGlob->time - lastCrosshairColorDiagnosticTime >= 1000)
+    {
+        Com_Printf(CON_CHANNEL_DONT_FILTER,
+            "Crosshair color diag: weapon %u colorChange %d flags 0x%x target %u held %d fade %d/%d rgb %.2f %.2f %.2f.\n",
+            cgameGlob->predictedPlayerState.weapon,
+            weapDef->crosshairColorChange,
+            cgameGlob->predictedPlayerState.weapFlags,
+            cgameGlob->crosshairClientNum,
+            cgameGlob->crosshairClientLastTime - cgameGlob->crosshairClientStartTime,
+            cg_friendlyNameFadeIn->current.integer,
+            cg_enemyNameFadeIn->current.integer,
+            color[0],
+            color[1],
+            color[2]);
+        lastCrosshairColorDiagnosticTime = cgameGlob->time;
+    }
+#endif
 }
 
 void __cdecl CG_DrawTurretCrossHair(int32_t localClientNum)

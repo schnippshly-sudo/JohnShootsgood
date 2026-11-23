@@ -3,6 +3,11 @@
 #include <ode/collision.h>
 #include <bgame/bg_local.h>
 
+// The stock MP pool holds only 32 client-side ragdoll handles. WaW campaign
+// snapshots can keep more authored soldier corpses alive concurrently.
+#define RAGDOLL_MAX_BODIES 128
+#define RAGDOLL_DEFAULT_BODY_LIMIT 32
+
 #define RAGDOLL_DOBJ_VALID_STATE 2
 
 enum JointType : __int32
@@ -295,4 +300,4 @@ extern const dvar_t *ragdoll_explode_upbias;
 
 extern BOOL ragdollInited;
 extern RagdollDef ragdollDefs[2];
-extern RagdollBody ragdollBodies[32];
+extern RagdollBody ragdollBodies[RAGDOLL_MAX_BODIES];

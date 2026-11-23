@@ -27,8 +27,8 @@ int s_totalPacketDataSizes[20];
 int s_packetMetaDataSize[64][20];
 uint32_t s_packetModeStart[64];
 packetModeList s_packetMode[64];
-int g_currentSnapshotPerEntity[64][1024];
-uint8_t g_currentSnapshotFieldsPerEntity[64][1024];
+int g_currentSnapshotPerEntity[64][MAX_GENTITIES];
+uint8_t g_currentSnapshotFieldsPerEntity[64][MAX_GENTITIES];
 uint8_t g_currentSnapshotPlayerStateFields[64];
 bool newDataReady;
 uint32_t bitsUsedPerEType[256];
@@ -683,13 +683,13 @@ void __cdecl SV_TrackFieldChange(int clientNum, int entityType, uint32_t field)
                     "%s\n\t(s_currentEntType) = %i",
                     "(s_currentEntType >= 0)",
                     s_currentEntType);
-            if (s_currentEntNum >= 0x400)
+            if (s_currentEntNum >= MAX_GENTITIES)
                 MyAssertHandler(
                     ".\\server_mp\\sv_snapshot_profile_mp.cpp",
                     700,
                     0,
                     "%s\n\t(s_currentEntNum) = %i",
-                    "(s_currentEntNum >= 0 && s_currentEntNum < (1<<10))",
+                    "(s_currentEntNum >= 0 && s_currentEntNum < MAX_GENTITIES)",
                     s_currentEntNum);
             ++g_currentSnapshotFieldsPerEntity[clientNum][s_currentEntNum];
         }

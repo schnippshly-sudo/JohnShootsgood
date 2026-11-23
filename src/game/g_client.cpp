@@ -9,6 +9,7 @@
 #include <universal/com_math.h>
 #include "actor.h"
 #include <server/sv_game.h>
+#include <qcommon/session_roster.h>
 
 bool DB_IsT4CoopSession(const char *mapName);
 void T4_ResetScoreMultiplier(unsigned int clientNum);
@@ -538,6 +539,28 @@ char *__cdecl ClientConnect(int clientNum)
         MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\game\\g_client.cpp", 573, 0, "%s", "!client->ps.eFlags");
     if (v3->r.svFlags)
         MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\game\\g_client.cpp", 574, 0, "%s", "!ent->r.svFlags");
+
+    session::SessionRoster &roster = session::GetSessionRoster();
+    session::ParticipantId participantId;
+    const session::EntityId entityId{static_cast<int32_t>(v3 - g_entities)};
+    const bool registered = roster.RegisterParticipant(&participantId);
+    const bool bound = registered
+        && roster.BindServerSlot(participantId, session::ServerSlotId{clientNum})
+        && roster.BindEntity(participantId, entityId)
+        && roster.BindLocalController(participantId, session::LocalControllerId{0})
+        && roster.BindView(participantId, session::ViewId{0});
+    if (!bound)
+    {
+        if (registered)
+            roster.RemoveParticipant(participantId);
+        Com_Error(ERR_DROP, "campaign participant ownership registration failed for server slot %i", clientNum);
+    }
+    else
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign participant %u bound to legacy server slot %i/entity %i (local controller/view 0).\n",
+            participantId.value, clientNum, entityId.value);
+    }
     return 0;
 }
 
@@ -731,7 +754,23 @@ void __cdecl G_RemoveHeadHitEnt(gentity_s *pSelf)
 
 void __cdecl ClientBegin(int clientNum)
 {
+    session::Participant participant{};
+    if (!session::GetSessionRoster().FindByServerSlot(session::ServerSlotId{clientNum}, &participant)
+        || !participant.hasEntity
+        || participant.entity.value < 0
+        || participant.entity.value >= MAX_GENTITIES)
+    {
+        Com_Error(ERR_DROP, "campaign participant missing entity binding for server slot %i", clientNum);
+        return;
+    }
+
+    gentity_s *ent = &g_entities[participant.entity.value];
+    if (ent->client != &level.clients[clientNum])
+    {
+        Com_Error(ERR_DROP, "campaign participant entity/client binding mismatch for server slot %i", clientNum);
+        return;
+    }
     level.clients[clientNum].pers.connected = CON_CONNECTED;
-    ClientSpawn(&g_entities[clientNum]);
+    ClientSpawn(ent);
 }
 

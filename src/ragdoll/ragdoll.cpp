@@ -7,6 +7,10 @@
 
 #include <qcommon/cmd.h>
 
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <database/db_t4_oat_adapter.h>
+#endif
+
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
 #include <client_mp/client_mp.h>
@@ -32,12 +36,12 @@ const dvar_t *ragdoll_explode_upbias;
 
 BOOL ragdollInited;
 RagdollDef ragdollDefs[2];
-RagdollBody ragdollBodies[32];
+RagdollBody ragdollBodies[RAGDOLL_MAX_BODIES];
 
 void __cdecl TRACK_ragdoll()
 {
     track_static_alloc_internal(ragdollDefs, 7584, "ragdollDefs", 10);
-    track_static_alloc_internal(ragdollBodies, 80512, "ragdollBodies", 10);
+    track_static_alloc_internal(ragdollBodies, sizeof(ragdollBodies), "ragdollBodies", 10);
 }
 
 void __cdecl Ragdoll_DebugDraw()
@@ -49,7 +53,7 @@ void __cdecl Ragdoll_DebugDraw()
     memset(states, 0, sizeof(states));
     int total = 0;
 
-    for (int i = 0; i < 32; ++i)
+    for (int i = 0; i < RAGDOLL_MAX_BODIES; ++i)
     {
         RagdollBody *body = &ragdollBodies[i];
         iassert(body);
@@ -132,7 +136,7 @@ int __cdecl Ragdoll_CountPhysicsBodies()
     int running; // [esp+8h] [ebp-4h]
 
     running = 0;
-    for (i = 0; i < 32; ++i)
+    for (i = 0; i < RAGDOLL_MAX_BODIES; ++i)
     {
         body = &ragdollBodies[i];
         iassert( body );
@@ -195,7 +199,12 @@ int __cdecl Ragdoll_GetUnusedBody()
     int i; // [esp+4h] [ebp-4h]
 
     body = ragdollBodies;
-    for (i = 0; i < 32; ++i)
+    int bodyLimit = RAGDOLL_DEFAULT_BODY_LIMIT;
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (DB_IsT4CoopSession())
+        bodyLimit = RAGDOLL_MAX_BODIES;
+#endif
+    for (i = 0; i < bodyLimit; ++i)
     {
         iassert( body );
         if (body->references <= 0)
@@ -222,7 +231,7 @@ int __cdecl Ragdoll_ReferenceDObjBody(int dobj)
     int i; // [esp+4h] [ebp-4h]
 
     body = ragdollBodies;
-    for (i = 0; i < 32; ++i)
+    for (i = 0; i < RAGDOLL_MAX_BODIES; ++i)
     {
         iassert( body );
         if (body->references > 0 && body->dobj == dobj)
@@ -450,7 +459,7 @@ void __cdecl Ragdoll_ResetBodiesUsingDef()
     RagdollBody *body; // [esp+0h] [ebp-8h]
     int i; // [esp+4h] [ebp-4h]
 
-    for (i = 0; i < 32; ++i)
+    for (i = 0; i < RAGDOLL_MAX_BODIES; ++i)
     {
         body = &ragdollBodies[i];
         iassert( body );
@@ -998,7 +1007,7 @@ void __cdecl Ragdoll_Init()
     {
         if (ragdoll_enable->current.enabled && ragdoll_max_simulating->current.integer < 8)
             Dvar_SetInt((dvar_s *)ragdoll_max_simulating, 8);
-        memset((uint8_t *)ragdollBodies, 0, 0x13A80u);
+        memset(ragdollBodies, 0, sizeof(ragdollBodies));
         for (i = 0; i < 2; ++i)
         {
             ragdollDefs[i].bound = 0;

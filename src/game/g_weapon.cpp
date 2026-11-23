@@ -741,6 +741,11 @@ uint32_t __cdecl G_GetWeaponIndexForName(const char *name)
 void __cdecl G_SelectWeaponIndex(int clientNum, int iWeaponIndex)
 {
 #ifdef KISAK_MP
+    // A test client has no remote client process to receive the reliable
+    // weapon-selection command. Route its selection through the synthesized
+    // usercmd path so the normal server-side player-think code equips it.
+    if (SV_BotSetUsercmdWeapon(clientNum, iWeaponIndex))
+        return;
     SV_GameSendServerCommand(clientNum, SV_CMD_RELIABLE, va("%c %i", 97, iWeaponIndex));
 #elif KISAK_SP
     SV_GameSendServerCommand(clientNum, va("sw %i", iWeaponIndex));

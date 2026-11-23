@@ -12,6 +12,7 @@
 #include <qcommon/threads.h>
 
 #ifdef KISAK_MP
+#include <qcommon/session_roster.h>
 #include <game_mp/g_main_mp.h>
 #include <game_mp/g_public_mp.h>
 #elif KISAK_SP
@@ -911,6 +912,7 @@ void __cdecl SV_ShutdownGameProgs()
 {
     Com_SyncThreads();
     sv.state = SS_DEAD;
+    session::GetSessionRoster().ClearEntityBindings();
     Com_UnloadSoundAliases(SASYS_GAME);
     if (gameInitialized)
     {
@@ -928,6 +930,7 @@ void __cdecl SV_InitGameProgs(int savepersist)
 void __cdecl SV_RestartGameProgs(int savepersist)
 {
     Com_SyncThreads();
+    session::GetSessionRoster().ClearEntityBindings();
     G_ShutdownGame(0);
     com_fixedConsolePosition = 0;
     SV_InitGameVM(1, savepersist);

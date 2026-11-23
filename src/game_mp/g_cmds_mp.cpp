@@ -1164,6 +1164,27 @@ void __cdecl Cmd_MenuResponse_f(gentity_s *pEnt)
     Scr_Notify(pEnt, scr_const.menuresponse, 2u);
 }
 
+static void Cmd_SetSoundLength_f()
+{
+    if (SV_Cmd_Argc() != 3)
+        return;
+
+    char buffer[64]{};
+    SV_Cmd_ArgvBuffer(1, buffer, sizeof(buffer));
+    const int entnum = atoi(buffer);
+    SV_Cmd_ArgvBuffer(2, buffer, sizeof(buffer));
+    const int duration = atoi(buffer);
+    if (entnum < 0 || entnum >= MAX_GENTITIES || duration < 0)
+        return;
+
+    gentity_s *ent = &g_entities[entnum];
+    if (!ent->r.inuse || !ent->snd_wait.notifyString || duration <= ent->snd_wait.duration)
+        return;
+
+    ent->snd_wait.duration = duration;
+    ent->snd_wait.basetime = level.time;
+}
+
 void __cdecl ClientCommand(int32_t clientNum)
 {
     const char *v1; // eax
@@ -1174,6 +1195,11 @@ void __cdecl ClientCommand(int32_t clientNum)
     if (ent->client)
     {
         SV_Cmd_ArgvBuffer(0, cmd, 1024);
+        if (!I_stricmp(cmd, "sl"))
+        {
+            Cmd_SetSoundLength_f();
+            return;
+        }
         if (I_stricmp(cmd, "say"))
         {
             if (I_stricmp(cmd, "say_team"))

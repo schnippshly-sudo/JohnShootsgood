@@ -1,4 +1,5 @@
 #include "actor_exposed.h"
+#include <universal/com_files.h>
 #include "actor_animapi.h"
 #include "../game_mp/actor_mp.h"
 #include <game_mp/g_main_mp.h>
@@ -9,6 +10,218 @@
 #include "actor_orientation.h"
 #include "actor_events.h"
 #include <cgame_mp/cg_local_mp.h>
+#include "actor_team_move.h"
+#include "actor_badplace.h"
+#include "actor_dvars.h"
+
+namespace
+{
+    int s_t4BogBActorStateTraceTime[MAX_GENTITIES] = {};
+
+    bool Actor_IsBogBStateTraceSelected(const actor_s *self)
+    {
+        return self && self->ent
+            && !I_stricmp(Dvar_GetString("mapname"), "bog_b")
+            && ai_debugThreatSelection->current.enabled
+            && ai_debugEntIndex->current.integer == self->ent->s.number;
+    }
+}
+
+bool __fastcall Actor_Exposed_Start(actor_s *self, ai_state_t)
+{
+    Actor_SetSubState(self, STATE_EXPOSED_COMBAT);
+    return true;
+}
+
+void __fastcall Actor_Exposed_Finish(actor_s *, ai_state_t)
+{
+}
+
+void __fastcall Actor_Exposed_Suspend(actor_s *, ai_state_t)
+{
+}
+
+bool __fastcall Actor_Exposed_Resume(actor_s *, ai_state_t)
+{
+    return true;
+}
+
+static bool Actor_Human_Exposed_HasCoverPath(actor_s *self)
+{
+    const pathnode_t *node = self->sentient->pClaimedNode;
+    return node && Actor_HasPath(self)
+        && Actor_PointNearNode(self->Path.vFinalGoal, node)
+        && Actor_PointAtGoal(node->constant.vOrigin, &self->codeGoal);
+}
+
+static void Actor_Human_Exposed_UpdatePath(actor_s *self)
+{
+    self->goalPosChanged = false;
+    if (self->ent->tagInfo)
+    {
+        if (Actor_HasPath(self))
+            Actor_ClearPath(self);
+        return;
+    }
+    if (!Actor_HasPath(self) && level.time < self->iTeamMoveWaitTime)
+        return;
+
+    float previousGoal[3] = { self->codeGoal.pos[0], self->codeGoal.pos[1], self->codeGoal.pos[2] };
+    Actor_UpdateGoalPos(self);
+    self->goalPosChanged = !Vec3Compare(self->codeGoal.pos, previousGoal);
+    if (self->goalPosChanged)
+        Scr_Notify(self->ent, scr_const.goal_changed, 0);
+    if (!self->goalPosChanged && Actor_Human_Exposed_HasCoverPath(self))
+        return;
+    Actor_FindPathToGoalDirect(self);
+}
+
+static void Actor_Human_Exposed_AnimCombat(actor_s *self)
+{
+    Actor_CheckCollisions(self);
+    Actor_ClearPileUp(self);
+    self->bUseGoalWeight = false;
+    Actor_SetAnimScript(self, &g_animScriptTable[self->species]->combat, AI_MOVE_STOP,
+        self->pCloseEnt.isDefined() ? AI_ANIM_MOVE_CODE : AI_ANIM_USE_BOTH_DELTAS,
+        AI_ANIM_FUNCTION_COMBAT);
+}
+
+actor_think_result_t __fastcall Actor_Exposed_Think(actor_s *self)
+{
+    iassert(self);
+    iassert(self->ent);
+    iassert(self->sentient);
+    iassert(self->species == AI_SPECIES_HUMAN);
+
+    self->pszDebugInfo = "human_exposed";
+    if (Dvar_GetBool("ai_traceCover") && self->sentient->pClaimedNode
+        && level.framenum % 20 == self->ent->s.number % 20)
+    {
+        const pathnode_t *node = self->sentient->pClaimedNode;
+        Com_Printf(CON_CHANNEL_SERVER, "Cover sample: actor %d node %u distance %.1f path %d near %d\n",
+            self->ent->s.number, Path_ConvertNodeToIndex(node),
+            sqrtf(Vec3DistanceSq(self->ent->r.currentOrigin, node->constant.vOrigin)),
+            Actor_Human_Exposed_HasCoverPath(self), Actor_PointNearNode(self->ent->r.currentOrigin, node));
+    }
+    if (self->pGrenade.isDefined() && !self->flashBanged)
+    {
+        Actor_SetState(self, AIS_GRENADE_RESPONSE);
+        return ACTOR_THINK_REPEAT;
+    }
+    if (Actor_IsInAnyBadPlace(self) && !self->flashBanged)
+    {
+        Actor_SetState(self, AIS_BADPLACE_FLEE);
+        return ACTOR_THINK_REPEAT;
+    }
+
+    Actor_PreThink(self);
+    if (self->flashBanged)
+    {
+        self->pszDebugInfo = "human_exposed_flashbanged";
+        Actor_Exposed_FlashBanged(self);
+        Actor_PostThink(self);
+        return ACTOR_THINK_DONE;
+    }
+
+    gentity_s *target = Actor_GetTargetEntity(self);
+    ai_substate_t subState = self->eSubState[self->stateLevel];
+    if (Actor_IsBogBStateTraceSelected(self)
+        && level.time - s_t4BogBActorStateTraceTime[self->ent->s.number] >= 500)
+    {
+        s_t4BogBActorStateTraceTime[self->ent->s.number] = level.time;
+        const bool canSeeTarget = target && Actor_CanSeeEnemy(self);
+        const scr_animscript_t *combatAnim = g_animScriptTable[self->species]
+            ? &g_animScriptTable[self->species]->combat : nullptr;
+        Com_Printf(CON_CHANNEL_AI,
+            "BogB exposed actor %u target %d substate %d hasPath=%d canSee=%d animFunc=%d animThread=%d animAlive=%d time %d.\n",
+            self->ent->s.number, target ? target->s.number : -1, subState, Actor_HasPath(self),
+            canSeeTarget, combatAnim ? combatAnim->func : 0, self->AnimScriptHandle,
+            Actor_IsAnimScriptAlive(self), level.time);
+    }
+    if (!target)
+        Actor_SetSubState(self, STATE_EXPOSED_NONCOMBAT);
+    else if (subState == STATE_EXPOSED_NONCOMBAT && Actor_CanSeeEnemy(self))
+        Actor_SetSubState(self, STATE_EXPOSED_COMBAT);
+    else if (subState == STATE_EXPOSED_REACQUIRE_MOVE
+        && (!Actor_HasPath(self) || self->pPileUpActor || self->pCloseEnt.isDefined()
+            || Actor_CanSeeEnemy(self)))
+    {
+        Actor_SetSubState(self, STATE_EXPOSED_COMBAT);
+        self->exposedStartTime = level.time;
+    }
+
+    switch (self->eSubState[self->stateLevel])
+    {
+    case STATE_EXPOSED_COMBAT:
+        self->pszDebugInfo = "human_exposed_combat";
+        Actor_Human_Exposed_UpdatePath(self);
+        if (Actor_HasPath(self) && Actor_CanSeeEnemy(self)
+            && !Actor_Human_Exposed_HasCoverPath(self)
+            && Actor_PointAtGoal(self->Path.vFinalGoal, &self->codeGoal)
+            && (!self->sentient->pClaimedNode || !Actor_KeepClaimedNode(self)))
+            Actor_ClearPath(self);
+        if (Actor_HasPath(self) && self->safeToChangeScript)
+        {
+            Actor_ClearScriptOrient(self);
+            Actor_SetOrientMode(self, AI_ORIENT_TO_MOTION);
+            Actor_MoveAlongPathWithTeam(self, true, true, true);
+        }
+        else
+        {
+            Actor_Human_Exposed_AnimCombat(self);
+            Actor_SetOrientMode(self, AI_ORIENT_TO_ENEMY);
+        }
+        break;
+
+    case STATE_EXPOSED_NONCOMBAT:
+        self->pszDebugInfo = "human_exposed_noncombat";
+        Actor_Human_Exposed_UpdatePath(self);
+        if (Actor_HasPath(self))
+        {
+            const float dx = self->ent->r.currentOrigin[0] - self->Path.vFinalGoal[0];
+            const float dy = self->ent->r.currentOrigin[1] - self->Path.vFinalGoal[1];
+            const float dz = self->ent->r.currentOrigin[2] - self->Path.vFinalGoal[2];
+            Actor_ClearScriptOrient(self);
+            Actor_MoveAlongPathWithTeam(self, dx * dx + dy * dy + dz * dz >= self->fWalkDist * self->fWalkDist,
+                true, true);
+            Actor_SetOrientMode(self, AI_ORIENT_TO_MOTION);
+        }
+        else
+        {
+            if (Actor_GetTargetEntity(self))
+                Actor_Human_Exposed_AnimCombat(self);
+            else
+                Actor_AnimStop(self, &g_animScriptTable[self->species]->stop);
+            Actor_SetOrientMode(self, AI_ORIENT_TO_ENEMY);
+        }
+        break;
+
+    case STATE_EXPOSED_REACQUIRE_MOVE:
+        if (Actor_HasPath(self))
+        {
+            Actor_ClearScriptOrient(self);
+            Actor_SetOrientMode(self, AI_ORIENT_TO_MOTION);
+            Actor_MoveAlongPathWithTeam(self, true, false, true);
+        }
+        else
+        {
+            Actor_Human_Exposed_UpdatePath(self);
+            Actor_Human_Exposed_AnimCombat(self);
+            Actor_SetOrientMode(self, AI_ORIENT_TO_ENEMY);
+        }
+        break;
+
+    case STATE_EXPOSED_FLASHBANGED:
+        Actor_Exposed_FlashBanged(self);
+        break;
+
+    default:
+        Com_Error(ERR_DROP, "Human exposed thinker received substate %d", self->eSubState[self->stateLevel]);
+        break;
+    }
+    Actor_PostThink(self);
+    return ACTOR_THINK_DONE;
+}
 
 void __fastcall Actor_Exposed_FindReacquireNode(actor_s *self)
 {
@@ -167,7 +380,7 @@ char __fastcall Actor_Exposed_ReacquireStepMove(actor_s *self, float fDist)
             vMovePos[1] = (float)(fScale * vStepDir[1]) + vStartPos[1];
             vMovePos[2] = vStartPos[2];
             stepheight = self->Physics.prone ? 10.0f : 18.0f;
-            if ( Path_PredictionTrace(vStartPos, vMovePos, 1023, self->Physics.iTraceMask | 4, vTraceEndPos, stepheight, 1)
+            if ( Path_PredictionTrace(vStartPos, vMovePos, Com_CurrentEntityNoneNumber(), self->Physics.iTraceMask | 4, vTraceEndPos, stepheight, 1)
                 && Actor_PointAtGoal(vTraceEndPos, &self->codeGoal) )
             {
                 Actor_FindPath(self, vTraceEndPos, 0, 0);

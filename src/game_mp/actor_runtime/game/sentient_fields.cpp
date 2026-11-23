@@ -17,7 +17,7 @@ const sentient_fields_s fields_2[20] =
   { "script_owner", 8, { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
   { "threatbias", 12, { 4 }, SF_INT, NULL, NULL },
   { "threatbiasgroup", 16, { 4 }, SF_INT, &SentientScr_ReadOnly, NULL },
-  { "attacker", 48, { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
+  { "attacker", 48, { 4 }, SF_ENTHANDLE, &SentientScr_SetAttacker, NULL },
   { "node", 96, { 4 }, SF_PATHNODE, &SentientScr_ReadOnly, &SentientScr_GetPathNode },
   { "prevnode", 100, { 4 }, SF_PATHNODE, &SentientScr_ReadOnly, &SentientScr_GetPrevPathNode },
   { "enemy", 56, { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
@@ -59,6 +59,21 @@ void __cdecl SentientScr_ReadOnly(sentient_s *pSelf, const sentient_fields_s *pF
         __debugbreak();
     v2 = va("sentient property '%s' is read-only", pField->name);
     Scr_Error(v2, 0);
+}
+
+void __cdecl SentientScr_SetAttacker(sentient_s *pSelf, const sentient_fields_s *pField)
+{
+    if (!pSelf || !pField)
+    {
+        Scr_Error("sentient attacker assignment requires a valid sentient field", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    if (!DB_IsT4CoopSession() && !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+    {
+        SentientScr_ReadOnly(pSelf, pField);
+        return;
+    }
+    Scr_SetGenericField(reinterpret_cast<uint8_t *>(pSelf), F_ENTHANDLE, pField->ofs);
 }
 
 void __cdecl SentientScr_SetTeam(sentient_s *pSelf, const sentient_fields_s *pField)

@@ -3,7 +3,7 @@
 #include "../game/actor.h"
 #include "../game/actor_fields.h"
 
-#define MAX_ACTORS 16
+#define MAX_ACTORS 32
 #define T4_ACTOR_HANDLER_CORPSE ENT_HANDLER_PLAYER_CLONE // MP handler slot 13 calls BodyEnd.
 #define T4_ACTOR_HANDLER_LIVE ENT_HANDLER_COUNT // The T4 live actor entry follows the MP handler table.
 #define ACTOR_STOP_TIME 500
@@ -54,6 +54,7 @@ struct T4ActorScriptExtension
     float engageMaxDist;
     float engageMaxFalloffDist;
     bool bTanning;
+    bool skipBloodImpacts;
     bool hasScriptGoalAngles;
     T4ActorScriptedAnimState scriptedAnim;
 };
@@ -76,6 +77,9 @@ T4ActorScriptExtension *T4Actor_GetScriptExtension(actor_s *actor);
 void T4Actor_InitScriptExtension(actor_s *actor);
 void T4Actor_FreeScriptExtension(actor_s *actor);
 XAnimTree_s *__cdecl G_GetActorAnimTree(actor_s *actor);
+void __cdecl Actor_BeginPrediction(actor_s *actor);
+void __cdecl Actor_EndPrediction(actor_s *actor);
+void __cdecl Actor_PredictionShutdown();
 void __cdecl Actor_SetDefaults(actor_s *actor);
 void __cdecl Actor_FinishSpawning(actor_s *self);
 void __cdecl Actor_InitAnimScript(actor_s *self);

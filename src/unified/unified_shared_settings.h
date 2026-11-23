@@ -22,7 +22,9 @@ inline constexpr const char *SharedDvars[] = {
 	"sensitivity", "m_pitch", "m_yaw", "cl_mouseAccel", "m_filter", "in_mouse",
 	// Common gameplay and interface preferences.
 	"cg_subtitles", "cg_drawCrosshair", "cg_crosshairAlpha", "cg_crosshairAlphaMin",
-	"cg_blood", "cg_brass"
+	"cg_blood", "cg_brass",
+	// Optional WaW MP runtime integration; absent in CoD4 runtimes and ignored there.
+	"kisak_t4_bot_warfare"
 };
 
 inline constexpr const char *WaWOnlyDvars[] = {

@@ -57,6 +57,8 @@ set(GAME
 
 set(GAME_MP
     "${SRC_DIR}/game_mp/g_active_mp.cpp"
+    "${SRC_DIR}/game_mp/g_animscripted_mp.cpp"
+    "${SRC_DIR}/game_mp/g_animscripted_mp.h"
     "${SRC_DIR}/game_mp/g_client_mp.cpp"
     "${SRC_DIR}/game_mp/g_client_script_cmd_mp.cpp"
     "${SRC_DIR}/game_mp/g_cmds_mp.cpp"
@@ -82,11 +84,11 @@ if(PROJECT_NAME STREQUAL "KisakCODUnified")
     list(APPEND GAME_MP "${SRC_DIR}/game_mp/t4_path_data.cpp")
 endif()
 
-# This staged actor port is incomplete and cannot currently provide actor
-# spawning. Keep it available for integration builds while allowing the
-# already-working T4 player session to be built and tested independently.
-option(KISAK_ENABLE_EXPERIMENTAL_ACTOR_RUNTIME "Compile the incomplete staged actor runtime" OFF)
-if(KISAK_ENABLE_EXPERIMENTAL_ACTOR_RUNTIME)
+# The unified MP runtime is the authoritative campaign/Zombies gameplay
+# runtime, so it must include the actor implementation used by the tested
+# CoD4 campaign and T4 Zombies sessions. Keep this integration scoped to the
+# unified target; standalone MP builds retain their stock source set.
+if(PROJECT_NAME STREQUAL "KisakCODUnified")
   add_compile_definitions(KISAK_T4_ACTOR_RUNTIME=1)
   list(APPEND BGAME
     "${SRC_DIR}/bgame/bg_actor_prone.cpp"
@@ -126,7 +128,7 @@ if(KISAK_ENABLE_EXPERIMENTAL_ACTOR_RUNTIME)
     "${SRC_DIR}/game_mp/actor_runtime/game_mp/actor_mp_compat.cpp"
   )
 else()
-  message(STATUS "Staged actor runtime disabled: actor spawning remains unavailable")
+  message(STATUS "Unified campaign/Zombies actor runtime is not added to standalone MP targets")
 endif()
 
 
