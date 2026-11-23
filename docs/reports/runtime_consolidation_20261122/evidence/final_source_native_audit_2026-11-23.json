@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-11-23T09:22:37.653Z",
+  "generatedAt": "2026-11-23T13:36:17.208Z",
   "sourceRoot": "C:\\CODmashup\\Sources\\JohnShootsgood",
   "sourceRevision": {
-    "gitHead": "dd2278702fc1b01fbe7739ee388dce48fa1a144a",
+    "gitHead": "6af013c3b895719728865a47d5c323ac9b2f39ab",
     "workingTreeDirty": true,
     "evidenceFiles": [
       {
@@ -1420,7 +1420,7 @@
     ],
     "dynamicLoadSites": [],
     "loaderEvidence": [
-      "src/game_mp/g_scr_main_mp.cpp: GScr_LoadScripts loads codescripts/delete and codescripts/struct, then the campaign branch loads the human animscript table and maps/<map>/main.",
+      "src/game_mp/g_scr_main_mp.cpp: GScr_LoadScripts loads codescripts/delete and codescripts/struct, then the campaign branch loads the human animscript table and maps/bog_b/main.",
       "The CoD4 campaign MP branch does not call SP GScr_LoadScriptsForEntities or GScr_LoadScriptsForPathNodes; include and namespace closure captures script dependencies reachable from the actual roots."
     ],
     "staticGlobalCallNameCount": 3620,

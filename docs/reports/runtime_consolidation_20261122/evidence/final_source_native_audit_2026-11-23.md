@@ -1,10 +1,10 @@
-# CoD4 War Pig Script Dependency Audit
+# CoD4 bog_b Script Dependency Audit
 
-Generated 2026-11-23T09:22:37.626Z. This is a read-only source/registry preflight, not proof of script-link or runtime behavior.
+Generated 2026-11-23T13:36:17.199Z. This is a read-only source/registry preflight, not proof of script-link or runtime behavior.
 
 ## Load roots and dependency closure
 
-`GScr_LoadScripts()` loads `codescripts/delete`, `codescripts/struct`, `maps/bog_b`, and the CoD4 human animscript table before the deferred map `main()` runs. This audit expands literal `#include` directives and namespace-qualified `path::function` references from those roots.
+For `bog_b`, `GScr_LoadScripts()` loads `codescripts/delete`, `codescripts/struct`, `maps/bog_b`, and the CoD4 human animscript table before the deferred map `main()` runs. This audit expands literal `#include` directives and namespace-qualified `path::function` references from those roots.
 
 - Root GSC scripts: 24 (animscripts/combat, animscripts/concealment_crouch, animscripts/concealment_prone, animscripts/concealment_stand, animscripts/cover_arrival, animscripts/cover_crouch, animscripts/cover_left, animscripts/cover_prone, animscripts/cover_right, animscripts/cover_stand, animscripts/cover_wide_left, animscripts/cover_wide_right, animscripts/death, animscripts/flashed, animscripts/grenade_cower, animscripts/grenade_return_throw, animscripts/init, animscripts/move, animscripts/pain, animscripts/scripted, animscripts/stop, codescripts/delete, codescripts/struct, maps/bog_b)
 - Retail GSC files found in closure: 109
