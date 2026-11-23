@@ -1,213 +1,1294 @@
 [
   {
+    "family": "CoD4 MP",
+    "map": "mp_backlot",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Active client and first-person M16 verified on final candidate",
+    "lastGameplayVerification": "Supplementary startup/spawn, 2026-11-23",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_bloc",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_bog",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_broadcast",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_carentan",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_cargoship",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_citystreets",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_convoy",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_countdown",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_crash",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Active client/server and first-person weapon/HUD verified on final candidate",
+    "lastGameplayVerification": "Fresh startup/spawn, 2026-11-23",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_crash_snow",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_creek",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_crossfire",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_farm",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_killhouse",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_overgrown",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_pipeline",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_shipment",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_showdown",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_strike",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_test",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "CoD4 MP",
+    "map": "mp_vacant",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted by host and runtime CoD4 MP fastfile allowlist",
+    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
     "family": "CoD4 SP campaign",
     "map": "ac130",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 111,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 724,
+      "namespaceCallsResolvedToLoadedDefinitions": 724,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 8,
+      "candidateStatusCounts": {
+        "missing": 3,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "aftermath",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 103,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 787,
+      "namespaceCallsResolvedToLoadedDefinitions": 787,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 6,
+      "candidateStatusCounts": {
+        "missing": 1,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "airlift",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 114,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 875,
+      "namespaceCallsResolvedToLoadedDefinitions": 875,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 10,
+      "candidateStatusCounts": {
+        "missing": 5,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "airplane",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 102,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 705,
+      "namespaceCallsResolvedToLoadedDefinitions": 705,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 8,
+      "candidateStatusCounts": {
+        "missing": 3,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "ambush",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 107,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1038,
+      "namespaceCallsResolvedToLoadedDefinitions": 1038,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 11,
+      "candidateStatusCounts": {
+        "missing": 5,
+        "T4-only route": 4,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "armada",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 112,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 866,
+      "namespaceCallsResolvedToLoadedDefinitions": 866,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 10,
+      "candidateStatusCounts": {
+        "missing": 5,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "blackout",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 116,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1180,
+      "namespaceCallsResolvedToLoadedDefinitions": 1180,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 25,
+      "candidateStatusCounts": {
+        "missing": 19,
+        "T4-only route": 4,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "bog_a",
     "installedZonePresent": true,
     "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Recognized as CoD4 campaign, but direct MP entry explicitly rejected",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 113,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 890,
+      "namespaceCallsResolvedToLoadedDefinitions": 890,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 25,
+      "candidateStatusCounts": {
+        "missing": 20,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "bog_b",
     "installedZonePresent": true,
     "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Recognized; final-candidate gameplay smoke passed",
-    "lastGameplayVerification": "2026-11-23 final candidate, active MP client/server and visible player/weapon"
+    "knownBlockers": "Fresh MP-only startup/spawn passed. Mission gameplay, combat, objectives, vehicle behaviors, and save/restore remain unverified; static lexical native candidates need reachability review.",
+    "lastGameplayVerification": "Fresh startup/spawn in MP-only Release, 2026-11-23",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 109,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 820,
+      "namespaceCallsResolvedToLoadedDefinitions": 820,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 5,
+      "candidateStatusCounts": {
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "cargoship",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 111,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1561,
+      "namespaceCallsResolvedToLoadedDefinitions": 1561,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 19,
+      "candidateStatusCounts": {
+        "missing": 13,
+        "T4-only stub/unsupported": 1,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "coup",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Runtime reached script compilation then failed at retail maps/_drone.gsc:73 on missing native setlookattext; no active client/server gameplay.",
+    "lastGameplayVerification": "Bootstrap failure reproduced 2026-11-23",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 118,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 946,
+      "namespaceCallsResolvedToLoadedDefinitions": 946,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 6,
+      "candidateStatusCounts": {
+        "missing": 1,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "hunted",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 111,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1287,
+      "namespaceCallsResolvedToLoadedDefinitions": 1287,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 17,
+      "candidateStatusCounts": {
+        "missing": 12,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "icbm",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 117,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1169,
+      "namespaceCallsResolvedToLoadedDefinitions": 1169,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 9,
+      "candidateStatusCounts": {
+        "missing": 3,
+        "T4-only route": 4,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "jeepride",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 128,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 799,
+      "namespaceCallsResolvedToLoadedDefinitions": 799,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 7,
+      "candidateStatusCounts": {
+        "missing": 2,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
+  },
+  {
+    "family": "CoD4 SP campaign",
+    "map": "killhouse",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
+    "nativeDependencies": "Static closure reports a missing getcommandfromkey provider; F.N.G./Killhouse runtime compilation confirms it is reached.",
+    "knownBlockers": "F.N.G. selected from Mission Select and Recruit chosen, but maps/killhouse_code.gsc:1913 fails to compile because getCommandFromKey has no MP provider. Server shuts down before active campaign gameplay. Static GSC paths resolve; runtime compile, per-map native reachability, asset closure, and gameplay remain unverified for other content.",
+    "lastGameplayVerification": "Mission Select launch attempt, 2026-11-23; Killhouse compile failed before active campaign gameplay.",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 109,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 916,
+      "namespaceCallsResolvedToLoadedDefinitions": 916,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates plus runtime-confirmed missing getcommandfromkey; other candidates remain unresolved",
+      "candidateCount": 10,
+      "candidateStatusCounts": {
+        "missing": 4,
+        "T4-only route": 4,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "launchfacility_a",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 113,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 808,
+      "namespaceCallsResolvedToLoadedDefinitions": 808,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 27,
+      "candidateStatusCounts": {
+        "missing": 20,
+        "T4-only route": 5,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "launchfacility_b",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 108,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 952,
+      "namespaceCallsResolvedToLoadedDefinitions": 952,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 7,
+      "candidateStatusCounts": {
+        "missing": 2,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "scoutsniper",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 114,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1141,
+      "namespaceCallsResolvedToLoadedDefinitions": 1141,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 18,
+      "candidateStatusCounts": {
+        "missing": 13,
+        "T4-only route": 3,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "simplecredits",
     "installedZonePresent": true,
     "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "mpCampaignBootstrap": "No playable campaign route; support/credits zone only",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "simplecredits is an installed support/credits zone excluded from the playable campaign allowlist",
+    "lastGameplayVerification": "Not a gameplay map",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Support-zone map entry; no gameplay-root script closure.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "sniperescape",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Support/cinematic/test zone; playable-map classification uncertain",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 118,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1171,
+      "namespaceCallsResolvedToLoadedDefinitions": 1171,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 10,
+      "candidateStatusCounts": {
+        "missing": 4,
+        "T4-only route": 4,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "village_assault",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 110,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1077,
+      "namespaceCallsResolvedToLoadedDefinitions": 1077,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 22,
+      "candidateStatusCounts": {
+        "missing": 16,
+        "T4-only route": 4,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "CoD4 SP campaign",
     "map": "village_defend",
     "installedZonePresent": true,
-    "recognizedByUnifiedHost": false,
-    "mpCampaignBootstrap": "Initial campaign session requires --coopmap bog_b; subsequent routing only after active IW3 campaign profile",
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Accepted CoD4 campaign root via --coopmap <map>; runtime selects IW3 campaign profile",
     "nativeDependencies": "Per-map GSC/native closure not exhaustively extracted except Bog B",
-    "knownBlockers": "Retail campaign zone present; unified initial campaign route is restricted to bog_b; gameplay unverified",
-    "lastGameplayVerification": "None in this task"
+    "knownBlockers": "Route recognized; static GSC path/namespace closure has no missing required or optional paths. Runtime bytecode compilation, per-map native reachability, asset closure, and gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Static GSC path and namespace closure completed; no bytecode/runtime compilation claim",
+      "staticGscFileCount": 109,
+      "missingRequiredScriptPaths": [],
+      "missingOptionalScriptPaths": [],
+      "namespacedCallSites": 1212,
+      "namespaceCallsResolvedToLoadedDefinitions": 1212,
+      "unresolvedNamespaceCalls": [],
+      "literalDynamicLoadSites": [],
+      "evidence": "evidence/iw3_campaign_map_script_closures_2026-11-23.json"
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "Lexical candidates only; reachability and compiler status unresolved",
+      "candidateCount": 23,
+      "candidateStatusCounts": {
+        "missing": 16,
+        "T4-only route": 5,
+        "campaign stub/unsupported": 2
+      },
+      "evidence": "evidence/iw3_campaign_map_static_native_candidates_2026-11-23.csv"
+    }
   },
   {
     "family": "World at War campaign",
@@ -217,7 +1298,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -227,7 +1324,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -237,7 +1350,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -247,7 +1376,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -257,7 +1402,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -267,7 +1428,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -277,7 +1454,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -287,7 +1480,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -297,7 +1506,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -307,7 +1532,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -317,7 +1558,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -327,7 +1584,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -337,7 +1610,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -347,7 +1636,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War campaign",
@@ -357,7 +1662,621 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path; campaign and Zombies use MP runtime profile adapters",
     "nativeDependencies": "Raw script/native closure not exhaustively enumerated per map; source has explicit unsupported actor-query/navigation/vehicle gaps",
     "knownBlockers": "Not dynamically tested; per-map missing fastfiles/assets/native dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "T4 actor/script/vehicle dependencies remain unverified per map; no WaW campaign gameplay launch was tested.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_airfield",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_asylum",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_bgate",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_castle",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Active client/server and first-person weapon/HUD verified on final candidate",
+    "lastGameplayVerification": "Fresh startup/spawn, 2026-11-23",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_courtyard",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_docks",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_dome",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_downfall",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_drum",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_hangar",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_kneedeep",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_kwai",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_makin",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_makin_day",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_nachtfeuer",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_outskirts",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_roundhouse",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_seelow",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_shrine",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_stalingrad",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_suburban",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_subway",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
+  },
+  {
+    "family": "World at War MP",
+    "map": "mp_vodka",
+    "installedZonePresent": true,
+    "recognizedByUnifiedHost": true,
+    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
+    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
+    "knownBlockers": "Recognized route; map was not run in this audit; transitive assets, per-map script/native dependencies, and full gameplay remain unverified.",
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "MapEnts entity classes and actor/vehicle dependencies are not exhaustively extracted from retail fastfiles; static GSC and native candidates do not establish runtime entity availability.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War Zombies",
@@ -367,7 +2286,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path through MP runtime",
     "nativeDependencies": "Shared actor/runtime adapter plus zombie-specific script and asset requirements",
     "knownBlockers": "Not dynamically tested; per-map dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "Zombie actor and round-system dependencies are not statically closed per map; nazi_zombie_prototype reached player spawn, but actor combat, death, dismemberment, and corpses remain unverified.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War Zombies",
@@ -377,7 +2312,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path through MP runtime",
     "nativeDependencies": "Shared actor/runtime adapter plus zombie-specific script and asset requirements",
     "knownBlockers": "Not dynamically tested; per-map dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "Zombie actor and round-system dependencies are not statically closed per map; nazi_zombie_prototype reached player spawn, but actor combat, death, dismemberment, and corpses remain unverified.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War Zombies",
@@ -387,7 +2338,23 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path through MP runtime",
     "nativeDependencies": "Shared actor/runtime adapter plus zombie-specific script and asset requirements",
     "knownBlockers": "Fresh MP smoke reached active client/server and visible player/weapon; repeated script-expression parse errors",
-    "lastGameplayVerification": "2026-11-23 final candidate, initialization and spawn only"
+    "lastGameplayVerification": "Fresh startup/spawn with visible pistol/world, 2026-11-23",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "Zombie actor and round-system dependencies are not statically closed per map; nazi_zombie_prototype reached player spawn, but actor combat, death, dismemberment, and corpses remain unverified.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   },
   {
     "family": "World at War Zombies",
@@ -397,686 +2364,22 @@
     "mpCampaignBootstrap": "T4 retail map classifier/wawmap path through MP runtime",
     "nativeDependencies": "Shared actor/runtime adapter plus zombie-specific script and asset requirements",
     "knownBlockers": "Not dynamically tested; per-map dependencies unclassified",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_airfield",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_airfield",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_asylum",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_asylum",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_bgate",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_bgate",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_castle",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_castle",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "2026-11-23 final candidate smoke, active client/server and visible player/weapon"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_courtyard",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_courtyard",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_docks",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_docks",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_dome",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_dome",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_downfall",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_downfall",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_drum",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_drum",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_hangar",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_hangar",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_kneedeep",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_kneedeep",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_kwai",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_kwai",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_makin_day",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_makin_day",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_makin",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_makin",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_nachtfeuer",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_nachtfeuer",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_outskirts",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_outskirts",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_roundhouse",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_roundhouse",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_seelow",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_seelow",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_shrine",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_shrine",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_stalingrad",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_stalingrad",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_suburban",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_suburban",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_subway",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_subway",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_vodka",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "World at War MP",
-    "map": "mp_vodka",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing T4 map profile and MP route",
-    "nativeDependencies": "MP content; profile-specific behavior not audited map by map",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_backlot",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_bloc",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_bog",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_broadcast",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_carentan",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_cargoship",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_citystreets",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_convoy",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_countdown",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_crash_snow",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_crash",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "2026-11-23 final candidate smoke, active client/server and visible player/weapon"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_creek",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_crossfire",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_farm",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_killhouse",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_overgrown",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_pipeline",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_shipment",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_showdown",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_strike",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_test",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
-  },
-  {
-    "family": "CoD4 MP",
-    "map": "mp_vacant",
-    "installedZonePresent": true,
-    "recognizedByUnifiedHost": true,
-    "mpCampaignBootstrap": "Existing MP map route",
-    "nativeDependencies": "Ordinary CoD4 MP profile; not exhaustively audited",
-    "knownBlockers": "Not run in this audit",
-    "lastGameplayVerification": "None in this task"
+    "lastGameplayVerification": "None in this task",
+    "assetClosureStatus": "Map fastfile is present in the configured retail English zone; transitive model, material, weapon, sound, FX, and script assets are not exhaustively resolved.",
+    "scriptDependencies": {
+      "status": "Per-map script closure not generated for this content family.",
+      "staticGscFileCount": null,
+      "missingRequiredScriptPaths": null,
+      "missingOptionalScriptPaths": null,
+      "namespacedCallSites": null,
+      "evidence": null
+    },
+    "actorVehicleEntityDependencies": "Zombie actor and round-system dependencies are not statically closed per map; nazi_zombie_prototype reached player spawn, but actor combat, death, dismemberment, and corpses remain unverified.",
+    "nativeDependencyAudit": {
+      "status": "No per-map native dependency closure established.",
+      "candidateCount": null,
+      "candidateStatusCounts": null,
+      "evidence": null
+    }
   }
 ]

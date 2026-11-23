@@ -1,7 +1,7 @@
 {
   "generated": "2026-11-23",
-  "sourceRevision": "766bb547e7acf9da41b6c7a931a82c8bad5a3acd",
-  "scope": "Manual source-level review of observed CoD4 campaign route gaps and explicit WaW co-op/arcade stubs. Investigation only; no runtime behavior was added.",
+  "sourceRevision": "cd6344f4eb66221bcee8ec85f8cf7bb2e4583bd9",
+  "scope": "Manual source-level review of observed CoD4 campaign route gaps, explicit WaW co-op/arcade stubs, and T4 actor query/navigation contracts. Investigation only; no runtime behavior was added.",
   "findings": [
     {
       "name": "getcommandfromkey",
@@ -192,6 +192,55 @@
       "acceptanceTest": "Enable Arcade Mode, finish both combined-score and per-map-score paths, verify local dvar persistence, and inspect the intended backend result. Test normal campaign play with Arcade Mode disabled to ensure no leaderboard method is invoked.",
       "phaseBRecommendation": "Decide whether the legacy platform leaderboard is part of required observable parity. If it is, implement an MP-owned client/server score route and compatible backend, then test IDs and score ordering. If it is intentionally obsolete, document the policy and preserve the independent local high-score behavior; do not describe the current explicit-error MP method as equivalent.",
       "confidence": "High for the SP wrapper, dormant SP client sink, MP rejection, and raw script call sites; platform behavior outside these source files remains unverified."
+    },
+    {
+      "name": "getaiarray",
+      "receiverType": "Global function",
+      "classification": "T4 query is implemented in the unified actor-runtime build; runtime result correctness after actor spawn remains unverified",
+      "spContract": {
+        "registration": "src/game/g_scr_main.cpp:502",
+        "implementation": "src/game/g_scr_main.cpp:1923-1943",
+        "arguments": "Accepts the retail team flags through Scr_GetTeamFlags; omitted or empty team selection defaults to team flags 14.",
+        "return": "Returns a script array of actor entities matching the team flags.",
+        "sideEffects": "Read-only enumeration of Actor_FirstActor/Actor_NextActor; excludes dead, delayed-death, and non-human actors in the CoD4 SP implementation.",
+        "profileDifference": "The unified T4 route intentionally enumerates alive actors across species; WaW Zombies scripts use getaiarray(\"axis\") to count/find zombies. CoD4 campaign route uses IW3Shared_GetAIArray and keeps its human-only policy."
+      },
+      "mpContract": {
+        "registration": "src/game_mp/g_scr_main_mp.cpp:13097-13100 selects T4Coop_GetAIArray for T4 co-op; the unified target enables KISAK_T4_ACTOR_RUNTIME in scripts/mp/mp_files.cmake:92. CoD4 campaign routes select IW3Shared_GetAIArray.",
+        "implementation": "T4Coop_GetAIArray at src/game_mp/g_scr_main_mp.cpp:931-962 parses axis/allies/neutral/all flags, defaults to all three teams, then returns alive, non-delayed actors. The disabled-runtime fallback at :964-967 errors.",
+        "classificationRationale": "The earlier report incorrectly described actor queries as unsupported without qualifying the compile profile. The unsupported fallback is not compiled for the unified target. Source proves the provider exists, not that actor membership/order is correct in live Zombies gameplay."
+      },
+      "retailCallSites": [
+        "WaW MOD TOOLS raw/maps/_zombiemode.gsc:1626,1636 counts/updates the axis zombie list.",
+        "WaW MOD TOOLS raw/maps/nazi_zombie_factory.gsc:1374 reads the axis zombie list."
+      ],
+      "runtimeEvidence": "The ordered Nacht log records one T4 actor species query before any actors were in use: returned 0, inUse 0, alive 0. Actor spawner scripts subsequently execute, but this log does not validate query results after spawn. The player spawned with a visible weapon; by the current acceptance rule, basic movement and looking are presumed unless contradicted.",
+      "affectedProfiles": ["WaW Zombies", "WaW campaign co-op T4 actor scripts"],
+      "acceptanceTest": "After actors are alive, run the Zombies axis getaiarray query and compare every returned entity with the live actor pool, team, alive, and delayed-death state; verify round-count behavior after death and delayed cleanup. Keep CoD4 campaign human-only results isolated from T4 zombie species.",
+      "phaseBRecommendation": "Keep the existing profile-specific handlers. Gather post-spawn query evidence when a future authorized gameplay pass naturally covers actor progression; do not classify the T4 query as absent or infer round correctness from actor spawning alone.",
+      "confidence": "High for registrations, compile-profile selection, and source filters; low for live post-spawn result correctness because the recorded diagnostic ran against an empty actor pool."
+    },
+    {
+      "name": "findpath",
+      "receiverType": "Global function",
+      "classification": "Explicitly unsupported in the T4 co-op route; no CoD4 SP global registration was found; not established as a blocker for the tested Zombies opening",
+      "spContract": {
+        "registration": "No matching findpath name was found in the inspected CoD4 SP global registration table; no CoD4 SP implementation or parity claim is assigned.",
+        "availableEvidence": "WaW MOD TOOLS callers pass two origin vectors and use the result in boolean conditions, which implies a path-existence query. Exact retail T4 validation and return semantics are not established by the unavailable handler."
+      },
+      "mpContract": {
+        "registration": "T4 session resolver at src/game_mp/g_scr_main_mp.cpp:13177-13180 returns T4Coop_UnsupportedFindPath.",
+        "result": "Immediately raises an explicit WaW findpath unavailable error, even though separate T4 path graph import/generation and path-node query helpers exist.",
+        "classificationRationale": "The separate T4Coop_GeneratePath and path-node APIs are not a substitute for the boolean arbitrary-origin path-existence query."
+      },
+      "retailCallSites": [
+        "WaW MOD TOOLS raw/maps/_ai_supplements.gsc:162,472"
+      ],
+      "runtimeEvidence": "Static only. The inspected _zombiemode.gsc, nazi_zombie_prototype.gsc, and nazi_zombie_factory.gsc files contain no direct findpath call; the tested opening therefore does not establish this provider as its observed blocker.",
+      "affectedProfiles": ["WaW T4 campaign/co-op scripts whose closure invokes findpath"],
+      "acceptanceTest": "On a T4 script path that invokes findpath, provide reachable/unreachable origin pairs and verify the boolean against the retail T4 navigation data, including blocked links and disconnected regions.",
+      "phaseBRecommendation": "Trace actual map script closure and the retail path query contract before integrating the T4 navigation graph; do not replace the native with a constant or conflate it with actor path generation.",
+      "confidence": "High for current T4 MP resolver and explicit error; medium for the inferred raw T4 call contract; low for specific map reachability."
     }
   ]
 }

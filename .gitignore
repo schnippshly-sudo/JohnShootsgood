@@ -452,3 +452,22 @@ radiant_artifacts/
 
 # The Miles EQ helper's source is maintained; its compiled plugin files are not.
 !/milesEq/
+
+# Nested CMake and IDE-generated state. Keep authored CMakeLists.txt,
+# toolchain files, CMakePresets.json, and build scripts.
+**/CMakeFiles/
+**/CMakeCache.txt
+**/cmake_install.cmake
+**/build.ninja
+**/compile_commands.json
+**/Testing/
+**/cmake-build-*/
+**/CMakeUserPresets.json
+
+# Per-session runtime state and generated evidence folders. Authored images,
+# JSON fixtures, CSV inventories, and logs remain eligible for source control.
+**/test-home/
+**/launch-logs/
+**/crashdumps/
+docs/**/evidence/runtime-captures/
+docs/**/evidence/session-logs/
