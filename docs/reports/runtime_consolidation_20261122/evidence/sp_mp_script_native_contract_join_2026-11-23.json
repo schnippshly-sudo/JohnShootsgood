@@ -69,9 +69,9 @@
       ]
     },
     "spRegistrations": 621,
-    "handlerReferences": 1209,
+    "handlerReferences": 1211,
     "spProviderReferences": 640,
-    "mpProviderReferences": 569,
+    "mpProviderReferences": 571,
     "registrationsWithLocatedSPProvider": 584,
     "registrationsWithLocatedMPProvider": 435,
     "unlocatedSPProviderReferences": 37,
@@ -4173,11 +4173,11 @@
       "spImplementations": "Scr_GetAllNodes",
       "spReferences": "game/g_scr_main.cpp:466 [Scr_GetAllNodes]",
       "mpProviders": "Scr_GetFunction direct dispatch",
-      "mpImplementations": "IW3Campaign_IsSaveRecentlyLoaded; T4Coop_GetAllNodes",
-      "mpReferences": "game_mp/g_scr_main_mp.cpp:109 [IW3Campaign_IsSaveRecentlyLoaded]; game_mp/g_scr_main_mp.cpp:692 [T4Coop_GetAllNodes]",
-      "campaignMPStatus": "T4-only route",
-      "registryAuditClass": 3,
-      "registryAuditMeaning": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required.",
+      "mpImplementations": "Scr_GetAllNodes; T4Coop_GetAllNodes",
+      "mpReferences": "game_mp/actor_runtime/game/pathnode.cpp:933 [Scr_GetAllNodes]; game_mp/g_scr_main_mp.cpp:12661-12665 [human-actor resolver]; game_mp/g_scr_main_mp.cpp:13244-13248 [T4Coop_GetAllNodes]",
+      "campaignMPStatus": "Campaign/human-actor route; separate T4 path where applicable",
+      "registryAuditClass": 1,
+      "registryAuditMeaning": "An MP resolver route exists for CoD4 campaign or human-actor profiles; provider semantics and runtime behavior still require review.",
       "registryArgumentCountAndTypes": "Not inferred by registration census; see lexical direct-access summaries and inspect handler bodies.",
       "registryReturnContract": "Not proven by registry census; see lexical return pushes and inspect handler bodies.",
       "registrySideEffects": "Not proven by registry census; see lexical subsystem/state references and inspect helper call graphs.",
@@ -4198,23 +4198,6 @@
           }
         ],
         "mp": [
-          {
-            "handler": "IW3Campaign_IsSaveRecentlyLoaded",
-            "source": "src/game_mp/g_scr_main_mp.cpp",
-            "definitionLine": 4587,
-            "found": true,
-            "cppParameters": "",
-            "scriptArgumentAccesses": [],
-            "returnPushes": [
-              "Scr_AddBool"
-            ],
-            "errorCalls": [],
-            "subsystemCalls": [
-              "Scr_AddBool"
-            ],
-            "stateFields": [],
-            "sourceAuditClass": "3"
-          },
           {
             "handler": "T4Coop_GetAllNodes",
             "source": "src/game_mp/g_scr_main_mp.cpp",
@@ -4241,12 +4224,37 @@
             ],
             "stateFields": [],
             "sourceAuditClass": "3"
+          },
+          {
+            "handler": "Scr_GetAllNodes",
+            "source": "src/game_mp/actor_runtime/game/pathnode.cpp",
+            "definitionLine": 933,
+            "found": true,
+            "cppParameters": "",
+            "scriptArgumentAccesses": [],
+            "returnPushes": [
+              "Scr_MakeArray",
+              "Scr_AddPathnode",
+              "Scr_AddArray"
+            ],
+            "errorCalls": [],
+            "subsystemCalls": [
+              "MP actor-runtime pathnode scan",
+              "Scr_AddPathnode",
+              "Scr_AddArray"
+            ],
+            "stateFields": [
+              "gameWorldCurrent->path.nodes",
+              "g_path.actualNodeCount"
+            ],
+            "sourceAuditClass": "manual resolver source review; see route correction CSV"
           }
         ]
       },
       "callSites": "maps/_load.gsc:1312; maps/_spawner.gsc:1857; animscripts/battlechatter.gsc:2624; maps/_debug.gsc:44; maps/_debug.gsc:354",
       "callSiteCount": 5,
-      "rationale": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required."
+      "rationale": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required.",
+      "manualResolverCorrection": "See evidence/sp_mp_native_resolver_route_corrections_2026-11-23.csv for the human-actor route missed by the lexical resolver scan."
     },
     {
       "name": "getallvehiclenodes",
@@ -5792,11 +5800,11 @@
       "spImplementations": "Scr_GetNode",
       "spReferences": "game/g_scr_main.cpp:464 [Scr_GetNode]",
       "mpProviders": "Scr_GetFunction direct dispatch",
-      "mpImplementations": "T4Coop_GetNode",
-      "mpReferences": "game_mp/g_scr_main_mp.cpp:99; game_mp/g_scr_main_mp.cpp:702 [T4Coop_GetNode]",
-      "campaignMPStatus": "T4-only route",
-      "registryAuditClass": 3,
-      "registryAuditMeaning": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required.",
+      "mpImplementations": "Scr_GetNode; T4Coop_GetNode",
+      "mpReferences": "game_mp/actor_runtime/game/pathnode.cpp:844 [Scr_GetNode]; game_mp/g_scr_main_mp.cpp:12651-12653 [human-actor resolver]; game_mp/g_scr_main_mp.cpp:13254-13257 [T4Coop_GetNode]",
+      "campaignMPStatus": "Campaign/human-actor route; separate T4 path where applicable",
+      "registryAuditClass": 1,
+      "registryAuditMeaning": "An MP resolver route exists for CoD4 campaign or human-actor profiles; provider semantics and runtime behavior still require review.",
       "registryArgumentCountAndTypes": "Not inferred by registration census; see lexical direct-access summaries and inspect handler bodies.",
       "registryReturnContract": "Not proven by registry census; see lexical return pushes and inspect handler bodies.",
       "registrySideEffects": "Not proven by registry census; see lexical subsystem/state references and inspect helper call graphs.",
@@ -5841,12 +5849,50 @@
             ],
             "stateFields": [],
             "sourceAuditClass": "3"
+          },
+          {
+            "handler": "Scr_GetNode",
+            "source": "src/game_mp/actor_runtime/game/pathnode.cpp",
+            "definitionLine": 844,
+            "found": true,
+            "cppParameters": "",
+            "scriptArgumentAccesses": [
+              {
+                "index": 0,
+                "accessor": "Scr_GetConstString"
+              },
+              {
+                "index": 1,
+                "accessor": "Scr_GetString"
+              },
+              {
+                "index": 2,
+                "accessor": "Scr_GetOffset"
+              }
+            ],
+            "returnPushes": [
+              "Scr_AddPathnode"
+            ],
+            "errorCalls": [
+              "Scr_ParamError",
+              "Scr_Error"
+            ],
+            "subsystemCalls": [
+              "MP actor-runtime pathnode scan",
+              "Scr_AddPathnode"
+            ],
+            "stateFields": [
+              "gameWorldCurrent->path.nodes",
+              "g_path.actualNodeCount"
+            ],
+            "sourceAuditClass": "manual resolver source review; see route correction CSV"
           }
         ]
       },
       "callSites": "maps/bog_b.gsc:965; maps/bog_b.gsc:966; maps/bog_b.gsc:1426; maps/bog_b.gsc:1593; maps/bog_b.gsc:1601; maps/bog_b.gsc:1604",
       "callSiteCount": 30,
-      "rationale": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required."
+      "rationale": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required.",
+      "manualResolverCorrection": "See evidence/sp_mp_native_resolver_route_corrections_2026-11-23.csv for the human-actor route missed by the lexical resolver scan."
     },
     {
       "name": "getnodearray",
@@ -5856,11 +5902,11 @@
       "spImplementations": "Scr_GetNodeArray",
       "spReferences": "game/g_scr_main.cpp:465 [Scr_GetNodeArray]",
       "mpProviders": "Scr_GetFunction direct dispatch",
-      "mpImplementations": "T4Coop_GetNodeArray",
-      "mpReferences": "game_mp/g_scr_main_mp.cpp:104; game_mp/g_scr_main_mp.cpp:707 [T4Coop_GetNodeArray]",
-      "campaignMPStatus": "T4-only route",
-      "registryAuditClass": 3,
-      "registryAuditMeaning": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required.",
+      "mpImplementations": "Scr_GetNodeArray; T4Coop_GetNodeArray",
+      "mpReferences": "game_mp/actor_runtime/game/pathnode.cpp:888 [Scr_GetNodeArray]; game_mp/g_scr_main_mp.cpp:12656-12660 [human-actor resolver]; game_mp/g_scr_main_mp.cpp:13259-13262 [T4Coop_GetNodeArray]",
+      "campaignMPStatus": "Campaign/human-actor route; separate T4 path where applicable",
+      "registryAuditClass": 1,
+      "registryAuditMeaning": "An MP resolver route exists for CoD4 campaign or human-actor profiles; provider semantics and runtime behavior still require review.",
       "registryArgumentCountAndTypes": "Not inferred by registration census; see lexical direct-access summaries and inspect handler bodies.",
       "registryReturnContract": "Not proven by registry census; see lexical return pushes and inspect handler bodies.",
       "registrySideEffects": "Not proven by registry census; see lexical subsystem/state references and inspect helper call graphs.",
@@ -5905,12 +5951,52 @@
             ],
             "stateFields": [],
             "sourceAuditClass": "3"
+          },
+          {
+            "handler": "Scr_GetNodeArray",
+            "source": "src/game_mp/actor_runtime/game/pathnode.cpp",
+            "definitionLine": 888,
+            "found": true,
+            "cppParameters": "",
+            "scriptArgumentAccesses": [
+              {
+                "index": 0,
+                "accessor": "Scr_GetConstString"
+              },
+              {
+                "index": 1,
+                "accessor": "Scr_GetString"
+              },
+              {
+                "index": 2,
+                "accessor": "Scr_GetOffset"
+              }
+            ],
+            "returnPushes": [
+              "Scr_MakeArray",
+              "Scr_AddPathnode",
+              "Scr_AddArray"
+            ],
+            "errorCalls": [
+              "Scr_ParamError"
+            ],
+            "subsystemCalls": [
+              "MP actor-runtime pathnode scan",
+              "Scr_AddPathnode",
+              "Scr_AddArray"
+            ],
+            "stateFields": [
+              "gameWorldCurrent->path.nodes",
+              "g_path.actualNodeCount"
+            ],
+            "sourceAuditClass": "manual resolver source review; see route correction CSV"
           }
         ]
       },
       "callSites": "maps/bog_b.gsc:2060; maps/_load.gsc:252; maps/_load.gsc:253; maps/_spawner.gsc:1352; maps/_spawner.gsc:1597; maps/_vehicle_aianim.gsc:1372",
       "callSiteCount": 9,
-      "rationale": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required."
+      "rationale": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required.",
+      "manualResolverCorrection": "See evidence/sp_mp_native_resolver_route_corrections_2026-11-23.csv for the human-actor route missed by the lexical resolver scan."
     },
     {
       "name": "getnorthyaw",
@@ -37832,10 +37918,10 @@
       "spReferences": "game/g_scr_main.cpp:418 [GScr_SetSpawnerTeam]",
       "mpProviders": "Scr_GetMethod direct dispatch",
       "mpImplementations": "T4Coop_SetSpawnerTeam",
-      "mpReferences": "game_mp/g_scr_main_mp.cpp:173 [T4Coop_SetSpawnerTeam]",
-      "campaignMPStatus": "T4-only route",
-      "registryAuditClass": 3,
-      "registryAuditMeaning": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required.",
+      "mpReferences": "game_mp/g_scr_main_mp.cpp:14022-14024 [T4 or human-actor resolver]; game_mp/g_scr_main_mp.cpp:1421 [T4Coop_SetSpawnerTeam]",
+      "campaignMPStatus": "Campaign/human-actor route; separate T4 path where applicable",
+      "registryAuditClass": 1,
+      "registryAuditMeaning": "An MP resolver route exists for CoD4 campaign or human-actor profiles; provider semantics and runtime behavior still require review.",
       "registryArgumentCountAndTypes": "Not inferred by registration census; see lexical direct-access summaries and inspect handler bodies.",
       "registryReturnContract": "Not proven by registry census; see lexical return pushes and inspect handler bodies.",
       "registrySideEffects": "Not proven by registry census; see lexical subsystem/state references and inspect helper call graphs.",
@@ -37901,7 +37987,8 @@
       },
       "callSites": "",
       "callSiteCount": 0,
-      "rationale": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required."
+      "rationale": "A T4 route exists under another mode gate; campaign reuse or an adapter may be required.",
+      "manualResolverCorrection": "See evidence/sp_mp_native_resolver_route_corrections_2026-11-23.csv for the human-actor route missed by the lexical resolver scan."
     },
     {
       "name": "setspeed",
