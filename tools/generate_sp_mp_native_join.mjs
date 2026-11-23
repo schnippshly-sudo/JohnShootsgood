@@ -11,10 +11,13 @@ const evidence = path.join(repo, 'docs/reports/runtime_consolidation_20261122/ev
 const audit = JSON.parse(fs.readFileSync(path.join(evidence, 'final_source_native_audit_2026-11-23.json'), 'utf8'));
 const contractsFile = path.join(evidence, 'sp_mp_native_handler_contracts_2026-11-23.json');
 const contractScan = JSON.parse(fs.readFileSync(contractsFile, 'utf8'));
-const contractsByName = new Map(contractScan.interfaces.map(row => [row.name.toLowerCase(), row]));
+if (audit.interfaces.length !== contractScan.interfaces.length
+  || audit.interfaces.some((row, index) => row.name !== contractScan.interfaces[index]?.name)) {
+  throw new Error('Registry audit and handler contract rows do not align by source-order/name.');
+}
 
-const rows = audit.interfaces.map(item => {
-  const contract = contractsByName.get(item.name.toLowerCase());
+const rows = audit.interfaces.map((item, index) => {
+  const contract = contractScan.interfaces[index];
   const providerContracts = (side) => {
     return (contract?.providers || []).filter(provider => provider.side === side).map(entry => ({
       handler: entry.handler,
