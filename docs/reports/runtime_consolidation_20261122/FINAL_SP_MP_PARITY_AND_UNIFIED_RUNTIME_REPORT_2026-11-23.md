@@ -103,11 +103,13 @@ For row-level grades across these surfaces, `evidence/sp_mp_surface_classificati
 
 ### Manually reviewed campaign script blockers
 
-The source-derived native table identifies candidate gaps; two of its missing entries were then traced through their SP bodies, retail call sites, MP dispatch, and current route failures. Full traces and acceptance criteria are in `evidence/manual_script_native_semantic_review_2026-11-23.json`.
+The source-derived native table identifies candidate gaps; two of its missing entries were traced through their SP bodies, retail call sites, MP dispatch, and current route failures. Three more unsupported operations were traced statically to their SP contracts and profile-specific MP behavior. Full traces, confidence notes, and acceptance criteria are in `evidence/manual_script_native_semantic_review_2026-11-23.json`.
 
 `getcommandfromkey` is a global SP native (`src/game/g_scr_main.cpp:513,2178-2186`). It reads one key-name string, calls the common `CL_GetCommandFromKey` helper (`src/client/cl_keys.cpp:2192`), and returns the matching command binding or an empty string. Retail Killhouse, Cargo Ship, and Scout Sniper scripts use it while constructing campaign prompt labels; the F.N.G. launch reaches Killhouse and fails compilation at `killhouse_code.gsc:1913` before active gameplay. Although the helper is in the common source manifest, the MP game-script resolver has no provider. The SP helper reads `playerKeys[0]`, so exposing it as an unqualified server-global native would not establish correct per-client bindings in network co-op. The needed behavior is clear for the single-player route; a player-scoped contract is needed before claiming co-op parity.
 
 `setlookattext` is a generic entity method (`src/game/g_scr_main.cpp:417,9897-9912`) that writes the entity's primary and optional secondary localized look-at strings. Retail `maps/_drone.gsc:73` assigns these to allied drone entities. The SP consumer in `src/game/player_use.cpp:492-514,1179` reads generic entity prompt fields; MP has a separate `setvehiclelookattext` method for validated vehicles (`src/game_mp/g_scr_helicopter.cpp:87-94,399`) but no generic provider. The `coup` route reaches `_drone.gsc:73` and fails with unknown method before an active client. A correct fix requires tracing the MP look-at/overlay consumer and field lifetime, not merely adding the SP setter body. Both entries remain Phase B findings; no native was added.
+
+`allowlean` only toggles `PMF_SCRIPT_NO_LEAN`, and shared `bg_pmove.cpp:576` already consumes that flag. The missing CoD4 player provider blocks Cargo Ship's fast-rope lean suppression/restoration sequence; the T4 route currently errors because its prediction contract is not implemented. `playerlinktoabsolute` is more than ordinary entity linking: SP sets angle-lock, linked-view, and eye-position state, while CoD4 MP explicitly raises an unsupported error. Cargo Ship, Hunted, and Jeep Ride use it for fast-rope or camera sequences. `animrelative` calls `G_Animscripted` with target origin/angles and updates actor relative-animation mode; the CoD4 resolver does not expose it and the T4 adapter errors. Retail `animscripts/dog_combat.gsc:476` uses it for dog melee, but that file is absent from the current literal map-closure results, so exact map reachability remains unresolved. These are static source/script findings, not additional runtime failures.
 
 ### Capability matrix
 
@@ -179,7 +181,7 @@ The sequence below is for future work; this audit did not implement these gaps.
 - Per-native CSV: `evidence/sp_mp_script_native_inventory_2026-11-23.csv`.
 - Handler-contract extraction tool and outputs: `tools/sp_mp_native_contract_audit.mjs`, `evidence/sp_mp_native_handler_contracts_2026-11-23.json`, and `.csv`.
 - Per-registration SP/MP native and handler-contract join: `evidence/sp_mp_script_native_contract_join_2026-11-23.json`.
-- Manual semantic review of the `getcommandfromkey` and `setlookattext` campaign blockers: `evidence/manual_script_native_semantic_review_2026-11-23.json`.
+- Manual semantic review of campaign native blockers and unsupported operations (`getcommandfromkey`, `setlookattext`, `allowlean`, `playerlinktoabsolute`, and `animrelative`): `evidence/manual_script_native_semantic_review_2026-11-23.json`.
 - SP/MP source-manifest comparison: `evidence/sp_mp_source_manifest_comparison_2026-11-23.json`.
 - Script field table inventory: `evidence/sp_mp_script_field_inventory_2026-11-23.csv`.
 - Direct script notification callsites: `evidence/script_notification_callsite_inventory_2026-11-23.csv`; cross-surface A/B/C/D grades: `evidence/sp_mp_surface_classification_2026-11-23.csv`.

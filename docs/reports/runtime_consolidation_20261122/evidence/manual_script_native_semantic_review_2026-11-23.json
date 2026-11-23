@@ -58,6 +58,90 @@
       "acceptanceTest": "On a campaign map with an allied drone, load the map, target the drone at the authored range, and verify the expected localized friendly overlay and optional secondary prompt. Also verify non-vehicle script movers using the same generic method.",
       "phaseBRecommendation": "Audit the MP look-at/overlay consumer and entity replication path first. Then implement the generic entity setter only if those consumers preserve both strings and cleanup/lifetime semantics; keep the vehicle method receiver-specific.",
       "confidence": "High for SP writes, authored call site, and the tested MP missing-method failure; medium for MP presentation impact until the MP look-at consumer is traced end-to-end."
+    },
+    {
+      "name": "allowlean",
+      "receiverType": "Player method",
+      "classification": "B. Shared movement behavior exists, but the CoD4 campaign script provider is missing; the T4 provider is intentionally unsupported",
+      "spContract": {
+        "registration": "src/game/g_client_script_cmd.cpp:4398",
+        "implementation": "src/game/g_client_script_cmd.cpp:2181-2219",
+        "argument": "Reads integer argument 0 as a boolean permission.",
+        "return": "No script return value.",
+        "sideEffects": "Sets or clears PMF_SCRIPT_NO_LEAN in the player's pm_flags.",
+        "consumer": "Shared src/bgame/bg_pmove.cpp:576 suppresses lean input while PMF_SCRIPT_NO_LEAN is set; the same movement gate is compiled for MP."
+      },
+      "mpContract": {
+        "registration": "T4 Player_GetMethod routes allowlean to T4_UnsupportedStancePermission (src/game_mp/g_client_script_cmd_mp.cpp:4380-4383), which raises a script error. The CoD4 campaign branch has no allowlean handler.",
+        "classificationRationale": "This is not a missing movement primitive: the shared usercmd movement path already honors the exact SP state bit. The gap is script reachability for CoD4 and deliberate unsupported behavior for T4 co-op."
+      },
+      "retailCallSites": [
+        "Call of Duty 4/raw/maps/mo_tools.gsc:260-262",
+        "Call of Duty 4/raw/maps/mo_fastrope.gsc:590,654,773",
+        "Call of Duty 4/raw/maps/cargoship_code.gsc:3079"
+      ],
+      "observedPurpose": "Disables leaning while player camera/arms are attached to a fast-rope animation, then re-enables it during cleanup.",
+      "runtimeEvidence": "Static only: the per-map native candidate inventory assigns this unsupported/missing provider to Cargo Ship. Cargo Ship fast-rope was not runtime-tested.",
+      "affectedProfiles": ["CoD4 campaign Cargo Ship", "WaW co-op stance policy remains intentionally unsupported pending prediction semantics"],
+      "acceptanceTest": "Run the Cargo Ship fast-rope sequence; lean inputs must not alter the scripted pose while attached, and must work again after the script restores permission. Verify ordinary MP lean behavior is unchanged.",
+      "phaseBRecommendation": "Expose the existing PMF_SCRIPT_NO_LEAN operation in the CoD4 campaign player resolver with receiver/profile validation. Do not redirect the T4 error path until server prediction and client prediction agree on the stance flag.",
+      "confidence": "High for SP field semantics and shared MP movement consumer; static only for Cargo Ship script reachability."
+    },
+    {
+      "name": "playerlinktoabsolute",
+      "receiverType": "Player method",
+      "classification": "B. Basic player linking exists, but the absolute view-angle lock contract is explicitly unsupported in campaign MP",
+      "spContract": {
+        "registration": "src/game/g_scr_main.cpp:300",
+        "implementation": "src/game/g_scr_main.cpp:2868-2903",
+        "arguments": "Requires an entity pointer at argument 0; optionally reads a lowercase tag name at argument 1.",
+        "return": "No script return value.",
+        "sideEffects": "Sets linkAnglesFrac=1, linkAnglesLocked=1, the linked-angle pm flag, zero link angles, and link_rotationMovesEyePos before calling G_EntLinkTo.",
+        "relatedMPBehavior": "IW3Campaign_PlayerLinkTo links the player to a parent/tag but deliberately does not reproduce the SP angle clamp. playerlinktoabsolute instead resolves to IW3Campaign_UnsupportedPlayerLink and raises Scr_Error."
+      },
+      "mpContract": {
+        "registration": "src/game_mp/g_scr_main_mp.cpp:2724-2727,14067-14072",
+        "result": "Explicit script error: CoD4 campaign playerlinktoabsolute requires SP view-angle lock state, which MP does not provide.",
+        "classificationRationale": "A same-named link operation is available, but it has different state and camera semantics. Treating G_EntLinkTo alone as equivalent would hide the angle-lock and eye-position behavior."
+      },
+      "retailCallSites": [
+        "Call of Duty 4/raw/maps/cargoship_code.gsc:976 (fast-rope camera attachment)",
+        "Call of Duty 4/raw/maps/cargoship.gsc:3636,3650",
+        "Call of Duty 4/raw/maps/hunted.gsc:738 (opening wake-up camera)",
+        "Call of Duty 4/raw/maps/jeepride.gsc:2444",
+        "Call of Duty 4/raw/maps/jeepride_code.gsc:2013"
+      ],
+      "runtimeEvidence": "Static source and retail-script evidence only. The current bounded route probes did not reach these call sites; no successful camera-link scenario is claimed.",
+      "affectedProfiles": ["CoD4 campaign cinematic and fast-rope sequences"],
+      "acceptanceTest": "Exercise Cargo Ship fast-rope, Hunted wake-up, and Jeep Ride camera links; verify position, tag rotation, view-angle lock, eye offset, unlink cleanup, and replicated co-op peer view.",
+      "phaseBRecommendation": "Implement a player-scoped MP link-angle state and snapshot/prediction contract, then adapt the existing generic link routine. Keep the simpler playerlinkto route classified separately until its transform behavior is compared.",
+      "confidence": "High for the SP and current MP method contracts and call sites; gameplay effects remain unverified."
+    },
+    {
+      "name": "animrelative",
+      "receiverType": "Generic entity method; actor relative-scripted-animation mode is also updated",
+      "classification": "C. Missing from the CoD4 campaign resolver; T4 resolver intentionally reports it unsupported",
+      "spContract": {
+        "registration": "src/game/g_scr_main.cpp:281",
+        "implementation": "src/game/g_scr_main.cpp:8550-8650",
+        "arguments": "Requires 4-6 arguments: animation name, target origin vector, target angles vector, animation, then optional mode and root animation.",
+        "return": "No script return value.",
+        "sideEffects": "Runs G_Animscripted using the entity's animation tree and target-relative origin/angles; for actors, sets eScriptSetAnimMode and eAnimMode to AI_ANIM_POINT_RELATIVE.",
+        "validation": "Requires a server DObj and animation tree; rejects scripted animation on a dead actor and validates optional normal/deathplant mode."
+      },
+      "mpContract": {
+        "registration": "T4Coop_UnsupportedScriptedAnim in src/game_mp/g_scr_main_mp.cpp:2648, listed at :2670; the shared actor method loop explicitly skips animrelative at :14137-14140. No CoD4 campaign provider is returned.",
+        "result": "T4 calls raise an explicit unsupported error; CoD4 campaign does not receive an equivalent resolver entry.",
+        "classificationRationale": "The shared actor animation path handles goal-weight operations but does not establish the target-relative root placement and actor mode transitions performed by Scr_AnimRelative."
+      },
+      "retailCallSites": [
+        "Call of Duty 4/raw/animscripts/dog_combat.gsc:476"
+      ],
+      "runtimeEvidence": "Static only. dog_combat.gsc contains a German shepherd melee call, but the generated literal campaign closure did not include dog_combat.gsc; dynamic animation-script reachability must be established before assigning affected maps.",
+      "affectedProfiles": ["CoD4 campaign maps and actor species that load relative melee/scripted animation assets", "WaW co-op relative animation remains explicitly unsupported"],
+      "acceptanceTest": "Trigger a dog melee and a human relative scripted animation; compare target alignment, root movement, note tracks, actor animation mode, interruption, and death cleanup against retail behavior.",
+      "phaseBRecommendation": "Extend the shared scripted-animation service with an explicit relative mode that preserves entity-specific animation trees and profile asset contracts; first prove dynamic script closure and validate MP snapshot/interpolation behavior.",
+      "confidence": "High for the native body and resolver state; medium for affected-map reachability because the static closure misses this raw animation script."
     }
   ]
 }
