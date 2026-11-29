@@ -107,6 +107,7 @@ fs::path g_bridgeHomeRoot;
 fs::path g_bridgeExePath;
 bool g_backgroundAutomation = false;
 std::string g_mcpSessionToken;
+bool g_skipIntroMovies = false;
 std::atomic<bool> g_bridgeShutdownRequested{false};
 void Log(const std::string &message);
 
@@ -349,7 +350,9 @@ bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
 	if (kind != T4RetailMapKind::Unknown)
 	{
 		if (mode)
-			*mode = kind == T4RetailMapKind::Campaign ? KISAK_UNIFIED_MODE_SP : KISAK_UNIFIED_MODE_MP;
+			// Campaign T4 worlds use the existing network-capable MP runtime's
+			// T4 script/entity bootstrap. The SP frontend must not intercept them.
+			*mode = KISAK_UNIFIED_MODE_MP;
 		return true;
 	}
 	return false;
@@ -527,6 +530,15 @@ bool ValidateWaWInstallPath(const fs::path &gameRoot, const std::string &mapName
 		if (!IsRegularFile(mapFastfile))
 		{
 			error = "World at War Nacht fastfile is missing or unreadable: " + mapFastfile.string();
+			return false;
+		}
+	}
+	if (_stricmp(mapName.c_str(), "pel1a") == 0)
+	{
+		const fs::path mapFastfile = gameRoot / L"zone" / L"english" / L"pel1a.ff";
+		if (!IsRegularFile(mapFastfile))
+		{
+			error = "World at War pel1a fastfile is missing or unreadable: " + mapFastfile.string();
 			return false;
 		}
 	}
@@ -790,6 +802,8 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
 		commandLine += " +set fs_wawpath " + QuoteEngineValue(wawInstallPath.string());
 	if (mode == KISAK_UNIFIED_MODE_MP && wawFrontend)
 		commandLine += " +set kisak_waw_frontend 1 +set logfile 2";
+	if (g_skipIntroMovies)
+		commandLine += " +set com_introPlayed 1 +set logfile 2";
 	AppendSharedSettings(commandLine);
 	if (sharedWindow && !sharedDisplayMode.empty())
 		commandLine += " +set r_fullscreen \"0\" +set r_mode " + QuoteEngineValue(sharedDisplayMode);
@@ -1262,6 +1276,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		ReportStartupFailure(pathError.empty() ? "KisakCOD Unified could not resolve the configured game-content roots." : pathError);
 		return 1;
 	}
+	g_skipIntroMovies = _stricmp(initialMap.c_str(), "pel1a") == 0;
 	if (!g_backgroundAutomation)
 	{
 		AllocConsole();

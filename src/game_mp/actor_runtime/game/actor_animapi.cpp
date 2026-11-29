@@ -20,6 +20,10 @@ namespace
     AnimScriptList s_t4HumanAnimScripts{};
     AnimScriptList s_t4ZombieAnimScripts{};
     AnimScriptList s_t4DogAnimScripts{};
+    // WaW's SP runtime stores weapon-specific turret animation scripts in the
+    // human AnimScriptList. Keep the same per-weapon indexing in MP rather
+    // than borrowing CoD4's incompatible MP script-state layout.
+    scr_animscript_t s_t4TurretAnimScripts[2048]{};
     XAnim_s *s_t4GenericHumanAnimTree = nullptr;
     int s_t4ScriptedAnimInitHandle = 0;
 
@@ -64,6 +68,7 @@ void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
     s_t4HumanAnimScripts = {};
     s_t4ZombieAnimScripts = {};
     s_t4DogAnimScripts = {};
+    std::memset(s_t4TurretAnimScripts, 0, sizeof(s_t4TurretAnimScripts));
     s_t4ScriptedAnimInitHandle = 0;
     for (AnimScriptList *&scripts : g_animScriptTable)
         scripts = nullptr;
@@ -103,6 +108,25 @@ void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
     {
         for (const AnimScriptEntry &entry : humanScripts)
             T4Actor_LoadAnimScript(s_t4HumanAnimScripts.*entry.slot, entry.filename);
+        // WaW loads turret animation scripts from each map turret's weaponinfo
+        // during entity precache. MP's entity precache dispatch does not call
+        // that SP hook, so load the equivalent entries while scripts are
+        // still in their normal compile window. The weapon script names remain
+        // authored by the weapon definitions and use the original paths.
+        const uint32_t weaponCount = BG_GetNumWeapons();
+        for (uint32_t weaponIndex = 1;
+             weaponIndex < weaponCount && weaponIndex < std::size(s_t4TurretAnimScripts);
+             ++weaponIndex)
+        {
+            WeaponDef *weaponDef = BG_GetWeaponDef(weaponIndex);
+            if (!weaponDef || weaponDef->weapClass != WEAPCLASS_TURRET
+                || !weaponDef->szScript || !weaponDef->szScript[0])
+                continue;
+
+            char filename[128];
+            Com_sprintf(filename, sizeof(filename), "animscripts/%s", weaponDef->szScript);
+            T4Actor_LoadAnimScript(s_t4TurretAnimScripts[weaponIndex], filename, true);
+        }
         g_animScriptTable[AI_SPECIES_HUMAN] = &s_t4HumanAnimScripts;
     }
 
@@ -161,6 +185,13 @@ bool T4Actor_HasRequiredAnimScripts(AISpecies species)
         return hasCoreAnimations && scripts->scripted.func && scripts->flashed.func
             && s_t4ScriptedAnimInitHandle != 0;
     return hasCoreAnimations;
+}
+
+scr_animscript_t *T4Actor_GetTurretAnimScript(uint32_t weaponIndex)
+{
+    if (weaponIndex >= std::size(s_t4TurretAnimScripts))
+        return nullptr;
+    return &s_t4TurretAnimScripts[weaponIndex];
 }
 
 void __fastcall Actor_InitAnim(actor_s *self)

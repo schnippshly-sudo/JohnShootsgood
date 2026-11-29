@@ -177,6 +177,7 @@ void  CG_AddPlayerSpriteDrawSurf(
 
 void __cdecl CG_Player(int32_t localClientNum, centity_s *cent)
 {
+    static bool t4WeaponRenderLogged[MAX_CLIENTS] = {};
     double v2; // st7
     bool v3; // [esp+4h] [ebp-50h]
     snapshot_s *nextSnap; // [esp+10h] [ebp-44h]
@@ -209,6 +210,18 @@ void __cdecl CG_Player(int32_t localClientNum, centity_s *cent)
                 CG_Player_PreControllers(obj, cent);
                 KISAK_NULLSUB();
                 CG_UpdateWeaponVisibility(localClientNum, cent);
+                if (iClientNum > 0 && iClientNum < MAX_CLIENTS && !t4WeaponRenderLogged[iClientNum]
+                    && (p_nextState->weapon || ci->iDObjWeapon))
+                {
+                    WeaponDef *weaponDef = ci->iDObjWeapon ? BG_GetWeaponDef(ci->iDObjWeapon) : nullptr;
+                    XModel *worldModel = CG_GetPlayerWeaponWorldModel(ci);
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "Player weapon render state: entity %u client %u state weapon %u/model %u, client weapon %u/model %u, hidden %u, DObj models %u, world model '%s'.\n",
+                        p_nextState->number, p_nextState->clientNum, p_nextState->weapon, p_nextState->weaponModel,
+                        ci->iDObjWeapon, ci->weaponModel, ci->hideWeapon, obj->numModels,
+                        worldModel ? XModelGetName(worldModel) : "(none)");
+                    t4WeaponRenderLogged[iClientNum] = true;
+                }
                 lightingOrigin[0] = cent->pose.origin[0];
                 lightingOrigin[1] = cent->pose.origin[1];
                 lightingOrigin[2] = cent->pose.origin[2];
@@ -712,7 +725,7 @@ void __cdecl CG_UpdateWeaponVisibility(int32_t localClientNum, centity_s *cent)
     if (ci->iDObjWeapon)
     {
         weapDef = BG_GetWeaponDef(ci->iDObjWeapon);
-        weapModel = weapDef->worldModel[ci->weaponModel];
+        weapModel = CG_GetPlayerWeaponWorldModel(ci);
         if (weapDef->worldKnifeModel)
             IsKnifeMeleeAnim = BG_IsKnifeMeleeAnim(ci, cent->nextState.torsoAnim);
         else

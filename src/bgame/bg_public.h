@@ -588,6 +588,55 @@ enum MissileFlightMode : __int32
 };
 
 enum team_t;
+struct sentient_s;
+
+// Server-owned turret runtime state shared by SP AI and MP campaign actors.
+// Entity storage keeps only a pointer to this record, so the MP allocation can
+// use the full actor-compatible state without changing gentity_s wire layout.
+struct TurretInfo
+{
+    bool inuse;
+    int state;
+    int flags;
+    int fireTime;
+    EntHandle manualTarget;
+    EntHandle target;
+    float targetPos[3];
+    int targetTime;
+    float missOffsetNormalized[3];
+    float arcmin[2];
+    float arcmax[2];
+    float initialYawmin;
+    float initialYawmax;
+    float forwardAngleDot;
+    float dropPitch;
+    int convergenceTime[2];
+    int suppressTime;
+    float maxRangeSquared;
+#ifdef KISAK_SP
+    SentientHandle detachSentient;
+#else
+    struct sentient_s *detachSentient;
+#endif
+    int stance;
+    int prevStance;
+    int fireSndDelay;
+    float accuracy;
+    float userOrigin[3];
+    int prevSentTarget;
+    float aiSpread;
+    float playerSpread;
+    team_t eTeam;
+    float originError[3];
+    float anglesError[3];
+    float pitchCap;
+    int triggerDown;
+    uint16_t fireSnd;
+    uint16_t fireSndPlayer;
+    uint16_t stopSnd;
+    uint16_t stopSndPlayer;
+};
+
 #ifdef KISAK_MP
 struct corpse_ent_t // sizeof=0x4
 {                                       // ...
@@ -665,6 +714,7 @@ enum gentityFlags_t : __int32 // LWSS: not a real enum name, used to force usage
     FL_USE_TURRET           = 0x400'000,
     FL_MISSILE_ATTRACTOR    = 0x800'000,
     FL_WEAPON_BEING_GRABBED = 0x1'000'000,
+    FL_ACTOR_TURRET         = 0x4'000'000,
 };
 
 // Enable bitwise operators for gentityFlags_t ( All Enum operators generated with Aislop )
@@ -720,13 +770,17 @@ inline gentityFlags_t &operator^=(gentityFlags_t &lhs, gentityFlags_t rhs)
 
 struct actor_s;
 struct sentient_s;
+struct TurretInfo;
 
 struct gentity_s
 {                                       // ...
     entityState_s s;                    // ...
     entityShared_t r;                   // ...
     struct gclient_s *client;                  // ...
-    struct turretInfo_s *pTurretInfo;
+    // Multiplayer campaign actors use the same extended turret state as the
+    // singleplayer actor system. The pointer keeps gentity_s layout stable;
+    // MP allocates this storage from its own turret pool.
+    struct TurretInfo *pTurretInfo;
     struct scr_vehicle_s *scr_vehicle;
     uint16_t model;
     uint8_t physicsObject;
@@ -812,46 +866,6 @@ struct gentity_s_tag
     uint8_t stoppable;
     int basetime;
     int duration;
-};
-
-struct TurretInfo
-{
-    bool inuse;
-    int state;
-    int flags;
-    int fireTime;
-    EntHandle manualTarget;
-    EntHandle target;
-    float targetPos[3];
-    int targetTime;
-    float missOffsetNormalized[3];
-    float arcmin[2];
-    float arcmax[2];
-    float initialYawmin;
-    float initialYawmax;
-    float forwardAngleDot;
-    float dropPitch;
-    int convergenceTime[2];
-    int suppressTime;
-    float maxRangeSquared;
-    SentientHandle detachSentient;
-    int stance;
-    int prevStance;
-    int fireSndDelay;
-    float accuracy;
-    float userOrigin[3];
-    int prevSentTarget;
-    float aiSpread;
-    float playerSpread;
-    team_t eTeam;
-    float originError[3];
-    float anglesError[3];
-    float pitchCap;
-    int triggerDown;
-    uint16_t fireSnd;
-    uint16_t fireSndPlayer;
-    uint16_t stopSnd;
-    uint16_t stopSndPlayer;
 };
 
 struct spawner_ent_t

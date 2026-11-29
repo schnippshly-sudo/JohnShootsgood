@@ -139,7 +139,7 @@ void __cdecl TeleportPlayer(gentity_s *player, float *origin, float *angles)
         SV_LinkEntity(player);
 }
 
-turretInfo_s turretInfo[32];
+TurretInfo turretInfo[32];
 
 void __cdecl G_InitTurrets()
 {
@@ -152,7 +152,7 @@ void __cdecl G_InitTurrets()
 void __cdecl G_ClientStopUsingTurret(gentity_s *self)
 {
     gentity_s *owner; // [esp+0h] [ebp-Ch]
-    turretInfo_s *pTurretInfo; // [esp+4h] [ebp-8h]
+    TurretInfo *pTurretInfo; // [esp+4h] [ebp-8h]
     playerState_s *ps; // [esp+8h] [ebp-4h]
 
     pTurretInfo = self->pTurretInfo;
@@ -225,7 +225,7 @@ void __cdecl turret_think_client(gentity_s *self)
 
 void __cdecl turret_track(gentity_s *self, gentity_s *other)
 {
-    turretInfo_s *turretInfo; // [esp+0h] [ebp-8h]
+    TurretInfo *turretInfo; // [esp+0h] [ebp-8h]
     WeaponDef *weapDef; // [esp+4h] [ebp-4h]
 
     turretInfo = self->pTurretInfo;
@@ -531,7 +531,7 @@ void __cdecl turret_clientaim(gentity_s *self, gentity_s *other)
     float v13; // [esp+38h] [ebp-18h]
     float v14; // [esp+3Ch] [ebp-14h]
     float v15; // [esp+40h] [ebp-10h]
-    turretInfo_s *pTurretInfo; // [esp+48h] [ebp-8h]
+    TurretInfo *pTurretInfo; // [esp+48h] [ebp-8h]
     gclient_s *ps; // [esp+4Ch] [ebp-4h]
 
     if (!self)
@@ -651,7 +651,7 @@ void __cdecl Turret_FillWeaponParms(gentity_s *ent, gentity_s *activator, weapon
 
 void __cdecl turret_UpdateSound(gentity_s *self)
 {
-    turretInfo_s *pTurretInfo; // [esp+0h] [ebp-4h]
+    TurretInfo *pTurretInfo; // [esp+0h] [ebp-4h]
 
     pTurretInfo = self->pTurretInfo;
     if (!pTurretInfo)
@@ -697,7 +697,7 @@ int32_t __cdecl turret_ReturnToDefaultPos(gentity_s *self, int32_t bManned)
 {
     float dropPitch; // [esp+0h] [ebp-10h]
     float desiredAngles[2]; // [esp+4h] [ebp-Ch] BYREF
-    turretInfo_s *pTurretInfo; // [esp+Ch] [ebp-4h]
+    TurretInfo *pTurretInfo; // [esp+Ch] [ebp-4h]
 
     pTurretInfo = self->pTurretInfo;
     if (!pTurretInfo)
@@ -717,7 +717,7 @@ int32_t __cdecl turret_UpdateTargetAngles(gentity_s *self, float *desiredAngles,
     float desiredPitch; // [esp+10h] [ebp-20h]
     float fDelta; // [esp+14h] [ebp-1Ch]
     float fDeltaa; // [esp+14h] [ebp-1Ch]
-    turretInfo_s *pTurretInfo; // [esp+18h] [ebp-18h]
+    TurretInfo *pTurretInfo; // [esp+18h] [ebp-18h]
     int32_t bComplete; // [esp+1Ch] [ebp-14h]
     float pitch; // [esp+20h] [ebp-10h]
     float fSpeed[2]; // [esp+24h] [ebp-Ch]
@@ -816,7 +816,7 @@ void __cdecl turret_think_init(gentity_s *self)
     float transDir[3]; // [esp+3Ch] [ebp-9Ch] BYREF
     float start[3]; // [esp+48h] [ebp-90h] BYREF
     float end[3]; // [esp+54h] [ebp-84h] BYREF
-    turretInfo_s *pTurretInfo; // [esp+60h] [ebp-78h]
+    TurretInfo *pTurretInfo; // [esp+60h] [ebp-78h]
     DObjAnimMat *aimMtx; // [esp+64h] [ebp-74h]
     float angles[3]; // [esp+68h] [ebp-70h] BYREF
     float baseMtx[4][3]; // [esp+74h] [ebp-64h] BYREF
@@ -941,7 +941,7 @@ bool __cdecl turret_behind(gentity_s *self, gentity_s *other)
     float minYaw; // [esp+68h] [ebp-20h]
     float angle; // [esp+6Ch] [ebp-1Ch]
     float forward[3]; // [esp+70h] [ebp-18h] BYREF
-    turretInfo_s *pTurretInfo; // [esp+7Ch] [ebp-Ch]
+    TurretInfo *pTurretInfo; // [esp+7Ch] [ebp-Ch]
     float yawSpan; // [esp+80h] [ebp-8h]
     float dot; // [esp+84h] [ebp-4h]
 
@@ -996,7 +996,7 @@ void __cdecl turret_use(gentity_s *self, gentity_s *owner, gentity_s* activator)
     float v16; // [esp+48h] [ebp-20h]
     float v17; // [esp+4Ch] [ebp-1Ch]
     float v18; // [esp+50h] [ebp-18h]
-    turretInfo_s *pTurretInfo; // [esp+60h] [ebp-8h]
+    TurretInfo *pTurretInfo; // [esp+60h] [ebp-8h]
     gclient_s *ps; // [esp+64h] [ebp-4h]
 
     if (!self)
@@ -1094,7 +1094,7 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
 {
     const char *v2; // eax
     const char *v3; // eax
-    turretInfo_s *pTurretInfo; // [esp+Ch] [ebp-Ch]
+    TurretInfo *pTurretInfo; // [esp+Ch] [ebp-Ch]
     int32_t i; // [esp+10h] [ebp-8h]
     WeaponDef *weapDef; // [esp+14h] [ebp-4h]
 
@@ -1107,7 +1107,7 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
     }
     if (i == 32)
         Com_Error(ERR_DROP, "G_SpawnTurret: max number of turrets (%d) exceeded", 32);
-    memset((uint8_t *)pTurretInfo, 0, sizeof(turretInfo_s));
+    memset((uint8_t *)pTurretInfo, 0, sizeof(*pTurretInfo));
     self->pTurretInfo = pTurretInfo;
     pTurretInfo->inuse = 1;
     self->s.weapon = G_GetWeaponIndexForName(weaponinfoname);

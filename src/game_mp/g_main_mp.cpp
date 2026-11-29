@@ -27,6 +27,7 @@
 #include <database/database.h>
 #include <database/db_t4_oat_adapter.h>
 #include <gfx_d3d/r_t4_preview.h>
+#include <EffectsCore/fx_system.h>
 
 #include <game/game_public.h>
 
@@ -317,6 +318,8 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     G_SetupWeaponDef();
     if (!restart || !savepersist)
         G_RegisterDvars();
+    if (DB_IsT4CoopSession())
+        FX_RegisterT4WindDvars();
     if (!Dvar_GetBool("sv_cheats") && !restart)
         Dvar_SetCheatState();
     G_ProcessIPBans();
@@ -478,6 +481,8 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: CoD4 gametype loaded; loading map script.\n");
     Scr_LoadLevel();
+    if (DB_IsT4CoopSession())
+        GScr_StartupT4BotWarfare();
     if (DB_IsT4CoopSession())
         Com_Printf(CON_CHANNEL_SERVER, "T4 co-op game init: retail map startup returned to G_InitGame.\n");
     if (DB_IsT4WorldWithIW3Gameplay())

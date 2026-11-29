@@ -22,28 +22,41 @@ static const dvar_t *wind_global_low_altitude;
 static const dvar_t *wind_global_hi_altitude;
 static const dvar_t *wind_global_low_strength_percent;
 
+void __cdecl FX_RegisterT4WindDvars(void)
+{
+    if (wind_global_vector && wind_global_low_altitude && wind_global_hi_altitude && wind_global_low_strength_percent)
+        return;
+
+    DvarLimits windAltitude{};
+    DvarLimits windStrength{};
+    windAltitude.value.min = -100000.0f;
+    windAltitude.value.max = 100000.0f;
+    windStrength.value.min = -20.0f;
+    windStrength.value.max = 20.0f;
+
+    wind_global_vector = Dvar_RegisterVec3(
+        "wind_global_vector", 0.0f, 0.0f, 0.0f, -1000.0f, 1000.0f, DVAR_SAVED,
+        "World wind velocity in inches per second");
+    wind_global_low_altitude = Dvar_RegisterFloat(
+        "wind_global_low_altitude", 0.0f, windAltitude, DVAR_SAVED,
+        "Altitude where global wind reaches its low-altitude strength");
+    wind_global_hi_altitude = Dvar_RegisterFloat(
+        "wind_global_hi_altitude", 1.0f, windAltitude, DVAR_SAVED,
+        "Altitude where global wind reaches full strength");
+    wind_global_low_strength_percent = Dvar_RegisterFloat(
+        "wind_global_low_strength_percent", 1.0f, windStrength, DVAR_SAVED,
+        "Global wind strength percentage below the low altitude");
+}
+
 void __cdecl FX_RegisterDvars(void)
 {
     DvarLimits min; // [esp+4h] [ebp-10h]
     DvarLimits mina; // [esp+4h] [ebp-10h]
-    DvarLimits windAltitude; // [esp+4h] [ebp-10h]
-    DvarLimits windStrength; // [esp+4h] [ebp-10h]
 
     // T4 CreateFX scripts set these globals through SetSavedDvar, which only
     // accepts dvars carrying DVAR_SAVED. Wind displacement is applied by the
     // particle update path using the original T4 height interpolation.
-    wind_global_vector = Dvar_RegisterVec3(
-        "wind_global_vector", 0.0f, 0.0f, 0.0f, -1000.0f, 1000.0f, DVAR_SAVED, "World wind velocity in inches per second");
-    windAltitude.value.min = -100000.0f;
-    windAltitude.value.max = 100000.0f;
-    wind_global_low_altitude = Dvar_RegisterFloat(
-        "wind_global_low_altitude", 0.0f, windAltitude, DVAR_SAVED, "Altitude where global wind reaches its low-altitude strength");
-    wind_global_hi_altitude = Dvar_RegisterFloat(
-        "wind_global_hi_altitude", 1.0f, windAltitude, DVAR_SAVED, "Altitude where global wind reaches full strength");
-    windStrength.value.min = -20.0f;
-    windStrength.value.max = 20.0f;
-    wind_global_low_strength_percent = Dvar_RegisterFloat(
-        "wind_global_low_strength_percent", 1.0f, windStrength, DVAR_SAVED, "Global wind strength percentage below the low altitude");
+    FX_RegisterT4WindDvars();
 
     fx_enable = Dvar_RegisterBool("fx_enable", true, DVAR_CHEAT, "Toggles all effects processing");
     fx_draw = Dvar_RegisterBool("fx_draw", true, DVAR_CHEAT, "Toggles drawing of effects after processing");

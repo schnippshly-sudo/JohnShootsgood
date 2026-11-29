@@ -1110,45 +1110,34 @@ static void CheckReferenceRange(unsigned int begin, unsigned int end)
 
 static int CheckReferences()
 {
-    int v0; // r11
     unsigned int i; // r31
-    int v2; // r30
-    int v3; // r9
-    unsigned int v4; // r7
-    VariableValueInternal_w *j; // r11
 
     if (!scrVarDebugPub || scrStringDebugGlob && scrStringDebugGlob->ignoreLeaks)
         return 1;
     memcpy(scrVarDebugPub->refCount, scrVarDebugPub->extRefCount, sizeof(scrVarDebugPub->refCount));
     Scr_AddDebugRefCount(scrVarDebugPub->refCount);
-    CheckReferenceRange(1u, 0x8001u);
-    CheckReferenceRange(0x8002u, 0x18000u);
+    CheckReferenceRange(VARIABLELIST_PARENT_BEGIN, VARIABLELIST_PARENT_SIZE + 1);
+    CheckReferenceRange(VARIABLELIST_CHILD_BEGIN, VARIABLELIST_TOTAL_SIZE);
     if (scrVarPub.developer)
     {
-        v0 = 1;
-        for (i = 458754; i < 0x80000; i += 2)
+        for (i = 1; i < VARIABLELIST_PARENT_SIZE; ++i)
         {
-            v2 = v0 + 1;
-            if (Scr_IsVariableBreakpoint(v0 + 1))
-                ++*(_WORD *)((char *)scrVarDebugPub->varUsage + i);
-            v0 = v2;
+            if (Scr_IsVariableBreakpoint(i + 1))
+                ++scrVarDebugPub->refCount[i];
         }
     }
-    v3 = 458754;
-    v4 = 16;
-    for (j = &scrVarGlob.variableList[2].w;
-        (j->status & 0x60) == 0
-        || (j->type & VAR_MASK) < VAR_THREAD
-        || *(_WORD *)((char *)scrVarDebugPub->varUsage + v3)
-        && *(unsigned __int16 *)((char *)scrVarDebugPub->varUsage + v3) == (unsigned __int16)j[-1].status + 1;
-        j += 4)
+    for (i = 1; i < VARIABLELIST_PARENT_SIZE; ++i)
     {
-        v4 += 16;
-        v3 += 2;
-        if (v4 >= 0x80000)
-            return 1;
+        VariableValueInternal *entry = &scrVarGlob.variableList[i + VARIABLELIST_PARENT_BEGIN];
+        const uint16_t objectRefCount = entry->u.o.refCount;
+        const uint16_t refs = scrVarDebugPub->refCount[i];
+        if ((entry->w.status & 0x60) == 0
+            || (entry->w.type & VAR_MASK) < VAR_THREAD
+            || (refs && refs == static_cast<uint16_t>(objectRefCount) + 1))
+            continue;
+        return 0;
     }
-    return 0;
+    return 1;
 }
 
 void __cdecl Scr_LoadShutdown()
@@ -1605,8 +1594,8 @@ void __cdecl AddSaveObjectChildren(unsigned int parentId)
     parentType = parentValue->w.type & 0x1F;
     for (i = FindLastSibling(parentId); i; i = FindPrevSibling(i))
     {
-        entryValue = (VariableValueInternal *)((char *)&scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN]
-            + __ROL4__(scrVarGlob.variableList[i + VARIABLELIST_CHILD_BEGIN].hash.id, 4));
+        entryValue = &scrVarGlob.variableList[
+            scrVarGlob.variableList[i + VARIABLELIST_CHILD_BEGIN].hash.id + VARIABLELIST_CHILD_BEGIN];
         iassert(!IsObject(entryValue));
         if (parentType == VAR_ARRAY)
         {
@@ -1770,8 +1759,8 @@ void __cdecl DoSaveObjectInfo(unsigned int parentId, MemoryFile *memFile)
         MemFile_WriteData(memFile, 2, v18);
         for (j = FindLastSibling(parentId); j; j = FindPrevSibling(j))
         {
-            v14 = (VariableValueInternal *)((char *)&scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN]
-                + __ROL4__(scrVarGlob.variableList[j + VARIABLELIST_CHILD_BEGIN].hash.id, 4));
+            v14 = &scrVarGlob.variableList[
+                scrVarGlob.variableList[j + VARIABLELIST_CHILD_BEGIN].hash.id + VARIABLELIST_CHILD_BEGIN];
             v15 = v14->w.status & 0x60;
             if (!v15 || v15 == 96)
                 MyAssertHandler(

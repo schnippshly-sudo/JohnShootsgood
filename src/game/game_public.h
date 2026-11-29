@@ -281,6 +281,7 @@ void __cdecl Scr_FreeHudElemConstStrings(game_hudelem_s *hud);
 void __cdecl GScr_NewHudElem();
 void __cdecl GScr_NewDebugHudElem();
 void __cdecl GScr_NewClientHudElem();
+void __cdecl GScr_NewScoreHudElem();
 void __cdecl GScr_NewTeamHudElem();
 void __cdecl GScr_AddFieldsForHudElems();
 void __cdecl HECmd_SetText(scr_entref_t entref);

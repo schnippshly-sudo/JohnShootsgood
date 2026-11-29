@@ -7,10 +7,23 @@
 #include "../game/sentient.h"
 #include "actor_runtime/game/actor_threat.h"
 #if defined(KISAK_T4_ACTOR_RUNTIME)
+#include "actor_runtime/game/actor_badplace.h"
+    struct T4TurretScriptState
+    {
+        int targetEntityNum;
+        bool hasTarget;
+    };
+    T4TurretScriptState s_t4TurretScriptState[MAX_GENTITIES]{};
+
 #include "actor_runtime/game/actor_spawner.h"
 #include "actor_runtime/game/actor_animapi.h"
 #include "actor_runtime/game/actor_script_cmd.h"
 #include "actor_runtime/game/pathnode.h"
+#include "actor_runtime/game/actor_state.h"
+#include "actor_runtime/game/actor_turret.h"
+#include "actor_runtime/game/actor_turret_compat.h"
+#include "actor_runtime/game/actor_team_move.h"
+#include "actor_runtime/game/script_instance_mp.h"
 #include "actor_runtime/game_mp/actor_mp.h"
 #endif
 
@@ -55,13 +68,48 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <ctime>
 #include <limits>
+#include <queue>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
 static void GScr_WeaponIsGasWeapon();
+// WaW's campaign scripts precache their vehicle definitions during the
+// synchronous map initialization pass. Match the original SP builtin while
+// using the MP runtime's shared vehicle-info table and weapon registry.
+static void T4Coop_PrecacheVehicle()
+{
+    const char *name = Scr_GetString(0);
+    if (!level.initializing)
+    {
+        Scr_Error("precacheVehicle must be called before any wait statements in the level script\n");
+        return;
+    }
+
+    const int vehicleInfo = VEH_GetVehicleInfoFromName(name);
+    if (vehicleInfo < 0)
+    {
+        Scr_Error(va("Cannot find vehicle info for [%s]\n", name));
+        return;
+    }
+
+    G_GetWeaponIndexForName(s_vehicleInfos[vehicleInfo].turretWeapon);
+}
+
+static void T4Coop_BadPlacesEnable()
+{
+    if (Scr_GetNumParam() != 1)
+    {
+        Scr_Error("USAGE: badplacesenable( <enabled> )");
+        return;
+    }
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    Path_SetBadPlacesEnabled(Scr_GetInt(0) != 0);
+#endif
+}
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 void GScr_IsAI()
 {
@@ -94,6 +142,9 @@ namespace
     std::vector<T4CoopTraversalScript> s_t4TraversalScripts;
     std::unordered_set<std::string> s_t4UnimplementedScriptSymbols;
     std::unordered_map<std::string, std::unordered_set<std::string>> s_t4IncludedScriptFunctions;
+    int s_t4BotWarfareAdapterHandle = 0;
+    int s_t4BotWarfareEntryHandle = 0;
+    bool s_t4BotWarfareEnabled = false;
     // IW3's sound/configstring ranges differ from WaW and BO1. Reserve an
     // unused IW3 range for co-op system names; store the name bytes as hex so
     // IW3's case-insensitive configstring storage cannot change CSC keys.
@@ -262,11 +313,6 @@ namespace
     void T4Coop_ScrAbsAngleClamp180()
     {
         Scr_AddFloat(fabsf(T4Coop_ClampAngle180(Scr_GetFloat(0))));
-    }
-
-    void T4Coop_UnsupportedScoreHud()
-    {
-        Scr_Error("WaW arcade score HUD elements are not implemented in the co-op runtime");
     }
 
     void T4Coop_WaterSimEnable()
@@ -600,6 +646,114 @@ namespace
             mapView->pathNodeCount, mapView->gameWorldSpAssetName.c_str());
     }
 
+    void T4Coop_GeneratePath()
+    {
+        const int parameterCount = Scr_GetNumParam();
+        if (parameterCount < 3 || parameterCount > 4)
+        {
+            Scr_Error("generatepath requires from, to, team, and an optional best-effort distance");
+            return;
+        }
+
+        float from[3], to[3];
+        Scr_GetVector(0, from);
+        Scr_GetVector(1, to);
+        PathData *path = T4Path_Get();
+        if (!path || !path->nodes || !path->nodeCount || path->nodeCount > 8192)
+        {
+            Scr_MakeArray();
+            return;
+        }
+
+        auto distanceSquared = [](const float *a, const float *b)
+        {
+            const float x = a[0] - b[0];
+            const float y = a[1] - b[1];
+            const float z = a[2] - b[2];
+            return x * x + y * y + z * z;
+        };
+        uint32_t start = 0, goal = 0;
+        float startDistance = (std::numeric_limits<float>::max)();
+        float goalDistance = (std::numeric_limits<float>::max)();
+        for (uint32_t i = 0; i < path->nodeCount; ++i)
+        {
+            const pathnode_t &node = path->nodes[i];
+            if (node.constant.type == NODE_BADNODE || !std::isfinite(node.constant.vOrigin[0])
+                || !std::isfinite(node.constant.vOrigin[1]) || !std::isfinite(node.constant.vOrigin[2]))
+                continue;
+            const float fromDistance = distanceSquared(node.constant.vOrigin, from);
+            const float toDistance = distanceSquared(node.constant.vOrigin, to);
+            if (fromDistance < startDistance)
+            {
+                startDistance = fromDistance;
+                start = i;
+            }
+            if (toDistance < goalDistance)
+            {
+                goalDistance = toDistance;
+                goal = i;
+            }
+        }
+
+        constexpr float kUnreachable = (std::numeric_limits<float>::max)();
+        std::vector<float> costs(path->nodeCount, kUnreachable);
+        std::vector<uint32_t> previous(path->nodeCount, UINT32_MAX);
+        using QueueEntry = std::pair<float, uint32_t>;
+        std::priority_queue<QueueEntry, std::vector<QueueEntry>, std::greater<QueueEntry>> open;
+        costs[start] = 0.0f;
+        open.emplace(0.0f, start);
+        while (!open.empty())
+        {
+            const auto [cost, nodeIndex] = open.top();
+            open.pop();
+            if (cost != costs[nodeIndex])
+                continue;
+            if (nodeIndex == goal)
+                break;
+
+            const pathnode_t &node = path->nodes[nodeIndex];
+            const uint32_t linkCount = node.dynamic.wLinkCount < node.constant.totalLinkCount
+                ? node.dynamic.wLinkCount : node.constant.totalLinkCount;
+            for (uint32_t i = 0; i < linkCount; ++i)
+            {
+                const pathlink_s &link = node.constant.Links[i];
+                if (link.nodeNum >= path->nodeCount || !std::isfinite(link.fDist) || link.fDist < 0.0f)
+                    continue;
+                const float nextCost = cost + (link.fDist > 1.0f ? link.fDist : 1.0f);
+                if (nextCost >= costs[link.nodeNum])
+                    continue;
+                costs[link.nodeNum] = nextCost;
+                previous[link.nodeNum] = nodeIndex;
+                open.emplace(nextCost, link.nodeNum);
+            }
+        }
+
+        if (costs[goal] == kUnreachable)
+        {
+            Scr_MakeArray();
+            return;
+        }
+        std::vector<uint32_t> nodePath;
+        for (uint32_t node = goal; node != UINT32_MAX; node = previous[node])
+        {
+            nodePath.push_back(node);
+            if (node == start)
+                break;
+        }
+        if (nodePath.empty() || nodePath.back() != start)
+        {
+            Scr_MakeArray();
+            return;
+        }
+        std::reverse(nodePath.begin(), nodePath.end());
+        Scr_MakeArray();
+        for (const uint32_t node : nodePath)
+        {
+            Scr_AddEntityNum(node, CLASS_NUM_PATHNODE);
+            Scr_AddArray();
+        }
+    }
+
     bool T4Coop_GetPathNodeStringField(const pathnode_t &node, const uint32_t fieldOffset, uint16_t &value)
     {
         switch (fieldOffset)
@@ -864,7 +1018,9 @@ namespace
 
     void T4Coop_SetSpawnerTeam(scr_entref_t entref)
     {
+        Com_Printf(CON_CHANNEL_SERVER, "T4 setspawnerteam builtin enter.\n");
         gentity_s *ent = GetEntity(entref);
+        Com_Printf(CON_CHANNEL_SERVER, "T4 setspawnerteam resolved entity %u type %u.\n", ent->s.number, ent->s.eType);
         constexpr int T4_ET_ACTOR_SPAWNER = 0x12;
         const char *classname = ent->classname ? SL_ConvertToString(ent->classname) : nullptr;
         if (static_cast<int>(ent->s.eType) != T4_ET_ACTOR_SPAWNER
@@ -875,6 +1031,7 @@ namespace
         }
 
         const char *team = Scr_GetString(0);
+        Com_Printf(CON_CHANNEL_SERVER, "T4 setspawnerteam parsed team %s.\n", team ? team : "<null>");
         if (!I_stricmp(team, "axis"))
             ent->item[0].ammoCount = 1;
         else if (!I_stricmp(team, "allies"))
@@ -883,11 +1040,53 @@ namespace
             ent->item[0].ammoCount = 3;
         else
             Scr_ParamError(0, va("unknown team '%s', should be axis, allies, or neutral", team));
+        Com_Printf(CON_CHANNEL_SERVER, "T4 setspawnerteam applied entity %u.\n", ent->s.number);
     }
 
     void T4Coop_GetEntNum(scr_entref_t entref)
     {
         Scr_AddInt(entref.entnum);
+    }
+
+    void T4Coop_GetPathNodeNumber(scr_entref_t entref)
+    {
+        PathData *path = T4Path_Get();
+        if (entref.classnum != CLASS_NUM_PATHNODE || !path || entref.entnum < 0
+            || static_cast<uint32_t>(entref.entnum) >= path->nodeCount)
+        {
+            Scr_ObjectError("getnodenumber requires a valid WaW path node");
+            return;
+        }
+        Scr_AddInt(entref.entnum);
+    }
+
+    void T4Coop_GetLinkedPathNodes(scr_entref_t entref)
+    {
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("getlinkednodes does not accept parameters");
+            return;
+        }
+        PathData *path = T4Path_Get();
+        if (entref.classnum != CLASS_NUM_PATHNODE || !path || entref.entnum < 0
+            || static_cast<uint32_t>(entref.entnum) >= path->nodeCount || !path->nodes)
+        {
+            Scr_ObjectError("getlinkednodes requires a valid WaW path node");
+            return;
+        }
+
+        const pathnode_t &node = path->nodes[entref.entnum];
+        const uint32_t linkCount = node.dynamic.wLinkCount < node.constant.totalLinkCount
+            ? node.dynamic.wLinkCount : node.constant.totalLinkCount;
+        Scr_MakeArray();
+        for (uint32_t i = 0; i < linkCount; ++i)
+        {
+            const uint32_t linkedNode = node.constant.Links[i].nodeNum;
+            if (linkedNode >= path->nodeCount)
+                continue;
+            Scr_AddEntityNum(linkedNode, CLASS_NUM_PATHNODE);
+            Scr_AddArray();
+        }
     }
 
     void T4Coop_EqOn(scr_entref_t entref)
@@ -1143,6 +1342,118 @@ namespace
         ent->pTurretInfo->flags &= ~TURRET_FIRING;
     }
 
+    void T4Coop_SetTurretIgnoreGoals(scr_entref_t entref)
+    {
+        gentity_s *ent = GetEntity(entref);
+        if (!ent->pTurretInfo)
+        {
+            Scr_Error(va("entity type '%s' is not a turret", SL_ConvertToString(ent->classname)));
+            return;
+        }
+        if (Scr_GetNumParam() != 1)
+        {
+            Scr_Error("USAGE: <turret> SetTurretIgnoreGoals( <ignore> )");
+            return;
+        }
+
+        constexpr uint32_t TURRET_IGNORE_GOALS = 0x2000u;
+        if (Scr_GetInt(0))
+            ent->pTurretInfo->flags |= TURRET_IGNORE_GOALS;
+        else
+            ent->pTurretInfo->flags &= ~TURRET_IGNORE_GOALS;
+    }
+
+    void T4Coop_SetTurretMode(scr_entref_t entref)
+    {
+        gentity_s *ent = GetEntity(entref);
+        if (!ent->pTurretInfo)
+        {
+            Scr_Error(va("entity type '%s' is not a turret", SL_ConvertToString(ent->classname)));
+            return;
+        }
+        const char *mode = SL_ConvertToString(Scr_GetConstString(0));
+        if (!strcmp(mode, "auto_ai"))
+            ent->pTurretInfo->flags |= TURRET_REQUIRES_AI | TURRET_AUTO;
+        else if (!strcmp(mode, "manual"))
+            ent->pTurretInfo->flags &= ~(TURRET_REQUIRES_AI | TURRET_AUTO);
+        else if (!strcmp(mode, "manual_ai"))
+            ent->pTurretInfo->flags = (ent->pTurretInfo->flags & ~(TURRET_REQUIRES_AI | TURRET_AUTO)) | TURRET_REQUIRES_AI;
+        else if (!strcmp(mode, "auto_nonai"))
+            ent->pTurretInfo->flags = (ent->pTurretInfo->flags & ~(TURRET_REQUIRES_AI | TURRET_AUTO)) | TURRET_AUTO;
+        else
+            Scr_Error("Error setting the mode of a turret");
+    }
+
+    void T4Coop_SetTurretTargetEntity(scr_entref_t entref)
+    {
+        gentity_s *ent = GetEntity(entref);
+        if (!ent->pTurretInfo)
+        {
+            Scr_Error(va("entity type '%s' is not a turret", SL_ConvertToString(ent->classname)));
+            return;
+        }
+        gentity_s *target = Scr_GetEntity(0);
+        s_t4TurretScriptState[ent->s.number].targetEntityNum = target->s.number;
+        s_t4TurretScriptState[ent->s.number].hasTarget = true;
+    }
+
+    void T4Coop_ClearTurretTargetEntity(scr_entref_t entref)
+    {
+        gentity_s *ent = GetEntity(entref);
+        if (!ent->pTurretInfo)
+        {
+            Scr_Error(va("entity type '%s' is not a turret", SL_ConvertToString(ent->classname)));
+            return;
+        }
+        s_t4TurretScriptState[ent->s.number].hasTarget = false;
+    }
+
+    void T4Coop_IsFiringTurret(scr_entref_t entref)
+    {
+        gentity_s *ent = GetEntity(entref);
+        if (!ent->pTurretInfo)
+        {
+            Scr_Error(va("entity type '%s' is not a turret", SL_ConvertToString(ent->classname)));
+            return;
+        }
+        Scr_AddBool((ent->pTurretInfo->flags & TURRET_FIRING) != 0);
+    }
+
+    void T4Coop_ShootTurret(scr_entref_t entref)
+    {
+        gentity_s *ent = GetEntity(entref);
+        if (!ent->pTurretInfo)
+        {
+            Scr_Error(va("entity type '%s' is not a turret", SL_ConvertToString(ent->classname)));
+            return;
+        }
+        const T4TurretScriptState &state = s_t4TurretScriptState[ent->s.number];
+        gentity_s *target = state.hasTarget && state.targetEntityNum >= 0 && state.targetEntityNum < ENTITYNUM_NONE
+            ? &g_entities[state.targetEntityNum]
+            : &g_entities[ENTITYNUM_NONE];
+        ent->pTurretInfo->flags |= TURRET_FIRING;
+        if (target->client || target == &g_entities[ENTITYNUM_NONE])
+            turret_shoot_internal(ent, target);
+    }
+
+    void T4Coop_MakeFakeAI(scr_entref_t entref)
+    {
+        gentity_s *ent = GetEntity(entref);
+        if (ent->s.eType != ET_SCRIPTMOVER || !(ent->flags & 0x2000))
+        {
+            Scr_Error("makeFakeAI must be applied to a script_model");
+            return;
+        }
+        ent->r.svFlags = (ent->r.svFlags & 0xF9u) | 2u;
+        ent->r.mins[0] = ent->r.mins[1] = -15.0f;
+        ent->r.mins[2] = 0.0f;
+        ent->r.maxs[0] = ent->r.maxs[1] = 15.0f;
+        ent->r.maxs[2] = 72.0f;
+        ent->r.contents |= 0x8000u;
+        ent->s.surfType = 7;
+        SV_LinkEntity(ent);
+    }
+
     void T4Coop_UnsupportedTurretTarget(scr_entref_t)
     {
         Scr_Error("WaW turret target selection requires the original turret AI target state");
@@ -1182,6 +1493,31 @@ namespace
         gentity_s *soundEnt = G_TempEntity(origin, EV_SOUND_ALIAS);
         soundEnt->r.svFlags |= 8u;
         soundEnt->s.eventParm = static_cast<uint8_t>(soundIndex);
+    }
+
+    void T4Coop_GetDate()
+    {
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: GetDate()");
+            return;
+        }
+
+        const std::time_t now = std::time(nullptr);
+        std::tm localTime{};
+        if (localtime_s(&localTime, &now) != 0)
+        {
+            Scr_Error("GetDate could not read the local system date");
+            return;
+        }
+
+        char date[32]{};
+        if (std::strftime(date, sizeof(date), "%b %d %Y", &localTime) == 0)
+        {
+            Scr_Error("GetDate could not format the local system date");
+            return;
+        }
+        Scr_AddString(date);
     }
 
     void T4Coop_UnlinkedScriptMethod(scr_entref_t)
@@ -1549,7 +1885,6 @@ namespace
         gentity_s *ent = GetEntity(entref);
         if (!ent->actor)
             Scr_Error("T4 co-op animscripted currently requires an actor");
-
         XAnimTree_s *tree = T4Coop_RequireEntityAnimTree(ent);
         const unsigned int notifyName = Scr_GetConstString(0);
         float origin[3], angles[3];
@@ -1782,6 +2117,178 @@ namespace
         }
     }
 
+    void T4Coop_BloodImpact(scr_entref_t entref)
+    {
+        if (Scr_GetNumParam() != 1 || Scr_GetType(0) != VAR_INTEGER)
+        {
+            Scr_Error("USAGE: <actor> BloodImpact( <enabled> )");
+            return;
+        }
+
+        gentity_s *ent = GetEntity(entref);
+        if (!ent->actor)
+        {
+            Scr_Error("BloodImpact is only valid on an actor");
+            return;
+        }
+
+        // WaW's utility scripts pass false while magic-bullet shielding an
+        // AI and true when restoring normal damage reactions. Keep this
+        // per-actor state alongside the other T4 actor-only script fields.
+        T4Actor_GetScriptExtension(ent->actor)->skipBloodImpacts = Scr_GetInt(0) == 0;
+    }
+
+    void T4Coop_UseTurret(scr_entref_t entref)
+    {
+        actor_s *actor = Actor_Get(entref);
+        gentity_s *turret = Scr_GetEntity(0);
+        if (!turret->pTurretInfo)
+        {
+            Scr_ParamError(0, "can only use a turret");
+            return;
+        }
+        Scr_AddBool(Actor_UseTurret(actor, turret));
+    }
+
+    void T4Coop_StopUseTurret(scr_entref_t entref)
+    {
+        Actor_StopUseTurret(Actor_Get(entref));
+    }
+
+    void T4Coop_CanUseTurret(scr_entref_t entref)
+    {
+        actor_s *actor = Actor_Get(entref);
+        gentity_s *turret = Scr_GetEntity(0);
+        if (!turret->pTurretInfo)
+        {
+            Scr_ParamError(0, "can only use a turret");
+            return;
+        }
+        Scr_AddBool(T4ActorTurret_CanUse(actor, turret));
+    }
+
+    bool T4Coop_IsCoverCandidate(actor_s *actor, pathnode_t *node)
+    {
+        if (!node || !IsNodeEnabled(node) || !Path_CanClaimNode(node, actor->sentient))
+            return false;
+        const gentity_s *target = Actor_GetTargetEntity(actor);
+        const float *origin = node->constant.vOrigin;
+        return !target || (target->r.currentOrigin[0] - origin[0]) * node->constant.forward[0]
+                       + (target->r.currentOrigin[1] - origin[1]) * node->constant.forward[1] >= 0.0f;
+    }
+
+    float T4Coop_CoverEngagementScore(const T4ActorScriptExtension &actor, float distance)
+    {
+        if (distance < actor.engageMinFalloffDist || distance > actor.engageMaxFalloffDist)
+            return 0.0f;
+        if (distance < actor.engageMinDist)
+            return (distance - actor.engageMinFalloffDist) / (actor.engageMinDist - actor.engageMinFalloffDist);
+        if (distance > actor.engageMaxDist)
+            return (actor.engageMaxFalloffDist - distance) / (actor.engageMaxFalloffDist - actor.engageMaxDist);
+        return 1.0f;
+    }
+
+    float T4Coop_CoverApproachScore(const actor_s &actor, const pathnode_t &node, const gentity_s *target)
+    {
+        if (!target)
+            return 0.0f;
+        if (Actor_PointNearNode(actor.ent->r.currentOrigin, &node))
+            return 1.0f;
+
+        const float *origin = node.constant.vOrigin;
+        float toCover[2] = {origin[0] - actor.ent->r.currentOrigin[0], origin[1] - actor.ent->r.currentOrigin[1]};
+        float toTarget[2] = {target->r.currentOrigin[0] - origin[0], target->r.currentOrigin[1] - origin[1]};
+        Vec2Normalize(toCover);
+        Vec2Normalize(toTarget);
+        return 0.5f * (1.0f + toCover[0] * toTarget[0] + toCover[1] * toTarget[1]);
+    }
+
+    void T4Coop_FindBestCoverNode(scr_entref_t entref)
+    {
+        actor_s *actor = Actor_Get(entref);
+        pathsort_t candidates[256];
+        constexpr int coverNodeTypes = 270332;
+        const int count = Path_NodesInCylinder(actor->codeGoal.pos, actor->codeGoal.radius,
+            actor->codeGoal.height, candidates, ARRAY_COUNT(candidates), coverNodeTypes);
+        const gentity_s *target = Actor_GetTargetEntity(actor);
+        sentient_s *targetSentient = Actor_GetTargetSentient(actor);
+        const pathnode_t *targetNode = targetSentient ? Sentient_NearestNode(targetSentient) : nullptr;
+        const auto &engagement = *T4Actor_GetScriptExtension(actor);
+        pathnode_t *best = nullptr;
+        float bestScore = -(std::numeric_limits<float>::max)();
+        for (int i = 0; i < count; ++i)
+        {
+            pathnode_t *node = candidates[i].node;
+            const float *origin = node->constant.vOrigin;
+            if (!T4Coop_IsCoverCandidate(actor, node))
+                continue;
+            if (actor->codeGoal.volume && !SV_EntityContact(origin, origin, actor->codeGoal.volume))
+                continue;
+            // CoD4 SP defaults for distance, physical cover, and mapper priority.
+            const float distance = (std::min)(Vec3DistanceSq(actor->ent->r.currentOrigin, origin), 1440000.0f);
+            const float coverType = ((1u << node->constant.type) & 0x1C00u) ? 0.0f : 2.0f;
+            const float priority = (node->constant.spawnflags & 0x40) ? 8.0f : 0.0f;
+            const float visibility = !targetNode || Path_NodesVisible(node, targetNode) ? 8.0f : 0.0f;
+            const float range = target
+                ? T4Coop_CoverEngagementScore(engagement, sqrtf(Vec3DistanceSq(target->r.currentOrigin, origin)))
+                : 0.0f;
+            const float approach = T4Coop_CoverApproachScore(*actor, *node, target);
+            const float score = 16.0f * (1.0f - distance / 1440000.0f)
+                + coverType + priority + visibility + 4.0f * range + 4.0f * approach;
+            if (score > bestScore)
+            {
+                best = node;
+                bestScore = score;
+            }
+        }
+        if (best)
+            Scr_AddPathnode(best);
+    }
+
+    void T4Coop_UseCoverNode(scr_entref_t entref)
+    {
+        actor_s *actor = Actor_Get(entref);
+        pathnode_t *node = Scr_GetPathnode(0, SCRIPTINSTANCE_SERVER);
+        if ((actor->fixedNode && actor->sentient->pClaimedNode && actor->sentient->pClaimedNode != node)
+            || Actor_KeepClaimedNode(actor))
+        {
+            Scr_Error("cannot change cover while the actor is keeping its current node");
+            return;
+        }
+
+        const ai_state_t state = actor->eState[actor->stateLevel];
+        if ((state != AIS_EXPOSED && state != AIS_TURRET) || !T4Coop_IsCoverCandidate(actor, node))
+        {
+            Scr_AddBool(false);
+            return;
+        }
+
+        const bool alreadyAtCover = !Actor_HasPath(actor)
+            && ((1u << node->constant.type) & 0x3C0u) == 0
+            && Actor_PointNearNode(actor->ent->r.currentOrigin, node)
+            && Actor_PointAtGoal(actor->ent->r.currentOrigin, &actor->codeGoal);
+        if (!actor->ent->tagInfo && !alreadyAtCover && !Actor_FindPathToNode(actor, node, 1))
+        {
+            Actor_TeamMoveBlocked(actor);
+            Scr_AddBool(false);
+            return;
+        }
+
+        Sentient_ClaimNode(actor->sentient, node);
+        if (actor->sentient->pClaimedNode != node)
+        {
+            Scr_AddBool(false);
+            return;
+        }
+        if (Dvar_GetBool("ai_traceCover"))
+            Com_Printf(CON_CHANNEL_SERVER, "Cover claim: actor %d node %u path %d\n",
+                actor->ent->s.number, Path_ConvertNodeToIndex(node), Actor_HasPath(actor));
+        if (state != AIS_EXPOSED)
+            Actor_SetState(actor, AIS_EXPOSED);
+        Actor_SetSubState(actor, STATE_EXPOSED_COMBAT);
+        Scr_AddBool(true);
+    }
+
     struct T4ActorMethod
     {
         const char *name;
@@ -1789,9 +2296,16 @@ namespace
     };
     const T4ActorMethod s_t4ActorMethods[] =
     {
+        { "bloodimpact", T4Coop_BloodImpact },
+        { "findbestcovernode", T4Coop_FindBestCoverNode },
+        { "usecovernode", T4Coop_UseCoverNode },
+        { "makefakeai", T4Coop_MakeFakeAI },
         { "setengagementmindist", T4Coop_SetEngagementMinDist },
         { "setengagementmaxdist", T4Coop_SetEngagementMaxDist },
         { "startscriptedanim", T4Coop_StartScriptedAnim },
+        { "useturret", T4Coop_UseTurret },
+        { "stopuseturret", T4Coop_StopUseTurret },
+        { "canuseturret", T4Coop_CanUseTurret },
     };
 #endif
 
@@ -1807,14 +2321,14 @@ namespace
     X(findreacquireproximatepath) X(flagenemyunattackable) X(enterprone) X(exitprone) \
     X(setproneanimnodes) X(updateprone) X(setlookat) X(setlookatyawlimits) X(stoplookat) \
     X(canshoot) X(cansee) X(dropweapon) X(maymovetopoint) X(teleport) X(isstanceallowed) \
-    X(issuppressed) X(checkgrenadethrow) X(throwgrenade) X(useturret) X(animmode) \
+    X(issuppressed) X(checkgrenadethrow) X(throwgrenade) X(animmode) \
     X(traversemode) X(magicgrenade) X(magicgrenademanual) \
     X(orientmode) X(getmotionangle) X(getanglestolikelyenemypath) X(trackscriptstate) \
     X(canattackenemynode) X(checkgrenadethrowpos) X(setgoalnode) X(setgoalpos) \
     X(setgoalentity) X(clearfixednodesafevolume) X(isingoal) X(nearnode) X(clearenemy) \
     X(setflashbanged) X(getflashbangedstrength) X(startcoverarrival) \
     X(checkcoverexitposwithpath) X(melee) X(clearpitchorient) X(maymovefrompointtopoint) \
-    X(allowedstances) X(pickupgrenade) X(stopuseturret) X(canuseturret) X(setturretanim) \
+    X(allowedstances) X(pickupgrenade) X(setturretanim) \
     X(getclosestenemysqdist) \
     X(getturret) X(beginprediction) X(endprediction) X(lerpposition) X(predictoriginandangles) \
     X(predictanim) X(gethitenttype) X(gethityaw) X(getgroundenttype) X(isdeflected) X(animcustom) \
@@ -2054,6 +2568,21 @@ namespace
         Scr_AddVector(rotatedOrigin);
     }
 
+    void T4Coop_GetCycleOriginOffset()
+    {
+        float angles[3], start[3], end[3], rotation[2], offset[3], worldOffset[3];
+        mat3x3 axis;
+        Scr_GetVector(0, angles);
+        const scr_anim_s anim = Scr_GetAnim(1, nullptr);
+        const XAnim_s *anims = Scr_GetAnims(anim.tree);
+        XAnimGetAbsDelta(anims, anim.index, rotation, start, 0.0f);
+        XAnimGetAbsDelta(anims, anim.index, rotation, end, 1.0f);
+        Vec3Sub(end, start, offset);
+        AnglesToAxis(angles, axis);
+        MatrixTransformVector(offset, axis, worldOffset);
+        Scr_AddVector(worldOffset);
+    }
+
     void T4Coop_GetStartAngles()
     {
         float pos[3], angles[3];
@@ -2244,7 +2773,10 @@ namespace
         for (int i = 0; i < level.maxclients; ++i)
         {
             const client_t &client = svs.clients[i];
-            if (client.header.state > CS_ZOMBIE && client.header.netchan.remoteAddress.type != NA_LOOPBACK)
+            const netadrtype_t addressType = client.header.netchan.remoteAddress.type;
+            if (client.header.state > CS_ZOMBIE
+                && addressType != NA_LOOPBACK
+                && addressType != NA_BOT)
                 return false;
         }
         return true;
@@ -2824,6 +3356,15 @@ void __cdecl Scr_LoadLevel()
         const bool t4Coop = DB_IsT4CoopSession();
         if (t4Coop)
             Com_Printf(CON_CHANNEL_SERVER, "T4 co-op startup: entering retail map main().\n");
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+        // WaW's fastfile path nodes retain script-defined key/value fields
+        // alongside the compiled navigation graph. The unified MP loader
+        // captures those entity-lump values before script initialization;
+        // attach them after script compilation but before main() runs, since
+        // Scr_ExecThread advances retail startup through its first yield here.
+        if (t4Coop)
+            G_T4Coop_ApplyPathnodeScriptFields();
+#endif
         t = Scr_ExecThread(g_scr_data.levelscript, 0);
         if (t4Coop)
             Com_Printf(CON_CHANNEL_SERVER, "T4 co-op startup: retail map main() reached its first yield or return.\n");
@@ -3274,11 +3815,9 @@ int T4Coop_GetAITypeMainHandle(const char *classname)
     return -1;
 }
 
-// Like the SP level startup, initialize each map spawner and precache each
-// actor type once before the level main script begins. The handles were
-// compiled from the map's own aitype scripts in T4Coop_LoadEntityScripts.
-// This is staged until the T4 skeletal XModel provider is integrated: calling
-// it now would precache IW3 default models in place of the actual T4 models.
+// Like the WaW level startup, initialize direct actors and each map spawner,
+// then run each actor's WaW animation-init script before the map main thread.
+// Handles are compiled from the active map's own aitype scripts.
 void T4Coop_RunAITypeLoadScripts()
 {
     constexpr int T4_ET_ACTOR_SPAWNER = 0x12;
@@ -3286,9 +3825,33 @@ void T4Coop_RunAITypeLoadScripts()
     for (int i = 0; i < entityCount; ++i)
     {
         gentity_s *ent = &g_entities[i];
-        if (!ent->r.inuse || static_cast<int>(ent->s.eType) != T4_ET_ACTOR_SPAWNER || !ent->classname)
+        if (!ent->r.inuse)
+            continue;
+
+        if (i >= 588 && i <= 596)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                       "T4 actor load scan: index %d entity %u type %u classname id %u pointer %p.\n",
+                       i,
+                       ent->s.number,
+                       ent->s.eType,
+                       ent->classname,
+                       ent);
+        }
+
+        if (ent->actor)
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "T4 actor main initialization begins: entity %u.\n", ent->s.number);
+            Actor_FinishSpawning(ent->actor);
+            Com_Printf(CON_CHANNEL_SERVER, "T4 actor main initialization completed: entity %u.\n", ent->s.number);
+            continue;
+        }
+
+        if (static_cast<int>(ent->s.eType) != T4_ET_ACTOR_SPAWNER || !ent->classname)
             continue;
         const char *classname = SL_ConvertToString(ent->classname);
+        if (i >= 588 && i <= 596)
+            Com_Printf(CON_CHANNEL_SERVER, "T4 actor load scan classname: index %d %s.\n", i, classname ? classname : "<null>");
         if (!classname || I_strnicmp(classname, "actor_", 6))
             continue;
 
@@ -3307,21 +3870,45 @@ void T4Coop_RunAITypeLoadScripts()
             return;
         }
 
+        Com_Printf(CON_CHANNEL_SERVER, "T4 actor spawner script begins: entity %u classname %s script %s handle %d.\n",
+                   ent->s.number,
+                   classname,
+                   type->name.c_str(),
+                   type->spawnerHandle);
+        Com_Printf(CON_CHANNEL_SERVER, "T4 actor script-variable usage before entity %u: child %u/%u, parent %u/%u.\n",
+                   ent->s.number,
+                   scrVarPub.numScriptValues,
+                   SCR_MAX_SCRIPT_VALUES,
+                   scrVarPub.numScriptObjects,
+                   SCR_MAX_SCRIPT_OBJECTS);
         const uint16_t spawnerThread = Scr_ExecEntThread(ent, type->spawnerHandle, 0);
+        Com_Printf(CON_CHANNEL_SERVER, "T4 actor spawner thread returned: entity %u thread %u.\n", ent->s.number, spawnerThread);
         Scr_FreeThread(spawnerThread);
+        Com_Printf(CON_CHANNEL_SERVER, "T4 actor spawner script completed: entity %u.\n", ent->s.number);
         if (type->precacheHandle)
         {
+            Com_Printf(CON_CHANNEL_SERVER, "T4 actor precache script begins: entity %u.\n", ent->s.number);
             const uint16_t precacheThread = Scr_ExecThread(type->precacheHandle, 0);
             Scr_FreeThread(precacheThread);
             type->precacheHandle = 0;
+            Com_Printf(CON_CHANNEL_SERVER, "T4 actor precache script completed: entity %u.\n", ent->s.number);
         }
     }
+
+    // Direct actors need the normal species animation setup (which creates
+    // WaW's actor script data such as self.a) before map scripts use them.
+    Com_Printf(CON_CHANNEL_SERVER, "T4 actor animation initialization begins.\n");
+    Actor_FinishSpawningAll();
+    Com_Printf(CON_CHANNEL_SERVER, "T4 actor animation initialization completed.\n");
 }
 
 void __cdecl GScr_LoadScripts()
 {
     s_t4UnimplementedScriptSymbols.clear();
     s_t4IncludedScriptFunctions.clear();
+    s_t4BotWarfareAdapterHandle = 0;
+    s_t4BotWarfareEntryHandle = 0;
+    s_t4BotWarfareEnabled = false;
     if (DB_IsT4CoopSession())
     {
         // WaW's maps/_load.gsc sets level.clientscripts from this cgame dvar
@@ -3329,6 +3916,10 @@ void __cdecl GScr_LoadScripts()
         // with a default of true; this CoD4 client branch does not define it.
         Dvar_RegisterBool("cg_usingClientScripts", true, DVAR_NOFLAG,
                           "Whether the World at War client-script runtime is enabled");
+        const dvar_s *botWarfare = Dvar_RegisterBool(
+            "kisak_t4_bot_warfare", false, DVAR_NOFLAG,
+            "Load the optional T4SP Bot Warfare scripts for T4 co-op maps");
+        s_t4BotWarfareEnabled = botWarfare && botWarfare->current.enabled;
     }
     Scr_BeginLoadScripts();
     g_scr_data.delete_ = GScr_LoadScriptAndLabel("codescripts/delete", "main", 1);
@@ -3385,6 +3976,19 @@ void __cdecl GScr_LoadScripts()
 #endif
         GScr_LoadLevelScript();
         T4Coop_LoadEntityScripts();
+        if (s_t4BotWarfareEnabled)
+        {
+            s_t4BotWarfareAdapterHandle = GScr_LoadScriptAndLabel(
+                "scripts/sp/bots_adapter_pt4", "init", 0);
+            s_t4BotWarfareEntryHandle = GScr_LoadScriptAndLabel(
+                "scripts/sp/bots", "init", 0);
+            if (!s_t4BotWarfareAdapterHandle || !s_t4BotWarfareEntryHandle)
+                Com_PrintWarning(CON_CHANNEL_PARSERSCRIPT,
+                    "Optional T4SP Bot Warfare enabled, but its adapter or entry script was not found in the dedicated T4SP mod directory.\n");
+            else
+                Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+                    "Optional T4SP Bot Warfare scripts compiled from the dedicated T4SP mod directory.\n");
+        }
     }
     else
     {
@@ -3394,6 +3998,22 @@ void __cdecl GScr_LoadScripts()
     Scr_PostCompileScripts();
     GScr_PostLoadScripts();
     Scr_EndLoadScripts();
+}
+
+void GScr_StartupT4BotWarfare()
+{
+    if (!DB_IsT4CoopSession() || !s_t4BotWarfareEnabled)
+        return;
+    if (!s_t4BotWarfareAdapterHandle || !s_t4BotWarfareEntryHandle)
+        return;
+
+    uint16_t thread = Scr_ExecThread(s_t4BotWarfareAdapterHandle, 0);
+    Scr_FreeThread(thread);
+    thread = Scr_ExecThread(s_t4BotWarfareEntryHandle, 0);
+    Scr_FreeThread(thread);
+    Com_Printf(CON_CHANNEL_SERVER,
+        "Optional T4SP Bot Warfare adapter and entry point started for %s.\n",
+        Dvar_GetString("mapname"));
 }
 
 int32_t GScr_LoadLevelScript()
@@ -5305,8 +5925,96 @@ void __cdecl GScr_DisableAimAssist(scr_entref_t entref)
     ent->s.lerp.eFlags &= ~0x800u;
 }
 
+static char s_t4ObjectiveText[MAX_OBJECTIVES][1024];
+static float s_t4ObjectivePositions[MAX_OBJECTIVES][8][3];
+static unsigned int s_t4ObjectivePositionMask[MAX_OBJECTIVES];
+
+static void T4_SendObjectivePosition(int clientNum, unsigned int objective, unsigned int position)
+{
+    const float *origin = s_t4ObjectivePositions[objective][position];
+    SV_GameSendServerCommand(clientNum, SV_CMD_RELIABLE, va("t4objectivepos %u %u %.9g %.9g %.9g",
+        objective, position, origin[0], origin[1], origin[2]));
+}
+
+static void T4_ObjectiveAdditionalPosition()
+{
+    const unsigned int objective = Scr_GetInt(0);
+    const unsigned int position = Scr_GetInt(1);
+    if (objective >= MAX_OBJECTIVES || position >= 8)
+    {
+        Scr_ParamError(objective >= MAX_OBJECTIVES ? 0 : 1, "invalid objective or position index");
+        return;
+    }
+    Scr_GetVector(2, s_t4ObjectivePositions[objective][position]);
+    s_t4ObjectivePositionMask[objective] |= 1u << position;
+    T4_SendObjectivePosition(-1, objective, position);
+}
+
+static void T4_PublishObjectiveText(int clientNum = -1)
+{
+    const char *text = "";
+    for (int i = 0; i < MAX_OBJECTIVES; ++i)
+    {
+        if (level.objectives[i].state == OBJST_CURRENT && s_t4ObjectiveText[i][0])
+        {
+            text = s_t4ObjectiveText[i];
+            break;
+        }
+    }
+    SV_GameSendServerCommand(clientNum, SV_CMD_RELIABLE, va("v cg_objectiveText \"%s\"", text));
+}
+
+void G_T4_SendCampaignObjectives(int clientNum)
+{
+    if (!DB_IsT4CoopSession())
+        return;
+    for (unsigned int objective = 0; objective < MAX_OBJECTIVES; ++objective)
+    {
+        if (!s_t4ObjectivePositionMask[objective])
+            continue;
+        std::string command = va("t4objectivepos %u", objective);
+        for (unsigned int position = 0; position < 8; ++position)
+        {
+            if (s_t4ObjectivePositionMask[objective] & (1u << position))
+            {
+                const float *origin = s_t4ObjectivePositions[objective][position];
+                command += va(" %u %.9g %.9g %.9g", position, origin[0], origin[1], origin[2]);
+            }
+        }
+        SV_GameSendServerCommand(clientNum, SV_CMD_RELIABLE, command.c_str());
+    }
+    T4_PublishObjectiveText(clientNum);
+}
+
+static void T4_ObjectiveString()
+{
+    if (Scr_GetNumParam() < 2)
+    {
+        Scr_Error("objective_string requires an objective index and text");
+        return;
+    }
+    const unsigned int index = Scr_GetInt(0);
+    if (index >= MAX_OBJECTIVES)
+    {
+        Scr_ParamError(0, "invalid objective index");
+        return;
+    }
+    char text[1024];
+    Scr_ConstructMessageString(1, Scr_GetNumParam() - 1, "Objective String", text, sizeof(text));
+    if (strpbrk(text, "\"\\;\r\n"))
+    {
+        Scr_ParamError(1, "invalid character in objective text");
+        return;
+    }
+    I_strncpyz(s_t4ObjectiveText[index], text, sizeof(s_t4ObjectiveText[index]));
+    if (level.objectives[index].state == OBJST_CURRENT)
+        T4_PublishObjectiveText();
+}
+
 void __cdecl G_InitObjectives()
 {
+    memset(s_t4ObjectiveText, 0, sizeof(s_t4ObjectiveText));
+    memset(s_t4ObjectivePositionMask, 0, sizeof(s_t4ObjectivePositionMask));
     int32_t i; // [esp+0h] [ebp-4h]
 
     for (i = 0; i < MAX_OBJECTIVES; ++i)
@@ -5436,6 +6144,13 @@ void Scr_Objective_Delete()
 
     ClearObjective_OnEntity(&level.objectives[objNum]);
     ClearObjective(&level.objectives[objNum]);
+    if (DB_IsT4CoopSession())
+    {
+        s_t4ObjectiveText[objNum][0] = '\0';
+        s_t4ObjectivePositionMask[objNum] = 0;
+        SV_GameSendServerCommand(-1, SV_CMD_RELIABLE, va("t4objectivepos %d", objNum));
+        T4_PublishObjectiveText();
+    }
 }
 
 void Scr_Objective_State()
@@ -5456,9 +6171,12 @@ void Scr_Objective_State()
     {
         Scr_ParamError(1, va("Illegal objective state \"%s\". Valid states are \"empty\", \"invisible\", \"current\", \"active\"\n", Scr_GetString(1)));
     }
+    const bool wasCurrent = obj->state == OBJST_CURRENT;
     obj->state = state;
     if (state == OBJST_EMPTY || state == OBJST_INVISIBLE)
         ClearObjective_OnEntity(obj);
+    if (DB_IsT4CoopSession() && wasCurrent != (state == OBJST_CURRENT))
+        T4_PublishObjectiveText();
 }
 
 void Scr_Objective_Icon()
@@ -5540,6 +6258,9 @@ void Scr_Objective_Current()
         obj = &level.objectives[objNum];
         if (makeCurrent[objNum])
         {
+            if (DB_IsT4CoopSession() && obj->state != OBJST_CURRENT)
+                Com_Printf(CON_CHANNEL_SERVER, "WaW objective %d became current at level time %d.\n",
+                    objNum, level.time);
             obj->state = OBJST_CURRENT;
         }
         else if (obj->state == OBJST_CURRENT)
@@ -5547,6 +6268,8 @@ void Scr_Objective_Current()
             obj->state = OBJST_ACTIVE;
         }
     }
+    if (DB_IsT4CoopSession())
+        T4_PublishObjectiveText();
 }
 
 void GScr_Objective_Team()
@@ -8554,7 +9277,7 @@ void __cdecl GScr_LocalToWorldCoords(scr_entref_t entref)
 
 void __cdecl GScr_SetRightArc(scr_entref_t entref)
 {
-    turretInfo_s *pTurretInfo; // [esp+0h] [ebp-8h]
+    TurretInfo *pTurretInfo; // [esp+0h] [ebp-8h]
 
     pTurretInfo = GetEntity(entref)->pTurretInfo;
     if (!pTurretInfo)
@@ -8566,7 +9289,7 @@ void __cdecl GScr_SetRightArc(scr_entref_t entref)
 
 void __cdecl GScr_SetLeftArc(scr_entref_t entref)
 {
-    turretInfo_s *pTurretInfo; // [esp+0h] [ebp-8h]
+    TurretInfo *pTurretInfo; // [esp+0h] [ebp-8h]
 
     pTurretInfo = GetEntity(entref)->pTurretInfo;
     if (!pTurretInfo)
@@ -8578,7 +9301,7 @@ void __cdecl GScr_SetLeftArc(scr_entref_t entref)
 
 void __cdecl GScr_SetTopArc(scr_entref_t entref)
 {
-    turretInfo_s *pTurretInfo; // [esp+0h] [ebp-8h]
+    TurretInfo *pTurretInfo; // [esp+0h] [ebp-8h]
 
     pTurretInfo = GetEntity(entref)->pTurretInfo;
     if (!pTurretInfo)
@@ -8590,7 +9313,7 @@ void __cdecl GScr_SetTopArc(scr_entref_t entref)
 
 void __cdecl GScr_SetBottomArc(scr_entref_t entref)
 {
-    turretInfo_s *pTurretInfo; // [esp+0h] [ebp-8h]
+    TurretInfo *pTurretInfo; // [esp+0h] [ebp-8h]
 
     pTurretInfo = GetEntity(entref)->pTurretInfo;
     if (!pTurretInfo)
@@ -10022,10 +10745,29 @@ void(__cdecl *__cdecl Scr_GetFunction(const char **pName, int *type))()
 {
     uint32_t i; // [esp+18h] [ebp-4h]
 
+    // This builtin is part of WaW's campaign vehicle bootstrap. Keep it
+    // session-gated so ordinary CoD4 MP continues to use its original symbol
+    // table and expose the shared implementation's full precache behavior.
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "precachevehicle"))
+    {
+        *type = 0;
+        return T4Coop_PrecacheVehicle;
+    }
+
     if (DB_IsT4CoopSession() && !strcmp(*pName, "playsoundatposition"))
     {
         *type = 0;
         return T4Coop_PlaySoundAtPosition;
+    }
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "getdate"))
+    {
+        *type = 0;
+        return T4Coop_GetDate;
+    }
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "badplacesenable"))
+    {
+        *type = 0;
+        return T4Coop_BadPlacesEnable;
     }
     if (DB_IsT4CoopSession() && !strcmp(*pName, "disablegrenadesuicide"))
     {
@@ -10088,7 +10830,7 @@ void(__cdecl *__cdecl Scr_GetFunction(const char **pName, int *type))()
     if (DB_IsT4CoopSession() && !strcmp(*pName, "newscorehudelem"))
     {
         *type = 0;
-        return T4Coop_UnsupportedScoreHud;
+        return GScr_NewScoreHudElem;
     }
     if (DB_IsT4CoopSession() && !strcmp(*pName, "setsaveddvar"))
     {
@@ -10134,6 +10876,21 @@ void(__cdecl *__cdecl Scr_GetFunction(const char **pName, int *type))()
     {
         *type = 0;
         return T4Coop_VectorCross;
+    }
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "objective_additionalposition"))
+    {
+        *type = 0;
+        return T4_ObjectiveAdditionalPosition;
+    }
+    if (DB_IsT4CoopSession() && (!strcmp(*pName, "objective_string") || !strcmp(*pName, "objective_string_nomessage")))
+    {
+        *type = 0;
+        return T4_ObjectiveString;
+    }
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "getcycleoriginoffset"))
+    {
+        *type = 0;
+        return T4Coop_GetCycleOriginOffset;
     }
     if (DB_IsT4CoopSession() && !strcmp(*pName, "getstartangles"))
     {
@@ -10290,6 +11047,11 @@ void(__cdecl *__cdecl Scr_GetFunction(const char **pName, int *type))()
         *type = 0;
         return T4Coop_GetAllNodes;
     }
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "generatepath"))
+    {
+        *type = 0;
+        return T4Coop_GeneratePath;
+    }
     if (DB_IsT4CoopSession() && !strcmp(*pName, "getnode"))
     {
         *type = 0;
@@ -10355,6 +11117,10 @@ void(__cdecl *__cdecl Scr_GetMethod(const char **pName, int *type))(scr_entref_t
         *type = 1;
         return T4Coop_GetEntNum;
     }
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "getnodenumber"))
+        return T4Coop_GetPathNodeNumber;
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "getlinkednodes"))
+        return T4Coop_GetLinkedPathNodes;
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     if (DB_IsT4CoopSession() && !strcmp(*pName, "starttanning"))
         return T4Coop_StartTanning;
@@ -10387,10 +11153,20 @@ void(__cdecl *__cdecl Scr_GetMethod(const char **pName, int *type))(scr_entref_t
         return T4Coop_StartFiring;
     if (DB_IsT4CoopSession() && !strcmp(*pName, "stopfiring"))
         return T4Coop_StopFiring;
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "setturretignoregoals"))
+        return T4Coop_SetTurretIgnoreGoals;
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "setmode"))
+        return T4Coop_SetTurretMode;
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "settargetentity"))
+        return T4Coop_SetTurretTargetEntity;
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "cleartargetentity"))
+        return T4Coop_ClearTurretTargetEntity;
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "isfiringturret"))
+        return T4Coop_IsFiringTurret;
+    if (DB_IsT4CoopSession() && !strcmp(*pName, "makefakeai"))
+        return T4Coop_MakeFakeAI;
     if (DB_IsT4CoopSession() && !strcmp(*pName, "getvehicleowner"))
         return T4Coop_UnsupportedVehicleOwner;
-    if (DB_IsT4CoopSession() && (!strcmp(*pName, "settargetentity") || !strcmp(*pName, "cleartargetentity")))
-        return T4Coop_UnsupportedTurretTarget;
     if (DB_IsT4CoopSession() && !strcmp(*pName, "dodamage"))
         return T4Coop_DoDamage;
     if (DB_IsT4CoopSession() && !strcmp(*pName, "disableoffhandweapons"))

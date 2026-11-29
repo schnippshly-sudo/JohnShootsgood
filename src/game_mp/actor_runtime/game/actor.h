@@ -420,6 +420,11 @@ struct actor_s // sizeof=0x2780
     const char *pszDebugInfo;
     pathnode_t *pPotentialCoverNode[1000];
     int ikPriority;
+    // Shared CoD4 SP actor/turret state, appended to preserve the offsets of
+    // fields consumed by the staged MP actor runtime.
+    gentity_s *pTurret;
+    unsigned __int16 turretAnim;
+    unsigned __int8 turretAnimSet;
 };
 
 struct ai_funcs_t // sizeof=0x1C

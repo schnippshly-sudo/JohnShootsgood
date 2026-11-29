@@ -235,6 +235,9 @@ void __cdecl SP_script_model(gentity_s *pSelf)
 #if defined(KISAK_MP)
     if (DB_IsT4CoopSession())
     {
+        // WaW MakeFakeAI accepts script_model entities only after they have
+        // been marked as supporting the original scripted-animation path.
+        pSelf->flags |= static_cast<gentityFlags_t>(0x2000u);
         static unsigned int t4ScriptModelTraceCount = 0;
         if (t4ScriptModelTraceCount < 256)
         {

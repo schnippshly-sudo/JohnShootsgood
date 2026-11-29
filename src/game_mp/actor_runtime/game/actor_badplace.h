@@ -56,6 +56,7 @@ void __cdecl Path_DrawBadPlaces();
 void __cdecl Path_DrawBadPlace(badplace_t *place);
 void __cdecl Path_InitBadPlaces();
 void __cdecl Path_ShutdownBadPlaces();
+void __cdecl Path_SetBadPlacesEnabled(bool enabled);
 bool __cdecl Actor_IsInAnyBadPlace(actor_s *self);
 actor_s *Actor_BadPlace_UpdateFleeingActors();
 bool __fastcall Actor_BadPlace_Flee_Start(actor_s *self, ai_state_t ePrevState);

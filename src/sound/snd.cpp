@@ -1189,11 +1189,24 @@ void __cdecl DB_LoadSounds()
 void __cdecl SND_Unarchive(snd_channel_info_t *chaninfo)
 {
     snd_alias_list_t *aliasList; // [esp+0h] [ebp-4h]
+    const int chanId = static_cast<int>(chaninfo - g_snd.chaninfo);
+
+    iassert(chanId >= 0 && chanId < SND_MAX_CHANNELS);
 
     aliasList = (snd_alias_list_t *)chaninfo->alias0;
     if (aliasList)
     {
-        iassert(aliasList->head);
+        // Asset reloads can replace a WaW sound bank with a CoD4 bank while
+        // active channels are archived. A channel whose alias belongs only to
+        // the outgoing bank cannot be restored against the incoming bank.
+        if (!aliasList->head || !aliasList->aliasName || !Com_FindSoundAlias(aliasList->aliasName))
+        {
+            Com_PrintWarning(CON_CHANNEL_SOUND,
+                "Stopping sound channel %d because alias '%s' is unavailable after asset reload.\n",
+                chanId, aliasList->aliasName ? aliasList->aliasName : "<unnamed>");
+            StopChannel(chanId);
+            return;
+        }
 
         chaninfo->alias0 = SND_GetAliasWithOffset(aliasList->aliasName, chaninfo->saveIndex0);
     }
@@ -1201,7 +1214,15 @@ void __cdecl SND_Unarchive(snd_channel_info_t *chaninfo)
     aliasList = (snd_alias_list_t *)chaninfo->alias1;
     if (aliasList)
     {
-        iassert(aliasList->head);
+        if (!aliasList->head || !aliasList->aliasName || !Com_FindSoundAlias(aliasList->aliasName))
+        {
+            Com_PrintWarning(CON_CHANNEL_SOUND,
+                "Stopping sound channel %d because alias '%s' is unavailable after asset reload.\n",
+                chanId, aliasList->aliasName ? aliasList->aliasName : "<unnamed>");
+            StopChannel(chanId);
+            return;
+        }
+
         chaninfo->alias1 = SND_GetAliasWithOffset(aliasList->aliasName, chaninfo->saveIndex1);
     }
 }

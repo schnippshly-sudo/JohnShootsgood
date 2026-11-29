@@ -555,6 +555,7 @@ void __cdecl SV_FreeClient(client_t *cl)
 {
     if (cl->header.state < CS_CONNECTED)
         MyAssertHandler(".\\server_mp\\sv_client_mp.cpp", 686, 0, "%s", "cl->header.state >= CS_CONNECTED");
+    SV_BotResetUsercmd(cl - svs.clients);
     SV_CloseDownload(cl);
     if (SV_Loaded())
         ClientDisconnect(cl - svs.clients);

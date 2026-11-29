@@ -1,0 +1,81 @@
+T4 CreateFX prepared 97 of 103 original placements in 74.43 ms; 6 require unsupported features or materials.
+T4 barrel-fire runtime: 13 active effects, 0 live particles, client time 5550, FX time 5550.
+T4 fire atlas $t4fx/gfx_fxt_fire_anim_sm_add entries 64 bits 3/3 UV 0.5 0.625 size 0.125 0.125.
+T4 fire quad UV intended 0.5 0.625 extent 0.125 0.125 packed 38003a00 38003900 39003900 39003a00.
+T4 fire quad UV intended 0.875 0.5 extent 0.125 0.125 packed 3b003900 3b003800 3c003800 3c003900.
+T4 fire quad UV intended 0.5 0 extent 0.125 0.125 packed 38003000 38000000 39000000 39003000.
+T4 fire atlas $t4fx/gfx_fxt_fire_anim_lg entries 64 bits 3/3 UV 0.125 0.375 size 0.125 0.125.
+T4 fire atlas $t4fx/gfx_fxt_fire_anim_sm entries 64 bits 3/3 UV 0.125 0.25 size 0.125 0.125.
+T4 fire quad UV intended 0.25 0.375 extent 0.125 0.125 packed 34003800 34003600 36003600 36003800.
+T4 fire atlas $t4fx/gfx_fxt_fire_anim_sm_add entries 64 bits 3/3 UV 0.875 0.25 size 0.125 0.125.
+T4 barrel-fire runtime: 13 active effects, 26 live particles, client time 15612, FX time 15612.
+T4 fire draw capture $t4fx/gfx_fxt_fire_anim_sm_add.
+T4 fire GPU stream offset 256 stride 32 first 448 read 00000000.
+T4 fire GPU vertex 0 pos -552.5896 387.9429 19.67978 UV 39003b00 color b4ffffff.
+T4 fire GPU vertex 1 pos -553.7032 385.9836 30.95611 UV 39003a00 color b4ffffff.
+T4 fire GPU vertex 2 pos -554.1254 397.5332 32.92117 UV 3a003a00 color b4ffffff.
+T4 fire GPU vertex 3 pos -553.0117 399.4925 21.64483 UV 3a003b00 color b4ffffff.
+T4 fire draw capture $t4fx/gfx_fxt_fire_anim_lg.
+T4 fire GPU stream offset 256 stride 32 first 492 read 00000000.
+T4 fire GPU vertex 0 pos -552.4365 401.1985 16.89429 UV 39003000 color c8ffffff.
+T4 fire GPU vertex 1 pos -551.7504 401.1985 36.10993 UV 39000000 color c8ffffff.
+T4 fire GPU vertex 2 pos -552.2072 419.9461 36.12624 UV 3a000000 color c8ffffff.
+T4 fire GPU vertex 3 pos -552.8933 419.9461 16.9106 UV 3a003000 color c8ffffff.
+T4 barrel-fire runtime: 13 active effects, 15 live particles, client time 25621, FX time 25621.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 35621, FX time 35621.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 45644, FX time 45644.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 55645, FX time 55645.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 65645, FX time 65645.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 75672, FX time 75672.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 85672, FX time 85672.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 95692, FX time 95692.
+T4 barrel-fire runtime: 13 active effects, 21 live particles, client time 105695, FX time 105695.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 115699, FX time 115699.
+T4 barrel-fire runtime: 13 active effects, 15 live particles, client time 125703, FX time 125703.
+T4 barrel-fire runtime: 13 active effects, 15 live particles, client time 135713, FX time 135713.
+T4 barrel-fire runtime: 13 active effects, 14 live particles, client time 145733, FX time 145733.
+T4 barrel-fire runtime: 13 active effects, 16 live particles, client time 155755, FX time 155755.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 165757, FX time 165757.
+T4 barrel-fire runtime: 13 active effects, 17 live particles, client time 175763, FX time 175763.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 185770, FX time 185770.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 195774, FX time 195774.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 205791, FX time 205791.
+T4 barrel-fire runtime: 13 active effects, 16 live particles, client time 215816, FX time 215816.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 225820, FX time 225820.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 235843, FX time 235843.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 245866, FX time 245866.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 255870, FX time 255870.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 265874, FX time 265874.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 275880, FX time 275880.
+T4 barrel-fire runtime: 13 active effects, 17 live particles, client time 285881, FX time 285881.
+T4 barrel-fire runtime: 13 active effects, 16 live particles, client time 295892, FX time 295892.
+T4 barrel-fire runtime: 13 active effects, 17 live particles, client time 305914, FX time 305914.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 315923, FX time 315923.
+T4 barrel-fire runtime: 13 active effects, 16 live particles, client time 325937, FX time 325937.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 335944, FX time 335944.
+T4 barrel-fire runtime: 13 active effects, 21 live particles, client time 345959, FX time 345959.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 355966, FX time 355966.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 365969, FX time 365969.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 375990, FX time 375990.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 385998, FX time 385998.
+T4 barrel-fire runtime: 13 active effects, 16 live particles, client time 396017, FX time 396017.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 406020, FX time 406020.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 416054, FX time 416054.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 426065, FX time 426065.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 436088, FX time 436088.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 446104, FX time 446104.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 456106, FX time 456106.
+T4 barrel-fire runtime: 13 active effects, 21 live particles, client time 466121, FX time 466121.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 476134, FX time 476134.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 486145, FX time 486145.
+T4 barrel-fire runtime: 13 active effects, 22 live particles, client time 496154, FX time 496154.
+T4 barrel-fire runtime: 13 active effects, 19 live particles, client time 506181, FX time 506181.
+T4 barrel-fire runtime: 13 active effects, 17 live particles, client time 516196, FX time 516196.
+T4 barrel-fire runtime: 13 active effects, 17 live particles, client time 526208, FX time 526208.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 536221, FX time 536221.
+T4 barrel-fire runtime: 13 active effects, 15 live particles, client time 546234, FX time 546234.
+T4 barrel-fire runtime: 13 active effects, 18 live particles, client time 556247, FX time 556247.
+T4 barrel-fire runtime: 13 active effects, 16 live particles, client time 566255, FX time 566255.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 576264, FX time 576264.
+T4 barrel-fire runtime: 13 active effects, 21 live particles, client time 586271, FX time 586271.
+T4 barrel-fire runtime: 13 active effects, 20 live particles, client time 596276, FX time 596276.

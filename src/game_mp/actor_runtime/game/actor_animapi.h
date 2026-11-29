@@ -79,3 +79,4 @@ int T4Actor_GetScriptedAnimInitHandle();
 void T4Actor_CaptureGenericHumanAnimTree();
 XAnim_s *T4Actor_GetGenericHumanAnimTree();
 bool T4Actor_HasRequiredAnimScripts(AISpecies species);
+scr_animscript_t *T4Actor_GetTurretAnimScript(uint32_t weaponIndex);

@@ -746,7 +746,7 @@ void __cdecl Ragdoll_GenerateAllSelfCollisionContacts()
     float radius1; // [esp+94h] [ebp-8h]
     int pairIdx; // [esp+98h] [ebp-4h]
 
-    for (ragdollIdx = 0; ragdollIdx < 32; ++ragdollIdx)
+    for (ragdollIdx = 0; ragdollIdx < RAGDOLL_MAX_BODIES; ++ragdollIdx)
     {
         body = &ragdollBodies[ragdollIdx];
         if (Ragdoll_BodyHasPhysics(body))
@@ -876,7 +876,7 @@ void __cdecl Ragdoll_ExplosionEvent(
         invRange = 0.0;
         if (innerRadiusSqr < (double)outerRadiusSqr)
             invRange = 1.0 / (outerRadiusSqr - innerRadiusSqr);
-        for (i = 0; i < 32; ++i)
+        for (i = 0; i < RAGDOLL_MAX_BODIES; ++i)
         {
             body = &ragdollBodies[i];
             iassert( body );
@@ -1939,7 +1939,7 @@ void __cdecl Ragdoll_Update(int msec)
         if (ragdoll_enable->current.enabled && cg_paused && !cg_paused->current.integer)
         {
             ragdollTime += msec;
-            for (i = 0; i < 32; ++i)
+            for (i = 0; i < RAGDOLL_MAX_BODIES; ++i)
             {
                 body = &ragdollBodies[i];
                 iassert(body);

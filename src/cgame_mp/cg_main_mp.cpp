@@ -32,6 +32,15 @@
 bool g_mapLoaded;
 bool g_ambientStarted;
 
+static XModel *s_t4PlayerWorldWeaponModels[128][16] = {};
+static bool s_t4PlayerWorldWeaponResolved[128][16] = {};
+
+static void CG_ResetT4PlayerWorldWeaponModels()
+{
+    memset(s_t4PlayerWorldWeaponModels, 0, sizeof(s_t4PlayerWorldWeaponModels));
+    memset(s_t4PlayerWorldWeaponResolved, 0, sizeof(s_t4PlayerWorldWeaponResolved));
+}
+
 float cg_entityOriginArray[1][1024][3];
 weaponInfo_s cg_weaponsArray[1][128];
 cgMedia_t cgMedia;
@@ -1651,6 +1660,56 @@ uint16_t __cdecl CG_GetWeaponAttachBone(clientInfo_t *ci, weapType_t weapType)
     return SL_FindString(cg_weaponrightbone->current.string);
 }
 
+XModel *__cdecl CG_GetPlayerWeaponWorldModel(clientInfo_t *ci)
+{
+    if (!ci || ci->iDObjWeapon <= 0 || ci->iDObjWeapon >= ARRAY_COUNT(s_t4PlayerWorldWeaponModels))
+        return nullptr;
+
+    WeaponDef *weapDef = BG_GetWeaponDef(ci->iDObjWeapon);
+    if (!weapDef)
+        return nullptr;
+
+    const uint8_t weaponModel = ci->weaponModel;
+    if (DB_IsT4CoopSession() && weaponModel < ARRAY_COUNT(s_t4PlayerWorldWeaponModels[0]))
+    {
+        XModel *&cachedModel = s_t4PlayerWorldWeaponModels[ci->iDObjWeapon][weaponModel];
+        bool &resolved = s_t4PlayerWorldWeaponResolved[ci->iDObjWeapon][weaponModel];
+        if (!resolved)
+        {
+            resolved = true;
+            T4OatWeaponGameplayData source;
+            if (DB_T4OatGetWeaponGameplayData(weapDef->szInternalName, source)
+                && weaponModel < source.worldModelNames.size())
+            {
+                const char *sourceModelName = source.worldModelNames[weaponModel];
+                if (sourceModelName && *sourceModelName)
+                {
+                    std::string error;
+                    XModel *sourceModel = DB_T4OatAcquireSkeletalXModel(sourceModelName, error);
+                    if (sourceModel && DB_T4OatPrepareSkeletalXModelMaterials(sourceModel, error))
+                    {
+                        cachedModel = sourceModel;
+                        Com_Printf(CON_CHANNEL_PLAYERWEAP,
+                            "T4 co-op world weapon '%s' uses original WaW model '%s'.\n",
+                            weapDef->szInternalName, sourceModelName);
+                    }
+                    else
+                    {
+                        Com_PrintWarning(CON_CHANNEL_PLAYERWEAP,
+                            "T4 co-op world weapon '%s' could not prepare original WaW model '%s': %s.\n",
+                            weapDef->szInternalName, sourceModelName,
+                            error.empty() ? "model conversion failed" : error.c_str());
+                    }
+                }
+            }
+        }
+        if (cachedModel)
+            return cachedModel;
+    }
+
+    return ci->weaponModel < ARRAY_COUNT(weapDef->worldModel) ? weapDef->worldModel[ci->weaponModel] : nullptr;
+}
+
 int32_t __cdecl CG_GetClientNum(int32_t localClientNum)
 {
     return CG_GetLocalClientGlobals(localClientNum)->clientNum;
@@ -1661,9 +1720,13 @@ void __cdecl CL_LoadSoundAliases(const char *loadspec)
     Com_LoadSoundAliases(loadspec, "all_mp", SASYS_CGAME);
 }
 
+float g_t4ObjectivePositions[MAX_OBJECTIVES][8][3];
+
 void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t serverCommandSequence, int32_t clientNum)
 {
+    memset(g_t4ObjectivePositions, 0, sizeof(g_t4ObjectivePositions));
     CG_T4ResetLastStandVision();
+    CG_ResetT4PlayerWorldWeaponModels();
     extern bool g_t4ViewModelHidden;
     g_t4ViewModelHidden = false;
     const char *s; // [esp+24h] [ebp-4Ch]
@@ -2047,11 +2110,12 @@ uint16_t __cdecl CG_AttachWeapon(DObjModel_s *dobjModels, uint16_t numModels, cl
     {
         weapDef = BG_GetWeaponDef(ci->iDObjWeapon);
         weaponModel = ci->weaponModel;
-        if (weapDef->worldModel[weaponModel] && !ci->hideWeapon)
+        XModel *worldModel = CG_GetPlayerWeaponWorldModel(ci);
+        if (worldModel && !ci->hideWeapon)
         {
             if (numModels >= 0x20u)
                 MyAssertHandler(".\\cgame_mp\\cg_main_mp.cpp", 1698, 0, "%s", "numModels < DOBJ_MAX_SUBMODELS");
-            dobjModels[numModels].model = weapDef->worldModel[weaponModel];
+            dobjModels[numModels].model = worldModel;
             dobjModels[numModels].boneName = CG_GetWeaponAttachBone(ci, weapDef->weapType);
             dobjModels[numModels++].ignoreCollision = 0;
         }

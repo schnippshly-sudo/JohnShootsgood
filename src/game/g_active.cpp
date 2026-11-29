@@ -9,6 +9,7 @@
 #include <script/scr_vm.h>
 #include <script/scr_const.h>
 #include <server/sv_game.h>
+#include <qcommon/session_roster.h>
 #include "actor_events.h"
 #include "player_use.h"
 #include "turret.h"
@@ -801,8 +802,23 @@ LABEL_35:
 void __cdecl ClientThink(int clientNum)
 {
     gentity_s *v2; // r31
+    session::Participant participant{};
 
-    v2 = &g_entities[clientNum];
+    if (!session::GetSessionRoster().FindByServerSlot(session::ServerSlotId{clientNum}, &participant)
+        || !participant.hasEntity
+        || participant.entity.value < 0
+        || participant.entity.value >= MAX_GENTITIES)
+    {
+        Com_Error(ERR_DROP, "campaign participant missing entity binding during think for server slot %i", clientNum);
+        return;
+    }
+
+    v2 = &g_entities[participant.entity.value];
+    if (v2->client != &level.clients[clientNum])
+    {
+        Com_Error(ERR_DROP, "campaign participant entity/client binding mismatch during think for server slot %i", clientNum);
+        return;
+    }
     memcpy(&v2->client->pers.oldcmd, &v2->client->pers.cmd, sizeof(v2->client->pers.oldcmd));
     SV_GetUsercmd(clientNum, &v2->client->pers.cmd);
     ClientThink_real(v2);

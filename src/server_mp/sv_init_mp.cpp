@@ -410,6 +410,20 @@ void __cdecl SV_SpawnServer(char *mapname)
     Com_SyncThreads();
     Sys_BeginLoadThreadPriorities();
     t4WorldSession = DB_IsT4WorldSession(mapname);
+    const char *mapGameDirectory = t4WorldSession ? "" : "mods/iw3_bot_warfare_kisak";
+    if (I_stricmp(fs_gameDirVar->current.string, mapGameDirectory))
+    {
+        Dvar_SetString((dvar_s *)fs_gameDirVar, (char *)mapGameDirectory);
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Selecting %s bot mod directory for MP map %s (fs_game='%s').\n",
+            t4WorldSession ? "T4SP" : "IW3", mapname, mapGameDirectory[0] ? mapGameDirectory : "(base game)");
+    }
+    else
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "MP map %s already uses the %s bot mod directory (fs_game='%s').\n",
+            mapname, t4WorldSession ? "T4SP" : "IW3", mapGameDirectory[0] ? mapGameDirectory : "(base game)");
+    }
     endingT4WorldSession = DB_IsT4WorldSession() && !t4WorldSession;
     if (endingT4WorldSession)
     {

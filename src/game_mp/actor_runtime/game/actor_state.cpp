@@ -181,17 +181,10 @@ int __fastcall Actor_StartState(actor_s *self, ai_state_t eStartedState)
 {
     if ( !self->stateLevel )
         self->iStateTime = level.time;
-    if ( !AIFuncTable[self->species][eStartedState].pfnStart
-        && !Assert_MyHandler(
-                    "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_state.cpp",
-                    150,
-                    0,
-                    "%s\n\t(eStartedState) = %i",
-                    "(AIFuncTable[self->species][eStartedState].pfnStart)",
-                    eStartedState) )
-    {
-        __debugbreak();
-    }
+    if ( !AIFuncTable[self->species][eStartedState].pfnStart )
+        Com_Error(ERR_DROP,
+            "Actor %d species %d cannot enter AI state %d at stack level %d: missing start handler.",
+            self->ent->s.number, self->species, eStartedState, self->stateLevel);
     self->eState[self->stateLevel] = eStartedState;
     return ((int (__fastcall *)(actor_s *, ai_state_t))AIFuncTable[self->species][eStartedState].pfnStart)(
                      self,

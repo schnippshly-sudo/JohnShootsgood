@@ -197,6 +197,10 @@ int __cdecl SP_actor(gentity_s *ent, SpawnVar *spawnVar)
     actor_s *actor; // [esp+3Ch] [ebp-8h]
     int savedregs; // [esp+44h] [ebp+0h] BYREF
 
+    const bool traceT4Spawn = DB_IsT4CoopSession() && ent;
+    if (traceT4Spawn)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor enter %u flags 0x%x origin [%.1f %.1f %.1f].\n",
+            ent->s.number, ent->spawnflags, ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
     ent->model = 0;
     if ( ai_disableSpawn->current.enabled || !DB_IsT4CoopSession() )
     {
@@ -207,7 +211,11 @@ LABEL_2:
     if ( (ent->spawnflags & 1) != 0 && spawnVar )
         return SP_actor_spawner(ent, spawnVar);
     Actor_droptofloor(ent);
+    if (traceT4Spawn)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor floor drop complete %u.\n", ent->s.number);
     actor = Actor_Alloc();
+    if (traceT4Spawn)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor allocation %u -> %p.\n", ent->s.number, actor);
     if ( !actor && (ent->spawnflags & 2) != 0 )
     {
         Actor_FreeExpendable();
@@ -327,8 +335,14 @@ LABEL_2:
         ent->pAnimTree = Com_XAnimCreateSmallTree(actorAnims);
         if (!ent->pAnimTree)
             Com_Error(ERR_DROP, "Could not allocate actor animation tree '%s'", "generic_human");
+        if (traceT4Spawn)
+            Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor animation tree allocated %u.\n", ent->s.number);
         G_DObjUpdate(ent);
+        if (traceT4Spawn)
+            Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor DObj updated %u.\n", ent->s.number);
         SV_LinkEntity(ent);
+        if (traceT4Spawn)
+            Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor linked %u.\n", ent->s.number);
         Sentient_NearestNode(sentient);
         return 1;
     }
@@ -516,10 +530,12 @@ void __cdecl Actor_FreeExpendable()
     actor_s *pExpendable; // [esp+34h] [ebp-18h]
     actor_s *actor; // [esp+38h] [ebp-14h]
     gentity_s *player; // [esp+3Ch] [ebp-10h]
+    gentity_s *expendableEnt;
+    sentient_s *expendableSentient;
     float vDelta[3]; // [esp+40h] [ebp-Ch]
 
     Com_Printf(18, "^3trying to delete somebody to make room for spawned AI (time %d)\n", level.time);
-    player = G_Find(0, 356, scr_const.player);
+    player = G_Find(0, offsetof(gentity_s, classname), scr_const.player);
     if ( !player && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp", 634, 0, "%s", "player") )
         __debugbreak();
     if ( !player->client
@@ -655,11 +671,15 @@ void __cdecl Actor_FreeExpendable()
     }
     if ( !pExpendable )
         Com_Error(ERR_DROP, "Tried to force spawning of an AI when all AI slots are used by undeletable AI");
-    Com_Printf(18, "^3deleting entity %i\n", pExpendable->ent->s.number);
+    expendableEnt = pExpendable->ent;
+    expendableSentient = pExpendable->sentient;
+    Com_Printf(18, "^3deleting entity %i\n", expendableEnt->s.number);
     Actor_ClearPath(pExpendable);
-    Scr_Notify(pExpendable->ent, scr_const.death, 0);
-    G_FreeEntity(pExpendable->ent);
-    if ( pExpendable->ent->actor
+    Scr_Notify(expendableEnt, scr_const.death, 0);
+    // G_FreeEntity only releases the entity and sentient. Release the actor-pool
+    // slot through Actor_Free first so the next Actor_Alloc cannot reuse live state.
+    Actor_Free(pExpendable);
+    if ( expendableEnt->actor
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     753,
@@ -669,7 +689,7 @@ void __cdecl Actor_FreeExpendable()
     {
         __debugbreak();
     }
-    if ( pExpendable->ent->sentient
+    if ( expendableEnt->sentient
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     754,
@@ -689,7 +709,7 @@ void __cdecl Actor_FreeExpendable()
     {
         __debugbreak();
     }
-    if ( pExpendable->sentient->inuse
+    if ( expendableSentient->inuse
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
                     757,
@@ -699,6 +719,7 @@ void __cdecl Actor_FreeExpendable()
     {
         __debugbreak();
     }
+    G_FreeEntity(expendableEnt);
 }
 
 bool __cdecl Actor_IsDeletable(actor_s *actor)
@@ -913,6 +934,9 @@ void __cdecl Actor_InitAnimScript(actor_s *self)
         __debugbreak();
     }
     ent = self->ent;
+    Com_Printf(CON_CHANNEL_SERVER,
+        "T4 actor anim init enter: entity %u species %d state %d stateLevel %d.\n",
+        ent->s.number, self->species, self->eState[0], self->stateLevel);
     // WaW's zombie aitype scripts expose the stock script species "human".
     // ActorScr_SetSpecies normally translates that value to the zombie
     // thinker, but some map-spawned actors reach finish-spawning before that
@@ -938,7 +962,11 @@ void __cdecl Actor_InitAnimScript(actor_s *self)
             self->species, classname);
     }
     hThread = Scr_ExecEntThread(self->ent, g_animScriptTable[self->species]->init.func, 0);
+    Com_Printf(CON_CHANNEL_SERVER, "T4 actor anim init script returned: entity %u thread %u.\n", ent->s.number, hThread);
     Scr_FreeThread(hThread, SCRIPTINSTANCE_SERVER);
+    Com_Printf(CON_CHANNEL_SERVER,
+        "T4 actor anim init script freed: entity %u species %d state %d stateLevel %d.\n",
+        ent->s.number, self->species, self->eState[0], self->stateLevel);
     if ( self->stateLevel
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",

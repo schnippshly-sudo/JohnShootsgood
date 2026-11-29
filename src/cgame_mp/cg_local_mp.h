@@ -511,6 +511,7 @@ int32_t __cdecl CG_PlaySoundAliasAsMasterByName(
 void __cdecl CG_RestartSmokeGrenades(int32_t localClientNum);
 void __cdecl CG_InitVote(int32_t localClientNum);
 uint16_t __cdecl CG_GetWeaponAttachBone(clientInfo_t *ci, weapType_t weapType);
+XModel *__cdecl CG_GetPlayerWeaponWorldModel(clientInfo_t *ci);
 int32_t __cdecl CG_GetClientNum(int32_t localClientNum);
 void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t serverCommandSequence, int32_t clientNum);
 clientConnection_t *__cdecl CL_GetLocalClientConnection(int32_t localClientNum);

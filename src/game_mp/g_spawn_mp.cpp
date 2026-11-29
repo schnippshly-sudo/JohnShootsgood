@@ -19,6 +19,8 @@
 #include <game/sentient.h>
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include <game_mp/actor_runtime/game/actor_fields.h>
+#include <game_mp/actor_runtime/game_mp/actor_mp.h>
+#include <game_mp/actor_runtime/game/pathnode.h>
 #include <game_mp/actor_runtime/game/sentient_fields.h>
 #endif
 #if defined(KISAK_UNIFIED_RUNTIME)
@@ -182,6 +184,36 @@ const ent_field_t fields_1[11] =
 
 namespace
 {
+    struct T4PathnodeScriptField
+    {
+        std::string name;
+        std::string value;
+    };
+
+    struct T4PathnodeSpawnFields
+    {
+        uint32_t pathNodeIndex = 0;
+        std::vector<T4PathnodeScriptField> fields;
+    };
+
+    std::vector<T4PathnodeSpawnFields> s_t4PathnodeSpawnFields;
+    uint32_t s_t4PathnodeEntityCount = 0;
+
+    void T4Coop_CapturePathnodeSpawnFields(const SpawnVar &spawnVar)
+    {
+        T4PathnodeSpawnFields record{};
+        record.pathNodeIndex = s_t4PathnodeEntityCount++;
+        record.fields.reserve(static_cast<size_t>(spawnVar.numSpawnVars));
+        for (int i = 0; i < spawnVar.numSpawnVars; ++i)
+        {
+            const char *name = spawnVar.spawnVars[i][0];
+            const char *value = spawnVar.spawnVars[i][1];
+            if (name && value)
+                record.fields.push_back({ name, value });
+        }
+        s_t4PathnodeSpawnFields.push_back(std::move(record));
+    }
+
     // SP reserves this range for sentient fields. The team is gameplay state,
     // not the MP client's session team or an arbitrary script string.
     constexpr uint32_t T4_COOP_SENTIENT_TEAM_FIELD = 0x4000;
@@ -291,6 +323,62 @@ void __cdecl G_DuplicateScriptFields(gentity_s *dest, const gentity_s *source)
 }
 #endif
 
+void G_T4Coop_ApplyPathnodeScriptFields()
+{
+#if defined(KISAK_T4_ACTOR_RUNTIME) && defined(KISAK_UNIFIED_RUNTIME)
+    Com_Printf(CON_CHANNEL_SERVER,
+        "T4 pathnode script metadata handoff entered: session=%d captured=%u.\n",
+        DB_IsT4CoopSession() ? 1 : 0, s_t4PathnodeEntityCount);
+    if (!DB_IsT4CoopSession())
+        return;
+
+    PathData *path = T4Path_Get();
+    if (!path || !path->nodes)
+    {
+        Com_PrintWarning(CON_CHANNEL_SERVER,
+            "T4 pathnode script metadata was not applied: the live WaW path graph is unavailable.\n");
+        return;
+    }
+
+    if (s_t4PathnodeEntityCount != path->nodeCount)
+    {
+        Com_PrintWarning(CON_CHANNEL_SERVER,
+            "T4 pathnode script metadata count mismatch: map entities %u, live path nodes %u.\n",
+            s_t4PathnodeEntityCount, path->nodeCount);
+    }
+
+    uint32_t appliedFieldCount = 0;
+    uint32_t appliedColorFieldCount = 0;
+    uint32_t colorKeyRecords = 0;
+    for (const T4PathnodeSpawnFields &record : s_t4PathnodeSpawnFields)
+    {
+        if (record.pathNodeIndex >= path->nodeCount)
+            continue;
+        pathnode_t *node = &path->nodes[record.pathNodeIndex];
+        for (const T4PathnodeScriptField &field : record.fields)
+        {
+            if (!_stricmp(field.name.c_str(), "script_color_allies")
+                || !_stricmp(field.name.c_str(), "script_color_axis"))
+            {
+                ++appliedColorFieldCount;
+                ++colorKeyRecords;
+                if (colorKeyRecords <= 8)
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "T4 pathnode color source: node %u %s='%s'.\n",
+                        record.pathNodeIndex, field.name.c_str(), field.value.c_str());
+            }
+            G_ParsePathnodeScriptField(field.name.c_str(), const_cast<char *>(field.value.c_str()), node);
+            ++appliedFieldCount;
+        }
+    }
+
+    Com_Printf(CON_CHANNEL_SERVER,
+        "T4 co-op pathnode script metadata: applied %u fields (%u AI color fields) to %u/%u retail nodes after script compilation.\n",
+        appliedFieldCount, appliedColorFieldCount,
+        static_cast<uint32_t>(s_t4PathnodeSpawnFields.size()), path->nodeCount);
+#endif
+}
+
 void G_T4Coop_SetEntityScriptField(const uint32_t entnum, const uint32_t fieldOffset, const char *value)
 {
     std::string *storage = T4Coop_GetEntityScriptFieldStorage(entnum, fieldOffset);
@@ -368,6 +456,11 @@ const char *G_T4Coop_GetEntityCustomScriptField(const uint32_t entnum, const uin
 
 void G_T4Coop_AddEntityCustomScriptFields()
 {
+    // Register after the entity lump has been parsed: the T4 session and its
+    // script_noteworthy values are not available during the initial CoD4 VM
+    // field setup pass.
+    Scr_AddClassField(CLASS_NUM_ENTITY, const_cast<char *>("script_linkname"), T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME);
+    Scr_AddClassField(CLASS_NUM_ENTITY, const_cast<char *>("script_noteworthy"), T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY);
     for (uint32_t i = 0; i < s_t4CoopCustomScriptFieldNames.size(); ++i)
     {
         std::string &name = s_t4CoopCustomScriptFieldNames[i];
@@ -1124,6 +1217,8 @@ void __cdecl G_SpawnEntitiesFromString()
 	G_T4Barrels_Reset();
 	if (DB_IsT4CoopSession())
 	{
+		s_t4PathnodeSpawnFields.clear();
+		s_t4PathnodeEntityCount = 0;
 		G_T4Coop_InitThreatBiasGroups();
 		G_T4Coop_ClearEntityScriptFields();
 	}
@@ -1135,6 +1230,17 @@ void __cdecl G_SpawnEntitiesFromString()
     
     while (G_ParseSpawnVars(&level.spawnVar))
         G_CallSpawn();
+	if (DB_IsT4CoopSession())
+	{
+#if defined(KISAK_UNIFIED_RUNTIME)
+		Com_Printf(CON_CHANNEL_SERVER,
+			"T4 pathnode entity capture complete: %u node_* entities for %u live path nodes.\n",
+			s_t4PathnodeEntityCount, T4Path_Get() ? T4Path_Get()->nodeCount : 0);
+#else
+		Com_Printf(CON_CHANNEL_SERVER,
+			"T4 pathnode entity capture complete: %u node_* entities.\n", s_t4PathnodeEntityCount);
+#endif
+	}
 
     // Map-authored script fields are only known after parsing the entity lump.
     // Register their class offsets before G_InitGame executes script structs
@@ -1166,15 +1272,45 @@ void G_CallSpawn()
     {
         if (strncmp(classname, "dyn_", 4u))
         {
-            // WaW actor_* entities are parsed as server-only actor spawners
-            // when spawnflags bit 0 is set. The IW3 MP entity-type enum has
-            // no actor-spawner member, so preserve WaW's wire value here and
-            // keep this entity path isolated to T4 co-op sessions.
+            // WaW actor_* entities use the live WaW actor runtime. Bit 0 in
+            // spawnflags selects a spawner; otherwise this is a direct actor.
             if (DB_IsT4CoopSession() && !strncmp(classname, "actor_", 6u))
             {
                 const char *spawnFlags = "";
                 G_LevelSpawnString("spawnflags", "", &spawnFlags);
-                if ((atoi(spawnFlags) & 1) != 0)
+                const bool isSpawner = (atoi(spawnFlags) & 1) != 0;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+                Com_Printf(CON_CHANNEL_SERVER, "T4 direct actor field parse begins: next entity %d flags '%s'.\n",
+                    level.num_entities, spawnFlags);
+                ent = G_Spawn();
+                Com_Printf(CON_CHANNEL_SERVER, "T4 direct actor field parse allocated entity %u.\n", ent->s.number);
+                G_ParseEntityFields(ent);
+                Com_Printf(CON_CHANNEL_SERVER, "T4 direct actor field parse completed for entity %u.\n", ent->s.number);
+                if (isSpawner)
+                {
+                    // Preserve the original WaW map-spawner setup. SP_actor's
+                    // wrapper has different SpawnVar lifecycle assumptions in
+                    // this MP host, while the serialized actor-spawner state
+                    // is identical here.
+                    ent->clipmask = 0;
+                    ent->r.contents = 0;
+                    ent->r.svFlags = 1;
+                    ent->s.eType = static_cast<entityType_t>(0x12); // T4 ET_ACTOR_SPAWNER
+                    ent->item[0].ammoCount = 0;
+                    ent->item[0].clipAmmoCount = -1;
+                    return;
+                }
+
+                // Direct actors use WaW's normal live-actor initializer.
+                Com_Printf(CON_CHANNEL_SERVER, "T4 direct actor initialization begins: entity %u flags 0x%x.\n",
+                    ent->s.number, ent->spawnflags);
+                const int actorSpawned = SP_actor(ent, nullptr);
+                Com_Printf(CON_CHANNEL_SERVER, "T4 direct actor initialization returned: entity %u result %d actor %p.\n",
+                    ent->s.number, actorSpawned, ent->actor);
+                if (!actorSpawned && ent->r.inuse)
+                    G_FreeEntity(ent);
+#else
+                if (isSpawner)
                 {
                     ent = G_Spawn();
                     G_ParseEntityFields(ent);
@@ -1182,8 +1318,6 @@ void G_CallSpawn()
                     ent->r.contents = 0;
                     ent->r.svFlags = 1;
                     ent->s.eType = static_cast<entityType_t>(0x12); // T4 ET_ACTOR_SPAWNER
-                    // SP spawners share the item union: ammoCount stores the
-                    // team, and clipAmmoCount is the last spawn time.
                     ent->item[0].ammoCount = 0;
                     ent->item[0].clipAmmoCount = -1;
                 }
@@ -1193,6 +1327,7 @@ void G_CallSpawn()
                         "T4 actor entity '%s' has no actor implementation (spawnflags=%s).\n",
                         classname, spawnFlags);
                 }
+#endif
                 return;
             }
 
@@ -1213,9 +1348,26 @@ void G_CallSpawn()
                 // spawn entities by classname even without a native callback.
                 if (!spawnFunc && DB_IsT4CoopSession())
                 {
+                    if (!strncmp(classname, "node_", 5))
+                    {
+                        // WaW's fastfile path nodes carry script-defined
+                        // fields (including script_color_allies/axis) outside
+                        // pathnode_t. Preserve the entity-lump pairs now and
+                        // attach them to the corresponding imported node after
+                        // the map script has registered those field names.
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+                        T4Coop_CapturePathnodeSpawnFields(level.spawnVar);
+#endif
+                        return;
+                    }
                     if (strcmp(classname, "node_pathnode"))
+                    {
+                        const char *targetname;
+                        G_LevelSpawnString("targetname", "", &targetname);
                         Com_PrintWarning(CON_CHANNEL_SERVER,
-                            "G_CallSpawn: '%s' has no spawn function; skipping entity.\n", classname);
+                            "G_CallSpawn: '%s' (targetname '%s') has no spawn function; skipping entity.\n",
+                            classname, targetname);
+                    }
                     return;
                 }
 

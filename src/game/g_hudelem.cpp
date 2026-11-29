@@ -640,6 +640,26 @@ void __cdecl GScr_NewClientHudElem()
     Scr_AddHudElem(hud);
 }
 
+void __cdecl GScr_NewScoreHudElem()
+{
+    game_hudelem_s *hud;
+    gentity_s *ent;
+
+    ent = Scr_GetEntity(0);
+    iassert(ent);
+    iassert(ent->r.inuse);
+    if (!ent->client)
+        Scr_ParamError(0, "not a client");
+
+    hud = HudElem_Alloc(ent->s.number, 0);
+    if (!hud)
+        Scr_Error("out of hudelems");
+    // WaW's score element is a numeric text element. Translate it to the
+    // shared runtime's value type because IW3 assigns type 7 to timers.
+    hud->elem.type = HE_TYPE_VALUE;
+    Scr_AddHudElem(hud);
+}
+
 #ifdef KISAK_MP
 void __cdecl GScr_NewTeamHudElem()
 {

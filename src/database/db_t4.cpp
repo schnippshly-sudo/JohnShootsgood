@@ -2201,11 +2201,6 @@ namespace
             mapName.push_back(static_cast<char>(*p >= 'A' && *p <= 'Z' ? *p + ('a' - 'A') : *p));
         }
         const auto mapKind = T4ClassifyRetailMap(mapName);
-        if (mapKind == T4RetailMapKind::Campaign)
-        {
-            Com_PrintError(CON_CHANNEL_ERROR, "wawmap: WaW campaign gameplay initialization is unavailable for '%s'.\n", mapName.c_str());
-            return;
-        }
         const MapSessionDescriptor &existingSession = DB_GetMapSessionDescriptor();
 #ifndef KISAK_MP
         if (existingSession.active && existingSession.mapName != mapName)
@@ -2240,7 +2235,11 @@ namespace
                 Dvar_SetStringByName("g_gametype", savedGametype.c_str());
         }
 #endif
-        const std::string worldAssetName = "maps/mp/" + mapName + ".d3dbsp";
+        // Campaign worlds live under maps/<name>; MP and Zombies worlds live
+        // under maps/mp/<name>. Keep the original T4 asset path so OAT selects
+        // the matching GfxWorld, clipMap, and MapEnts from the retail zone.
+        const std::string worldAssetName = (mapKind == T4RetailMapKind::Campaign ? "maps/" : "maps/mp/")
+            + mapName + ".d3dbsp";
         Com_Printf(CON_CHANNEL_SYSTEM, "wawmap: resolved World at War asset root %s\n", installPath.c_str());
         Com_Printf(CON_CHANNEL_SYSTEM, "wawmap: loading T4 map provider from %s\n", fastfilePath.c_str());
         if (!DB_T4OatLoadZone(fastfilePath, worldAssetName, error))
@@ -2265,7 +2264,11 @@ namespace
         }
         const bool coop = true;
 #else
-        const bool coop = mapKind == T4RetailMapKind::Zombies;
+        // The existing T4 co-op-capable MP bootstrap already owns the original
+        // entity strings, T4 script source, path data, and actor integration.
+        // Campaign missions use that shared gameplay path while their mission
+        // scripts and authored entities remain authoritative.
+        const bool coop = mapKind == T4RetailMapKind::Zombies || mapKind == T4RetailMapKind::Campaign;
 #endif
         if (!coop && mapView->clipMapAssetName.find("maps/mp/") != 0)
         {

@@ -1,5 +1,8 @@
 #include <universal/q_shared.h>
 #include "game_public.h"
+#include <database/db_t4_oat_adapter.h>
+#include <cstring>
+#include <string>
 
 // This file contains both MP and SP Vehicle functions with #ifdef'd differences on ones that need it.
 // SP-specific functions are at the bottom in their own region
@@ -2946,7 +2949,31 @@ int32_t __cdecl G_LoadVehicle(const char *name)
     iassert(name);
 
     snprintf(fileName, ARRAY_COUNT(fileName), "vehicles/%s", name);
-    char *infoString = Com_LoadInfoString(fileName, "vehicle file", "VEHICLEFILE", loadBuffer);
+    char *infoString;
+    std::string t4Contents;
+    std::string t4Source;
+    if (DB_IsT4WorldSession())
+    {
+        if (!DB_T4OatReadRawFile(fileName, t4Contents, t4Source))
+            Com_Error(ERR_DROP, "Could not load vehicle file [%s] from WaW fastfiles", fileName);
+
+        constexpr size_t identLength = sizeof("VEHICLEFILE") - 1;
+        if (t4Contents.size() < identLength || t4Contents.compare(0, identLength, "VEHICLEFILE") != 0)
+            Com_Error(ERR_DROP, "File [%s] is not a vehicle file", fileName);
+        const size_t infoLength = t4Contents.size() - identLength;
+        if (infoLength >= sizeof(loadBuffer))
+            Com_Error(ERR_DROP, "File [%s] is too long of a vehicle file to parse", fileName);
+        memcpy(loadBuffer, t4Contents.data() + identLength, infoLength);
+        loadBuffer[infoLength] = '\0';
+        if (!Info_Validate(loadBuffer))
+            Com_Error(ERR_DROP, "File [%s] is not a valid vehicle file", fileName);
+        infoString = loadBuffer;
+        Com_Printf(CON_CHANNEL_SERVER, "Loaded WaW vehicle definition '%s' from %s.\n", name, t4Source.c_str());
+    }
+    else
+    {
+        infoString = Com_LoadInfoString(fileName, "vehicle file", "VEHICLEFILE", loadBuffer);
+    }
     int32_t infoIndex = s_numVehicleInfos;
     vehicle_info_t *info = &s_vehicleInfos[infoIndex];
 

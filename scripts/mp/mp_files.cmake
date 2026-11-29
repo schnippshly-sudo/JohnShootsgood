@@ -115,6 +115,8 @@ if(KISAK_ENABLE_EXPERIMENTAL_ACTOR_RUNTIME)
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_state.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_team_move.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_threat.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_turret.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_turret.h"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_zombie_exposed.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/g_actor_prone.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/pathnode_load_obj.cpp"

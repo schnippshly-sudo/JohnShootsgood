@@ -84,6 +84,7 @@ namespace
         int buttons = 0;
         char forwardmove = 0;
         char rightmove = 0;
+        uint8_t weapon = 0;
     };
 
     BotUsercmdState s_botUsercmdStates[MAX_GENTITIES];
@@ -105,10 +106,6 @@ namespace
         return static_cast<char>(value);
     }
 
-    int BotAngleToShort(float angle)
-    {
-        return static_cast<int>(angle * (65536.0f / 360.0f)) & 0xffff;
-    }
 }
 
 void __cdecl SV_BotSetUsercmdMovement(int clientNum, int forward, int right)
@@ -135,6 +132,17 @@ void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed)
         state.buttons &= ~button;
 }
 
+bool __cdecl SV_BotSetUsercmdWeapon(int clientNum, int weaponIndex)
+{
+    if (!BotUsercmdSlotIsBot(clientNum) || weaponIndex <= 0 || weaponIndex > 255)
+        return false;
+
+    BotUsercmdState &state = s_botUsercmdStates[clientNum];
+    state.controlled = true;
+    state.weapon = static_cast<uint8_t>(weaponIndex);
+    return true;
+}
+
 void __cdecl SV_BotClearUsercmd(int clientNum)
 {
     if (clientNum < 0 || clientNum >= MAX_GENTITIES)
@@ -142,6 +150,13 @@ void __cdecl SV_BotClearUsercmd(int clientNum)
     s_botUsercmdStates[clientNum] = {};
     if (BotUsercmdSlotIsBot(clientNum))
         s_botUsercmdStates[clientNum].controlled = true;
+}
+
+void __cdecl SV_BotResetUsercmd(int clientNum)
+{
+    if (clientNum < 0 || clientNum >= MAX_GENTITIES)
+        return;
+    s_botUsercmdStates[clientNum] = {};
 }
 
 void __cdecl TRACK_sv_main()
@@ -1120,15 +1135,22 @@ void __cdecl SV_BotUserMove(client_t *cl)
         if (!G_GetClientArchiveTime(cl - svs.clients))
         {
             const int clientNum = static_cast<int>(cl - svs.clients);
-            const BotUsercmdState &bot = s_botUsercmdStates[clientNum];
+            BotUsercmdState &bot = s_botUsercmdStates[clientNum];
             if (bot.controlled)
             {
                 nullcmd.serverTime = svs.time;
                 nullcmd.buttons = bot.buttons;
                 nullcmd.forwardmove = bot.forwardmove;
                 nullcmd.rightmove = bot.rightmove;
+                if (bot.weapon)
+                    nullcmd.weapon = bot.weapon;
+                // GSC setplayerangles updates delta_angles against the last
+                // usercmd angles. Reusing that command preserves the scripted
+                // absolute view angle; resending ps.viewangles double-applies
+                // the delta and makes the bot aim away from its target.
                 for (int axis = 0; axis < 3; ++axis)
-                    nullcmd.angles[axis] = BotAngleToShort(v1->viewangles[axis]);
+                    nullcmd.angles[axis] = cl->lastUsercmd.angles[axis];
+
             }
             else
             {
@@ -1178,7 +1200,9 @@ void __cdecl SV_UpdateBots()
     clients = svs.clients;
     while (i < sv_maxclients->current.integer)
     {
-        if (clients->header.state)
+        // A dropped test client retains NA_BOT while in CS_ZOMBIE. Do not
+        // feed it another simulated command after its game entity disconnects.
+        if (clients->header.state == CS_ACTIVE && clients->bIsTestClient)
         {
             if (clients->header.netchan.remoteAddress.type == NA_BOT)
                 SV_BotUserMove(clients);

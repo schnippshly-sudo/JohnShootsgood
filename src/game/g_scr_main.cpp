@@ -155,10 +155,6 @@ namespace
         Scr_Error("WaW campaign arcade player banning is not implemented in the T4 Zombies SP runtime");
     }
 
-    void __cdecl T4Coop_UnsupportedArcadeScoreHud()
-    {
-        Scr_Error("WaW arcade score HUD elements are not implemented in the T4 Zombies SP runtime");
-    }
 }
 
 void T4Coop_NoteSnapshotSize(bool firstClient, int size)
@@ -10788,7 +10784,7 @@ void(__cdecl *__cdecl Scr_GetFunction(const char **pName, int *type))()
     if (DB_IsT4CoopSession() && !strcmp(*pName, "ban"))
         return T4Coop_UnsupportedArcadeBan;
     if (DB_IsT4CoopSession() && !strcmp(*pName, "newscorehudelem"))
-        return T4Coop_UnsupportedArcadeScoreHud;
+        return GScr_NewScoreHudElem;
     if (DB_IsT4CoopSession() && !strcmp(*pName, "issplitscreen"))
         return T4Coop_IsSplitScreen;
     if (DB_IsT4CoopSession() && !strcmp(*pName, "setcollectible"))

@@ -1691,11 +1691,14 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
         return false;
 
     const T4::WeaponDef *weapon = DB_T4OatFindWeapon(name);
+    const bool turretWeapon = weapon && weapon->weapClass == T4::WEAPCLASS_TURRET;
     if (!weapon || !weapon->szInternalName || !*weapon->szInternalName
-        || !weapon->szAmmoName || !*weapon->szAmmoName
-        || !weapon->szClipName || !*weapon->szClipName
+        || (!turretWeapon && (!weapon->szAmmoName || !*weapon->szAmmoName
+            || !weapon->szClipName || !*weapon->szClipName))
         || I_stricmp(weapon->szInternalName, name))
+    {
         return false;
+    }
 
     const T4Zones &zones = ActiveT4Zones();
     const Zone *candidates[] = { zones.map.get(), zones.commonMatchesMap ? zones.common.get() : nullptr,
@@ -1717,8 +1720,10 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
 
     data.internalName = weapon->szInternalName;
     data.displayName = weapon->szDisplayName ? weapon->szDisplayName : weapon->szInternalName;
-    data.ammoName = weapon->szAmmoName;
-    data.clipName = weapon->szClipName;
+    // Fixed WaW turret weapon definitions have no player ammo pool or clip.
+    // Represent those absent names as stable empty strings for IW3 indexing.
+    data.ammoName = weapon->szAmmoName ? weapon->szAmmoName : "";
+    data.clipName = weapon->szClipName ? weapon->szClipName : "";
     data.sharedAmmoCapName = weapon->szSharedAmmoCapName ? weapon->szSharedAmmoCapName : "";
     data.ammoCounterClip = static_cast<int>(weapon->ammoCounterClip);
     data.altWeaponName = weapon->szAltWeaponName ? weapon->szAltWeaponName : "";
@@ -2133,6 +2138,16 @@ bool DB_T4OatGetMinimap(std::string &imageName, float corners[2][2], float &rang
 bool DB_T4OatReadRawFile(const char *name, std::string &contents, std::string &source)
 {
     if (!name || !*name || !DB_IsT4WorldSession()) return false;
+    // WaW's campaign _load script references _debug only inside its developer
+    // statement block. Keep the referenced entry point for pel1a, but exclude
+    // its 100 KB debug command suite from the map's fixed 16-bit VM pool.
+    const MapSessionDescriptor &session = DB_GetMapSessionDescriptor();
+    if (!I_stricmp(session.mapName.c_str(), "pel1a") && !I_stricmp(name, "maps/_debug.gsc"))
+    {
+        contents = "mainDebug() {}\n";
+        source = "pel1a developer-debug entry stub";
+        return true;
+    }
     auto read = [&](const Zone *zone, const char *label) -> bool
     {
         if (!zone) return false;
@@ -3133,9 +3148,10 @@ bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::st
     // CoD4 SP assets while the T4 OAT zone remains authoritative for WaW data.
     s_mapSession.gameplayAssetZone = "bog_a";
 #else
-    // MP remains available for network infrastructure and T4 maps whose game
-    // rules are MP. Nacht itself is selected through the SP runtime.
-    s_mapSession.gameplayAssetZone = "mp_crash";
+    // Campaign map assets and player definitions are already supplied by the
+    // WaW fastfiles. Do not load an unrelated CoD4 map zone for pel1a; retain
+    // the existing support-zone path for the established MP co-op maps.
+    s_mapSession.gameplayAssetZone = I_stricmp(mapName.c_str(), "pel1a") == 0 ? "" : "mp_crash";
 #endif
     s_mapSession.savedGameplayGametype = savedGametype;
     return true;

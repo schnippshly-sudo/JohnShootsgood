@@ -29,6 +29,12 @@ char gFreePendingBadPlaces[256];
 badplace_t g_badplaces[256];
 _pendedBadPlace gPendendBadPlaces[256];
 int gPendedBadPlaceCount;
+static bool s_badPlacesEnabled = true;
+
+void __cdecl Path_SetBadPlacesEnabled(bool enabled)
+{
+    s_badPlacesEnabled = enabled;
+}
 
 void __cdecl Path_UpdateBadPlaceCount(badplace_t *place, int delta)
 {
@@ -366,6 +372,8 @@ bool __cdecl Actor_IsInAnyBadPlace(actor_s *self)
     const char *v2; // eax
     unsigned int badPlaceIndex; // [esp+14h] [ebp-8h]
 
+    if (!s_badPlacesEnabled)
+        return false;
     if ((float)G_rand() > (float)(32767.0 * self->badPlaceAwareness))
         return 0;
     for (badPlaceIndex = 0; ; ++badPlaceIndex)
@@ -612,6 +620,8 @@ bool __cdecl Actor_BadPlace_IsNodeInAnyBadPlace(pathnode_t *node)
     const char *v2; // eax
     unsigned int badPlaceIndex; // [esp+14h] [ebp-8h]
 
+    if (!s_badPlacesEnabled)
+        return false;
     if (!node && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_badplace.cpp", 780, 0, "%s", "node"))
         __debugbreak();
     for (badPlaceIndex = 0; ; ++badPlaceIndex)

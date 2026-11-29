@@ -3,9 +3,60 @@
 #include "actor_death.h"
 #include "actor_generic.h"
 #include "actor_animapi.h"
+#include "actor_exposed.h"
 #include "actor_negotiation.h"
 #include "actor_pain.h"
 #include "actor_zombie_exposed.h"
+#include "actor_orientation.h"
+#include "actor_state.h"
+#include "actor_navigation.h"
+#include "../game_mp/actor_mp.h"
+#include <cmath>
+
+static bool __fastcall Actor_CoverArrival_Start(actor_s *self, ai_state_t)
+{
+    Actor_SetOrientMode(self, AI_ORIENT_DONT_CHANGE);
+    self->eAnimMode = AI_ANIM_USE_BOTH_DELTAS_ZONLY_PHYSICS;
+    self->bUseGoalWeight = true;
+    return true;
+}
+
+static bool __fastcall Actor_CoverArrival_Resume(actor_s *, ai_state_t)
+{
+    return false;
+}
+
+static void __fastcall Actor_CoverArrival_Finish(actor_s *, ai_state_t)
+{
+}
+
+static actor_think_result_t __fastcall Actor_CoverArrival_Think(actor_s *self)
+{
+    Actor_SetAnimScript(self, &g_animScriptTable[self->species]->cover_arrival, AI_MOVE_STOP,
+        self->eAnimMode, AI_ANIM_FUNCTION_STOP);
+    self->pushable = false;
+    if (!Actor_IsAnimScriptAlive(self))
+    {
+        Actor_SetState(self, AIS_EXPOSED);
+        Actor_SetAnimScript(self, Actor_GetStopAnim(self), AI_MOVE_STOP, AI_ANIM_MOVE_CODE, AI_ANIM_FUNCTION_STOP);
+        Actor_ClearPath(self);
+        return ACTOR_THINK_REPEAT;
+    }
+
+    self->pszDebugInfo = "cover_arrival";
+    Actor_PreThink(self);
+    float *error = self->arrivalInfo.animscriptOverrideOriginError;
+    const float distance = std::sqrt(error[0] * error[0] + error[1] * error[1] + error[2] * error[2]);
+    const float fraction = distance > 0.25f ? 0.25f / distance : 1.0f;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const float correction = error[axis] * fraction;
+        self->ent->r.currentOrigin[axis] += correction;
+        error[axis] -= correction;
+    }
+    Actor_UpdateOriginAndAngles(self);
+    return ACTOR_THINK_DONE;
+}
 
 #define AI_NULL_ROW { nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr }
 #define AI_BADPLACE_ROW \
@@ -23,6 +74,9 @@
 #define AI_ZOMBIE_EXPOSED_ROW \
     { Actor_T4Exposed_Start, Actor_T4Exposed_Finish, Actor_Generic_Suspend, Actor_T4Exposed_Resume, \
       Actor_Zombie_Exposed_Think, Actor_T4Exposed_Touch, Actor_Generic_Pain }
+#define AI_HUMAN_EXPOSED_ROW \
+    { Actor_Exposed_Start, Actor_Exposed_Finish, Actor_Exposed_Suspend, Actor_Exposed_Resume, \
+      Actor_Exposed_Think, Actor_Exposed_Touch, Actor_Generic_Pain }
 #define AI_SCRIPTED_ANIM_ROW \
     { Actor_ScriptedAnim_Start, Actor_ScriptedAnim_Finish, Actor_Generic_Suspend, Actor_Generic_Resume, \
       Actor_ScriptedAnim_Think, Actor_Generic_Touch, Actor_Generic_Pain }
@@ -33,17 +87,18 @@
 static const ai_funcs_t s_humanFuncs[AIS_COUNT] =
 {
     AI_NULL_ROW,
-    AI_NULL_ROW,
+    AI_HUMAN_EXPOSED_ROW,
     AI_NULL_ROW,
     AI_NULL_ROW,
     AI_BADPLACE_ROW,
-    AI_NULL_ROW,
+    { Actor_CoverArrival_Start, Actor_CoverArrival_Finish, Actor_Generic_Suspend, Actor_CoverArrival_Resume,
+      Actor_CoverArrival_Think, Actor_Generic_Touch, Actor_Generic_Pain },
     AI_DEATH_ROW,
     AI_PAIN_ROW,
     AI_NULL_ROW,
+    AI_SCRIPTED_ANIM_ROW,
     AI_NULL_ROW,
-    AI_NULL_ROW,
-    AI_NULL_ROW,
+    AI_NEGOTIATION_ROW,
 };
 
 // Nacht's first-round enemies are human zombies; BO1's dog species remain in
@@ -77,6 +132,7 @@ const ai_funcs_t *AIFuncTable[MAX_AI_SPECIES] =
 };
 
 #undef AI_ZOMBIE_EXPOSED_ROW
+#undef AI_HUMAN_EXPOSED_ROW
 #undef AI_SCRIPTED_ANIM_ROW
 #undef AI_NEGOTIATION_ROW
 #undef AI_PAIN_ROW

@@ -189,4 +189,18 @@ add_custom_command(TARGET KisakCOD-Unified POST_BUILD
         "${DEPS_DIR}/binklib/binkw32.dll" "$<TARGET_FILE_DIR:KisakCOD-Unified>"
     VERBATIM)
 
+option(KISAK_BUILD_SESSION_ROSTER_TESTS "Build focused tests for the shared session roster" OFF)
+if (KISAK_BUILD_SESSION_ROSTER_TESTS)
+    enable_testing()
+    add_executable(SessionRosterTest
+        "${KISAK_ROOT}/tests/session_roster_test.cpp"
+        "${SRC_DIR}/qcommon/session_roster.cpp"
+        "${SRC_DIR}/qcommon/session_roster.h")
+    target_include_directories(SessionRosterTest PRIVATE "${SRC_DIR}")
+    set_target_properties(SessionRosterTest PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/session-roster-tests/$<CONFIG>"
+        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    add_test(NAME SessionRosterOwnership COMMAND SessionRosterTest)
+endif()
+
 add_dependencies(KisakCOD-Unified KisakCOD-SpRuntime KisakCOD-MpRuntime)

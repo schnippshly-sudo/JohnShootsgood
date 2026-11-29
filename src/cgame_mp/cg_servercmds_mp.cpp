@@ -505,6 +505,24 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
         }
         return;
     }
+    if (DB_IsT4CoopSession() && !I_stricmp(cmd, "t4objectivepos"))
+    {
+        extern float g_t4ObjectivePositions[MAX_OBJECTIVES][8][3];
+        const unsigned int objective = atoi(Cmd_Argv(1));
+        if (objective < MAX_OBJECTIVES && Cmd_Argc() == 2)
+            memset(g_t4ObjectivePositions[objective], 0, sizeof(g_t4ObjectivePositions[objective]));
+        else if (objective < MAX_OBJECTIVES && (Cmd_Argc() - 2) % 4 == 0)
+        {
+            for (int arg = 2; arg + 3 < Cmd_Argc(); arg += 4)
+            {
+                const unsigned int position = atoi(Cmd_Argv(arg));
+                if (position < 8)
+                    for (int axis = 0; axis < 3; ++axis)
+                        g_t4ObjectivePositions[objective][position][axis] = atof(Cmd_Argv(arg + 1 + axis));
+            }
+        }
+        return;
+    }
     switch (*cmd)
     {
     case 0:

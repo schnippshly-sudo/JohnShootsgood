@@ -98,10 +98,10 @@ void Scr_InitVariables()
 	scrVarPub.numScriptObjects = 0;
 
 	if (scrVarDebugPub)
-		memset(scrVarDebugPub, 0, 0x60000u);
+	memset(scrVarDebugPub->varUsage, 0, sizeof(scrVarDebugPub->varUsage));
 
 	Scr_InitVariableRange(VARIABLELIST_PARENT_BEGIN, VARIABLELIST_PARENT_SIZE + 1);
-	Scr_InitVariableRange(VARIABLELIST_CHILD_BEGIN, 0x18000u);
+	Scr_InitVariableRange(VARIABLELIST_CHILD_BEGIN, VARIABLELIST_TOTAL_SIZE);
 }
 
 void Scr_InitVariableRange(uint32_t begin, uint32_t end)
@@ -260,15 +260,21 @@ uint32_t  GetStartLocalId(uint32_t threadId)
 uint32_t  AllocValue(void)
 {
 	VariableValueInternal* entry; // [esp+0h] [ebp-14h]
-	uint16_t newIndex; // [esp+4h] [ebp-10h]
-	uint16_t next; // [esp+8h] [ebp-Ch]
+	uint32_t newIndex; // [esp+4h] [ebp-10h]
+	uint32_t next; // [esp+8h] [ebp-Ch]
 	VariableValueInternal* entryValue; // [esp+Ch] [ebp-8h]
-	uint16_t index; // [esp+10h] [ebp-4h]
+	uint32_t index; // [esp+10h] [ebp-4h]
 
 	index = scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN].u.next;
 
 	if (!scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN].u.next)
+	{
+		Com_Printf(CON_CHANNEL_DONT_FILTER,
+			"Script value allocator exhausted: values %u/%u, objects %u/%u.\n",
+			scrVarPub.numScriptValues, SCR_MAX_SCRIPT_VALUES,
+			scrVarPub.numScriptObjects, SCR_MAX_SCRIPT_OBJECTS);
 		Scr_TerminalError("exceeded maximum number of script variables");
+	}
 
 	entry = &scrVarGlob.variableList[index + VARIABLELIST_CHILD_BEGIN];
 	entryValue = &scrVarGlob.variableList[entry->hash.id + VARIABLELIST_CHILD_BEGIN];
@@ -1093,7 +1099,7 @@ uint32_t  Scr_FindAllThreads(uint32_t selfId, uint32_t* threads, uint32_t localI
 			*threads = localId;
 		count = 1;
 	}
-	for (id = 1; id < 0xFFFE; ++id)
+	for (id = 1; id < VARIABLELIST_CHILD_SIZE; ++id)
 	{
 		entryValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
 		if ((entryValue->w.status & VAR_STAT_MASK) != 0 && (entryValue->w.status & VAR_MASK) == VAR_STACK)
@@ -1210,11 +1216,12 @@ void  Scr_DumpScriptVariables(bool spreadsheet,
 	if (scrVarDebugPub
 		&& (scrVarPub.developer || !spreadsheet && !fileName && !functionName && !lineSort && !functionSummary && !minCount))
 	{
-		infoArray = (VariableDebugInfo*)Z_TryVirtualAlloc(1572864, "Scr_DumpScriptVariables", 0);
+		infoArray = (VariableDebugInfo*)Z_TryVirtualAlloc(
+			VARIABLELIST_TOTAL_SIZE * sizeof(VariableDebugInfo), "Scr_DumpScriptVariables", 0);
 		if (infoArray)
 		{
 			num = 0;
-			for (index = 0; index < 0x18000; ++index)
+			for (index = 0; index < VARIABLELIST_TOTAL_SIZE; ++index)
 			{
 				pos = scrVarDebugPub->varUsage[index];
 				if (pos)
@@ -1339,11 +1346,11 @@ uint32_t  GetVariableIndexInternal(uint32_t parentId, uint32_t name)
 	iassert((scrVarGlob.variableList[parentId + 1].w.status & VAR_STAT_MASK) == VAR_STAT_EXTERNAL);
 	iassert(IsObject(&scrVarGlob.variableList[parentId + 1]));
 
-	newIndex = FindVariableIndexInternal2(name, (parentId + FACTOR101 * name) % 0xFFFD + 1);
+	newIndex = FindVariableIndexInternal2(name, (parentId + FACTOR101 * name) % VARIABLELIST_CHILD_HASH + 1);
 	if (newIndex)
 		return newIndex;
 	else
-		return GetNewVariableIndexInternal2(parentId, name, (parentId + FACTOR101 * name) % 0xFFFD + 1);
+		return GetNewVariableIndexInternal2(parentId, name, (parentId + FACTOR101 * name) % VARIABLELIST_CHILD_HASH + 1);
 }
 
 void ClearObject(uint32_t parentId)
@@ -1381,7 +1388,7 @@ void  FreeValue(uint32_t id)
 {
 	VariableValueInternal* entry; // [esp+0h] [ebp-Ch]
 	VariableValueInternal* entryValue; // [esp+4h] [ebp-8h]
-	uint16_t index; // [esp+8h] [ebp-4h]
+	uint32_t index; // [esp+8h] [ebp-4h]
 
 	entryValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
 
@@ -2264,7 +2271,7 @@ void Scr_FreeObjects()
 	VariableValueInternal* entryValue; // [esp+0h] [ebp-8h]
 	uint32_t id; // [esp+4h] [ebp-4h]
 
-	for (id = 1; id < 0x8000; ++id)
+	for (id = 1; id < VARIABLELIST_PARENT_SIZE; ++id)
 	{
 		entryValue = &scrVarGlob.variableList[id + 1];
 		if ((entryValue->w.status & 0x60) != 0
@@ -2385,7 +2392,7 @@ void Scr_DumpScriptThreads(void)
 	float varUsage; // [esp+D8h] [ebp-4h]
 
 	num = 0;
-	for (id = 1; id < 0xFFFE; ++id)
+	for (id = 1; id < VARIABLELIST_CHILD_SIZE; ++id)
 	{
 		entryValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
 		if ((entryValue->w.status & VAR_STAT_MASK) != 0 && (entryValue->w.status & VAR_MASK) == VAR_STACK)
@@ -2397,7 +2404,7 @@ void Scr_DumpScriptThreads(void)
 		if (infoArray)
 		{
 			num = 0;
-			for (id = 1; id < 0xFFFE; ++id)
+			for (id = 1; id < VARIABLELIST_CHILD_SIZE; ++id)
 			{
 				entryValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
 				if ((entryValue->w.status & VAR_STAT_MASK) != 0 && (entryValue->w.status & VAR_MASK) == VAR_STACK)
@@ -2516,6 +2523,9 @@ void RemoveRefToObject(uint32_t id)
 
 	iassert(id >= 1 && id < VARIABLELIST_PARENT_SIZE);
 	entryValue = &scrVarGlob.variableList[id + 1];
+	if (id >= 4870 && id <= 4880)
+		Com_Printf(CON_CHANNEL_SERVER, "T4 variable RemoveRefToObject %u: status 0x%08x refs %u children %u.\n",
+			id, entryValue->w.status, entryValue->u.next, entryValue->nextSibling);
 	iassert(((entryValue->w.status & VAR_STAT_MASK) == VAR_STAT_EXTERNAL));
 	iassert(IsObject(entryValue));
 	if (entryValue->u.next)
@@ -2523,6 +2533,8 @@ void RemoveRefToObject(uint32_t id)
 		--scrVarPub.totalObjectRefCount;
 		if (scrVarDebugPub)
 		{
+			if (id >= 4870 && id <= 4880)
+				Com_Printf(CON_CHANNEL_SERVER, "T4 variable RemoveRefToObject %u: leak count %d.\n", id, scrVarDebugPub->leakCount[VARIABLELIST_PARENT_BEGIN + id]);
 			iassert(scrVarDebugPub->leakCount[VARIABLELIST_PARENT_BEGIN + id]);
 			--scrVarDebugPub->leakCount[id + 1];
 		}
@@ -2539,6 +2551,8 @@ void RemoveRefToObject(uint32_t id)
 	}
 	else
 	{
+		if (id >= 4870 && id <= 4880)
+			Com_Printf(CON_CHANNEL_SERVER, "T4 variable RemoveRefToObject %u: refcount already zero, clear/free.\n", id);
 		if (entryValue->nextSibling)
 			ClearObject(id);
 		FreeVariable(id);
@@ -3231,7 +3245,7 @@ void  Scr_CheckLeaks(void)
 	if (!scrStringDebugGlob || !scrStringDebugGlob->ignoreLeaks)
 	{
 		Scr_CheckLeakRange(1u, 0x8001u);
-		Scr_CheckLeakRange(VARIABLELIST_CHILD_BEGIN, 0x18000u);
+		Scr_CheckLeakRange(VARIABLELIST_CHILD_BEGIN, VARIABLELIST_TOTAL_SIZE);
 		iassert(!scrVarPub.totalObjectRefCount);
 		iassert(!scrVarPub.totalVectorRefCount);
 		iassert(!scrVarPub.ext_threadcount);
@@ -3239,7 +3253,7 @@ void  Scr_CheckLeaks(void)
 	if (scrVarDebugPub)
 	{
 		bLeak = 0;
-		for (id = 0; id < 0x18000; ++id)
+		for (id = 0; id < VARIABLELIST_TOTAL_SIZE; ++id)
 		{
 			if (scrVarDebugPub->leakCount[id])
 				bLeak = 1;
@@ -3247,7 +3261,7 @@ void  Scr_CheckLeaks(void)
 		if (bLeak)
 		{
 			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "leak:\n");
-			for (ida = 0; ida < 0x18000; ++ida)
+			for (ida = 0; ida < VARIABLELIST_TOTAL_SIZE; ++ida)
 			{
 				if (scrVarDebugPub->leakCount[ida])
 					Com_Printf(CON_CHANNEL_PARSERSCRIPT, "%d, %d\n", ida, scrVarDebugPub->leakCount[ida]);
@@ -3319,7 +3333,7 @@ uint32_t  FindVariableIndexInternal2(uint32_t name, uint32_t index)
 	iassert(!(name & ~VAR_NAME_LOW_MASK));
 	bcassert(index, VARIABLELIST_CHILD_SIZE);
 	entry = &scrVarGlob.variableList[index + VARIABLELIST_CHILD_BEGIN];
-	iassert(entry->hash.id < 0xFFFEu);
+	iassert(entry->hash.id < VARIABLELIST_CHILD_SIZE);
 	entryValue = &scrVarGlob.variableList[entry->hash.id + VARIABLELIST_CHILD_BEGIN];
 	if ((entryValue->w.status & 0x60) == 0x40)
 	{
@@ -3349,21 +3363,27 @@ uint32_t FindVariableIndexInternal(uint32_t parentId, uint32_t name)
 	iassert((scrVarGlob.variableList[parentId + 1].w.status & VAR_STAT_MASK) == VAR_STAT_EXTERNAL);
 	iassert(IsObject(&scrVarGlob.variableList[parentId + 1]));
 
-	return FindVariableIndexInternal2(name, (parentId + FACTOR101 * name) % 0xFFFD + 1);
+	return FindVariableIndexInternal2(name, (parentId + FACTOR101 * name) % VARIABLELIST_CHILD_HASH + 1);
 }
 
-unsigned short  AllocVariable(void)
+uint32_t AllocVariable(void)
 {
 	VariableValueInternal* entry; // [esp+0h] [ebp-14h]
-	uint16_t newIndex; // [esp+4h] [ebp-10h]
-	uint16_t next; // [esp+8h] [ebp-Ch]
-	uint16_t index; // [esp+Ch] [ebp-8h]
+	uint32_t newIndex; // [esp+4h] [ebp-10h]
+	uint32_t next; // [esp+8h] [ebp-Ch]
+	uint32_t index; // [esp+Ch] [ebp-8h]
 	VariableValueInternal* entryValue; // [esp+10h] [ebp-4h]
 
 	index = scrVarGlob.variableList[1].u.next;
 
 	if (!scrVarGlob.variableList[1].u.next)
+	{
+		Com_Printf(CON_CHANNEL_DONT_FILTER,
+			"Script parent-object allocator exhausted: objects %u/%u, values %u/%u.\n",
+		scrVarPub.numScriptObjects, SCR_MAX_SCRIPT_OBJECTS,
+		scrVarPub.numScriptValues, SCR_MAX_SCRIPT_VALUES);
 		Scr_TerminalError("exceeded maximum number of script variables");
+	}
 
 	entry = &scrVarGlob.variableList[index + 1];
 	entryValue = &scrVarGlob.variableList[entry->hash.id + 1];
@@ -3413,6 +3433,9 @@ void  FreeVariable(uint32_t id)
 	uint32_t index; // [esp+8h] [ebp-4h]
 
 	iassert(id > 0 && id < VARIABLELIST_PARENT_SIZE);
+	if (id >= 4870 && id <= 4880)
+		Com_Printf(CON_CHANNEL_SERVER, "T4 variable FreeVariable %u: begin; leak %d objects %u.\n",
+			id, scrVarDebugPub ? scrVarDebugPub->leakCount[VARIABLELIST_PARENT_BEGIN + id] : -1, scrVarPub.numScriptObjects);
 
 	--scrVarPub.totalObjectRefCount;
 
@@ -3434,6 +3457,9 @@ void  FreeVariable(uint32_t id)
 	entryValue = &scrVarGlob.variableList[id + 1];
 	iassert(((entryValue->w.status & VAR_STAT_MASK) == VAR_STAT_EXTERNAL));
 	index = entryValue->v.next;
+	if (id >= 4870 && id <= 4880)
+		Com_Printf(CON_CHANNEL_SERVER, "T4 variable FreeVariable %u: free-list index %u status 0x%08x.\n",
+			id, index, entryValue->w.status);
 	entry = &scrVarGlob.variableList[index + 1];
 	iassert(entry->hash.id == id);
 	iassert(!entry->hash.u.prev);
@@ -3739,7 +3765,7 @@ uint32_t  GetNewVariableIndexInternal3(uint32_t parentId, uint32_t name, uint32_
 	int type; // [esp+34h] [ebp-14h]
 	VariableValueInternal* newEntry; // [esp+38h] [ebp-10h]
 	VariableValue value; // [esp+3Ch] [ebp-Ch]
-	uint16_t id; // [esp+44h] [ebp-4h]
+		uint32_t id; // [esp+44h] [ebp-4h]
 	uint32_t prevSiblingIndex;
 	uint32_t nextSiblingIndex;
 
@@ -3756,7 +3782,13 @@ uint32_t  GetNewVariableIndexInternal3(uint32_t parentId, uint32_t name, uint32_
 				index = scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN].u.next;
 
 				if (!index)
+				{
+					Com_Printf(CON_CHANNEL_DONT_FILTER,
+						"Script child-value allocator exhausted in HEAD relocation: values %u/%u, objects %u/%u.\n",
+						scrVarPub.numScriptValues, SCR_MAX_SCRIPT_VALUES,
+						scrVarPub.numScriptObjects, SCR_MAX_SCRIPT_OBJECTS);
 					Scr_TerminalError("exceeded maximum number of script variables");
+				}
 
 				iassert(index > 0 && index < VARIABLELIST_CHILD_SIZE);
 
@@ -3800,7 +3832,13 @@ uint32_t  GetNewVariableIndexInternal3(uint32_t parentId, uint32_t name, uint32_
 				newIndex = scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN].u.next;
 
 				if (!newIndex)
+				{
+					Com_Printf(CON_CHANNEL_DONT_FILTER,
+						"Script child-value allocator exhausted in movable relocation: values %u/%u, objects %u/%u.\n",
+						scrVarPub.numScriptValues, SCR_MAX_SCRIPT_VALUES,
+						scrVarPub.numScriptObjects, SCR_MAX_SCRIPT_OBJECTS);
 					Scr_TerminalError("exceeded maximum number of script variables");
+				}
 
 				newEntry = &scrVarGlob.variableList[newIndex + VARIABLELIST_CHILD_BEGIN];
 				newEntryValue = &scrVarGlob.variableList[newEntry->hash.id + VARIABLELIST_CHILD_BEGIN];
@@ -3990,13 +4028,13 @@ uint32_t  GetNewVariableIndexReverseInternal2(uint32_t parentId, uint32_t name, 
 uint32_t  GetNewVariableIndexInternal(uint32_t parentId, uint32_t name)
 {
 	iassert(!FindVariableIndexInternal(parentId, name));
-	return GetNewVariableIndexInternal2(parentId, name, (parentId + FACTOR101 * name) % 0xFFFD + 1);
+	return GetNewVariableIndexInternal2(parentId, name, (parentId + FACTOR101 * name) % VARIABLELIST_CHILD_HASH + 1);
 }
 
 uint32_t  GetNewVariableIndexReverseInternal(uint32_t parentId, uint32_t name)
 {
 	iassert(!FindVariableIndexInternal(parentId, name));
-	return GetNewVariableIndexReverseInternal2(parentId, name, (parentId + FACTOR101 * name) % 0xFFFD + 1);
+	return GetNewVariableIndexReverseInternal2(parentId, name, (parentId + FACTOR101 * name) % VARIABLELIST_CHILD_HASH + 1);
 }
 
 void  MakeVariableExternal(uint32_t index, VariableValueInternal* parentValue)
@@ -4084,12 +4122,21 @@ void  FreeChildValue(uint32_t parentId, uint32_t id)
 	uint32_t index; // [esp+14h] [ebp-Ch]
 
 	entryValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
+	if (parentId >= 4870 && parentId <= 4880)
+	{
+		Com_Printf(CON_CHANNEL_SERVER,
+			"T4 variable FreeChildValue parent %u child %u status 0x%08x index %u type %u.\n",
+			parentId, id, entryValue->w.status, entryValue->v.index, entryValue->w.status & 0x1F);
+		Com_Printf(CON_CHANNEL_SERVER, "T4 variable FreeChildValue child %u payload %u.\n", id, entryValue->u.u.intValue);
+	}
 
 	iassert((entryValue->w.status & VAR_STAT_MASK) == VAR_STAT_EXTERNAL);
 	iassert(!IsObject(entryValue));
 	iassert(scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN + entryValue->v.index].hash.id == id);
 
 	RemoveRefToValue(entryValue->w.status & 0x1F, entryValue->u.u);
+	if (parentId >= 4870 && parentId <= 4880)
+		Com_Printf(CON_CHANNEL_SERVER, "T4 variable FreeChildValue parent %u child %u value released.\n", parentId, id);
 
 	iassert(id > 0 && id < VARIABLELIST_CHILD_SIZE);
 
@@ -4180,6 +4227,9 @@ void  ClearObjectInternal(uint32_t parentId)
 			id = nextId;
 			nextSibling = scrVarGlob.variableList[nextId + VARIABLELIST_CHILD_BEGIN].nextSibling;
 			nextId = scrVarGlob.variableList[nextSibling + VARIABLELIST_CHILD_BEGIN].hash.id;
+			if (parentId >= 4870 && parentId <= 4880)
+				Com_Printf(CON_CHANNEL_SERVER, "T4 variable clear object %u: child %u sibling %u next %u.\n",
+					parentId, id, nextSibling, nextId);
 			FreeChildValue(parentId, id);
 		} while (nextSibling);
 	}

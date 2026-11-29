@@ -171,7 +171,20 @@ void SL_ShutdownSystem(uint32_t user)
 			if ((scrStringGlob.hashTable[hash].status_next & HASH_STAT_MASK) == 0)
 				break;
 
-			RefString* refStr = GetRefString(scrStringGlob.hashTable[hash].u.prev);
+			const uint32_t stringValue = scrStringGlob.hashTable[hash].u.prev;
+			if (stringValue == 0 || stringValue >= MEMORY_NODE_COUNT)
+			{
+				Com_Printf(CON_CHANNEL_SYSTEM,
+					"SL_ShutdownSystem found invalid script-string handle %u at hash %u (status 0x%04x, user %u).\n",
+					stringValue, hash, scrStringGlob.hashTable[hash].status_next, user);
+				Com_Error(ERR_FATAL,
+					"SL_ShutdownSystem: invalid script-string handle %u at hash %u (status 0x%04x, user %u)",
+					stringValue, hash, scrStringGlob.hashTable[hash].status_next, user);
+				Sys_LeaveCriticalSection(CRITSECT_SCRIPT_STRING);
+				return;
+			}
+
+			RefString* refStr = GetRefString(stringValue);
 
 			if (((uint8_t)user & refStr->user) == 0)
 				break;

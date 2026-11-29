@@ -123,6 +123,8 @@ namespace
 
         if (source.penetrateType < PENETRATE_TYPE_NONE || source.penetrateType >= PENETRATE_TYPE_COUNT
             || source.offhandClass < OFFHAND_CLASS_NONE || source.offhandClass >= OFFHAND_CLASS_COUNT
+            || source.ammoCounterClip < AMMO_COUNTER_CLIP_NONE
+            || source.ammoCounterClip >= AMMO_COUNTER_CLIP_COUNT
             || source.stance < WEAPSTANCE_STAND || source.stance >= WEAPSTANCE_NUM
             || source.locationDamageMultipliers.size()
                 != sizeof(((WeaponDef *)nullptr)->locationDamageMultipliers) / sizeof(float))
@@ -196,6 +198,7 @@ namespace
         out->inventoryType = inventoryType;
         out->fireType = fireType;
         out->offhandClass = static_cast<OffhandClass>(source.offhandClass);
+        out->ammoCounterClip = static_cast<ammoCounterClipType_t>(source.ammoCounterClip);
         out->stance = static_cast<weapStance_t>(source.stance);
         out->playerAnimType = source.playerAnimType;
         out->iStartAmmo = source.script.startAmmo;

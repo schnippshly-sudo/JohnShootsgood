@@ -2947,6 +2947,9 @@ void __cdecl Path_RelinquishNode(sentient_s *claimer, int timeUntilRelinquished)
     }
     node->dynamic.iFreeTime = newFreeTime;
     PathNodeOwner(&node->dynamic).setSentient(newOwner);
+    if (claimActor && DB_IsT4CoopSession() && Dvar_GetBool("ai_traceCover"))
+        Com_Printf(CON_CHANNEL_SERVER, "Cover release: actor %d node %u cooldown %d ms\n",
+            claimer->ent->s.number, Path_ConvertNodeToIndex(node), timeUntilRelinquished);
     for ( i = 0; i < 2 && node->constant.wOverlapNode[i] >= 0; ++i )
     {
         otherNode = &gameWorldCurrent->path.nodes[node->constant.wOverlapNode[i]];

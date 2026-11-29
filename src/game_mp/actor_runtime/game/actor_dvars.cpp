@@ -73,6 +73,7 @@ static const char *s_actorEntInfoTextNames[] = { "all", "brief", "combat", "move
 
 void T4Actor_RegisterDvars()
 {
+    Dvar_RegisterBool("ai_traceCover", false, 0, "Log actor cover claims and sampled movement toward claimed nodes");
     // Path/actor controls follow KisakCOD SP and BO1 MP registration defaults.
     // g_connectpaths remains off in the retail fastfile runtime.
     g_spawnai = Dvar_RegisterBool("g_spawnai", true, 0xA2u, "Enable AI spawning");

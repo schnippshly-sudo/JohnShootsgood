@@ -21,6 +21,7 @@
 #include <script/scr_vm.h>
 #include "actor_threat.h"
 #include <script/scr_const.h>
+#include <qcommon/session_roster.h>
 #include "g_vehicle_path.h"
 #include "turret.h"
 #include "actor_event_listeners.h"
@@ -1188,6 +1189,9 @@ void __cdecl G_InitGame(
             Com_Error(ERR_DROP, "Save game saved with different script files");
     }
     ProfLoad_End();
+    // The legacy campaign player/client arrays remain fixed-size; clear only the
+    // mode-neutral ownership table before the new server session connects slot 0.
+    session::GetSessionRoster().Reset();
     memset(g_entities, 0, sizeof(g_entities));
     level.gentities = g_entities;
     g_entities[ENTITYNUM_NONE].flags |= FL_OBSTACLE;
@@ -1305,6 +1309,7 @@ void __cdecl G_ShutdownGame(int clearScripts)
     if (!G_LoadErrorCleanup())
         EntHandle::Shutdown();
     SV_track_shutdown();
+    session::GetSessionRoster().Reset();
 }
 
 void G_ChangeLevel()
@@ -2530,11 +2535,19 @@ int __cdecl G_RunFrame(ServerFrameExtent extent, int timeCap)
     {
         PROF_SCOPED("update client");
 
-        for (int i = 0; i < level.maxclients; i++)
+        session::SessionRoster &roster = session::GetSessionRoster();
+        for (int i = 0; i < roster.ActiveCount(); ++i)
         {
-            gentity_s *ent = &g_entities[i];
+            session::Participant participant{};
+            if (!roster.GetActiveAt(i, &participant)
+                || !participant.hasEntity
+                || participant.entity.value < 0
+                || participant.entity.value >= MAX_GENTITIES)
+                continue;
 
-            if (ent->r.inuse)
+            gentity_s *ent = &g_entities[participant.entity.value];
+
+            if (ent->r.inuse && ent->client)
             {
                 HudElem_UpdateClient(ent->client);
                 ClientEndFrame(ent);
@@ -2609,7 +2622,13 @@ void __cdecl G_LoadLevel()
     }
     {
         PROF_SCOPED("ClientBegin");
-        ClientBegin(0);
+        session::SessionRoster &roster = session::GetSessionRoster();
+        for (int i = 0; i < roster.ActiveCount(); ++i)
+        {
+            session::Participant participant{};
+            if (roster.GetActiveAt(i, &participant) && participant.hasServerSlot)
+                ClientBegin(participant.serverSlot.value);
+        }
     }
     {
         PROF_SCOPED("G_LoadStructs");

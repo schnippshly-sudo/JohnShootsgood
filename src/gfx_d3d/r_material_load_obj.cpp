@@ -2578,6 +2578,9 @@ char __cdecl Material_DefaultConstantSourceFromTable(
     char v5; // al
     uint32_t sourceIndex; // [esp+1Ch] [ebp-8h]
 
+    if (!constantName || !indexRange || !sourceTable || !argSource)
+        return 0;
+
     for (sourceIndex = 0; ; ++sourceIndex)
     {
         if (!sourceTable[sourceIndex].name)

@@ -1079,6 +1079,22 @@ void __cdecl PlayerCmd_isbot(scr_entref_t entref)
     Scr_AddBool(player && BotCommand_IsBot(player->s.number));
 }
 
+void __cdecl PlayerCmd_ishost(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player)
+    {
+        Scr_AddBool(false);
+        return;
+    }
+
+    const int clientNum = player->s.number;
+    const bool isLoopbackHost = clientNum >= 0 && clientNum < sv_maxclients->current.integer
+        && svs.clients
+        && svs.clients[clientNum].header.netchan.remoteAddress.type == NA_LOOPBACK;
+    Scr_AddBool(isLoopbackHost);
+}
+
 void __cdecl PlayerCmd_getAngles(scr_entref_t entref)
 {
     const char *v1; // eax
@@ -3881,7 +3897,7 @@ void __cdecl PlayerCmd_SetRank(scr_entref_t entref)
     }
 }
 
-const BuiltinMethodDef methods[87] =
+const BuiltinMethodDef methods[88] =
 {
   { "giveweapon", &PlayerCmd_giveWeapon, 0 },
   { "takeweapon", &PlayerCmd_takeWeapon, 0 },
@@ -3973,6 +3989,7 @@ const BuiltinMethodDef methods[87] =
   { "botaction", &PlayerCmd_botaction, 0 },
   { "botstop", &PlayerCmd_botstop, 0 },
   { "botmovement", &PlayerCmd_botmovement, 0 },
+  { "ishost", &PlayerCmd_ishost, 0 },
   { "isbot", &PlayerCmd_isbot, 0 }
 }; // idb
 

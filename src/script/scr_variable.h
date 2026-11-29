@@ -68,10 +68,17 @@ enum scr_classnum_t
 
 #define MAX_ARRAYINDEX 0x800000
 
-#define VARIABLELIST_CHILD_SIZE 0xFFFE
+#define VARIABLELIST_CHILD_SIZE 0x7FFFE
 #define VARIABLELIST_CHILD_BEGIN 0x8002 // 32770 // XBOX(0x6000) // 
 #define VARIABLELIST_PARENT_BEGIN 1
 #define VARIABLELIST_PARENT_SIZE 0x8000
+#define VARIABLELIST_TOTAL_SIZE (VARIABLELIST_CHILD_BEGIN + VARIABLELIST_CHILD_SIZE)
+#define VARIABLELIST_CHILD_HASH (VARIABLELIST_CHILD_SIZE - 1)
+
+// Keep the VM guards aligned with the fixed pools backing script values and
+// objects. Child IDs use 32-bit links and a four-times-larger pool.
+constexpr uint32_t SCR_MAX_SCRIPT_VALUES = VARIABLELIST_CHILD_SIZE - 1;
+constexpr uint32_t SCR_MAX_SCRIPT_OBJECTS = VARIABLELIST_PARENT_SIZE - 1;
 
 #define VAR_NAME_HIGH_MASK 0xFFFFFF00
 
@@ -138,37 +145,38 @@ struct VariableValue // sizeof=0x8
 };
 static_assert(sizeof(VariableValue) == 0x8);
 
-union ObjectInfo_u // sizeof=0x2
+union ObjectInfo_u // sizeof=0x4
 {                                       // ...
     uint16_t size;
     uint16_t entnum;
-    uint16_t nextEntId;
-    uint16_t self;
+    uint32_t nextEntId;
+    uint32_t self;
 };
-static_assert(sizeof(ObjectInfo_u) == 0x2);
+static_assert(sizeof(ObjectInfo_u) == 0x4);
 
-struct ObjectInfo // sizeof=0x4
+struct ObjectInfo // sizeof=0x8
 {                                       // ...
     uint16_t refCount;
+    uint16_t padding;
     ObjectInfo_u u;
 };
-static_assert(sizeof(ObjectInfo) == 0x4);
+static_assert(sizeof(ObjectInfo) == 0x8);
 
-union Variable_u // sizeof=0x2
+union Variable_u // sizeof=0x4
 {                                       // ...
-    uint16_t prev;
-    uint16_t prevSibling;
+    uint32_t prev;
+    uint32_t prevSibling;
 };
-static_assert(sizeof(Variable_u) == 0x2);
+static_assert(sizeof(Variable_u) == 0x4);
 
-struct Variable // sizeof=0x4
+struct Variable // sizeof=0x8
 {                                       // ...
-    uint16_t id;                // ...
+    uint32_t id;                // ...
     Variable_u u;                       // ...
 };
-static_assert(sizeof(Variable) == 0x4);
+static_assert(sizeof(Variable) == 0x8);
 
-union VariableValueInternal_u // sizeof=0x4
+union VariableValueInternal_u // sizeof=0x8
 {                                       // ...
     operator int()
     {
@@ -183,11 +191,11 @@ union VariableValueInternal_u // sizeof=0x4
         u.intValue = 0;
     }
 
-    uint16_t next;
+    uint32_t next;
     VariableUnion u;
     ObjectInfo o;
 };
-static_assert(sizeof(VariableValueInternal_u) == 0x4);
+static_assert(sizeof(VariableValueInternal_u) == 0x8);
 
 union VariableValueInternal_w // sizeof=0x4
 {                                       // ...
@@ -201,41 +209,43 @@ union VariableValueInternal_w // sizeof=0x4
 };
 static_assert(sizeof(VariableValueInternal_w) == 0x4);
 
-union VariableValueInternal_v // sizeof=0x2
+union VariableValueInternal_v // sizeof=0x4
 {                                       // ...
-    uint16_t next;
-    uint16_t index;
+    uint32_t next;
+    uint32_t index;
 };
-static_assert(sizeof(VariableValueInternal_v) == 0x2);
+static_assert(sizeof(VariableValueInternal_v) == 0x4);
 
-struct VariableValueInternal // sizeof=0x10
+struct VariableValueInternal // sizeof=0x1C
 {                                       // ...
     Variable hash;                      // ...
     VariableValueInternal_u u;          // ...
     VariableValueInternal_w w;          // ...
     VariableValueInternal_v v;          // ...
-    uint16_t nextSibling;       // ...
+    uint32_t nextSibling;       // ...
 };
-static_assert(sizeof(VariableValueInternal) == 0x10);
+static_assert(sizeof(VariableValueInternal) == 0x1C);
 
-struct scrVarDebugPub_t // sizeof=0xE0004
+struct scrVarDebugPub_t // expanded T4-compatible child pool
 {                                       // ...
-    const char* varUsage[0x18000];
-    uint16_t extRefCount[0x8000];
-    uint16_t refCount[0x8000];
-    int leakCount[0x18000];
+    const char* varUsage[VARIABLELIST_TOTAL_SIZE];
+    // These tables are indexed by variable-list IDs, including child values.
+    // Keep them sized with the expanded child pool or debug builds can corrupt
+    // memory as soon as an allocated child ID crosses the legacy 16-bit range.
+    uint16_t extRefCount[VARIABLELIST_CHILD_SIZE];
+    uint16_t refCount[VARIABLELIST_CHILD_SIZE];
+    int leakCount[VARIABLELIST_TOTAL_SIZE];
     bool dummy;
     // padding byte
     // padding byte
     // padding byte
 };
-static_assert(sizeof(scrVarDebugPub_t) == 0xE0004);
 
-struct scrVarGlob_t // sizeof=0x180000
+struct scrVarGlob_t // expanded script-variable pools
 {                                       // ...
-    VariableValueInternal variableList[0x18000]; // ...
+    VariableValueInternal variableList[VARIABLELIST_TOTAL_SIZE]; // ...
 };
-static_assert(sizeof(scrVarGlob_t) == 0x180000);
+static_assert(sizeof(scrVarGlob_t) == VARIABLELIST_TOTAL_SIZE * sizeof(VariableValueInternal));
 
 struct scr_entref_t // sizeof=0x4
 {                                       // ...
@@ -470,7 +480,7 @@ int VariableInfoCountCompare(_DWORD* info1, _DWORD* info2);
 int VariableInfoFileLineCompare(_DWORD* info1, _DWORD* info2);
 uint32_t  FindVariableIndexInternal2(uint32_t name, uint32_t index);
 uint32_t FindVariableIndexInternal(uint32_t parentId, uint32_t name);
-unsigned short  AllocVariable(void);
+uint32_t  AllocVariable(void);
 void  FreeVariable(uint32_t id);
 uint32_t  AllocEntity(uint32_t classnum, unsigned short entnum);
 float*  Scr_AllocVector(void);

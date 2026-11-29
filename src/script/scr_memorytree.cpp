@@ -5,6 +5,7 @@
 #include <win32/win_local.h>
 #include <qcommon/qcommon.h>
 #include <cstdint>
+#include <intrin.h>
 #include <universal/profile.h>
 
 scrMemTreePub_t scrMemTreePub;
@@ -193,6 +194,16 @@ void MT_FreeIndex(uint32_t nodeNum, int numBytes)
 
     PROF_SCOPED("scriptMemory");
 
+    // Catch bad string/VM allocation handles at the point they are returned,
+    // before the allocator mutates its accounting or free lists. The caller
+    // address makes map-teardown corruption actionable in the runtime map.
+    if (nodeNum == 0 || nodeNum >= MEMORY_NODE_COUNT)
+    {
+        Com_Error(ERR_FATAL, "MT_FreeIndex: invalid node %u, size %d, caller %p",
+            nodeNum, numBytes, _ReturnAddress());
+        return;
+    }
+
     size = MT_GetSize(numBytes);
 
     iassert(size >= 0 && size <= MEMORY_NODE_BITS);
@@ -324,9 +335,26 @@ bool __cdecl MT_RemoveMemoryNode(int oldNode, uint32_t size)
 
 void MT_Free(byte* p, int numBytes)
 {
-	iassert(((MemoryNode*)p - scrMemTreeGlob.nodes >= 0 && (MemoryNode*)p - scrMemTreeGlob.nodes < MEMORY_NODE_COUNT));
+    // Empty VM buffers can reach cleanup with no backing allocation. Match
+    // free(nullptr) semantics instead of deriving a bogus node index from 0.
+    if (!p)
+        return;
 
-    MT_FreeIndex((MemoryNode *)p - scrMemTreeGlob.nodes, numBytes);
+    const uintptr_t address = reinterpret_cast<uintptr_t>(p);
+    const uintptr_t base = reinterpret_cast<uintptr_t>(&scrMemTreeGlob.nodes[0]);
+    const uintptr_t limit = reinterpret_cast<uintptr_t>(&scrMemTreeGlob.nodes[MEMORY_NODE_COUNT]);
+    if (address < base || address >= limit
+        || (address - base) % sizeof(MemoryNode) != 0 || numBytes <= 0)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "MT_Free rejected pointer %p, bytes %d, node offset %lld, caller %p.\n",
+            p, numBytes, static_cast<long long>((static_cast<int64_t>(address) - static_cast<int64_t>(base)) / sizeof(MemoryNode)),
+            _ReturnAddress());
+        Com_Error(ERR_FATAL, "MT_Free: invalid pointer %p, bytes %d, caller %p", p, numBytes, _ReturnAddress());
+        return;
+    }
+
+    MT_FreeIndex(static_cast<uint32_t>((address - base) / sizeof(MemoryNode)), numBytes);
 }
 
 int MT_GetSize(int numBytes)
@@ -395,6 +423,15 @@ void MT_AddMemoryNode(int newNode, int size)
     int score;
 
     iassert(size >= 0 && size <= MEMORY_NODE_BITS);
+    if (newNode <= 0 || newNode >= MEMORY_NODE_COUNT || size < 0 || size > MEMORY_NODE_BITS)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "MT_AddMemoryNode rejected node %d, size %d, caller %p.\n",
+            newNode, size, _ReturnAddress());
+        Com_Error(ERR_FATAL, "MT_AddMemoryNode: invalid free-list node %d, size %d, caller %p",
+            newNode, size, _ReturnAddress());
+        return;
+    }
 
     parentNode = &scrMemTreeGlob.head[size];
     node = (uint16_t)*parentNode;
@@ -406,6 +443,11 @@ void MT_AddMemoryNode(int newNode, int size)
         level = MEMORY_NODE_COUNT;
         do
         {
+            if (node <= 0 || node >= MEMORY_NODE_COUNT)
+            {
+                Com_Error(ERR_FATAL, "MT_AddMemoryNode: corrupt free-list link %d for node %d, size %d", node, newNode, size);
+                return;
+            }
             iassert(newNode != node);
             score = MT_GetScore(node);
 

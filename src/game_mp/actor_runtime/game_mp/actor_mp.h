@@ -54,6 +54,7 @@ struct T4ActorScriptExtension
     float engageMaxDist;
     float engageMaxFalloffDist;
     bool bTanning;
+    bool skipBloodImpacts;
     bool hasScriptGoalAngles;
     T4ActorScriptedAnimState scriptedAnim;
 };

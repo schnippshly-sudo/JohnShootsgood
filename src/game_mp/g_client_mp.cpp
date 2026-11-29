@@ -349,6 +349,7 @@ void __cdecl ClientClearFields(gclient_s *client)
 
 void __cdecl ClientBegin(int32_t clientNum)
 {
+    extern void G_T4_SendCampaignObjectives(int clientNum);
     gclient_s *client; // [esp+0h] [ebp-4h]
 
     client = &level.clients[clientNum];
@@ -356,6 +357,7 @@ void __cdecl ClientBegin(int32_t clientNum)
     client->ps.pm_type = PM_SPECTATOR;
     CalculateRanks();
     Scr_Notify(&g_entities[clientNum], scr_const.begin, 0);
+    G_T4_SendCampaignObjectives(clientNum);
     if (svs.clients[clientNum].bIsTestClient)
     {
         Com_Printf(CON_CHANNEL_SERVER,

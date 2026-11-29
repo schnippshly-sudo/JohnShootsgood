@@ -478,8 +478,6 @@ int ModeForMap(const char *mapName)
 	if (_stricmp(mapName, "mp_crash") == 0)
 		return KISAK_UNIFIED_MODE_MP;
 	const auto kind = T4ClassifyRetailMap(mapName);
-	if (kind == T4RetailMapKind::Campaign)
-		return KISAK_UNIFIED_MODE_SP;
 	if (kind != T4RetailMapKind::Unknown)
 		return KISAK_UNIFIED_MODE_MP;
 	return 0;
