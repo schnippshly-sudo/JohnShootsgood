@@ -46,7 +46,8 @@ struct KisakUnifiedRuntimeApi
 		BOOL *truncated, char *output, uint32_t outputCapacity);
 	BOOL(__cdecl *requestFrameCapture)(uint64_t requestId);
 	BOOL(__cdecl *getFrameCapture)(uint64_t requestId, uint8_t *pixels, uint32_t pixelCapacity,
-		uint32_t *requiredBytes, uint32_t *width, uint32_t *height, uint32_t *frameNumber, BOOL *succeeded);
+		uint32_t *requiredBytes, uint32_t *width, uint32_t *height, uint32_t *frameNumber, BOOL *succeeded,
+		BOOL *presentSucceeded, BOOL *frontBufferCaptured, int32_t *presentResult);
 };
 
 extern "C" __declspec(dllexport) const KisakUnifiedRuntimeApi *__cdecl KisakUnifiedGetRuntimeApi();

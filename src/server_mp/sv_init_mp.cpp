@@ -51,6 +51,7 @@ const dvar_t *sv_wwwBaseURL;
 const dvar_t *sv_wwwDlDisconnected;
 const dvar_t *sv_loadMyChanges;
 const dvar_t *sv_clientArchive;
+const dvar_t *sv_iw3CampaignProtocolVerbose;
 
 namespace
 {
@@ -79,6 +80,20 @@ void __cdecl SV_SetConfigstring(int index, const char *val)
 
     if ((uint32_t)index >= 0x98A)
         Com_Error(ERR_DROP, "SV_SetConfigstring: bad index %i", index);
+
+    if (index == CS_SYSTEMINFO && val && sv_iw3CampaignProtocolVerbose
+        && sv_iw3CampaignProtocolVerbose->current.enabled
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        const char *oldSystemInfo = sv.configstrings[index]
+            ? SL_ConvertToString(sv.configstrings[index]) : "";
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 campaign systeminfo configstring write: serverId=%d oldLen=%u newLen=%u oldId='%s' newId='%s'\n",
+            sv_serverId_value, (unsigned)strlen(oldSystemInfo), (unsigned)strlen(val),
+            Info_ValueForKey(oldSystemInfo, "sv_serverid"),
+            Info_ValueForKey(val, "sv_serverid"));
+        Com_FlushLogFile(true);
+    }
 
     if (sv.configstrings[index])
     {
@@ -233,11 +248,15 @@ void __cdecl SV_CreateBaseline()
     float *absmin; // [esp+10h] [ebp-10h]
     gentity_s *svent; // [esp+18h] [ebp-8h]
     int entnum; // [esp+1Ch] [ebp-4h]
+    const bool iw3Campaign = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
 
     for (entnum = 1; entnum < sv.num_entities; ++entnum)
     {
         svent = SV_GentityNum(entnum);
-        if (svent->r.linked)
+        // Campaign-only script FX markers can be authored far outside the
+        // playable volume. They are server script helpers, marked SVF_NOCLIENT
+        // during spawn, and must not be encoded into the initial MP baseline.
+        if (svent->r.linked && !(iw3Campaign && (svent->r.svFlags & 1u)))
         {
             svent->s.number = entnum;
             memcpy(&sv.svEntities[entnum].baseline, svent, 0xF4u);
@@ -626,12 +645,12 @@ void __cdecl SV_SpawnServer(char *mapname)
             PROF_SCOPED("Load IW3 campaign fastfiles");
             // Keep the ordinary MP player/type assets available to the MP
             // game type while replacing its current map with the campaign BSP.
-#ifdef KISAK_UNIFIED_RUNTIME
-            constexpr int campaignReplaceFlags = DB_ZONE_GAME | DB_ZONE_UNIFIED_FRONTEND;
-#else
             constexpr int campaignReplaceFlags = DB_ZONE_GAME;
-#endif
-            XZoneInfo campaignZones[] = {
+            // Cargo uses a retail SP Mark body not present in its own fastfile.
+            // Keep that model support zone scoped to this campaign map.
+            const bool cargoShip = !I_stricmp(mapname, "cargoship");
+            const bool bogB = !I_stricmp(mapname, "bog_b");
+            XZoneInfo commonCampaignZones[] = {
                 {"common", DB_ZONE_GAME, campaignReplaceFlags},
                 // CoD4's MP character assets are map dependencies rather than
                 // common_mp assets. Load a model-only support zone from the
@@ -643,9 +662,46 @@ void __cdecl SV_SpawnServer(char *mapname)
                 // CoD4 campaign shellshock definitions are content dependencies;
                 // keep them out of ordinary MP startup.
                 {"iw3_campaign_mp_models_shocks", DB_ZONE_COMMON, DB_ZONE_GAME},
-                {mapname, DB_ZONE_GAME, 0},
             };
-            DB_LoadXAssets(campaignZones, ARRAY_COUNT(campaignZones), 0);
+            if (cargoShip)
+            {
+                XZoneInfo campaignZones[] = {
+                    commonCampaignZones[0],
+                    commonCampaignZones[1],
+                    commonCampaignZones[2],
+                    commonCampaignZones[3],
+                    {"iw3_campaign_sp_cargoship_mark", DB_ZONE_COMMON, DB_ZONE_GAME},
+                    {"iw3_campaign_sp_cargoship_boris", DB_ZONE_COMMON, DB_ZONE_GAME},
+                    {mapname, DB_ZONE_GAME, 0},
+                };
+                DB_LoadXAssets(campaignZones, ARRAY_COUNT(campaignZones), 0);
+            }
+            else
+            {
+                if (bogB)
+                {
+                    XZoneInfo campaignZones[] = {
+                        commonCampaignZones[0],
+                        commonCampaignZones[1],
+                        commonCampaignZones[2],
+                        commonCampaignZones[3],
+                        {"iw3_xmodel_compatibility", DB_ZONE_COMMON, DB_ZONE_GAME},
+                        {mapname, DB_ZONE_GAME, 0},
+                    };
+                    DB_LoadXAssets(campaignZones, ARRAY_COUNT(campaignZones), 0);
+                }
+                else
+                {
+                    XZoneInfo campaignZones[] = {
+                        commonCampaignZones[0],
+                        commonCampaignZones[1],
+                        commonCampaignZones[2],
+                        commonCampaignZones[3],
+                        {mapname, DB_ZONE_GAME, 0},
+                    };
+                    DB_LoadXAssets(campaignZones, ARRAY_COUNT(campaignZones), 0);
+                }
+            }
             DB_SyncXAssets();
             DB_UpdateDebugZone();
         }
@@ -753,7 +809,13 @@ void __cdecl SV_SpawnServer(char *mapname)
     if (!IsFastFileLoad())
     {
         Com_GetBspFilename(filename, 0x40u, mapname);
-        Com_LoadSoundAliases(filename, "all_mp", SASYS_GAME);
+        // Unified runtime uses the MP server, but an IW3 campaign map must
+        // load the original SP alias scope so campaign-only voice/chatter
+        // aliases are present in the server configstrings and completion path.
+        const char *loadspecCurGame = DB_IsIW3CampaignSession(mapname) ? "all_sp" : "all_mp";
+        Com_LoadSoundAliases(filename, loadspecCurGame, SASYS_GAME);
+        if (DB_IsIW3CampaignSession(mapname))
+            Com_Printf(CON_CHANNEL_SOUND, "IW3 campaign server sound aliases loaded with %s scope.\n", loadspecCurGame);
     }
 
     {
@@ -913,6 +975,11 @@ void __cdecl SV_Init()
         DVAR_SERVERINFO | DVAR_ARCHIVE,
         "Prevent malicious lagging by flooding the server with commands");
     sv_showCommands = Dvar_RegisterBool("sv_showCommands", 0, 0, "Print client commands in the log file");
+    sv_iw3CampaignProtocolVerbose = Dvar_RegisterBool(
+        "sv_iw3CampaignProtocolVerbose",
+        false,
+        DVAR_NOFLAG,
+        "Log local IW3 campaign client protocol state before gamestate resends and transitions");
     sv_allowAnonymous = Dvar_RegisterBool("sv_allowAnonymous", 0, 4u, "Allow anonymous access");
     sv_disableClientConsole = Dvar_RegisterBool(
         "sv_disableClientConsole",

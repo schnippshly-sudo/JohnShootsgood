@@ -17,6 +17,7 @@
 #include <win32/win_local.h>
 #include <gfx_d3d/rb_uploadshaders.h>
 #include <gfx_d3d/r_image.h>
+#include <gfx_d3d/r_rendercmds.h>
 #include <universal/com_files.h>
 #include <game/game_public.h>
 #include <gfx_d3d/r_bsp.h>
@@ -2297,28 +2298,62 @@ bool __cdecl DB_OverrideAsset(uint32_t newZoneIndex, uint32_t existingZoneIndex)
         MyAssertHandler(".\\database\\db_registry.cpp", 2959, 0, "%s", "newZoneIndex");
     if (!existingZoneIndex)
         MyAssertHandler(".\\database\\db_registry.cpp", 2960, 0, "%s", "existingZoneIndex");
+
+    // Retained front-end zones are not an override priority for gameplay data.
+    // In particular, a ui material or image must not hide a map asset just
+    // because DB_ZONE_UNIFIED_FRONTEND has a larger bit value than DB_ZONE_GAME.
+    if (g_zones[newZoneIndex].flags == DB_ZONE_UNIFIED_FRONTEND
+        && (g_zones[existingZoneIndex].flags & DB_ZONE_GAME))
+        return false;
+    if (g_zones[existingZoneIndex].flags == DB_ZONE_UNIFIED_FRONTEND
+        && (g_zones[newZoneIndex].flags & DB_ZONE_GAME))
+        return true;
+
     return g_zones[newZoneIndex].flags >= g_zones[existingZoneIndex].flags;
 }
 
 void __cdecl DB_GetXAsset(XAssetType type, XAssetHeader header)
 {
     uint32_t assetEntryIndex; // [esp+4h] [ebp-14h]
+    uint32_t overrideEntryIndex;
     XAsset asset; // [esp+8h] [ebp-10h] BYREF
     const char *name; // [esp+10h] [ebp-8h]
     XAssetEntry *assetEntry; // [esp+14h] [ebp-4h]
+    XAssetEntry *overrideEntry;
 
     asset.type = type;
     asset.header = header;
     name = DB_GetXAssetName(&asset);
-    for (assetEntryIndex = db_hashTable[DB_HashForName(name, type)]; ; assetEntryIndex = assetEntry->nextHash)
+    for (assetEntryIndex = db_hashTable[DB_HashForName(name, type)]; assetEntryIndex;
+        assetEntryIndex = assetEntry->nextHash)
     {
-        if (!assetEntryIndex)
-            MyAssertHandler(".\\database\\db_registry.cpp", 3163, 0, "%s", "assetEntryIndex");
         assetEntry = &g_assetEntryPool[assetEntryIndex].entry;
-        if (assetEntry->asset.type == type && assetEntry->asset.header.xmodelPieces == header.xmodelPieces)
-            break;
+        if (assetEntry->asset.type != type)
+            continue;
+        if (assetEntry->asset.header.xmodelPieces == header.xmodelPieces)
+        {
+            assetEntry->inuse = 1;
+            return;
+        }
+
+        // Unified CoD4 frontends retain both ui and ui_mp. The inactive menu
+        // definitions live in an override entry, but their loaded MenuList
+        // still references them while DB_FreeUnusedResources marks zone assets.
+        // Search that chain too so the inactive frontend's menus stay resident.
+        for (overrideEntryIndex = assetEntry->nextOverride; overrideEntryIndex;
+            overrideEntryIndex = overrideEntry->nextOverride)
+        {
+            overrideEntry = &g_assetEntryPool[overrideEntryIndex].entry;
+            if (overrideEntry->asset.type == type
+                && overrideEntry->asset.header.xmodelPieces == header.xmodelPieces)
+            {
+                overrideEntry->inuse = 1;
+                return;
+            }
+        }
     }
-    assetEntry->inuse = 1;
+
+    MyAssertHandler(".\\database\\db_registry.cpp", 3163, 0, "%s", "assetEntryIndex");
 }
 
 void DB_PostLoadXZone()
@@ -3143,6 +3178,7 @@ void __cdecl DB_ReleaseXAssets()
 {
     uint32_t hash; // [esp+0h] [ebp-Ch]
     uint32_t assetEntryIndex; // [esp+4h] [ebp-8h]
+    uint32_t overrideAssetEntryIndex;
 
     if (!Sys_IsMainThread())
         MyAssertHandler(".\\database\\db_registry.cpp", 3998, 0, "%s", "Sys_IsMainThread()");
@@ -3153,7 +3189,17 @@ void __cdecl DB_ReleaseXAssets()
             assetEntryIndex;
             assetEntryIndex = g_assetEntryPool[assetEntryIndex].entry.nextHash)
         {
-            g_assetEntryPool[assetEntryIndex].entry.inuse = 0;
+            XAssetEntry *assetEntry = &g_assetEntryPool[assetEntryIndex].entry;
+            assetEntry->inuse = 0;
+            // DB_GetXAsset can mark a retained inactive frontend MenuList in
+            // an override chain. Com_Restart destroys all runtime references,
+            // so clear those marks too before the next zone-unload pass.
+            for (overrideAssetEntryIndex = assetEntry->nextOverride; overrideAssetEntryIndex;
+                overrideAssetEntryIndex = g_assetEntryPool[overrideAssetEntryIndex].entry.nextOverride)
+            {
+                XAssetEntry *overrideAssetEntry = &g_assetEntryPool[overrideAssetEntryIndex].entry;
+                overrideAssetEntry->inuse = 0;
+            }
         }
     }
 }
@@ -3379,6 +3425,49 @@ void DB_UnarchiveAssets()
 
     if (Sys_IsMainThread())
         R_ReleaseThreadOwnership();
+}
+
+void DB_UnloadXAssetsByFlags(int32_t zoneFreeFlags)
+{
+    bool unloadedZone = false;
+    uint32_t zoneIndex;
+
+    iassert(Sys_IsMainThread());
+    if (!g_zoneInited || !zoneFreeFlags)
+        return;
+
+    DB_SyncXAssets();
+    iassert(!g_archiveBuf);
+
+    for (int32_t i = g_zoneCount - 1; i >= 0; --i)
+    {
+        zoneIndex = g_zoneHandles[i];
+        if ((zoneFreeFlags & g_zones[zoneIndex].flags) == 0)
+            continue;
+
+        if (!unloadedZone)
+        {
+            unloadedZone = true;
+            DB_SyncExternalAssets();
+            DB_ArchiveAssets();
+            Sys_LockWrite(&db_hashCritSect);
+        }
+        DB_UnloadXZone(zoneIndex, true);
+    }
+
+    if (!unloadedZone)
+        return;
+
+    DB_FreeUnusedResources();
+    DB_UnloadXAssetsMemoryForZone(zoneFreeFlags, DB_ZONE_DEV);
+    DB_UnloadXAssetsMemoryForZone(zoneFreeFlags, DB_ZONE_LOAD);
+    DB_UnloadXAssetsMemoryForZone(zoneFreeFlags, DB_ZONE_MOD);
+    DB_UnloadXAssetsMemoryForZone(zoneFreeFlags, DB_ZONE_GAME);
+    DB_UnloadXAssetsMemoryForZone(zoneFreeFlags, DB_ZONE_COMMON);
+    DB_UnloadXAssetsMemoryForZone(zoneFreeFlags, DB_ZONE_COMMON_LOC);
+    DB_UnloadXAssetsMemoryForZone(zoneFreeFlags, DB_ZONE_UNIFIED_FRONTEND);
+    Sys_UnlockWrite(&db_hashCritSect);
+    DB_UnarchiveAssets();
 }
 
 void __cdecl DB_Cleanup()

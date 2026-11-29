@@ -1,0 +1,11 @@
+Source HEAD: 322d196bcd780e66c2de9c411c08475f7edef4f2 (tree dirty)
+Build command: C:\CODmashup\BuildTools\cmake-3.31.12-windows-x86_64\bin\cmake.exe --build C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122 --config Release --target KisakCOD-Unified --parallel 12
+Build exit code: 0
+Warnings were retained; no warning-suppression changes were made by this task.
+Deployment: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+KisakCOD-Unified.exe SHA-256: 00A653B7C2D1B0F19C2C4E94120F22A691A15C0BC86F3B92CB1EA83158CC54DA
+KisakCOD-MpRuntime.dll SHA-256: 5BF2BA807A17E1266BA2EE03FAA05C8E4B1371E9EA200F6D729A4CEE55B906B2
+mss32.dll SHA-256: 54BDD8E2E633E1C751E2D88AFB2810BBAF60C85E385F4B1EFC00DC08F7F80486
+KisakCOD-SpRuntime.dll present: False
+Checkpoint probe/archive/script graph sources in generated MP target: False
+The checkpoint experiment sources remain in the worktree, uncommitted, and are not included by the normal unified source manifests.

@@ -29,6 +29,15 @@ FxSystem fx_systemPool[1];
 FxSystemBuffers fx_systemBufferPool[1];
 FxMarksSystem fx_marksSystemPool[1];
 
+static void FX_AssertSupportedClientIndex(int32_t clientIndex)
+{
+#ifdef KISAK_MP
+    iassert(clientIndex >= 0 && clientIndex < MAX_LOCAL_CLIENTS);
+#else
+    iassert(clientIndex == 0);
+#endif
+}
+
 void __cdecl TRACK_fx_system()
 {
     track_static_alloc_internal(fx_systemPool, 2656, "fx_systemPool", 8);
@@ -43,27 +52,15 @@ XModel *__cdecl FX_RegisterModel(const char *modelName)
 
 FxSystem *__cdecl FX_GetSystem(int32_t clientIndex)
 {
-    if (clientIndex)
-        MyAssertHandler(
-            ".\\EffectsCore\\fx_system.cpp",
-            140,
-            0,
-            "%s\n\t(clientIndex) = %i",
-            "(clientIndex == 0)",
-            clientIndex);
+    FX_AssertSupportedClientIndex(clientIndex);
+    // The effect simulation and its pools are shared by all local views.
     return fx_systemPool;
 }
 
 FxSystemBuffers *__cdecl FX_GetSystemBuffers(int32_t clientIndex)
 {
-    if (clientIndex)
-        MyAssertHandler(
-            ".\\EffectsCore\\fx_system.cpp",
-            152,
-            0,
-            "%s\n\t(clientIndex) = %i",
-            "(clientIndex == 0)",
-            clientIndex);
+    FX_AssertSupportedClientIndex(clientIndex);
+    // Buffer ownership matches the single shared FxSystem above.
     return fx_systemBufferPool;
 }
 

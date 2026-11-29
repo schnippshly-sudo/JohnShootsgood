@@ -1,0 +1,840 @@
+diff --git a/scripts/launch-unified.ps1 b/scripts/launch-unified.ps1
+index 008c354..41ef6b1 100644
+--- a/scripts/launch-unified.ps1
++++ b/scripts/launch-unified.ps1
+@@ -5,9 +5,9 @@ param(
+ )
+ 
+ $ErrorActionPreference = 'Stop'
+-$runtime = 'C:\CODmashup\Runtime\JohnShootsgood'
+-$app = Join-Path $runtime 'app'
+-$runtimeHome = Join-Path $runtime 'home'
++$runtime = 'C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122'
++$app = Join-Path (Join-Path $runtime 'app') 'Release'
++$runtimeHome = Join-Path $runtime 'test-home'
+ $cod4 = 'D:\SteamLibrary\steamapps\common\Call of Duty 4'
+ $waw = 'D:\SteamLibrary\steamapps\common\Call of Duty World at War'
+ $exe = Join-Path $app 'KisakCOD-Unified.exe'
+@@ -16,11 +16,14 @@ if (Get-Process -Name 'KisakCOD-Unified' -ErrorAction SilentlyContinue) {
+     throw 'Close the current unified game before launching another map.'
+ }
+ 
+-foreach ($name in 'KisakCOD-Unified.exe', 'KisakCOD-SpRuntime.dll', 'KisakCOD-MpRuntime.dll') {
++foreach ($name in 'KisakCOD-Unified.exe', 'KisakCOD-MpRuntime.dll') {
+     if (!(Test-Path -LiteralPath (Join-Path $app $name) -PathType Leaf)) {
+         throw "Missing runtime file: $name"
+     }
+ }
++if (Test-Path -LiteralPath (Join-Path $app 'KisakCOD-SpRuntime.dll')) {
++    throw 'The deployment contains retired KisakCOD-SpRuntime.dll; use a fresh MP-only deployment.'
++}
+ 
+ $logDir = Join-Path $runtimeHome 'launch-logs'
+ New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+@@ -38,7 +41,7 @@ $arguments = '--basepath "{0}" --wawpath "{1}" --homepath "{2}" --map {3}' -f $c
+ $game = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $cod4 -PassThru
+ "PID: $($game.Id)" | Add-Content -LiteralPath $log
+ 
+-$expectedModule = if ($Map -eq 'bog_b') { 'KisakCOD-SpRuntime.dll' } else { 'KisakCOD-MpRuntime.dll' }
++$expectedModule = 'KisakCOD-MpRuntime.dll'
+ $observed = $null
+ for ($attempt = 0; $attempt -lt 40; ++$attempt) {
+     $game.Refresh()
+diff --git a/scripts/unified/CMakeLists.txt b/scripts/unified/CMakeLists.txt
+index 57a6754..f47ae5e 100644
+--- a/scripts/unified/CMakeLists.txt
++++ b/scripts/unified/CMakeLists.txt
+@@ -11,11 +11,12 @@ set(DEPS_DIR "${KISAK_ROOT}/deps")
+ set(SCRIPTS_DIR "${KISAK_ROOT}/scripts")
+ set(PLATFORM_DIR "${SCRIPTS_DIR}/platform")
+ set(UNIFIED_OUTPUT_DIR "${CMAKE_BINARY_DIR}/app" CACHE PATH "Isolated output folder for KisakCOD-Unified")
++set(KISAK_CAMPAIGN_SUPPORT_ZONE_DIR
++    "${KISAK_ROOT}/../../Build/JohnShootsgood/unified/war-pig/app/zone/english" CACHE PATH
++    "Directory containing the three generated CoD4 campaign support fastfiles")
+ 
+-# T4 is a game-data provider shared by the SP gameplay runtime and the MP
+-# networking runtime. Keep the OAT-backed T4 world and asset bridge available
+-# to both so Nacht can use SP-owned gameplay without losing the existing MP
+-# provider path.
++# The unified target compiles the MP-derived gameplay runtime only. Its OAT
++# T4 bridge provides the existing World at War MP and Zombies routes.
+ set(OPENASSETTOOLS_ROOT "${KISAK_ROOT}/../References/OpenAssetTools" CACHE PATH
+     "Path to OpenAssetTools source and build tree")
+ set(OAT_LIB_DIR "${OPENASSETTOOLS_ROOT}/build/lib/Release_x86")
+@@ -148,7 +149,6 @@ function(add_kisak_unified_runtime mode)
+         mfplat mfreadwrite mfuuid wmcodecdspuuid wmvcore ole32)
+ endfunction()
+ 
+-add_kisak_unified_runtime(SP)
+ add_kisak_unified_runtime(MP)
+ 
+ add_executable(KisakCOD-Unified WIN32 "${SRC_DIR}/unified/unified_host.cpp")
+@@ -188,5 +188,45 @@ add_custom_command(TARGET KisakCOD-Unified POST_BUILD
+     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+         "${DEPS_DIR}/binklib/binkw32.dll" "$<TARGET_FILE_DIR:KisakCOD-Unified>"
+     VERBATIM)
++set(_campaign_support_zones
++    iw3_campaign_mp_models.ff
++    iw3_campaign_sp_actor_models.ff
++    iw3_campaign_mp_models_shocks.ff)
++foreach(_zone IN LISTS _campaign_support_zones)
++    if (EXISTS "${KISAK_CAMPAIGN_SUPPORT_ZONE_DIR}/${_zone}")
++        add_custom_command(TARGET KisakCOD-Unified POST_BUILD
++            COMMAND ${CMAKE_COMMAND} -E make_directory "${UNIFIED_OUTPUT_DIR}/zone/english"
++            COMMAND ${CMAKE_COMMAND} -E copy_if_different
++                "${KISAK_CAMPAIGN_SUPPORT_ZONE_DIR}/${_zone}"
++                "${UNIFIED_OUTPUT_DIR}/zone/english/${_zone}"
++            VERBATIM)
++    else()
++        message(WARNING "Campaign support fastfile is missing: ${KISAK_CAMPAIGN_SUPPORT_ZONE_DIR}/${_zone}")
++    endif()
++endforeach()
++
++option(KISAK_BUILD_CHECKPOINT_TESTS "Build focused tests for the unified checkpoint archive" OFF)
++if (KISAK_BUILD_CHECKPOINT_TESTS)
++    enable_testing()
++    add_executable(CheckpointArchiveTest
++        "${KISAK_ROOT}/tests/checkpoint_archive_test.cpp"
++        "${SRC_DIR}/server_mp/checkpoint_archive.cpp")
++    target_include_directories(CheckpointArchiveTest PRIVATE "${SRC_DIR}")
++    add_test(NAME CheckpointArchiveTransactions COMMAND CheckpointArchiveTest)
++endif()
++
++option(KISAK_BUILD_SESSION_ROSTER_TESTS "Build focused tests for the shared session roster" OFF)
++if (KISAK_BUILD_SESSION_ROSTER_TESTS)
++    enable_testing()
++    add_executable(SessionRosterTest
++        "${KISAK_ROOT}/tests/session_roster_test.cpp"
++        "${SRC_DIR}/qcommon/session_roster.cpp"
++        "${SRC_DIR}/qcommon/session_roster.h")
++    target_include_directories(SessionRosterTest PRIVATE "${SRC_DIR}")
++    set_target_properties(SessionRosterTest PROPERTIES
++        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/session-roster-tests/$<CONFIG>"
++        MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
++    add_test(NAME SessionRosterOwnership COMMAND SessionRosterTest)
++endif()
+ 
+-add_dependencies(KisakCOD-Unified KisakCOD-SpRuntime KisakCOD-MpRuntime)
++add_dependencies(KisakCOD-Unified KisakCOD-MpRuntime)
+diff --git a/src/database/db_registry.cpp b/src/database/db_registry.cpp
+index d2cba77..1413699 100644
+--- a/src/database/db_registry.cpp
++++ b/src/database/db_registry.cpp
+@@ -50,13 +50,24 @@ struct DBReorderAssetEntry // sizeof=0x10
+ #define POOLSIZE_XMODELPIECES   64
+ #define POOLSIZE_PHYSPRESET     64
+ #define POOLSIZE_XANIMPARTS     4096
++#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
++// The MP bootstrap, IW3 campaign common zone, and a campaign map coexist.
++#define POOLSIZE_XMODEL         1536
++#define POOLSIZE_LOADED_SOUND   2048
++#define POOLSIZE_LOCALIZE_ENTRY 8192
++#define POOLSIZE_FX             640
++static GameWorldSp g_campaignGameWorld;
++#else
+ #define POOLSIZE_XMODEL         1000
++#define POOLSIZE_LOADED_SOUND   1200
++#define POOLSIZE_LOCALIZE_ENTRY 6144
++#define POOLSIZE_FX             400
++#endif
+ #define POOLSIZE_MATERIAL       2048
+ #define POOLSIZE_TECHNIQUE_SET  1024 // 512 on SP (XBox?)
+ #define POOLSIZE_IMAGE          2400
+ #define POOLSIZE_SOUND          16'000
+ #define POOLSIZE_SOUND_CURVE    64
+-#define POOLSIZE_LOADED_SOUND   1200
+ #define POOLSIZE_CLIPMAP        1
+ #define POOLSIZE_CLIPMAP_PVS    1
+ #define POOLSIZE_COMWORLD       1
+@@ -69,13 +80,11 @@ struct DBReorderAssetEntry // sizeof=0x10
+ #define POOLSIZE_FONT           16
+ #define POOLSIZE_MENULIST       128
+ #define POOLSIZE_MENU           640 // 512 on SP
+-#define POOLSIZE_LOCALIZE_ENTRY 6144
+ // Unified CoD4/T4 sessions can have both games' weapon XAssets resident at
+ // once. The gameplay/network weapon index remains capped separately at 128;
+ // this pool only stores distinct database asset definitions.
+ #define POOLSIZE_WEAPON         512
+ #define POOLSIZE_SNDDRIVER_GLOBALS 1
+-#define POOLSIZE_FX             400
+ #define POOLSIZE_IMPACT_FX      4
+ #define POOLSIZE_AITYPE         0
+ #define POOLSIZE_MPTYPE         0
+@@ -399,7 +408,12 @@ uint32_t volatile g_mainThreadBlocked;
+ XAssetEntryPoolEntry *g_freeAssetEntryHead;
+ 
+ uint16_t db_hashTable[32768];
++#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
++// Loading IW3 campaign common over the MP bootstrap queues thousands of overrides.
++XAssetEntry *g_copyInfo[0x2000];
++#else
+ XAssetEntry *g_copyInfo[0x800];
++#endif
+ uint32_t g_copyInfoCount;
+ XZone g_zones[ASSET_TYPE_COUNT]{ 0 };
+ uint8_t g_zoneHandles[32];
+@@ -582,7 +596,11 @@ void *DB_XAssetPool[ASSET_TYPE_COUNT] =
+   &cm,
+   &comWorld,
+ #ifdef KISAK_MP
++#ifdef KISAK_UNIFIED_RUNTIME
++  &g_campaignGameWorld, // GAMEWORLD_SP
++#else
+   NULL,         // GAMEWORLD_SP
++#endif
+   &gameWorldMp, // GAMEWORLD_MP
+ #elif KISAK_SP
+   &gameWorldSp, // GAMEWORLD_SP
+@@ -611,28 +629,28 @@ void *DB_XAssetPool[ASSET_TYPE_COUNT] =
+ void __cdecl TRACK_db_registry()
+ {
+     track_static_alloc_internal(db_hashTable, 0x10000, "db_hashTable", 10);
+-    track_static_alloc_internal(g_copyInfo, 0x2000, "g_copyInfo", 10);
++    track_static_alloc_internal(g_copyInfo, sizeof(g_copyInfo), "g_copyInfo", 10);
+     track_static_alloc_internal(g_zones, 5544, "g_zones", 10);
+     track_static_alloc_internal(g_zoneHandles, 32, "g_zoneHandles", 10);
+     track_static_alloc_internal(g_zoneNameList, 2080, "g_zoneNameList", 10);
+     track_static_alloc_internal(&g_XModelPiecesPool, 772, "g_XModelPiecesPool", 10);
+     track_static_alloc_internal(&g_PhysPresetPool, 2820, "g_PhysPresetPool", 10);
+     track_static_alloc_internal(&g_XAnimPartsPool, 360452, "g_XAnimPartsPool", 10);
+-    track_static_alloc_internal(&g_XModelPool, 220004, "g_XModelPool", 10);
++    track_static_alloc_internal(&g_XModelPool, sizeof(g_XModelPool), "g_XModelPool", 10);
+     track_static_alloc_internal(&g_MaterialPool, 163848, "g_MaterialPool", 10);
+     track_static_alloc_internal(&g_MaterialTechniqueSetPool, 151556, "g_MaterialTechniqueSetPool", 10);
+     track_static_alloc_internal(&g_GfxImagePool, 86404, "g_GfxImagePool", 10);
+     track_static_alloc_internal(&g_SoundPool, 192004, "g_SoundPool", 10);
+     track_static_alloc_internal(&g_SndCurvePool, 4612, "g_SndCurvePool", 10);
+-    track_static_alloc_internal(&g_LoadedSoundPool, 52804, "g_LoadedSoundPool", 10);
++    track_static_alloc_internal(&g_LoadedSoundPool, sizeof(g_LoadedSoundPool), "g_LoadedSoundPool", 10);
+     track_static_alloc_internal(&g_MapEntsPool, 28, "g_MapEntsPool", 10);
+     track_static_alloc_internal(&g_GfxLightDefPool, 516, "g_GfxLightDefPool", 10);
+     track_static_alloc_internal(&g_FontPool, 388, "g_FontPool", 10);
+     track_static_alloc_internal(&g_MenuListPool, 1540, "g_MenuListPool", 10);
+     track_static_alloc_internal(&g_MenuPool, 181764, "g_MenuPool", 10);
+-    track_static_alloc_internal(&g_LocalizeEntryPool, 49156, "g_LocalizeEntryPool", 10);
++    track_static_alloc_internal(&g_LocalizeEntryPool, sizeof(g_LocalizeEntryPool), "g_LocalizeEntryPool", 10);
+     track_static_alloc_internal(&g_WeaponDefPool, 277508, "g_WeaponDefPool", 10);
+-    track_static_alloc_internal(&g_FxEffectDefPool, 12804, "g_FxEffectDefPool", 10);
++    track_static_alloc_internal(&g_FxEffectDefPool, sizeof(g_FxEffectDefPool), "g_FxEffectDefPool", 10);
+     track_static_alloc_internal(&g_FxImpactTablePool, 36, "g_FxImpactTablePool", 10);
+     track_static_alloc_internal(&g_RawFilePool, 12292, "g_RawFilePool", 10);
+     track_static_alloc_internal(&g_StringTablePool, 804, "g_StringTablePool", 10);
+@@ -654,14 +672,20 @@ void __cdecl DB_GetVertexBufferAndOffset(uint8_t zoneHandle, _BYTE *verts, void
+ 
+ void __cdecl DB_BuildOSPath_Mod(const char *zoneName, uint32_t size, char *filename)
+ {
+-    char *v3; // eax
+     const char *string; // [esp-8h] [ebp-8h]
++    const char *installPath;
+ 
+     if (!*(_BYTE *)fs_gameDirVar->current.integer)
+         MyAssertHandler(".\\database\\db_registry.cpp", 3204, 0, "%s", "IsUsingMods()");
+     string = fs_gameDirVar->current.string;
+-    v3 = Sys_DefaultInstallPath();
+-    Com_sprintf(filename, size, "%s\\%s\\%s.ff", v3, string, zoneName);
++    installPath = Sys_DefaultInstallPath();
++    if (!I_stricmp(string, "mods/iw3_campaign_coop"))
++    {
++        const char *homePath = Dvar_GetString("fs_homepath");
++        if (homePath && *homePath)
++            installPath = homePath;
++    }
++    Com_sprintf(filename, size, "%s\\%s\\%s.ff", installPath, string, zoneName);
+ }
+ 
+ bool __cdecl DB_ModFileExists()
+@@ -830,23 +854,27 @@ void __cdecl Mark_LoadedSoundAsset(LoadedSound *loadSnd)
+     DB_GetXAsset(ASSET_TYPE_LOADED_SOUND, (XAssetHeader)loadSnd);
+ }
+ 
++#ifdef KISAK_MP
+ void __cdecl Load_ClipMapAsset(XAssetHeader *clipMap)
+ {
+-#ifdef KISAK_MP
+     clipMap->clipMap = DB_AddXAsset(ASSET_TYPE_CLIPMAP_PVS, (XAssetHeader)clipMap->clipMap).clipMap;
+-#elif KISAK_SP
+-    clipMap->clipMap = DB_AddXAsset(ASSET_TYPE_CLIPMAP, (XAssetHeader)clipMap->clipMap).clipMap;
+-#endif
+ }
+ 
+ void __cdecl Mark_ClipMapAsset(clipMap_t *clipMap)
+ {
+-#ifdef KISAK_MP
+     DB_GetXAsset(ASSET_TYPE_CLIPMAP_PVS, (XAssetHeader)clipMap);
++}
+ #elif KISAK_SP
++void __cdecl Load_ClipMapAsset(XAssetHeader *clipMap)
++{
++    clipMap->clipMap = DB_AddXAsset(ASSET_TYPE_CLIPMAP, (XAssetHeader)clipMap->clipMap).clipMap;
++}
++
++void __cdecl Mark_ClipMapAsset(clipMap_t *clipMap)
++{
+     DB_GetXAsset(ASSET_TYPE_CLIPMAP, (XAssetHeader)clipMap);
+-#endif
+ }
++#endif
+ 
+ void __cdecl DB_RemoveLoadedSound(XAssetHeader header)
+ {
+@@ -2183,10 +2211,10 @@ void __cdecl DB_DelayedCloneXAsset(XAssetEntry *newEntry)
+     }
+     else
+     {
+-        if (g_copyInfoCount >= 0x800)
++        if (g_copyInfoCount >= ARRAY_COUNT(g_copyInfo))
+         {
+             Com_Printf(CON_CHANNEL_DONT_FILTER, "g_copyInfo exceeded\n"); // LWSS: if this hits, it means that PostLoadXZone isn't setting back to zero (prob not being called)
+-            for (i = 0; i < 0x800; ++i)
++            for (i = 0; i < g_copyInfoCount; ++i)
+             {
+                 XAssetName = DB_GetXAssetName(&g_copyInfo[i]->asset);
+                 XAssetTypeName = DB_GetXAssetTypeName(g_copyInfo[i]->asset.type);
+diff --git a/src/qcommon/cm_load.cpp b/src/qcommon/cm_load.cpp
+index 4609847..03fa9d4 100644
+--- a/src/qcommon/cm_load.cpp
++++ b/src/qcommon/cm_load.cpp
+@@ -10,6 +10,9 @@
+ #include <database/db_t4_oat_adapter.h>
+ #include <database/db_t4_collision.h>
+ #endif
++#ifdef KISAK_MP
++#include <game_mp/iw3_campaign_coop.h>
++#endif
+ 
+ //Line 53199 : 0006 : 006e75b8       struct clipMap_t cm        82e975b8     cm_load.obj
+ clipMap_t cm;
+diff --git a/src/unified/unified_host.cpp b/src/unified/unified_host.cpp
+index 9c20eed..e45fccb 100644
+--- a/src/unified/unified_host.cpp
++++ b/src/unified/unified_host.cpp
+@@ -1,6 +1,7 @@
+ #include "unified_runtime_api.h"
+ #include "unified_shared_settings.h"
+ #include "../database/t4_retail_maps.h"
++#include "../game_mp/iw3_campaign_coop.h"
+ 
+ #include <shellapi.h>
+ #include <filesystem>
+@@ -50,7 +51,6 @@ struct HostRequest
+ 	std::chrono::steady_clock::time_point requestedAt{};
+ };
+ 
+-Runtime g_sp;
+ Runtime g_mp;
+ Runtime *g_active = nullptr;
+ HostRequest g_pending;
+@@ -107,6 +107,7 @@ fs::path g_bridgeHomeRoot;
+ fs::path g_bridgeExePath;
+ bool g_backgroundAutomation = false;
+ std::string g_mcpSessionToken;
++bool g_skipIntroMovies = false;
+ std::atomic<bool> g_bridgeShutdownRequested{false};
+ void Log(const std::string &message);
+ 
+@@ -336,7 +337,7 @@ bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
+ 	if (_stricmp(mapName.c_str(), "bog_a") == 0 || _stricmp(mapName.c_str(), "bog_b") == 0)
+ 	{
+ 		if (mode)
+-			*mode = KISAK_UNIFIED_MODE_SP;
++			*mode = KISAK_UNIFIED_MODE_MP;
+ 		return true;
+ 	}
+ 	if (_stricmp(mapName.c_str(), "mp_crash") == 0)
+@@ -349,7 +350,9 @@ bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
+ 	if (kind != T4RetailMapKind::Unknown)
+ 	{
+ 		if (mode)
+-			*mode = kind == T4RetailMapKind::Campaign ? KISAK_UNIFIED_MODE_SP : KISAK_UNIFIED_MODE_MP;
++			// Campaign T4 worlds use the existing network-capable MP runtime's
++			// T4 script/entity bootstrap. The SP frontend must not intercept them.
++			*mode = KISAK_UNIFIED_MODE_MP;
+ 		return true;
+ 	}
+ 	return false;
+@@ -530,6 +533,15 @@ bool ValidateWaWInstallPath(const fs::path &gameRoot, const std::string &mapName
+ 			return false;
+ 		}
+ 	}
++	if (_stricmp(mapName.c_str(), "pel1a") == 0)
++	{
++		const fs::path mapFastfile = gameRoot / L"zone" / L"english" / L"pel1a.ff";
++		if (!IsRegularFile(mapFastfile))
++		{
++			error = "World at War pel1a fastfile is missing or unreadable: " + mapFastfile.string();
++			return false;
++		}
++	}
+ 	return true;
+ }
+ 
+@@ -552,7 +564,7 @@ bool IsPathWithin(const fs::path &childPath, const fs::path &parentPath)
+ 	return true;
+ }
+ 
+-bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initialMap,
++bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initialMap, bool &campaignCoop,
+ 	bool &wawFrontend, fs::path &wawInstallPath, bool &backgroundAutomation,
+ 	std::string &mcpSessionToken, std::string &renderResolution, std::string &error)
+ {
+@@ -573,6 +585,7 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
+ 	std::wstring requestedBase;
+ 	std::wstring requestedHome;
+ 	std::wstring requestedMap;
++	std::wstring requestedCoopMap;
+ 	std::wstring requestedWawPath;
+ 	std::wstring requestedResolution;
+ 	wawFrontend = false;
+@@ -587,6 +600,12 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
+ 			requestedHome = argv[++i];
+ 		else if ((arg == L"--map" || arg == L"-map") && i + 1 < argc)
+ 			requestedMap = argv[++i];
++		else if (arg == L"--coopmap")
++		{
++			campaignCoop = true;
++			if (i + 1 < argc)
++				requestedCoopMap = argv[++i];
++		}
+ 		else if (arg == L"-waw" || arg == L"--waw")
+ 			wawFrontend = true;
+ 		else if ((arg == L"--wawpath" || arg == L"-wawpath") && i + 1 < argc)
+@@ -629,7 +648,16 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
+ 
+ 	if (!requestedHome.empty())
+ 		homeRoot = fs::path(requestedHome);
+-	if (!requestedMap.empty())
++	if (campaignCoop)
++	{
++		initialMap = Narrow(requestedCoopMap);
++		if (!requestedMap.empty() || _stricmp(initialMap.c_str(), kIW3CampaignCoopBootMap) != 0)
++		{
++			error = std::string("Use --coopmap ") + kIW3CampaignCoopBootMap + " without --map.";
++			return false;
++		}
++	}
++	else if (!requestedMap.empty())
+ 		initialMap = Narrow(requestedMap);
+ 	if (!initialMap.empty() && !IsSupportedMap(initialMap))
+ 	{
+@@ -691,9 +719,7 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
+ 
+ Runtime *RuntimeForMode(int mode)
+ {
+-	if (mode == KISAK_UNIFIED_MODE_SP)
+-		return &g_sp;
+-	if (mode == KISAK_UNIFIED_MODE_MP)
++	if (mode == KISAK_UNIFIED_MODE_SP || mode == KISAK_UNIFIED_MODE_MP)
+ 		return &g_mp;
+ 	return nullptr;
+ }
+@@ -729,12 +755,47 @@ void CopyRuntimeDirectoryIfMissing(const fs::path &basePath, const fs::path &exe
+ 		Log("Copied runtime dependency folder " + source.string() + " into the isolated output folder");
+ }
+ 
++void StageIW3CampaignSupportZone(const fs::path &home, const fs::path &exeDir)
++{
++	const fs::path destinationDirectory = home / L"mods" / L"iw3_campaign_coop";
++	const fs::path sourceDirectory = exeDir.parent_path() / L"zone" / L"english";
++	std::error_code error;
++	fs::create_directories(destinationDirectory, error);
++	if (error)
++	{
++		Log("Could not create isolated campaign mod zone directory: " + error.message());
++		return;
++	}
++	for (const wchar_t *zoneName : {
++		L"iw3_campaign_mp_models.ff",
++		L"iw3_campaign_sp_actor_models.ff",
++		L"iw3_campaign_mp_models_shocks.ff"})
++	{
++		const fs::path source = sourceDirectory / zoneName;
++		const fs::path destination = destinationDirectory / zoneName;
++		if (!fs::is_regular_file(source))
++		{
++			Log("Campaign support zone is missing from the isolated build output: " + source.string());
++			continue;
++		}
++		error.clear();
++		fs::copy_file(source, destination, fs::copy_options::overwrite_existing, error);
++		if (error)
++			Log("Could not stage campaign support zone into isolated home: " + error.message());
++		else
++			Log("Staged campaign support zone into isolated home: " + destination.string());
++	}
++}
++
+ bool LoadRuntime(Runtime &runtime, int mode, const fs::path &exeDir)
+ {
+ 	if (runtime.initialized)
+ 		return true;
+ 
+-	const char *dllName = mode == KISAK_UNIFIED_MODE_SP ? "KisakCOD-SpRuntime.dll" : "KisakCOD-MpRuntime.dll";
++	// The host has one gameplay runtime. SP is retained as a frontend/session
++	// identity only; it never selects or loads a second engine module.
++	mode = KISAK_UNIFIED_MODE_MP;
++	const char *dllName = "KisakCOD-MpRuntime.dll";
+ 	const fs::path dllPath = exeDir / dllName;
+ 	runtime.module = LoadLibraryA(dllPath.string().c_str());
+ 	if (!runtime.module)
+@@ -765,7 +826,8 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
+ 	HWND sharedWindow = nullptr, const std::string &sharedDisplayMode = {}, bool initializeAudio = true,
+ 	bool backgroundAutomation = false, const std::string &renderResolution = {})
+ {
+-	const char *modeName = mode == KISAK_UNIFIED_MODE_SP ? "SP" : "MP";
++	mode = KISAK_UNIFIED_MODE_MP;
++	const char *modeName = "MP";
+ 	const auto totalStart = std::chrono::steady_clock::now();
+ 	const auto loadStart = std::chrono::steady_clock::now();
+ 	if (!LoadRuntime(runtime, mode, exeDir))
+@@ -773,7 +835,7 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
+ 	const double loadMilliseconds = MillisecondsSince(loadStart);
+ 
+ 	const auto setupStart = std::chrono::steady_clock::now();
+-	const fs::path home = homeRoot / (mode == KISAK_UNIFIED_MODE_SP ? L"sp" : L"mp");
++	const fs::path home = homeRoot / L"mp";
+ 	std::error_code error;
+ 	fs::create_directories(home, error);
+ 	if (error)
+@@ -781,15 +843,17 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
+ 		Log("Could not create runtime home " + home.string() + ": " + error.message());
+ 		return false;
+ 	}
++	StageIW3CampaignSupportZone(home, exeDir);
+ 
+ 	std::string commandLine = "+set fs_cdpath \"\" +set fs_basepath " + QuoteEngineValue(basePath.string()) +
+ 		" +set fs_homepath " + QuoteEngineValue(home.string());
+-	if (mode == KISAK_UNIFIED_MODE_MP)
+-		commandLine += " +set fs_game \"mods/iw3_bot_warfare_kisak\"";
++	commandLine += " +set fs_game \"mods/iw3_bot_warfare_kisak\"";
+ 	if (fs::is_directory(wawInstallPath))
+ 		commandLine += " +set fs_wawpath " + QuoteEngineValue(wawInstallPath.string());
+-	if (mode == KISAK_UNIFIED_MODE_MP && wawFrontend)
++	if (wawFrontend)
+ 		commandLine += " +set kisak_waw_frontend 1 +set logfile 2";
++	if (g_skipIntroMovies)
++		commandLine += " +set com_introPlayed 1 +set logfile 2";
+ 	AppendSharedSettings(commandLine);
+ 	if (sharedWindow && !sharedDisplayMode.empty())
+ 		commandLine += " +set r_fullscreen \"0\" +set r_mode " + QuoteEngineValue(sharedDisplayMode);
+@@ -1256,12 +1320,14 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+ 	std::string pathError;
+ 	std::string renderResolution;
+ 	bool wawFrontend = false;
+-	if (exeDir.empty() || !ParseArguments(basePath, homeRoot, initialMap, wawFrontend, wawInstallPath,
++	bool campaignCoop = false;
++	if (exeDir.empty() || !ParseArguments(basePath, homeRoot, initialMap, campaignCoop, wawFrontend, wawInstallPath,
+ 		g_backgroundAutomation, g_mcpSessionToken, renderResolution, pathError))
+ 	{
+ 		ReportStartupFailure(pathError.empty() ? "KisakCOD Unified could not resolve the configured game-content roots." : pathError);
+ 		return 1;
+ 	}
++	g_skipIntroMovies = campaignCoop || _stricmp(initialMap.c_str(), "pel1a") == 0;
+ 	if (!g_backgroundAutomation)
+ 	{
+ 		AllocConsole();
+@@ -1315,10 +1381,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+ 	}
+ 	Log("CoD4 localization source: " + localizedSource.string());
+ 
+-	int initialMode = KISAK_UNIFIED_MODE_SP;
+-	if (wawFrontend)
+-		initialMode = KISAK_UNIFIED_MODE_MP;
+-	if (!initialMap.empty() && !IsSupportedMap(initialMap, &initialMode))
++	int initialMode = KISAK_UNIFIED_MODE_MP;
++	if (!campaignCoop && !initialMap.empty() && !IsSupportedMap(initialMap, &initialMode))
+ 		return 1;
+ 	Runtime *runtime = RuntimeForMode(initialMode);
+ 	if (!runtime || !InitializeRuntime(*runtime, initialMode, basePath, homeRoot, exeDir,
+@@ -1342,48 +1406,33 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+ 		std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
+ 		g_active = runtime;
+ 	}
+-	if (initialMap.empty() && !wawFrontend)
+-	{
+-		Runtime *menuPreload = RuntimeForMode(KISAK_UNIFIED_MODE_MP);
+-		char sharedMode[64]{};
+-		BOOL sharedFullscreen = FALSE;
+-		g_active->api->getDisplaySettings(sharedMode, sizeof(sharedMode), &sharedFullscreen);
+-		HWND sharedWindow = sharedFullscreen ? nullptr : g_active->api->getWindow();
+-		if (sharedFullscreen)
+-			Log("MP menu preload will use its own window because SP is configured fullscreen");
+-
+-		const auto preloadStart = std::chrono::steady_clock::now();
+-		if (menuPreload && InitializeRuntime(*menuPreload, KISAK_UNIFIED_MODE_MP, basePath, homeRoot, exeDir,
+-			wawInstallPath, false, sharedWindow, sharedMode, false, g_backgroundAutomation, renderResolution))
+-		{
+-			if (menuPreload->api->applySharedSettings)
+-				menuPreload->api->applySharedSettings(g_sharedSettings.c_str());
+-			LogSharedSettingsVerification(*menuPreload, "preloaded MP runtime");
+-			Log("Preloaded MP frontend in " + FormatMilliseconds(MillisecondsSince(preloadStart)) +
+-				" ms; shared-window=" + std::to_string(sharedWindow != nullptr));
+-		}
+-		else
+-		{
+-			Log("MP frontend preload failed; it will initialize on first use");
+-		}
+-	}
+ 	if (!SetActiveWindowProcedure(*g_active))
+ 		Log("Could not set the initial runtime window procedure");
+ 	const auto initialAudioStart = std::chrono::steady_clock::now();
+ 	const bool initialAudioReady = g_active->api->setAudioActive && g_active->api->setAudioActive(TRUE);
+-	Log(std::string("Initial ") + (initialMode == KISAK_UNIFIED_MODE_SP ? "SP" : "MP") +
+-		" audio activation=" + (initialAudioReady ? "ready" : "failed") + " in " +
++	Log(std::string("Initial MP runtime audio activation=") + (initialAudioReady ? "ready" : "failed") + " in " +
+ 		FormatMilliseconds(MillisecondsSince(initialAudioStart)) + " ms");
+ 	if (!initialAudioReady)
+ 		Log("Could not initialize Miles audio for the initial runtime");
+ 	g_active->api->setVisible(TRUE);
+ 	g_active->api->setInputActive(g_backgroundAutomation ? FALSE : TRUE);
+-	if (!initialMap.empty())
++	if (campaignCoop)
++	{
++		const std::string command = "coopmap " + initialMap;
++		const uint64_t commandId = g_nextBridgeCommandId.fetch_add(1, std::memory_order_relaxed);
++		if (!g_active->api->queueConsoleCommand(commandId, command.c_str()))
++		{
++			ReportStartupFailure("Could not queue the MP campaign map: " + initialMap);
++			return 1;
++		}
++		Log("Queued " + command + " as the first gameplay map on the MP runtime");
++	}
++	else if (!initialMap.empty())
+ 		g_active->api->queueMap(initialMap.c_str(), FALSE);
+ 	else if (wawFrontend)
+ 		Log("Started directly in the World at War frontend runtime");
+ 	else
+-		Log("Started in SP frontend without loading a map");
++		Log("Started in MP-hosted unified frontend without loading a map");
+ 	PublishBridgeState();
+ 	if (StartBridgeServer())
+ 		Log("Local game-control pipe listening at " + Narrow(g_bridgePipeName));
+@@ -1462,7 +1511,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
+ 
+ 		if (destination == g_active)
+ 		{
+-			if (!menuRequest)
++			if (menuRequest)
++			{
++				if (g_active->api->activateMainMenu)
++					g_active->api->activateMainMenu();
++				Log(std::string("Frontend request ") +
++					(request.mode == KISAK_UNIFIED_MODE_SP ? "Singleplayer" : "Multiplayer") +
++					" stayed on KisakCOD-MpRuntime.dll");
++			}
++			else
+ 				g_active->api->queueMap(request.mapName.c_str(), request.devMap);
+ 			continue;
+ 		}
+diff --git a/src/unified/unified_runtime.cpp b/src/unified/unified_runtime.cpp
+index 1053c67..5438d8d 100644
+--- a/src/unified/unified_runtime.cpp
++++ b/src/unified/unified_runtime.cpp
+@@ -1,10 +1,12 @@
+ #include "unified_runtime_internal.h"
+ #include "unified_shared_settings.h"
++#include "../database/db_t4_oat_adapter.h"
+ #include "../database/t4_retail_maps.h"
+ 
+ #include <client/client.h>
+ #ifndef KISAK_SP
+ #include <client_mp/client_mp.h>
++#include <game_mp/iw3_campaign_coop.h>
+ #endif
+ #include <qcommon/cmd.h>
+ #include <qcommon/qcommon.h>
+@@ -48,6 +50,13 @@ bool g_backgroundAutomation = false;
+ std::string g_lastSharedSettings;
+ cmd_function_s unifiedMapCommand;
+ cmd_function_s unifiedDevMapCommand;
++#ifndef KISAK_SP
++cmd_function_s unifiedCoopMapCommand;
++cmd_function_s unifiedSpMapCommand;
++cmd_function_s unifiedSpDevMapCommand;
++cmd_function_s unifiedLoadGameCommand;
++cmd_function_s unifiedLoadGameContinueCommand;
++#endif
+ cmd_function_s unifiedMcpCompleteCommand;
+ struct RemoteCommand
+ {
+@@ -473,13 +482,14 @@ bool IsSafeMapName(const char *mapName)
+ 
+ int ModeForMap(const char *mapName)
+ {
+-	if (_stricmp(mapName, "bog_a") == 0 || _stricmp(mapName, "bog_b") == 0)
+-		return KISAK_UNIFIED_MODE_SP;
+-	if (_stricmp(mapName, "mp_crash") == 0)
++#ifndef KISAK_SP
++	if (DB_IsIW3CampaignSession(mapName))
++		return KISAK_UNIFIED_MODE_MP;
++#endif
++	if (_stricmp(mapName, "bog_b") == 0 || _stricmp(mapName, "bog_a") == 0 ||
++		_stricmp(mapName, "mp_crash") == 0)
+ 		return KISAK_UNIFIED_MODE_MP;
+ 	const auto kind = T4ClassifyRetailMap(mapName);
+-	if (kind == T4RetailMapKind::Campaign)
+-		return KISAK_UNIFIED_MODE_SP;
+ 	if (kind != T4RetailMapKind::Unknown)
+ 		return KISAK_UNIFIED_MODE_MP;
+ 	return 0;
+@@ -517,7 +527,7 @@ void ExecuteServerMapCommand(bool devMap, const char *mapName)
+ void QueueSinglePlayerMapCommand(const char *mapName, bool devMap)
+ {
+ 	char command[96]{};
+-	_snprintf_s(command, sizeof(command), _TRUNCATE, "%s %s\n", devMap ? "spdevmap" : "spmap", mapName);
++	_snprintf_s(command, sizeof(command), _TRUNCATE, "coopmap %s\n", mapName);
+ 	Cbuf_AddText(0, command);
+ }
+ 
+@@ -550,11 +560,17 @@ void RouteMap(const char *mapName, bool devMap)
+ 			QueueT4MapCommand(mapName);
+ 			return;
+ 		}
+-		if (destinationMode == KISAK_UNIFIED_MODE_SP)
++		if (_stricmp(mapName, kIW3CampaignCoopBootMap) == 0 || DB_IsIW3CampaignSession())
+ 		{
+ 			QueueSinglePlayerMapCommand(mapName, devMap);
+ 			return;
+ 		}
++		if (_stricmp(mapName, "bog_a") == 0)
++		{
++			Com_Printf(CON_CHANNEL_ERROR,
++				"CoD4 campaign mission '%s' is recognized, but this MP campaign entry path does not support it yet.\n", mapName);
++			return;
++		}
+ 		ExecuteServerMapCommand(devMap, mapName);
+ 		return;
+ 	}
+@@ -583,6 +599,63 @@ void __cdecl Unified_DevMap_f()
+ 	RouteMap(Cmd_Argv(1), true);
+ }
+ 
++#ifndef KISAK_SP
++void __cdecl Unified_CoopMap_f();
++
++void __cdecl Unified_SpMap_f()
++{
++	if (Cmd_Argc() != 2)
++	{
++		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: spmap <campaign-map>\n");
++		return;
++	}
++	if (_stricmp(Cmd_Argv(1), kIW3CampaignCoopBootMap) != 0 && !DB_IsIW3CampaignSession())
++	{
++		Com_Printf(CON_CHANNEL_ERROR,
++			"This MP runtime currently supports direct CoD4 campaign launch only for '%s'; no SP runtime fallback is available.\n",
++			kIW3CampaignCoopBootMap);
++		return;
++	}
++	Unified_CoopMap_f();
++}
++
++void __cdecl Unified_SpDevMap_f()
++{
++	Unified_SpMap_f();
++}
++
++void __cdecl Unified_LoadGameUnavailable_f()
++{
++	Com_Printf(CON_CHANNEL_ERROR,
++		"Campaign save/load is unfinished in the MP runtime; no checkpoint was loaded.\n");
++}
++
++void __cdecl Unified_CoopMap_f()
++{
++	if (Cmd_Argc() != 2)
++	{
++		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: coopmap <campaign-map> (experimental CoD4 campaign hosting)\n");
++		return;
++	}
++
++	const char *mapName = Cmd_Argv(1);
++	const MapSessionDescriptor &currentSession = DB_GetMapSessionDescriptor();
++	const bool continuingCampaign = DB_IsIW3CampaignSession();
++	if (!continuingCampaign && I_stricmp(mapName, kIW3CampaignCoopBootMap))
++	{
++		Com_Printf(CON_CHANNEL_SYSTEM,
++			"CoD4 campaign hosting must start with %s; subsequent campaign transitions use the active campaign session.\n",
++			kIW3CampaignCoopBootMap);
++		return;
++	}
++	const std::string savedGametype = continuingCampaign && !currentSession.savedGameplayGametype.empty()
++		? currentSession.savedGameplayGametype : (Dvar_GetString("g_gametype") ? Dvar_GetString("g_gametype") : "war");
++	DB_SelectIW3GameplaySession(mapName, true, savedGametype);
++	Com_Printf(CON_CHANNEL_SYSTEM, "CoD4 campaign co-op: requesting %s through the native MP server.\n", mapName);
++	ExecuteServerMapCommand(false, mapName);
++}
++#endif
++
+ void RegisterUnifiedMapCommands()
+ {
+ 	cmd_function_s *mapCommand = Cmd_FindCommand("map");
+@@ -600,6 +673,17 @@ void RegisterUnifiedMapCommands()
+ 		Cmd_AddCommandInternal("devmap", Unified_DevMap_f, &unifiedDevMapCommand);
+ 		Cmd_SetAutoComplete("devmap", "maps", "d3dbsp");
+ 	}
++
++#ifndef KISAK_SP
++	Cmd_RemoveCommand("spmap");
++	Cmd_AddCommandInternal("spmap", Unified_SpMap_f, &unifiedSpMapCommand);
++	Cmd_RemoveCommand("spdevmap");
++	Cmd_AddCommandInternal("spdevmap", Unified_SpDevMap_f, &unifiedSpDevMapCommand);
++	Cmd_RemoveCommand("loadgame");
++	Cmd_AddCommandInternal("loadgame", Unified_LoadGameUnavailable_f, &unifiedLoadGameCommand);
++	Cmd_RemoveCommand("loadgame_continue");
++	Cmd_AddCommandInternal("loadgame_continue", Unified_LoadGameUnavailable_f, &unifiedLoadGameContinueCommand);
++#endif
+ }
+ 
+ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
+@@ -632,6 +716,9 @@ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
+ 		return FALSE;
+ 	}
+ 	RegisterUnifiedMapCommands();
++#ifndef KISAK_SP
++	Cmd_AddCommandInternal("coopmap", Unified_CoopMap_f, &unifiedCoopMapCommand);
++#endif
+ 	Cmd_AddCommandInternal("__jsg_mcp_complete", Unified_McpCommandComplete_f, &unifiedMcpCompleteCommand);
+ 	if (g_wv.hWnd != g_sharedWindow)
+ 		ShowWindow(g_wv.hWnd, SW_HIDE);
+diff --git a/tools/game_control/Program.cs b/tools/game_control/Program.cs
+index 325f6ce..2dd456f 100644
+--- a/tools/game_control/Program.cs
++++ b/tools/game_control/Program.cs
+@@ -29,7 +29,7 @@ public static class GameControlTools
+         [Description("Initial engine map, such as nazi_zombie_prototype or mp_crash.")] string map,
+         [Description("Absolute CoD4 retail content root.")] string cod4_root,
+         [Description("Absolute World at War retail content root.")] string waw_root,
+-        [Description("Expected active runtime DLL name: KisakCOD-MpRuntime.dll or KisakCOD-SpRuntime.dll.")] string expected_runtime_dll = "KisakCOD-MpRuntime.dll",
++        [Description("Expected active gameplay runtime DLL name. Unified builds use KisakCOD-MpRuntime.dll only.")] string expected_runtime_dll = "KisakCOD-MpRuntime.dll",
+         [Description("Optional windowed render mode such as 1280x720; it must exist on the active display adapter.")] string? resolution = null)
+         => GameProcessManager.LaunchAsync(executable_path, map, cod4_root, waw_root, expected_runtime_dll, resolution);
+ 
+@@ -428,22 +428,13 @@ internal static class GameProcessManager
+             if (!File.Exists(Path.Combine(cod4, "localization.txt")) ||
+                 !Directory.Exists(Path.Combine(waw, "zone", "english")))
+                 return JsonSerializer.Serialize(new { launched = false, error = "cod4_root and waw_root must be readable retail content roots." });
+-            if (expectedRuntimeDll is not ("KisakCOD-MpRuntime.dll" or "KisakCOD-SpRuntime.dll"))
+-                return JsonSerializer.Serialize(new { launched = false, error = "expected_runtime_dll must be KisakCOD-MpRuntime.dll or KisakCOD-SpRuntime.dll." });
+-            var runtimeDlls = new[] { "KisakCOD-SpRuntime.dll", "KisakCOD-MpRuntime.dll" }
+-                .Select(name => new { name, path = Path.Combine(Path.GetDirectoryName(exe)!, name) })
+-                .ToArray();
+-            if (runtimeDlls.Any(dll => !File.Exists(dll.path)))
+-                return JsonSerializer.Serialize(new { launched = false, error = "The selected development executable is missing one or both colocated unified runtime DLLs." });
+-            var activeMode = expectedRuntimeDll;
+-            var activeDll = runtimeDlls.Single(dll => dll.name == activeMode);
++            if (!string.Equals(expectedRuntimeDll, "KisakCOD-MpRuntime.dll", StringComparison.OrdinalIgnoreCase))
++                return JsonSerializer.Serialize(new { launched = false, error = "Unified builds support KisakCOD-MpRuntime.dll as the sole gameplay runtime." });
++            var activeDll = new { name = "KisakCOD-MpRuntime.dll", path = Path.Combine(Path.GetDirectoryName(exe)!, "KisakCOD-MpRuntime.dll") };
++            var retiredSpDll = Path.Combine(Path.GetDirectoryName(exe)!, "KisakCOD-SpRuntime.dll");
++            if (!File.Exists(activeDll.path) || File.Exists(retiredSpDll))
++                return JsonSerializer.Serialize(new { launched = false, error = "The selected development deployment must contain KisakCOD-MpRuntime.dll and must not contain KisakCOD-SpRuntime.dll." });
+             var runtimeIdentity = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(activeDll.path)));
+-            if (string.Equals(expectedRuntimeDll, "KisakCOD-SpRuntime.dll", StringComparison.OrdinalIgnoreCase) &&
+-                !map.StartsWith("bog_", StringComparison.OrdinalIgnoreCase))
+-                return JsonSerializer.Serialize(new { launched = false, error = "The requested map normally uses the MP runtime; expected_runtime_dll does not match the map route." });
+-            if (string.Equals(expectedRuntimeDll, "KisakCOD-MpRuntime.dll", StringComparison.OrdinalIgnoreCase) &&
+-                map.StartsWith("bog_", StringComparison.OrdinalIgnoreCase))
+-                return JsonSerializer.Serialize(new { launched = false, error = "The requested bog map uses the SP runtime; expected_runtime_dll does not match the map route." });
+             if (resolution is not null && !System.Text.RegularExpressions.Regex.IsMatch(resolution, "^[0-9]{3,4}x[0-9]{3,4}$"))
+                 return JsonSerializer.Serialize(new { launched = false, error = "resolution must use WIDTHxHEIGHT, for example 1280x720." });
+ 

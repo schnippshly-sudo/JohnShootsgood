@@ -1,0 +1,446 @@
+Opened log file 'C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_airplane_fault_state_26064.txt'
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.016 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29680.1004 X86
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+*** wait with pending attach
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\atlmfc.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\concurrency.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\cpp_rest.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\ObjectiveC.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\stl.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Data.Json.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Media.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\windows.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\winrt.natvis'
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Deferred                                       srv*
+Symbol search path is: srv*
+Executable search path is: 
+ModLoad: 00700000 007ef000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+ModLoad: 77750000 77914000   C:\WINDOWS\SYSTEM32\ntdll.dll
+ModLoad: 760d0000 761c0000   C:\WINDOWS\System32\KERNEL32.DLL
+ModLoad: 76b40000 76e1d000   C:\WINDOWS\System32\KERNELBASE.dll
+ModLoad: 76ec0000 77549000   C:\WINDOWS\System32\SHELL32.dll
+ModLoad: 776b0000 77735000   C:\WINDOWS\System32\msvcp_win.dll
+ModLoad: 761d0000 762e0000   C:\WINDOWS\System32\ucrtbase.dll
+ModLoad: 759d0000 75bc7000   C:\WINDOWS\System32\USER32.dll
+ModLoad: 759a0000 759bc000   C:\WINDOWS\System32\win32u.dll
+ModLoad: 75f20000 75f42000   C:\WINDOWS\System32\GDI32.dll
+ModLoad: 75fb0000 7609a000   C:\WINDOWS\System32\gdi32full.dll
+ModLoad: 76e30000 76eb6000   C:\WINDOWS\System32\ADVAPI32.dll
+ModLoad: 75be0000 75ca7000   C:\WINDOWS\System32\msvcrt.dll
+ModLoad: 751e0000 75265000   C:\WINDOWS\System32\sechost.dll
+ModLoad: 767b0000 7686c000   C:\WINDOWS\System32\RPCRT4.dll
+ModLoad: 73ef0000 740d8000   C:\WINDOWS\SYSTEM32\dbghelp.dll
+ModLoad: 753f0000 75687000   C:\WINDOWS\System32\combase.dll
+ModLoad: 768a0000 76940000   C:\WINDOWS\System32\OLEAUT32.dll
+ModLoad: 737d0000 73800000   C:\WINDOWS\SYSTEM32\dbgcore.DLL
+ModLoad: 760a0000 760c5000   C:\WINDOWS\System32\IMM32.DLL
+ModLoad: 75e40000 75f14000   C:\WINDOWS\System32\shcore.dll
+ModLoad: 60330000 737c8000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.dll
+ModLoad: 75380000 753e9000   C:\WINDOWS\System32\WS2_32.dll
+ModLoad: 21100000 21198000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\mss32.dll
+ModLoad: 77550000 776a5000   C:\WINDOWS\System32\ole32.dll
+ModLoad: 60130000 6032f000   C:\WINDOWS\SYSTEM32\d3dx9_43.dll
+ModLoad: 600b0000 60126000   C:\WINDOWS\SYSTEM32\DSOUND.dll
+ModLoad: 74e40000 74e73000   C:\WINDOWS\SYSTEM32\WINMM.dll
+ModLoad: 5fe30000 5ff1c000   C:\WINDOWS\SYSTEM32\DDRAW.dll
+ModLoad: 18000000 1803b000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\binkw32.dll
+ModLoad: 5fde0000 5fe26000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\steam_api.dll
+ModLoad: 5ff30000 600a9000   C:\WINDOWS\SYSTEM32\d3d9.dll
+ModLoad: 5f9d0000 5fa3d000   C:\WINDOWS\SYSTEM32\MSVCP140.dll
+ModLoad: 5f920000 5f9be000   C:\WINDOWS\SYSTEM32\ResampleDmo.DLL
+ModLoad: 5fc20000 5fdd5000   C:\WINDOWS\SYSTEM32\MFPlat.DLL
+ModLoad: 74a80000 74bfe000   C:\WINDOWS\WinSxS\x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.26100.10068_none_c79cb71038c78732\gdiplus.dll
+ModLoad: 5fa40000 5fc12000   C:\WINDOWS\SYSTEM32\WMVCore.DLL
+ModLoad: 74e80000 74ed5000   C:\WINDOWS\SYSTEM32\powrprof.dll
+ModLoad: 5f900000 5f915000   C:\WINDOWS\SYSTEM32\VCRUNTIME140.dll
+ModLoad: 5f8d0000 5f8f1000   C:\WINDOWS\SYSTEM32\winmmbase.dll
+ModLoad: 5f7b0000 5f8bd000   C:\WINDOWS\SYSTEM32\dxgi.dll
+ModLoad: 5f7a0000 5f7a7000   C:\WINDOWS\SYSTEM32\DCIMAN32.dll
+ModLoad: 741d0000 741f6000   C:\WINDOWS\SYSTEM32\dwmapi.dll
+ModLoad: 74fd0000 74fd8000   C:\WINDOWS\SYSTEM32\VERSION.dll
+ModLoad: 5f790000 5f799000   C:\WINDOWS\SYSTEM32\msdmo.dll
+ModLoad: 5f740000 5f781000   C:\WINDOWS\SYSTEM32\WMASF.DLL
+ModLoad: 742e0000 742f4000   C:\WINDOWS\SYSTEM32\cryptsp.dll
+ModLoad: 75110000 7514f000   C:\WINDOWS\SYSTEM32\cfgmgr32.dll
+ModLoad: 5f700000 5f73b000   C:\WINDOWS\SYSTEM32\dxcore.dll
+ModLoad: 76a10000 76b1f000   C:\WINDOWS\System32\CRYPT32.dll
+ModLoad: 74300000 7430f000   C:\WINDOWS\SYSTEM32\UMPDC.dll
+ModLoad: 75300000 7537a000   C:\WINDOWS\System32\bcryptPrimitives.dll
+ModLoad: 5f6c0000 5f6ef000   C:\WINDOWS\SYSTEM32\RTWorkQ.DLL
+ModLoad: 73cb0000 73cd9000   C:\WINDOWS\SYSTEM32\ntmarta.dll
+ModLoad: 74210000 74290000   C:\WINDOWS\system32\uxtheme.dll
+ModLoad: 74a60000 74a6e000   C:\WINDOWS\SYSTEM32\msasn1.dll
+ModLoad: 5f5f0000 5f61b000   C:\WINDOWS\SYSTEM32\cryptnet.dll
+ModLoad: 74200000 7420a000   C:\WINDOWS\SYSTEM32\cryptbase.dll
+ModLoad: 75770000 757d8000   C:\WINDOWS\System32\wintrust.dll
+ModLoad: 76880000 7689b000   C:\WINDOWS\System32\imagehlp.dll
+ModLoad: 742a0000 742d2000   C:\WINDOWS\system32\rsaenh.dll
+ModLoad: 73da0000 73dbc000   C:\WINDOWS\SYSTEM32\bcrypt.dll
+ModLoad: 74320000 74a51000   C:\WINDOWS\SYSTEM32\windows.storage.dll
+ModLoad: 762f0000 76343000   C:\WINDOWS\System32\shlwapi.dll
+ModLoad: 574d0000 5751f000   C:\WINDOWS\SYSTEM32\directxdatabasehelper.dll
+ModLoad: 74150000 74165000   C:\WINDOWS\SYSTEM32\kernel.appcore.dll
+ModLoad: 76b30000 76b36000   C:\WINDOWS\System32\PSAPI.DLL
+ModLoad: 75160000 751b4000   C:\WINDOWS\SYSTEM32\MSWSOCK.dll
+ModLoad: 5f6a0000 5f6b2000   C:\WINDOWS\system32\napinsp.dll
+ModLoad: 5f4e0000 5f5e3000   C:\WINDOWS\SYSTEM32\DNSAPI.dll
+ModLoad: 5f690000 5f69a000   C:\WINDOWS\SYSTEM32\DSPARSE.dll
+ModLoad: 74fe0000 75006000   C:\WINDOWS\SYSTEM32\IPHLPAPI.DLL
+ModLoad: 751d0000 751d7000   C:\WINDOWS\System32\NSI.dll
+ModLoad: 5f670000 5f67e000   C:\WINDOWS\System32\winrnr.dll
+ModLoad: 5f640000 5f65e000   C:\WINDOWS\system32\nlansp_c.dll
+ModLoad: 5f620000 5f632000   C:\WINDOWS\system32\wshbth.dll
+ModLoad: 5f470000 5f4d2000   C:\WINDOWS\System32\fwpuclnt.dll
+ModLoad: 5f460000 5f468000   C:\Windows\System32\rasadhlp.dll
+ModLoad: 75270000 752f9000   C:\WINDOWS\System32\clbcatq.dll
+ModLoad: 5f3a0000 5f41f000   C:\WINDOWS\System32\MMDevApi.dll
+ModLoad: 741a0000 741cb000   C:\WINDOWS\System32\DEVOBJ.dll
+ModLoad: 5f220000 5f38f000   C:\WINDOWS\SYSTEM32\AUDIOSES.DLL
+ModLoad: 5f200000 5f210000   C:\WINDOWS\SYSTEM32\resourcepolicyclient.dll
+ModLoad: 5f0e0000 5f1f1000   C:\Windows\System32\Windows.UI.dll
+ModLoad: 26f00000 26f21000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssmp3.asi
+ModLoad: 26400000 2642a000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssvoice.asi
+ModLoad: 5f430000 5f451000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\milesEq.flt
+ModLoad: 23000000 23006000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssdolby.flt
+ModLoad: 22300000 22307000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssds3d.flt
+ModLoad: 24100000 24112000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssdsp.flt
+ModLoad: 17780000 17791000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\msseax.flt
+ModLoad: 177a0000 177a7000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\msssrs.flt
+ModLoad: 5f0d0000 5f0d9000   C:\WINDOWS\SYSTEM32\avrt.dll
+ModLoad: 5f030000 5f0cc000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\nvldumd.dll
+ModLoad: 5efc0000 5f01f000   C:\WINDOWS\SYSTEM32\wldp.dll
+ModLoad: 5ee90000 5efbb000   C:\WINDOWS\SYSTEM32\drvstore.dll
+ModLoad: 5ae10000 5ee8b000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\nvgpucomp32.dll
+ModLoad: 5ad10000 5ae05000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\NvMemMapStorage.dll
+ModLoad: 53730000 574c5000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\nvd3dum.dll
+ModLoad: 738d0000 739cb000   C:\ProgramData\A-Volute\A-Volute.Nahimic\Modules\Scheduled\AudioDevProps2.dll
+ModLoad: 73810000 738bf000   C:\WINDOWS\SYSTEM32\apphelp.dll
+ModLoad: 5abf0000 5ad03000   C:\WINDOWS\system32\nvspcap.dll
+ModLoad: 74170000 7418e000   C:\WINDOWS\SYSTEM32\profapi.dll
+ModLoad: 5abc0000 5abdf000   C:\WINDOWS\SYSTEM32\gpapi.dll
+ModLoad: 5aa80000 5abc0000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\nvppe.dll
+ModLoad: 5aa30000 5aa6d000   C:\WINDOWS\SYSTEM32\wdmaud.drv
+ModLoad: 5aa00000 5aa1d000   C:\WINDOWS\SYSTEM32\wdmaud2.drv
+ModLoad: 5a9f0000 5a9fb000   C:\WINDOWS\SYSTEM32\msacm32.drv
+ModLoad: 5a9d0000 5a9ea000   C:\WINDOWS\SYSTEM32\MSACM32.dll
+ModLoad: 5a9c0000 5a9c8000   C:\WINDOWS\SYSTEM32\midimap.dll
+ModLoad: 739d0000 73a25000   C:\ProgramData\A-Volute\A-Volute.Nahimic\Modules\Scheduled\ProductInfo.dll
+ModLoad: 5a980000 5a9b8000   C:\ProgramData\A-Volute\A-Volute.Nahimic\Modules\Scheduled\ASM.Plugin.AudioDevProps2.dll
+ModLoad: 75880000 75999000   C:\WINDOWS\System32\MSCTF.dll
+(65d0.390c): Break instruction exception - code 80000003 (first chance)
+eax=00a9a000 ebx=00000000 ecx=77822f80 edx=77822f80 esi=77822f80 edi=77822f80
+eip=777ca5d0 esp=0132fcb0 ebp=0132fcdc iopl=0         nv up ei pl zr na pe nc
+cs=0023  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00000246
+ntdll!DbgBreakPoint:
+777ca5d0 cc              int     3
+0:029> .sympath C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Symbol search path is: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Expanded Symbol search path is: c:\codmashup\build\johnshootsgood\unified\mp-only-20261122\app\release
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+0:029> .reload /f /n
+Reloading current modules
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\msseax.flt
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\msssrs.flt
+..*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\mss32.dll
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssds3d.flt
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssdolby.flt
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssdsp.flt
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssvoice.asi
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssmp3.asi
+......................*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\milesEq.flt
+...........................*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.dll
+.....
+.................................................
+
+************* Symbol Loading Error Summary **************
+Module name            Error
+msseax                 The system cannot find the file specified
+msssrs                 The system cannot find the file specified
+binkw32                The system cannot find the file specified
+mss32                  The system cannot find the file specified
+mssds3d                The system cannot find the file specified
+mssdolby               The system cannot find the file specified
+mssdsp                 The system cannot find the file specified
+mssvoice               The system cannot find the file specified
+mssmp3                 The system cannot find the file specified
+nvd3dum                The system cannot find the file specified
+directxdatabasehelper  The system cannot find the file specified
+ASM.Plugin.AudioDevPro The system cannot find the file specified
+midimap                The system cannot find the file specified
+MSACM32                The system cannot find the file specified
+msacm32                The system cannot find the file specified
+wdmaud2                The system cannot find the file specified
+wdmaud                 The system cannot find the file specified
+nvppe                  The system cannot find the file specified
+gpapi                  The system cannot find the file specified
+nvspcap                The system cannot find the file specified
+NvMemMapStorage        The system cannot find the file specified
+nvgpucomp32            The system cannot find the file specified
+drvstore               The system cannot find the file specified
+wldp                   The system cannot find the file specified
+nvldumd                The system cannot find the file specified
+avrt                   The system cannot find the file specified
+Windows.UI             The system cannot find the file specified
+resourcepolicyclient   The system cannot find the file specified
+AUDIOSES               The system cannot find the file specified
+MMDevApi               The system cannot find the file specified
+milesEq                The system cannot find the file specified
+rasadhlp               The system cannot find the file specified
+fwpuclnt               The system cannot find the file specified
+DNSAPI                 The system cannot find the file specified
+cryptnet               The system cannot find the file specified
+wshbth                 The system cannot find the file specified
+nlansp_c               The system cannot find the file specified
+winrnr                 The system cannot find the file specified
+DSPARSE                The system cannot find the file specified
+napinsp                The system cannot find the file specified
+RTWorkQ                The system cannot find the file specified
+dxcore                 The system cannot find the file specified
+WMASF                  The system cannot find the file specified
+msdmo                  The system cannot find the file specified
+DCIMAN32               The system cannot find the file specified
+dxgi                   The system cannot find the file specified
+winmmbase              The system cannot find the file specified
+VCRUNTIME140           The system cannot find the file specified
+ResampleDmo            The system cannot find the file specified
+MSVCP140               The system cannot find the file specified
+WMVCore                The system cannot find the file specified
+MFPlat                 The system cannot find the file specified
+steam_api              The system cannot find the file specified
+DDRAW                  The system cannot find the file specified
+d3d9                   The system cannot find the file specified
+DSOUND                 The system cannot find the file specified
+d3dx9_43               The system cannot find the file specified
+dbgcore                The system cannot find the file specified
+apphelp                The system cannot find the file specified
+AudioDevProps2         The system cannot find the file specified
+ProductInfo            The system cannot find the file specified
+ntmarta                The system cannot find the file specified
+bcrypt                 The system cannot find the file specified
+dbghelp                The system cannot find the file specified
+kernel.appcore         The system cannot find the file specified
+profapi                The system cannot find the file specified
+DEVOBJ                 The system cannot find the file specified
+dwmapi                 The system cannot find the file specified
+cryptbase              The system cannot find the file specified
+uxtheme                The system cannot find the file specified
+rsaenh                 The system cannot find the file specified
+cryptsp                The system cannot find the file specified
+UMPDC                  The system cannot find the file specified
+windows.storage        The system cannot find the file specified
+msasn1                 The system cannot find the file specified
+gdiplus                The system cannot find the file specified
+WINMM                  The system cannot find the file specified
+powrprof               The system cannot find the file specified
+VERSION                The system cannot find the file specified
+IPHLPAPI               The system cannot find the file specified
+cfgmgr32               The system cannot find the file specified
+MSWSOCK                The system cannot find the file specified
+NSI                    The system cannot find the file specified
+sechost                The system cannot find the file specified
+clbcatq                The system cannot find the file specified
+bcryptPrimitives       The system cannot find the file specified
+WS2_32                 The system cannot find the file specified
+combase                The system cannot find the file specified
+wintrust               The system cannot find the file specified
+MSCTF                  The system cannot find the file specified
+win32u                 The system cannot find the file specified
+USER32                 The system cannot find the file specified
+msvcrt                 The system cannot find the file specified
+shcore                 The system cannot find the file specified
+GDI32                  The system cannot find the file specified
+gdi32full              The system cannot find the file specified
+IMM32                  The system cannot find the file specified
+KERNEL32               The system cannot find the file specified
+ucrtbase               The system cannot find the file specified
+shlwapi                The system cannot find the file specified
+RPCRT4                 The system cannot find the file specified
+imagehlp               The system cannot find the file specified
+OLEAUT32               The system cannot find the file specified
+CRYPT32                The system cannot find the file specified
+PSAPI                  The system cannot find the file specified
+KERNELBASE             The system cannot find the file specified
+ADVAPI32               The system cannot find the file specified
+SHELL32                The system cannot find the file specified
+ole32                  The system cannot find the file specified
+msvcp_win              The system cannot find the file specified
+ntdll                  The system cannot find the file specified
+
+You can troubleshoot most symbol related issues by turning on symbol loading diagnostics (!sym noisy) and repeating the command that caused symbols to be loaded.
+You should also verify that your symbol search path (.sympath) is correct.
+0:029> ~0s
+eax=00007417 ebx=761fcd01 ecx=00000000 edx=604591b0 esi=6222cb28 edi=00000015
+eip=6046ae76 esp=00d7e1c8 ebp=00d7e1d8 iopl=0         nv up ei ng nz ac pe cy
+cs=0023  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00000297
+KisakCOD_MpRuntime!DB_GetXAsset+0x66:
+6046ae76 0fb7760a        movzx   esi,word ptr [esi+0Ah]   ds:002b:6222cb32=0000
+0:000> knL
+ # ChildEBP RetAddr      
+00 00d7e1d8 6046e47d     KisakCOD_MpRuntime!DB_GetXAsset+0x66
+01 00d7e1e8 6046721c     KisakCOD_MpRuntime!Mark_MenuAsset+0xd
+02 00d7e1f8 60466cfb     KisakCOD_MpRuntime!Mark_menuDef_ptr+0x1c
+03 (Inline) --------     KisakCOD_MpRuntime!Mark_menuDef_ptrArray+0x1b
+04 (Inline) --------     KisakCOD_MpRuntime!Mark_MenuList+0x38
+05 (Inline) --------     KisakCOD_MpRuntime!Mark_MenuListPtr+0x4d
+06 00d7e204 6046a8ac     KisakCOD_MpRuntime!Mark_XAssetHeader+0x41b
+07 00d7e21c 6046bb31     KisakCOD_MpRuntime!DB_FreeUnusedResources+0x3c
+08 00d7e240 60755923     KisakCOD_MpRuntime!DB_LoadXAssets+0x1a1
+09 00d7e3d4 6074d7f0     KisakCOD_MpRuntime!SV_SpawnServer+0xaa3
+0a 00d7e478 606bdc96     KisakCOD_MpRuntime!SV_Map_f+0x1c0
+0b 00d7e488 60838834     KisakCOD_MpRuntime!Cmd_ExecuteServerString+0xc6
+0c 00d7e560 6083a3fa     KisakCOD_MpRuntime!`anonymous namespace'::ExecuteServerMapCommand+0xc4
+0d 00d7e608 606bde91     KisakCOD_MpRuntime!`anonymous namespace'::Unified_CoopMap_f+0x2ba
+0e 00d7e61c 606bc5ff     KisakCOD_MpRuntime!Cmd_ExecuteSingleCommand+0x1a1
+0f (Inline) --------     KisakCOD_MpRuntime!Cbuf_ExecuteInternal+0x101
+10 00d7f64c 606d93be     KisakCOD_MpRuntime!Cbuf_Execute+0x14f
+11 00d7f6bc 606d9169     KisakCOD_MpRuntime!Com_Frame_Try_Block_Function+0x1ce
+12 00d7f6c8 608366f2     KisakCOD_MpRuntime!Com_Frame+0x39
+13 00d7f704 0072318e     KisakCOD_MpRuntime!`anonymous namespace'::Frame+0x52
+14 00d7fe8c 007645b0     KisakCOD_Unified!WinMain+0x115e
+15 (Inline) --------     KisakCOD_Unified!invoke_main+0x1a
+16 00d7fed8 760e5d49     KisakCOD_Unified!__scrt_common_main_seh+0xfb
+WARNING: Stack unwind information not available. Following frames may be wrong.
+17 00d7fee8 777bc88b     KERNEL32!BaseThreadInitThunk+0x19
+18 00d7ff40 777bc811     ntdll!RtlInitializeExceptionChain+0x6b
+19 00d7ff50 00000000     ntdll!RtlGetAppContainerNamedObjectPath+0x231
+0:000> dv /t /v
+@edi              XAssetType type = ASSET_TYPE_MENU (0n21)
+00d7e1e4          union XAssetHeader header = union XAssetHeader
+<unavailable>     unsigned int assetEntryIndex = <value unavailable>
+@esi              struct XAssetEntry * assetEntry = 0x6222cb28
+<unavailable>     char * name = <value unavailable>
+00d7e1d0          struct XAsset asset = struct XAsset
+0:000> r
+eax=00007417 ebx=761fcd01 ecx=00000000 edx=604591b0 esi=6222cb28 edi=00000015
+eip=6046ae76 esp=00d7e1c8 ebp=00d7e1d8 iopl=0         nv up ei ng nz ac pe cy
+cs=0023  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00000297
+KisakCOD_MpRuntime!DB_GetXAsset+0x66:
+6046ae76 0fb7760a        movzx   esi,word ptr [esi+0Ah]   ds:002b:6222cb32=0000
+0:000> u @eip-20 @eip+60
+KisakCOD_MpRuntime!DB_GetXAsset+0x46:
+6046ae56 03af60e82df9    add     ebp,dword ptr [edi-6D217A0h]
+6046ae5c ec              in      al,dx
+6046ae5d ff83c414c1e6    inc     dword ptr [ebx-193EEB3Ch]
+6046ae63 0481            add     al,81h
+6046ae65 c6              ???
+6046ae66 28cb            sub     bl,cl
+6046ae68 226239          and     ah,byte ptr [edx+39h]
+6046ae6b 3e7508          ht jne  KisakCOD_MpRuntime!DB_GetXAsset+0x66 (6046ae76)
+6046ae6e 8b4604          mov     eax,dword ptr [esi+4]
+6046ae71 3b450c          cmp     eax,dword ptr [ebp+0Ch]
+6046ae74 7406            je      KisakCOD_MpRuntime!DB_GetXAsset+0x6c (6046ae7c)
+6046ae76 0fb7760a        movzx   esi,word ptr [esi+0Ah]
+6046ae7a ebc4            jmp     KisakCOD_MpRuntime!DB_GetXAsset+0x30 (6046ae40)
+6046ae7c 5f              pop     edi
+6046ae7d c6460901        mov     byte ptr [esi+9],1
+6046ae81 5e              pop     esi
+6046ae82 8be5            mov     esp,ebp
+6046ae84 5d              pop     ebp
+6046ae85 c3              ret
+6046ae86 cc              int     3
+6046ae87 cc              int     3
+6046ae88 cc              int     3
+6046ae89 cc              int     3
+6046ae8a cc              int     3
+6046ae8b cc              int     3
+6046ae8c cc              int     3
+6046ae8d cc              int     3
+6046ae8e cc              int     3
+6046ae8f cc              int     3
+6046ae90 cc              int     3
+6046ae91 cc              int     3
+6046ae92 cc              int     3
+6046ae93 cc              int     3
+6046ae94 cc              int     3
+6046ae95 cc              int     3
+6046ae96 cc              int     3
+6046ae97 cc              int     3
+6046ae98 cc              int     3
+6046ae99 cc              int     3
+6046ae9a cc              int     3
+6046ae9b cc              int     3
+6046ae9c cc              int     3
+6046ae9d cc              int     3
+6046ae9e cc              int     3
+6046ae9f cc              int     3
+6046aea0 cc              int     3
+6046aea1 cc              int     3
+6046aea2 cc              int     3
+6046aea3 cc              int     3
+6046aea4 cc              int     3
+6046aea5 cc              int     3
+6046aea6 cc              int     3
+6046aea7 cc              int     3
+6046aea8 cc              int     3
+6046aea9 cc              int     3
+6046aeaa cc              int     3
+6046aeab cc              int     3
+6046aeac cc              int     3
+6046aead cc              int     3
+6046aeae cc              int     3
+6046aeaf cc              int     3
+KisakCOD_MpRuntime!DB_HashForName:
+6046aeb0 55              push    ebp
+6046aeb1 8bec            mov     ebp,esp
+6046aeb3 53              push    ebx
+6046aeb4 8b1df86c6973    mov     ebx,dword ptr [KisakCOD_MpRuntime!_imp__tolower (73696cf8)]
+6046aeba 56              push    esi
+6046aebb 8b750c          mov     esi,dword ptr [ebp+0Ch]
+6046aebe 57              push    edi
+6046aebf 8b7d08          mov     edi,dword ptr [ebp+8]
+6046aec2 0fbe07          movsx   eax,byte ptr [edi]
+6046aec5 50              push    eax
+6046aec6 ffd3            call    ebx
+6046aec8 8bc8            mov     ecx,eax
+6046aeca 83c404          add     esp,4
+6046aecd 83f95c          cmp     ecx,5Ch
+6046aed0 750f            jne     KisakCOD_MpRuntime!DB_HashForName+0x31 (6046aee1)
+6046aed2 8d48d3          lea     ecx,[eax-2Dh]
+6046aed5 8bc6            mov     eax,esi
+0:000> !locks
+NTSDEXTS: Unable to resolve ntdll!RtlCriticalSectionList
+NTSDEXTS: Please check your symbols
+0:000> qd
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\winrt.natvis'

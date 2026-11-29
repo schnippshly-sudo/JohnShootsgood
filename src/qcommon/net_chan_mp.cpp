@@ -35,7 +35,9 @@ const dvar_t *msg_hudelemspew;
 // int g_qport              83020760     net_chan_mp.obj
 // BOOL fakelagInitialized  83020768     net_chan_mp.obj
 uint8_t tempNetchanPacketBuf[131072];
-loopback_t loopbacks[2];
+// One queue per client/server direction plus a reserved observer queue for the
+// optional campaign Bot Warfare snapshot probe.
+loopback_t loopbacks[3];
 fakedLatencyPackets_t laggedPackets[512];
 bool fakelagInitialized;
 
@@ -1104,6 +1106,8 @@ void __cdecl NET_SendLoopPacket(netsrc_t sock, uint32_t length, uint8_t *data, n
     loopback_t *loop; // [esp+0h] [ebp-10h]
     int i; // [esp+4h] [ebp-Ch]
     netsrc_t port; // [esp+8h] [ebp-8h]
+    const bool campaignObserverPacket = sock == NS_SERVER && to.port == NS_PACKET;
+    const uint16_t campaignObserverSourcePort = (uint16_t)(to.ip[0] | (to.ip[1] << 8));
 
     port = NS_CLIENT1;
     if (sock >= NS_SERVER)
@@ -1126,7 +1130,7 @@ void __cdecl NET_SendLoopPacket(netsrc_t sock, uint32_t length, uint8_t *data, n
     }
     memcpy(loop->msgs[i].data, data, length);
     loop->msgs[i].datalen = length;
-    loop->msgs[i].port = port;
+    loop->msgs[i].port = campaignObserverPacket ? campaignObserverSourcePort : port;
     InterlockedIncrement(&loop->send);
 }
 
@@ -1150,6 +1154,29 @@ char __cdecl NET_SendPacket(netsrc_t sock, int length, uint8_t *data, netadr_t t
     }
     else if (to.type == NA_BAD)
     {
+        return 0;
+    }
+    else if (to.type == NA_BOT)
+    {
+        const dvar_s *observerProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
+        const bool observerProbeEnabled = observerProbe
+            && observerProbe->type == DVAR_TYPE_BOOL && observerProbe->current.enabled;
+        if (sock == NS_SERVER && (observerProbeEnabled || CL_IsCampaignSplitScreenEnabled()))
+        {
+            static unsigned int botMirrorPacketCount = 0;
+            ++botMirrorPacketCount;
+            if (botMirrorPacketCount == 1 || (botMirrorPacketCount % 30) == 0)
+                Com_Printf(CON_CHANNEL_SYSTEM,
+                    "IW3 campaign bot mirror packet: packet=%u bytes=%d serverSeq=0x%08x botPort=%u.\n",
+                    botMirrorPacketCount, length, length >= 4 ? *(uint32_t *)data : 0, to.port);
+            netadr_t observerAddress{};
+            observerAddress.type = NA_LOOPBACK;
+            observerAddress.port = NS_PACKET;
+            observerAddress.ip[0] = (uint8_t)(to.port & 0xFF);
+            observerAddress.ip[1] = (uint8_t)(to.port >> 8);
+            NET_SendLoopPacket(sock, length, data, observerAddress);
+            return 1;
+        }
         return 0;
     }
     else if (to.type)

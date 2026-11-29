@@ -56,19 +56,19 @@ static void AnimScripted_ReduceAngles(float *angles, float *error, float maxChan
     }
 }
 
-static void AnimScripted_SetWorldPose(gentity_s *ent, const float *origin, const float *angles)
+void G_AnimScripted_UpdateEntityOriginAndAngles(gentity_s *ent, const float *origin, const float *angles)
 {
     if (ent->tagInfo)
     {
-        float parentAxis[4][3];
+        float parentRelAxis[4][3];
         float worldAxis[4][3];
-        float relativeAxis[4][3];
-        G_CalcTagParentAxis(ent, parentAxis);
-        Vec3Copy(origin, relativeAxis[3]);
-        AnglesToAxis(angles, relativeAxis);
-        MatrixMultiply43(relativeAxis, parentAxis, worldAxis);
-        Vec3Copy(worldAxis[3], ent->r.currentOrigin);
-        AxisToAngles(reinterpret_cast<const mat3x3 &>(worldAxis), ent->r.currentAngles);
+        float transformedAxis[4][3];
+        G_CalcTagParentRelAxis(ent, parentRelAxis);
+        Vec3Copy(origin, worldAxis[3]);
+        AnglesToAxis(angles, worldAxis);
+        MatrixMultiply43(worldAxis, parentRelAxis, transformedAxis);
+        Vec3Copy(transformedAxis[3], ent->r.currentOrigin);
+        AxisToAngles(reinterpret_cast<const mat3x3 &>(transformedAxis), ent->r.currentAngles);
         G_CalcTagAxis(ent, 0);
     }
     else
@@ -76,6 +76,11 @@ static void AnimScripted_SetWorldPose(gentity_s *ent, const float *origin, const
         Vec3Copy(origin, ent->r.currentOrigin);
         Vec3Copy(angles, ent->r.currentAngles);
     }
+}
+
+static void AnimScripted_SetWorldPose(gentity_s *ent, const float *origin, const float *angles)
+{
+    G_AnimScripted_UpdateEntityOriginAndAngles(ent, origin, angles);
     G_SetOrigin(ent, ent->r.currentOrigin);
     G_SetAngle(ent, ent->r.currentAngles);
     SV_LinkEntity(ent);
@@ -126,6 +131,16 @@ void IW3Campaign_AnimScriptedStart(
     scripted->mode = 0;
     Vec3Copy(origin, scripted->axis[3]);
     AnglesToAxis(angles, scripted->axis);
+
+    // Animation can start after an entity has already been attached. Match
+    // SP's link-time reference basis at the animation start so root deltas are
+    // applied relative to this pose, not multiplied by the parent's world pose.
+    if (ent->tagInfo)
+    {
+        float parentAxis[4][3];
+        G_CalcTagParentAxis(ent, parentAxis);
+        MatrixInverseOrthogonal43(parentAxis, ent->tagInfo->parentInvAxis);
+    }
 
     XAnimClearTreeGoalWeightsStrict(tree, root, 0.2f);
     XAnimSetCompleteGoalWeight(obj, anim, 1.0f, 0.2f, 1.0f, notifyName, 0, !looped);

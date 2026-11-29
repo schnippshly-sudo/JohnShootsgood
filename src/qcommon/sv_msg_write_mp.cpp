@@ -884,7 +884,7 @@ const NetFieldList s_netFieldList[18] =
   { &entityStateFields[0], 59u },
   { &helicopterEntityStateFields[0], 58u },
   { &planeStateFields[0], 60u },
-  { &vehicleEntityStateFields[0], 59u },
+  { &vehicleEntityStateFields[0], 60u },
   { &entityStateFields[0], 59u },
   { &entityStateFields[0], 59u },
   { &eventEntityStateFields[0], 59u }
@@ -998,6 +998,23 @@ void __cdecl MSG_WriteEntityIndex(SnapshotInfo_s *snapInfo, msg_t *msg, int inde
     msg->lastEntityRef = index;
 }
 
+static bool MSG_OriginDeltaFitsLegacyWindow(float value, float oldValue, int axis)
+{
+    const int roundedValue = SnapFloatToInt(value);
+    const int roundedOldValue = SnapFloatToInt(oldValue);
+    const int roundedCenter = svsHeader.mapCenter[axis] + 0.5f;
+    const uint32_t packedOriginDelta =
+        (roundedOldValue + 0x8000 - roundedCenter) ^ (roundedValue - roundedCenter + 0x8000);
+    return GetMinBitCountForNum(packedOriginDelta) <= 16;
+}
+
+static void MSG_WriteFullPrecisionOrigin(msg_t *msg, float value)
+{
+    uint32_t valueBits;
+    memcpy(&valueBits, &value, sizeof(valueBits));
+    MSG_WriteBits(msg, valueBits, 32u);
+}
+
 void __cdecl MSG_WriteOriginFloat(const int clientNum, msg_t *msg, int bits, float value, float oldValue)
 {
     int v5; // eax
@@ -1015,6 +1032,20 @@ void __cdecl MSG_WriteOriginFloat(const int clientNum, msg_t *msg, int bits, flo
     roundedValue = SnapFloatToInt(value);    roundedOldValue = SnapFloatToInt(oldValue);
     truncDelta = roundedValue - roundedOldValue;
     SV_PacketDataIsOverhead(clientNum, msg);
+    if (DB_IsIW3CampaignSession())
+    {
+        const int axis = bits == -92 ? 0 : 1;
+        const bool fullPrecision = !MSG_OriginDeltaFitsLegacyWindow(value, oldValue, axis);
+        if (fullPrecision)
+        {
+            MSG_WriteBit1(msg);
+            SV_PacketDataIsOrigin(clientNum, msg);
+            SV_TrackOriginFullBits(32);
+            MSG_WriteFullPrecisionOrigin(msg, value);
+            return;
+        }
+        MSG_WriteBit0(msg);
+    }
     if ((uint32_t)(roundedValue - roundedOldValue + 64) >= 0x80)
     {
         MSG_WriteBit1(msg);
@@ -1129,6 +1160,19 @@ void __cdecl MSG_WriteOriginZFloat(const int clientNum, msg_t *msg, float value,
     roundedValue = SnapFloatToInt(value);    roundedOldValue = SnapFloatToInt(oldValue);
     truncDelta = roundedValue - roundedOldValue;
     SV_PacketDataIsOverhead(clientNum, msg);
+    if (DB_IsIW3CampaignSession())
+    {
+        const bool fullPrecision = !MSG_OriginDeltaFitsLegacyWindow(value, oldValue, 2);
+        if (fullPrecision)
+        {
+            MSG_WriteBit1(msg);
+            SV_PacketDataIsOrigin(clientNum, msg);
+            SV_TrackOriginZFullBits(32);
+            MSG_WriteFullPrecisionOrigin(msg, value);
+            return;
+        }
+        MSG_WriteBit0(msg);
+    }
     if ((uint32_t)(roundedValue - roundedOldValue + 64) >= 0x80)
     {
         MSG_WriteBit1(msg);
@@ -1469,6 +1513,36 @@ void __cdecl MSG_WriteEntityDeltaForEType(
         fieldList->count,
         Com_CurrentEntityIndexBits(),
         fieldList->array);
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
+        && to->number < MAX_GENTITIES
+        && (to->number == 2021 || to->number == 2022 || to->number == 2023 || to->number == 2024
+            || to->number == 2025 || to->number == 2026 || to->number == 2027
+            || to->number == 2029 || to->number == 2030 || to->number == 2031 || to->number == 2814))
+    {
+        static bool loggedCrewWireState[MAX_GENTITIES]{};
+        if (!loggedCrewWireState[to->number] && bits)
+        {
+            loggedCrewWireState[to->number] = true;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Crew Expendable entity wire: time %d entity %u idBits %d type %u model %u flags 0x%x solid 0x%x origin [%.1f %.1f %.1f] trajectory %u deltaBits %d.\n",
+                time, to->number, Com_CurrentEntityIndexBits(), to->eType, to->index.xmodel,
+                to->lerp.eFlags, to->solid, to->lerp.pos.trBase[0], to->lerp.pos.trBase[1],
+                to->lerp.pos.trBase[2], to->lerp.pos.trType, bits);
+        }
+    }
+    if (DB_IsIW3CampaignSession() && to->number == 1568 && to->eType == ET_FX && to->un1.scale == 61)
+    {
+        static bool loggedLightningSnapshot = false;
+        if (!loggedLightningSnapshot && bits)
+        {
+            loggedLightningSnapshot = true;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 FX snapshot trace: entity %u fxId %u origin %.9g %.9g %.9g baseline %.9g %.9g %.9g deltaBits %d\n",
+                to->number, to->un1.scale,
+                to->lerp.pos.trBase[0], to->lerp.pos.trBase[1], to->lerp.pos.trBase[2],
+                from->lerp.pos.trBase[0], from->lerp.pos.trBase[1], from->lerp.pos.trBase[2], bits);
+        }
+    }
     SV_TrackETypeBytes(eType, bits);
     if (bits)
     {
@@ -1623,10 +1697,12 @@ void __cdecl MSG_WriteDeltaField(
 
     iassert( !msg->readOnly );
     entityNumberField = MSG_IsSessionEntityNumberField(field);
-    if (entityNumberField)
+    if (entityNumberField || (DB_IsIW3CampaignSession() && !strcmp(field->name, "weapFlags")))
     {
         adjustedField = *field;
-        if (Com_CurrentEntityIndexBits() == 12)
+        if (!strcmp(field->name, "weapFlags"))
+            adjustedField.bits = 12; // IW3 SP player-state wire width
+        else if (Com_CurrentEntityIndexBits() == 12)
             adjustedField.bits = 12;
         field = &adjustedField;
     }
@@ -1812,7 +1888,7 @@ void __cdecl MSG_WriteDeltaField(
             case 0xFFFFFFA6:
                 fullFloat = *(float *)toF;
                 oldValue = *(float *)fromF;
-                if (fullFloat < -32768.0f || fullFloat > 32767.0f)
+                if (!DB_IsIW3CampaignSession() && (fullFloat < -32768.0f || fullFloat > 32767.0f))
                 {
                     Com_PrintError(CON_CHANNEL_SERVER,
                         "Snapshot origin Z outside network bounds: T4 co-op %d, packet type %d, object field %u, field '%s', client %d, value %.3f, old value %.3f, baseline %d.\n",
@@ -2370,7 +2446,23 @@ void __cdecl MSG_WriteDeltaPlayerstate(
             MSG_WriteBit1(msg);
         }
     }
-    numFields = 141;
+    // Keep the retail MP wire shape unchanged. IW3 campaign appends six
+    // playerstate fields to playerStateFields; the client decoder uses the
+    // same campaign-specific count.
+    numFields = DB_IsIW3CampaignSession() ? 147 : 141;
+    static bool campaignForcedAnimationSnapshotLogged[MAX_CLIENTS]{};
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
+        && snapInfo->clientNum >= 0 && snapInfo->clientNum < MAX_CLIENTS
+        && !campaignForcedAnimationSnapshotLogged[snapInfo->clientNum]
+        && (to->weapFlags & 0x400))
+    {
+        campaignForcedAnimationSnapshotLogged[snapInfo->clientNum] = true;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 intro snapshot writer: fields %d, client %d flags 0x%08x forced weapon %u/state %d/original %u; current %u/state %d.\n",
+            numFields, snapInfo->clientNum, to->weapFlags, to->forcedViewAnimWeaponIdx,
+            to->forcedViewAnimWeaponState, to->forcedViewAnimOriginalWeaponIdx,
+            to->weapon, to->weaponstate);
+    }
     lastChangedFieldNum = 0;
     fieldNum = 0;
     field = (NetField *)playerStateFields;

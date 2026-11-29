@@ -97,13 +97,15 @@ function(add_kisak_unified_runtime mode)
         "${OPENASSETTOOLS_ROOT}/src/Utils")
     target_link_directories(${_target} PRIVATE
         "${DXSDK_LIB_DIR}" "${DEPS_DIR}/msslib" "${DEPS_DIR}/steamsdk" "${DEPS_DIR}/binklib")
-    target_link_options(${_target} PRIVATE /MACHINE:X86)
+    target_link_options(${_target} PRIVATE /MACHINE:X86 /DEBUG:FULL)
     set_target_properties(${_target} PROPERTIES
         PREFIX ""
         OUTPUT_NAME "${_target}"
         LIBRARY_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
         RUNTIME_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
         ARCHIVE_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
+        PDB_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
+        COMPILE_PDB_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
         MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
     # The supplied OpenAssetTools Release_x86 archives use the dynamic release
@@ -154,13 +156,15 @@ add_kisak_unified_runtime(MP)
 add_executable(KisakCOD-Unified WIN32 "${SRC_DIR}/unified/unified_host.cpp")
 target_include_directories(KisakCOD-Unified PRIVATE "${SRC_DIR}/unified")
 target_compile_definitions(KisakCOD-Unified PRIVATE WIN32 _CONSOLE _MBCS _CRT_SECURE_NO_WARNINGS)
-target_compile_options(KisakCOD-Unified PRIVATE /W3 /permissive-)
-target_link_options(KisakCOD-Unified PRIVATE /MACHINE:X86 /LARGEADDRESSAWARE)
+target_compile_options(KisakCOD-Unified PRIVATE /W3 /Zi /permissive-)
+target_link_options(KisakCOD-Unified PRIVATE /MACHINE:X86 /LARGEADDRESSAWARE /DEBUG:FULL)
 set_target_properties(KisakCOD-Unified PROPERTIES
     OUTPUT_NAME "KisakCOD-Unified"
     RUNTIME_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
+    PDB_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
+    COMPILE_PDB_OUTPUT_DIRECTORY "${UNIFIED_OUTPUT_DIR}/$<CONFIG>"
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-target_link_libraries(KisakCOD-Unified PRIVATE shell32 advapi32)
+target_link_libraries(KisakCOD-Unified PRIVATE shell32 advapi32 dbghelp)
 
 file(GLOB _mss_dlls "${DEPS_DIR}/msslib/dlls/*.dll")
 foreach(_dll IN LISTS _mss_dlls)
@@ -188,10 +192,23 @@ add_custom_command(TARGET KisakCOD-Unified POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         "${DEPS_DIR}/binklib/binkw32.dll" "$<TARGET_FILE_DIR:KisakCOD-Unified>"
     VERBATIM)
+add_custom_command(TARGET KisakCOD-Unified POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${UNIFIED_OUTPUT_DIR}/campaign_scripts"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${SRC_DIR}/../scripts/iw3_campaign_bot_warfare.gsc"
+        "${UNIFIED_OUTPUT_DIR}/campaign_scripts/iw3_campaign_bot_warfare.gsc"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "${SRC_DIR}/../scripts/iw3_campaign_bot_internal.gsc"
+        "${UNIFIED_OUTPUT_DIR}/campaign_scripts/iw3_campaign_bot_internal.gsc"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+        "${SRC_DIR}/../scripts/iw3_bot_warfare"
+        "${UNIFIED_OUTPUT_DIR}/campaign_scripts/iw3_bot_warfare"
+    VERBATIM)
 set(_campaign_support_zones
     iw3_campaign_mp_models.ff
     iw3_campaign_sp_actor_models.ff
-    iw3_campaign_mp_models_shocks.ff)
+    iw3_campaign_mp_models_shocks.ff
+    iw3_xmodel_compatibility.ff)
 foreach(_zone IN LISTS _campaign_support_zones)
     if (EXISTS "${KISAK_CAMPAIGN_SUPPORT_ZONE_DIR}/${_zone}")
         add_custom_command(TARGET KisakCOD-Unified POST_BUILD
@@ -204,6 +221,37 @@ foreach(_zone IN LISTS _campaign_support_zones)
         message(WARNING "Campaign support fastfile is missing: ${KISAK_CAMPAIGN_SUPPORT_ZONE_DIR}/${_zone}")
     endif()
 endforeach()
+
+# Cargo's retail map references Mark's SP body, which is stored in other
+# campaign fastfiles. Stage the generated model-only supplement with this
+# unified candidate when the local asset build has produced it.
+set(KISAK_CARGOSHIP_MARK_SUPPORT_ZONE_FILE
+    "${CMAKE_BINARY_DIR}/cargoship-model-zone-build/out/iw3_campaign_sp_cargoship_mark.ff" CACHE FILEPATH
+    "Generated model-only CoD4 Cargo Ship support fastfile")
+if (EXISTS "${KISAK_CARGOSHIP_MARK_SUPPORT_ZONE_FILE}")
+    add_custom_command(TARGET KisakCOD-Unified POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${UNIFIED_OUTPUT_DIR}/zone/english"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${KISAK_CARGOSHIP_MARK_SUPPORT_ZONE_FILE}"
+            "${UNIFIED_OUTPUT_DIR}/zone/english/iw3_campaign_sp_cargoship_mark.ff"
+        VERBATIM)
+else()
+    message(WARNING "Cargo Ship Mark support fastfile is missing: ${KISAK_CARGOSHIP_MARK_SUPPORT_ZONE_FILE}")
+endif()
+
+set(KISAK_CARGOSHIP_BORIS_SUPPORT_ZONE_FILE
+    "${CMAKE_BINARY_DIR}/cargoship-boris-legacy-build-complete/zone/english/iw3_campaign_sp_cargoship_boris.ff" CACHE FILEPATH
+    "Generated model-only CoD4 Cargo Ship support fastfile")
+if (EXISTS "${KISAK_CARGOSHIP_BORIS_SUPPORT_ZONE_FILE}")
+    add_custom_command(TARGET KisakCOD-Unified POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${UNIFIED_OUTPUT_DIR}/zone/english"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${KISAK_CARGOSHIP_BORIS_SUPPORT_ZONE_FILE}"
+            "${UNIFIED_OUTPUT_DIR}/zone/english/iw3_campaign_sp_cargoship_boris.ff"
+        VERBATIM)
+else()
+    message(WARNING "Cargo Ship Boris support fastfile is missing: ${KISAK_CARGOSHIP_BORIS_SUPPORT_ZONE_FILE}")
+endif()
 
 option(KISAK_BUILD_SESSION_ROSTER_TESTS "Build focused tests for the shared session roster" OFF)
 if (KISAK_BUILD_SESSION_ROSTER_TESTS)

@@ -1,0 +1,10 @@
+Final MP-only candidate; latest fresh starts used the same executable and MP DLL hashes, in the required order. Detailed evidence and isolated home paths are in final_candidate_retest_2026-11-23.txt.
+
+1. mp_crash — PID 17680; MP server/client active; first-person M249 and HUD visible; capture final_rebuilt_retest_mp_crash_20261123.png.
+2. mp_castle — PID 29292; WaW MP map; MP server/client active; first-person M249 and HUD visible; capture final_rebuilt_retest_mp_castle_20261123.png.
+3. nazi_zombie_prototype — PID 26872; MP server/client active; first-person pistol and Zombies world visible; capture final_rebuilt_retest_nazi_zombie_prototype_20261123.png. Prior candidate diagnostics remain relevant, but were not re-collected in this capture.
+4. bog_b — PID 14492; launched with --coopmap bog_b; MP server/client active; outdoor world and first-person weapon/HUD visible; capture final_rebuilt_retest_bog_b_20261123.png.
+
+Per user instruction, visible character spawn with a weapon is accepted as evidence that movement and looking work. No movement/look telemetry is required. The first three exact full command lines were not captured; they were fresh starts on the named default maps. Bog B's recorded route argument was --coopmap bog_b.
+
+Each process was gracefully shut down. These are startup/spawn observations only. They do not prove mission progression, combat, Zombies rounds, save/restore, or behavior on every accepted map.

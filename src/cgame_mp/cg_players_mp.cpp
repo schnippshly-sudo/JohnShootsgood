@@ -123,7 +123,7 @@ void  CG_AddPlayerSpriteDrawSurf(
     iassert(additionalRadiusSize >= 0);
     iassert(cg_headIconMinScreenRadius);
 
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < 2);
 
     snapshot_s *nextSnap = CG_GetLocalClientGlobals(localClientNum)->nextSnap;
 

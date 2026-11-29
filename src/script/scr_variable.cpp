@@ -10,10 +10,13 @@
 #include <qcommon/qcommon.h>
 #include <Windows.h>
 #include <universal/com_files.h>
+#include <database/db_t4_oat_adapter.h>
 #include "scr_parser.h"
 #include <database/database.h>
 #include <universal/q_parse.h>
 #include <cstdint>
+#include <cstdlib>
+#include <cctype>
 
 #undef GetObject
 #undef FindObject
@@ -141,6 +144,10 @@ void Scr_InitClassMap()
 {
 	for (int classnum = 0; classnum < CLASS_NUM_COUNT; ++classnum)
 	{
+		// Scr_ShutdownSystem can call Scr_Init while the script variable pools are
+		// still live. Release the old class-map arrays before clearing their IDs,
+		// otherwise the later GScr_FreeScripts pass has no handles left to release.
+		Scr_RemoveClassMap(classnum);
 		g_classMap[classnum].entArrayId = 0;
 		g_classMap[classnum].id = 0;
 	}
@@ -1362,7 +1369,7 @@ void ClearObject(uint32_t parentId)
 	);
 	
 	AddRefToObject(parentId);
-	ClearObjectInternal(parentId);
+	ClearObjectInternal(parentId, "ClearObject");
 	RemoveRefToEmptyObject(parentId);
 }
 
@@ -2299,17 +2306,48 @@ void  Scr_AddClassField(uint32_t classnum, char* name, uint32_t offset)
 	}
 	classId = g_classMap[classnum].id;
 	str = SL_GetCanonicalString(name);
+	const uint32_t existingArrayField = FindArrayVariable(classId, str);
+	const uint32_t classString = SL_GetString_(name, 0, MT_TYPE_CLASS);
+	const uint32_t existingStringField = FindVariable(classId, classString);
+	if (existingArrayField || existingStringField)
+	{
+		// Class fields may be registered more than once when a runtime overlays
+		// an entity field with its actor/client representation. Keep the original
+		// pair of VM entries and update both offsets; GetNewVariableIndexInternal
+		// assumes unique keys, so inserting a second copy corrupts the parent's
+		// sibling chain and leaves script variables unreachable during teardown.
+		if (!existingArrayField || !existingStringField)
+		{
+			SL_RemoveRefToString(classString);
+			Com_Error(ERR_FATAL,
+				"Script class field '%s' has an incomplete class-map entry (array=%u string=%u).",
+				name, existingArrayField, existingStringField);
+			return;
+		}
 
-	iassert(!FindArrayVariable(classId, (unsigned)str));
+		VariableValueInternal *arrayEntry = &scrVarGlob.variableList[
+			existingArrayField + VARIABLELIST_CHILD_BEGIN];
+		VariableValueInternal *stringEntry = &scrVarGlob.variableList[
+			existingStringField + VARIABLELIST_CHILD_BEGIN];
+		iassert((arrayEntry->w.status & VAR_MASK) == VAR_INTEGER);
+		iassert((stringEntry->w.status & VAR_MASK) == VAR_INTEGER);
+		const uint32_t previousOffset = arrayEntry->u.u.intValue;
+		if (previousOffset != offset && Dvar_GetInt("developer"))
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+				"Script class field override: class=%u name=%s offset=%u -> %u.\n",
+				classnum, name, previousOffset, offset);
+		arrayEntry->u.u.intValue = offset;
+		stringEntry->u.u.intValue = offset;
+		SL_RemoveRefToString(classString);
+		return;
+	}
 
 	entryValue = &scrVarGlob.variableList[GetNewArrayVariable(classId, str) + VARIABLELIST_CHILD_BEGIN];
 	entryValue->w.status &= 0xFFFFFFE0;
 	entryValue->w.status |= 6u;
 	entryValue->u.u.intValue = offset;
-	str = SL_GetString_(name, 0, MT_TYPE_CLASS);
-	iassert(!FindVariable(classId, str));
-	fieldId = GetNewVariable(classId, str);
-	SL_RemoveRefToString(str);
+	fieldId = GetNewVariable(classId, classString);
+	SL_RemoveRefToString(classString);
 	entryValue = &scrVarGlob.variableList[fieldId + VARIABLELIST_CHILD_BEGIN];
 	entryValue->w.status &= 0xFFFFFFE0;
 	entryValue->w.status |= 6u;
@@ -2792,7 +2830,7 @@ void  Scr_FreeEntityList(void)
 		Scr_CancelNotifyList(entId);
 
 		if (entryValue->nextSibling)
-			ClearObjectInternal(entId);
+			ClearObjectInternal(entId, "Scr_FreeEntityList");
 
 		RemoveRefToObject(entId);
 	}
@@ -2800,22 +2838,21 @@ void  Scr_FreeEntityList(void)
 
 void  Scr_RemoveClassMap(uint32_t classnum)
 {
-	if (scrVarPub.bInited)
+	// This can run during Scr_Init's shutdown reinitialization window, when
+	// bInited is temporarily false even though the variable pools are valid.
+	if (g_classMap[classnum].entArrayId)
 	{
-		if (g_classMap[classnum].entArrayId)
-		{
-			if (scrVarDebugPub)
-				--scrVarDebugPub->extRefCount[g_classMap[classnum].entArrayId];
-			RemoveRefToObject(g_classMap[classnum].entArrayId);
-			g_classMap[classnum].entArrayId = 0;
-		}
-		if (g_classMap[classnum].id)
-		{
-			if (scrVarDebugPub)
-				--scrVarDebugPub->extRefCount[g_classMap[classnum].id];
-			RemoveRefToObject(g_classMap[classnum].id);
-			g_classMap[classnum].id = 0;
-		}
+		if (scrVarDebugPub)
+			--scrVarDebugPub->extRefCount[g_classMap[classnum].entArrayId];
+		RemoveRefToObject(g_classMap[classnum].entArrayId);
+		g_classMap[classnum].entArrayId = 0;
+	}
+	if (g_classMap[classnum].id)
+	{
+		if (scrVarDebugPub)
+			--scrVarDebugPub->extRefCount[g_classMap[classnum].id];
+		RemoveRefToObject(g_classMap[classnum].id);
+		g_classMap[classnum].id = 0;
 	}
 }
 
@@ -3359,6 +3396,32 @@ uint32_t FindVariableIndexInternal(uint32_t parentId, uint32_t name)
 	return FindVariableIndexInternal2(name, (parentId + FACTOR101 * name) % VARIABLELIST_CHILD_HASH + 1);
 }
 
+static uint32_t FindVariableIndexInternalById(uint32_t parentId, uint32_t name, uint32_t childId)
+{
+	const uint32_t bucketIndex = (parentId + FACTOR101 * name) % VARIABLELIST_CHILD_HASH + 1;
+	VariableValueInternal* entry = &scrVarGlob.variableList[bucketIndex + VARIABLELIST_CHILD_BEGIN];
+	VariableValueInternal* entryValue = &scrVarGlob.variableList[entry->hash.id + VARIABLELIST_CHILD_BEGIN];
+	if ((entryValue->w.status & VAR_STAT_MASK) != VAR_STAT_HEAD)
+		return entry->hash.id == childId && (entryValue->w.status >> VAR_NAME_BITS) == name ? bucketIndex : 0;
+
+	if (entry->hash.id == childId && (entryValue->w.status >> VAR_NAME_BITS) == name)
+		return bucketIndex;
+
+	uint32_t index = entryValue->v.next;
+	for (VariableValueInternal* sibling = &scrVarGlob.variableList[index + VARIABLELIST_CHILD_BEGIN];
+		sibling != entry;
+		sibling = &scrVarGlob.variableList[index + VARIABLELIST_CHILD_BEGIN])
+	{
+		VariableValueInternal* siblingValue = &scrVarGlob.variableList[sibling->hash.id + VARIABLELIST_CHILD_BEGIN];
+		if (sibling->hash.id == childId && (siblingValue->w.status >> VAR_NAME_BITS) == name)
+			return index;
+		if ((siblingValue->w.status & VAR_STAT_MASK) != VAR_STAT_MOVABLE)
+			return 0;
+		index = siblingValue->v.next;
+	}
+	return 0;
+}
+
 uint32_t AllocVariable(void)
 {
 	VariableValueInternal* entry; // [esp+0h] [ebp-14h]
@@ -3803,7 +3866,11 @@ uint32_t  GetNewVariableIndexInternal3(uint32_t parentId, uint32_t name, uint32_
 				newEntry->hash.id = entry->hash.id;
 				entry->hash.id = index;
 				newEntry->hash.u.prev = entry->hash.u.prev;
-				scrVarGlob.variableList[scrVarGlob.variableList[newEntry->hash.u.prev + VARIABLELIST_CHILD_BEGIN].hash.id + VARIABLELIST_CHILD_BEGIN].nextSibling = newIndex;
+				const uint32_t previousChildId = scrVarGlob.variableList[
+					newEntry->hash.u.prev + VARIABLELIST_CHILD_BEGIN].hash.id;
+				VariableValueInternal *previousChild = &scrVarGlob.variableList[
+					previousChildId + VARIABLELIST_CHILD_BEGIN];
+				previousChild->nextSibling = newIndex;
 				scrVarGlob.variableList[entryValue->nextSibling + VARIABLELIST_CHILD_BEGIN].hash.u.prev = newIndex;
 				entryValue->w.status &= 0xFFFFFF9F;
 				entryValue->w.status |= 0x20u;
@@ -3849,7 +3916,13 @@ uint32_t  GetNewVariableIndexInternal3(uint32_t parentId, uint32_t name, uint32_
 
 			prevSiblingIndex = entry->hash.u.prev;
 			if (prevSiblingIndex)
-				scrVarGlob.variableList[scrVarGlob.variableList[prevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id + VARIABLELIST_CHILD_BEGIN].nextSibling = newIndex;
+			{
+				const uint32_t previousChildId = scrVarGlob.variableList[
+					prevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id;
+				VariableValueInternal *previousChild = &scrVarGlob.variableList[
+					previousChildId + VARIABLELIST_CHILD_BEGIN];
+				previousChild->nextSibling = newIndex;
+			}
 
 			nextSiblingIndex = entryValue->nextSibling;
 			if (nextSiblingIndex)
@@ -4024,7 +4097,7 @@ uint32_t  GetNewVariableIndexReverseInternal(uint32_t parentId, uint32_t name)
 	return GetNewVariableIndexReverseInternal2(parentId, name, (parentId + FACTOR101 * name) % VARIABLELIST_CHILD_HASH + 1);
 }
 
-void  MakeVariableExternal(uint32_t index, VariableValueInternal* parentValue)
+uint32_t MakeVariableExternal(uint32_t index, VariableValueInternal* parentValue)
 {
 	VariableValueInternal* entry; // [esp+8h] [ebp-38h]
 	uint32_t oldPrevSiblingIndex; // [esp+Ch] [ebp-34h]
@@ -4068,11 +4141,34 @@ void  MakeVariableExternal(uint32_t index, VariableValueInternal* parentValue)
 			if (oldEntryValue->nextSibling)
 				scrVarGlob.variableList[oldEntryValue->nextSibling + VARIABLELIST_CHILD_BEGIN].hash.u.prev = index;
 			if (oldPrevSiblingIndex)
-				scrVarGlob.variableList[scrVarGlob.variableList[oldPrevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id + VARIABLELIST_CHILD_BEGIN].nextSibling = index;
+			{
+				const uint32_t previousChildId = scrVarGlob.variableList[
+					oldPrevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id;
+				VariableValueInternal *previousChild = &scrVarGlob.variableList[
+					previousChildId + VARIABLELIST_CHILD_BEGIN];
+				previousChild->nextSibling = index;
+			}
 			if (nextSiblingIndex)
 				scrVarGlob.variableList[nextSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.u.prev = oldIndex;
 			if (prevSiblingIndex)
-				scrVarGlob.variableList[scrVarGlob.variableList[prevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id + VARIABLELIST_CHILD_BEGIN].nextSibling = oldIndex;
+			{
+				const uint32_t previousChildId = scrVarGlob.variableList[
+					prevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id;
+				VariableValueInternal *previousChild = &scrVarGlob.variableList[
+					previousChildId + VARIABLELIST_CHILD_BEGIN];
+				previousChild->nextSibling = oldIndex;
+			}
+			// Hash-head promotion swaps two hash slots. When either variable is
+			// the other's adjacent sibling, update the link stored on the moved node
+			// as well as the links stored by its neighbors.
+			if (nextSiblingIndex == oldIndex)
+				entryValue->nextSibling = index;
+			if (oldEntryValue->nextSibling == index)
+				oldEntryValue->nextSibling = oldIndex;
+			if (prevSiblingIndex == oldIndex)
+				entry->hash.u.prev = index;
+			if (oldPrevSiblingIndex == index)
+				oldEntry->hash.u.prev = oldIndex;
 			tempEntry = entry->hash;
 			entry->hash = oldEntry->hash;
 			oldEntry->hash = tempEntry;
@@ -4097,6 +4193,7 @@ void  MakeVariableExternal(uint32_t index, VariableValueInternal* parentValue)
 	entryValue->w.status &= 0xFFFFFF9F;
 	entryValue->w.status |= 0x60u;
 	entryValue->v.next = index;
+	return entry->hash.id;
 }
 
 void  FreeChildValue(uint32_t parentId, uint32_t id)
@@ -4107,44 +4204,11 @@ void  FreeChildValue(uint32_t parentId, uint32_t id)
 	uint32_t parentIndex; // [esp+Ch] [ebp-14h]
 	VariableValueInternal* entryValue; // [esp+10h] [ebp-10h]
 	uint32_t index; // [esp+14h] [ebp-Ch]
-
 	entryValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
-	if (parentId >= 4870 && parentId <= 4880)
-	{
-		Com_Printf(CON_CHANNEL_SERVER,
-			"T4 variable FreeChildValue parent %u child %u status 0x%08x index %u type %u.\n",
-			parentId, id, entryValue->w.status, entryValue->v.index, entryValue->w.status & 0x1F);
-		Com_Printf(CON_CHANNEL_SERVER, "T4 variable FreeChildValue child %u payload %u.\n", id, entryValue->u.u.intValue);
-	}
-
 	iassert((entryValue->w.status & VAR_STAT_MASK) == VAR_STAT_EXTERNAL);
 	iassert(!IsObject(entryValue));
 	iassert(scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN + entryValue->v.index].hash.id == id);
-
-	RemoveRefToValue(entryValue->w.status & 0x1F, entryValue->u.u);
-	if (parentId >= 4870 && parentId <= 4880)
-		Com_Printf(CON_CHANNEL_SERVER, "T4 variable FreeChildValue parent %u child %u value released.\n", parentId, id);
-
 	iassert(id > 0 && id < VARIABLELIST_CHILD_SIZE);
-
-	--scrVarPub.totalObjectRefCount;
-
-	if (scrVarDebugPub)
-	{
-		iassert(scrVarDebugPub->leakCount[VARIABLELIST_CHILD_BEGIN + id]);
-		scrVarDebugPub->leakCount[VARIABLELIST_CHILD_BEGIN + id]--;
-		iassert(!scrVarDebugPub->leakCount[VARIABLELIST_CHILD_BEGIN + id]);
-	}
-
-	--scrVarPub.numScriptValues;
-
-	if (scrVarDebugPub)
-	{
-		iassert(scrVarDebugPub->varUsage[VARIABLELIST_CHILD_BEGIN + id]);
-		scrVarDebugPub->varUsage[id + VARIABLELIST_CHILD_BEGIN] = 0;
-	}
-
-	iassert((entryValue->w.status & VAR_STAT_MASK) == VAR_STAT_EXTERNAL);
 
 	index = entryValue->v.next;
 	entry = &scrVarGlob.variableList[index + VARIABLELIST_CHILD_BEGIN];
@@ -4156,7 +4220,11 @@ void  FreeChildValue(uint32_t parentId, uint32_t id)
 
 	if (entry->hash.u.prev)
 	{
-		scrVarGlob.variableList[scrVarGlob.variableList[prevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id + VARIABLELIST_CHILD_BEGIN].nextSibling = nextSiblingIndex;
+		const uint32_t previousChildId = scrVarGlob.variableList[
+			prevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id;
+		VariableValueInternal *previousChild = &scrVarGlob.variableList[
+			previousChildId + VARIABLELIST_CHILD_BEGIN];
+		previousChild->nextSibling = nextSiblingIndex;
 	}
 	else
 	{
@@ -4173,6 +4241,33 @@ void  FreeChildValue(uint32_t parentId, uint32_t id)
 		iassert(!scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN].hash.id);
 		scrVarGlob.variableList[parentIndex + 1].hash.u.prev = scrVarGlob.variableList[prevSiblingIndex + VARIABLELIST_CHILD_BEGIN].hash.id;
 	}
+
+	// Detach before releasing the payload. Releasing a VAR_POINTER can recursively
+	// clear another object, which may otherwise encounter this child again while
+	// walking the same parent list. Recursive cleanup can also relocate this
+	// variable's hash slot, so resolve it again from the stable child ID afterward.
+	RemoveRefToValue(entryValue->w.status & VAR_MASK, entryValue->u.u);
+
+	iassert((entryValue->w.status & VAR_STAT_MASK) == VAR_STAT_EXTERNAL);
+	index = entryValue->v.next;
+	iassert(index > 0 && index < VARIABLELIST_CHILD_SIZE);
+	entry = &scrVarGlob.variableList[index + VARIABLELIST_CHILD_BEGIN];
+	iassert(entry->hash.id == id);
+
+	--scrVarPub.totalObjectRefCount;
+	if (scrVarDebugPub)
+	{
+		iassert(scrVarDebugPub->leakCount[VARIABLELIST_CHILD_BEGIN + id]);
+		scrVarDebugPub->leakCount[VARIABLELIST_CHILD_BEGIN + id]--;
+		iassert(!scrVarDebugPub->leakCount[VARIABLELIST_CHILD_BEGIN + id]);
+	}
+	--scrVarPub.numScriptValues;
+	if (scrVarDebugPub)
+	{
+		iassert(scrVarDebugPub->varUsage[VARIABLELIST_CHILD_BEGIN + id]);
+		scrVarDebugPub->varUsage[id + VARIABLELIST_CHILD_BEGIN] = 0;
+	}
+
 	entryValue->w.status = 0;
 	entryValue->u = 0; // lwss ADD (zero out upper bytes of the union) (KISAKTODO: this might be improper)
 	entryValue->u.next = scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN].u.next;
@@ -4181,44 +4276,67 @@ void  FreeChildValue(uint32_t parentId, uint32_t id)
 	scrVarGlob.variableList[VARIABLELIST_CHILD_BEGIN].u.next = index;
 }
 
-void  ClearObjectInternal(uint32_t parentId)
+void  ClearObjectInternal(uint32_t parentId, const char *context)
 {
-	uint32_t nextId; // [esp+0h] [ebp-18h]
-	uint32_t nextSibling; // [esp+4h] [ebp-14h]
-	VariableValueInternal* parentValue; // [esp+8h] [ebp-10h]
-	VariableValueInternal* entryValue; // [esp+10h] [ebp-8h]
-	uint32_t id; // [esp+14h] [ebp-4h]
+	VariableValueInternal* parentValue;
 
 	parentValue = &scrVarGlob.variableList[parentId + VARIABLELIST_PARENT_BEGIN];
 	iassert(IsObject(parentValue));
 
-	if (parentValue->nextSibling)
+	uint32_t clearedChildren = 0;
+	while (parentValue->nextSibling)
 	{
-		entryValue = &scrVarGlob.variableList[parentValue->nextSibling + VARIABLELIST_CHILD_BEGIN];
-		iassert(!IsObject(entryValue));
-
-		nextSibling = FindVariableIndexInternal(parentId, entryValue->w.status >> 8);
-		iassert(nextSibling);
-
-		do
+		const uint32_t id = parentValue->nextSibling;
+		if (id >= VARIABLELIST_CHILD_SIZE)
 		{
-			id = scrVarGlob.variableList[nextSibling + VARIABLELIST_CHILD_BEGIN].hash.id;
-			MakeVariableExternal(nextSibling, parentValue);
-			nextSibling = scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN].nextSibling;
-		} while (scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN].nextSibling);
-
-		nextId = parentValue->nextSibling;
-
-		do
+			Com_Error(ERR_FATAL, "Script variable child list for object %u contains out-of-range child %u during %s.",
+				parentId, id, context);
+			return;
+		}
+		if (++clearedChildren > SCR_MAX_SCRIPT_VALUES)
 		{
-			id = nextId;
-			nextSibling = scrVarGlob.variableList[nextId + VARIABLELIST_CHILD_BEGIN].nextSibling;
-			nextId = scrVarGlob.variableList[nextSibling + VARIABLELIST_CHILD_BEGIN].hash.id;
-			if (parentId >= 4870 && parentId <= 4880)
-				Com_Printf(CON_CHANNEL_SERVER, "T4 variable clear object %u: child %u sibling %u next %u.\n",
-					parentId, id, nextSibling, nextId);
-			FreeChildValue(parentId, id);
-		} while (nextSibling);
+			Com_Error(ERR_FATAL, "Script variable child list for object %u is cyclic during %s.",
+				parentId, context);
+			return;
+		}
+
+		VariableValueInternal* childValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
+		const uint32_t childStatus = childValue->w.status & VAR_STAT_MASK;
+		if ((childStatus != VAR_STAT_HEAD && childStatus != VAR_STAT_MOVABLE) || IsObject(childValue))
+		{
+			const char *parentUsage = scrVarDebugPub
+				? scrVarDebugPub->varUsage[parentId + VARIABLELIST_PARENT_BEGIN] : nullptr;
+			if (parentUsage && parentUsage[0] == '<')
+				Com_Printf(CON_CHANNEL_PARSERSCRIPT, "Invalid parent allocation: %s\n", parentUsage);
+			Com_Error(ERR_FATAL,
+				"Script object %u references invalid child variable %u (status 0x%08x) during %s; "
+				"parent type=%u status=0x%08x head=%u child next=%u.",
+				parentId, id, childValue->w.status, context,
+				parentValue->w.type & VAR_MASK, parentValue->w.status,
+				parentValue->nextSibling, childValue->nextSibling);
+			return;
+		}
+
+		const uint32_t index = FindVariableIndexInternalById(parentId, childValue->w.status >> VAR_NAME_BITS, id);
+		if (!index)
+		{
+			Com_Error(ERR_FATAL, "Script variable %u is missing from object %u during %s.", id, parentId, context);
+			return;
+		}
+
+		const uint32_t externalId = MakeVariableExternal(index, parentValue);
+		if (externalId != id
+			|| (scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN].w.status & VAR_STAT_MASK) != VAR_STAT_EXTERNAL)
+		{
+			Com_Error(ERR_FATAL, "Script variable %u could not be externalized from object %u during %s.",
+				id, parentId, context);
+			return;
+		}
+
+		// Free each head immediately after externalizing it. Hash-head promotion can
+		// move a colliding bucket while recursively releasing this child's payload.
+		// Keeping one child in flight preserves the live parent and sibling links.
+		FreeChildValue(parentId, id);
 	}
 }
 
@@ -4295,6 +4413,27 @@ void  CopyArray(uint32_t parentId, uint32_t newParentId)
 }
 
 
+static bool Scr_TryCastScriptNumericString(VariableValue *value)
+{
+	if (value->type != VAR_STRING)
+		return false;
+
+	const char *text = SL_ConvertToString(value->u.stringValue);
+	char *end = nullptr;
+	const float parsed = strtof(text, &end);
+	if (end == text)
+		return false;
+	while (*end && isspace(static_cast<unsigned char>(*end)))
+		++end;
+	if (*end)
+		return false;
+
+	SL_RemoveRefToString(value->u.stringValue);
+	value->type = VAR_FLOAT;
+	value->u.floatValue = parsed;
+	return true;
+}
+
 void  Scr_CastWeakerPair(VariableValue* value1, VariableValue* value2)
 {
 	int type1; // [esp+0h] [ebp-Ch]
@@ -4306,6 +4445,22 @@ void  Scr_CastWeakerPair(VariableValue* value1, VariableValue* value2)
 
 	type1 = value1->type;
 	type2 = value2->type;
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+	// CoD4 SP GSC numeric literals can reach the VM as strings. Its arithmetic
+	// accepts numeric strings alongside integer/float fields; the MP VM's
+	// weaker-pair coercion previously rejected them (for example maxHealth * 0.35).
+	if (DB_IsIW3CampaignSession() && type1 == VAR_STRING && (type2 == VAR_FLOAT || type2 == VAR_INTEGER))
+	{
+		if (Scr_TryCastScriptNumericString(value1))
+			type1 = value1->type;
+	}
+	if (DB_IsIW3CampaignSession() && type2 == VAR_STRING && (type1 == VAR_FLOAT || type1 == VAR_INTEGER))
+	{
+		if (Scr_TryCastScriptNumericString(value2))
+			type2 = value2->type;
+	}
+#endif
 
 	if (type1 != type2)
 	{
@@ -4637,7 +4792,7 @@ void  Scr_ClearThread(uint32_t parentId)
 	iassert(!FindVariable(parentId, OBJECT_STACK));
 
 	if (parentValue->nextSibling)
-		ClearObjectInternal(parentId);
+		ClearObjectInternal(parentId, "Scr_ClearThread");
 
 	RemoveRefToObject(parentValue->u.o.u.size);
 }

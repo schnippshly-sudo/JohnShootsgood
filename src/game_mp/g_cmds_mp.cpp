@@ -8,6 +8,7 @@
 #include <qcommon/cmd.h>
 #include "g_utils_mp.h"
 #include <script/scr_vm.h>
+#include <database/db_t4_oat_adapter.h>
 
 
 void __cdecl SendScoreboard(gentity_s *ent)
@@ -1180,6 +1181,15 @@ static void Cmd_SetSoundLength_f()
     gentity_s *ent = &g_entities[entnum];
     if (!ent->r.inuse || !ent->snd_wait.notifyString || duration <= ent->snd_wait.duration)
         return;
+
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 dialogue sound length received: entity=%d aliasIndex=%u duration=%d previous=%d notify='%s'.\n",
+            entnum, ent->snd_wait.index, duration, ent->snd_wait.duration,
+            SL_ConvertToString(ent->snd_wait.notifyString));
+        Com_FlushLogFile(true);
+    }
 
     ent->snd_wait.duration = duration;
     ent->snd_wait.basetime = level.time;

@@ -4,29 +4,39 @@
 
 #define MAX_XANIMTREE_NUM       0x80 // 128
 
-struct scrAnimPub_t // sizeof=0x41C
+// Keep the authoritative server lookup at index 1. Client view contexts need
+// independent rows because BG_LoadAnim resets its user lookup on each load.
+enum
+{
+    SCR_XANIM_CLIENT_0 = 0,
+    SCR_XANIM_SERVER = 1,
+    SCR_XANIM_CLIENT_1 = 2,
+    SCR_XANIM_USER_COUNT = 3
+};
+
+struct scrAnimPub_t // sizeof=0x620
 {                                       // ...
     uint32_t animtrees;             // ...
     uint32_t animtree_node;         // ...
     uint32_t animTreeNames;         // ...
-    scr_animtree_t xanim_lookup[2][MAX_XANIMTREE_NUM]; // ...
-    uint32_t xanim_num[2];          // ...
+    scr_animtree_t xanim_lookup[SCR_XANIM_USER_COUNT][MAX_XANIMTREE_NUM]; // ...
+    uint32_t xanim_num[SCR_XANIM_USER_COUNT]; // ...
     uint32_t animTreeIndex;         // ...
     bool animtree_loading;              // ...
     // padding byte
     // padding byte
     // padding byte
 };
-static_assert(sizeof(scrAnimPub_t) == 0x41C);
+static_assert(sizeof(scrAnimPub_t) == 0x620);
 
-struct scrAnimGlob_t // sizeof=0x20C
+struct scrAnimGlob_t // sizeof=0x60C
 {                                       // ...
     const char *start;                  // ...
     const char *pos;                    // ...
-    uint32_t using_xanim_lookup[2][MAX_XANIMTREE_NUM]; // 32-bit script variable IDs
+    uint32_t using_xanim_lookup[SCR_XANIM_USER_COUNT][MAX_XANIMTREE_NUM]; // 32-bit script variable IDs
     int bAnimCheck;                     // ...
 };
-static_assert(sizeof(scrAnimGlob_t) == 0x40C);
+static_assert(sizeof(scrAnimGlob_t) == 0x60C);
 
 void __cdecl TRACK_scr_animtree();
 void __cdecl SetAnimCheck(int bAnimCheck);

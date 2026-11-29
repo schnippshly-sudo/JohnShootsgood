@@ -38,6 +38,7 @@ struct threat_bias_t // sizeof=0x424
 
 extern threat_bias_t g_threatBias;
 bool __fastcall Actor_CheckIgnore(sentient_s *self, sentient_s *enemy);
+bool __fastcall Actor_IsSuppressed(actor_s *self);
 void __cdecl Actor_InitThreatBiasGroups();
 int __fastcall Actor_GetThreatBias(int groupSelf, int groupEnemy);
 void __fastcall Actor_FlagEnemyUnattackable(actor_s *self);
@@ -45,6 +46,7 @@ bool __fastcall Actor_CaresAboutInfo(actor_s *self, sentient_s *pOther);
 double __cdecl Sentient_GetScarinessForDistance(sentient_s *self, sentient_s *enemy, float fDist);
 void __fastcall Actor_InitThreatUpdateInterval(actor_s *self);
 void __fastcall Actor_UpdateThreat(actor_s *self);
+void __cdecl Actor_CanAttackAll(actor_s *self);
 void __cdecl DebugThreatStringSimple(const actor_s *self, gentity_s *enemy, char *string, const float *color);
 int __fastcall Actor_UpdateSingleThreat(actor_s *self, sentient_s *enemy);
 void __cdecl DebugResetThreatStrings(const actor_s *self);
@@ -75,4 +77,5 @@ int __fastcall Actor_ThreatFlashed(sentient_s *enemy);
 void __fastcall Actor_IncrementThreatTime(actor_s *self);
 void __fastcall Actor_SetPotentialThreat(potential_threat_t *self, float yaw);
 void __fastcall Actor_ClearPotentialThreat(potential_threat_t *self);
+bool __cdecl Actor_GetPotentialThreat(const potential_threat_t *self, float *potentialThreatDir);
 void __cdecl Actor_PotentialThreat_Debug(actor_s *self);

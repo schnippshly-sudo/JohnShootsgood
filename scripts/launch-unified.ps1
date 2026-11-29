@@ -1,13 +1,14 @@
 param(
     [Parameter(Mandatory)]
     [ValidateSet('bog_b', 'mp_crash', 'mp_castle', 'nazi_zombie_prototype')]
-    [string] $Map
+    [string] $Map,
+    [switch] $IsolatedHome
 )
 
 $ErrorActionPreference = 'Stop'
 $runtime = 'C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122'
 $app = Join-Path (Join-Path $runtime 'app') 'Release'
-$runtimeHome = Join-Path $runtime 'test-home'
+$runtimeHome = Join-Path $runtime $(if ($IsolatedHome) { 'test-home' } else { 'home' })
 $cod4 = 'D:\SteamLibrary\steamapps\common\Call of Duty 4'
 $waw = 'D:\SteamLibrary\steamapps\common\Call of Duty World at War'
 $exe = Join-Path $app 'KisakCOD-Unified.exe'

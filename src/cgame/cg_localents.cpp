@@ -12,16 +12,22 @@
 #include "cg_main.h"
 #endif
 
-localEntity_s cg_localEntities[1][128];
-localEntity_s cg_activeLocalEntities[1];
-localEntity_s *cg_freeLocalEntities[1];
+#ifdef KISAK_MP
+#define CG_LOCAL_ENTITY_CONTEXTS MAX_LOCAL_CLIENTS
+#else
+#define CG_LOCAL_ENTITY_CONTEXTS STATIC_MAX_LOCAL_CLIENTS
+#endif
+
+localEntity_s cg_localEntities[CG_LOCAL_ENTITY_CONTEXTS][128];
+localEntity_s cg_activeLocalEntities[CG_LOCAL_ENTITY_CONTEXTS];
+localEntity_s *cg_freeLocalEntities[CG_LOCAL_ENTITY_CONTEXTS];
 
 LONG g_localEntThread;
 
 void __cdecl TRACK_cg_localents()
 {
-    track_static_alloc_internal(cg_localEntities, 10240, "cg_localEntities", 9);
-    track_static_alloc_internal(cg_activeLocalEntities, 80, "cg_activeLocalEntities", 9);
+    track_static_alloc_internal(cg_localEntities, sizeof(cg_localEntities), "cg_localEntities", 9);
+    track_static_alloc_internal(cg_activeLocalEntities, sizeof(cg_activeLocalEntities), "cg_activeLocalEntities", 9);
 }
 
 void __cdecl CG_InitLocalEntities(int32_t localClientNum)

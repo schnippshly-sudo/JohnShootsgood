@@ -32,6 +32,8 @@ void __fastcall Actor_UpdateVisCache(actor_s *self, const gentity_s *ent, sentie
 char __fastcall Actor_CanSeeEntityEx(actor_s *self, const gentity_s *ent, float fovDot, float fMaxDistSqrd);
 char __fastcall Actor_CanSeeSentient(actor_s *self, sentient_s *sentient, int iMaxLatency);
 char __fastcall Actor_CanSeeEnemy(actor_s *self);
+bool __fastcall Actor_CanSeeEnemyViaClaimedNode(actor_s *self);
+bool __fastcall Actor_KnowAboutEnemy(actor_s *self, bool hadPath);
 void __fastcall Actor_UpdateSight(actor_s *self);
 int __cdecl compare_sentient_sort(unsigned int *pe1, unsigned int *pe2);
 void __fastcall Actor_UpdateLastKnownPos(actor_s *self, sentient_s *other);

@@ -215,7 +215,13 @@ enum ConstStringOffsets // not a real name
 constexpr int CS_T4_ACTOR_NAMES_BASE = CS_MAX;
 constexpr int CS_T4_ACTOR_NAME_SLOTS = 32;
 constexpr int CS_T4_ACTOR_NAME_LENGTH = 64;
-static_assert(CS_T4_ACTOR_NAMES_BASE + CS_T4_ACTOR_NAME_SLOTS <= MAX_CONFIGSTRINGS);
+// Campaign vehicle target text uses the remaining MP configstring tail so the
+// stock MP indices and actor-name slots keep their existing wire layout.
+constexpr int CS_IW3_FRIEND_OVERLAY = CS_T4_ACTOR_NAMES_BASE + CS_T4_ACTOR_NAME_SLOTS;
+constexpr int CS_IW3_FRIEND_OVERLAY_LAST = CS_IW3_FRIEND_OVERLAY + 1;
+constexpr int CS_IW3_TARGETS_BASE = CS_IW3_FRIEND_OVERLAY_LAST + 1;
+constexpr int CS_IW3_TARGETS_LAST = CS_IW3_TARGETS_BASE + 31;
+static_assert(CS_IW3_TARGETS_LAST < MAX_CONFIGSTRINGS);
 #endif
 #elif KISAK_SP
 // PC SP configstring layout, derived from iw3sp_dump bootstrap (sub_4C4240) and
@@ -334,7 +340,11 @@ typedef struct
 #ifdef KISAK_SP
 #define	MAX_GENTITIES		(2176) // 0x880
 #elif KISAK_MP
+#ifdef KISAK_UNIFIED_RUNTIME
+#define MAX_GENTITIES (4096) // Unified CoD4 campaign maps use the full 12-bit entity index space.
+#else
 #define	MAX_GENTITIES		(2176) // 0x880; classic MP allocation remains capped at 1022
+#endif
 #endif
 
 #define ENTITYNUM_WORLD (MAX_GENTITIES - 2)

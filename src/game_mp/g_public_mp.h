@@ -21,8 +21,9 @@ void T4Coop_CheckMissionFailure();
 bool T4Coop_IsBeingRevived(unsigned int clientNum);
 void G_T4Coop_InitThreatBiasGroups();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-int T4Coop_GetAITypeMainHandle(const char *classname);
-void T4Coop_RunAITypeLoadScripts();
+int G_GetActorTypeMainHandle(const char *classname);
+void G_RunActorTypeLoadScripts();
+void G_FinishIW3CampaignActorAnimationScripts();
 #if defined(KISAK_UNIFIED_RUNTIME)
 void T4Coop_BindTraversalScriptsToPathNodes();
 #endif
@@ -148,6 +149,7 @@ static_assert(sizeof(scr_data_t) == 0x379C);
 // g_active_mp
 void __cdecl P_DamageFeedback(gentity_s *player);
 void __cdecl G_SetClientSound(gentity_s *ent);
+void __cdecl G_TouchEnts(gentity_s *ent, int numtouch, int *touchents);
 void __cdecl ClientImpacts(gentity_s *ent, pmove_t *pm);
 void __cdecl G_TouchTriggers(gentity_s *ent);
 void __cdecl SpectatorThink(gentity_s *ent, usercmd_s *ucmd);
@@ -408,6 +410,20 @@ void __cdecl FlashbangBlastEnt(
     gentity_s *attacker,
     team_t team);
 
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+int __cdecl G_CanRadiusDamageFromPos(
+    gentity_s *targ,
+    const float *targetPos,
+    gentity_s *inflictor,
+    const float *centerPos,
+    float radius,
+    float coneAngleCos,
+    const float *coneDirection,
+    float maxHeight,
+    bool useEyeOffset,
+    int contentMask);
+void __cdecl IW3Campaign_ClearTurretTargetEntity(gentity_s *turret);
+#endif
 double __cdecl EntDistToPoint(const float *origin, gentity_s *ent);
 void __cdecl AddScrTeamName(team_t team);
 bool __cdecl G_WithinDamageRadius(const float *damageOrigin, float radiusSquared, gentity_s *ent);
@@ -524,6 +540,7 @@ void __cdecl TRACK_g_scr_main();
 void __cdecl Scr_LoadLevel();
 void GScr_CheckIW3CampaignMissionFailure();
 void GScr_ResetIW3CampaignLevelMain();
+void GScr_SetIW3CampaignLevelPlayer(gentity_s *player);
 bool GScr_RunIW3CampaignLevelMain();
 void GScr_ClearIW3CampaignCommandNotifies();
 void GScr_ProcessIW3CampaignCommandNotifies();
@@ -532,6 +549,9 @@ void __cdecl GScr_LoadGameTypeScript();
 int32_t __cdecl GScr_LoadScriptAndLabel(const char *filename, const char *label, int32_t bEnforceExists);
 void __cdecl GScr_LoadScripts();
 void GScr_StartupT4BotWarfare();
+void GScr_StartupIW3CampaignBotWarfare();
+void GScr_IW3CampaignBotWarfareClientSpawned(gentity_s *ent);
+void GScr_IW3CampaignBotWarfareClientDisconnected(gentity_s *ent);
 int32_t GScr_LoadLevelScript();
 void GScr_PostLoadScripts();
 void __cdecl GScr_FreeScripts();
@@ -934,18 +954,19 @@ void __cdecl G_SetEntityScriptVariable(const char *key, char *value, gentity_s *
 uint32_t __cdecl G_SetEntityScriptVariableInternal(const char *key, char *value);
 enum T4CoopEntityScriptFieldOffset : uint32_t
 {
-    T4_COOP_ENTITY_FIELD_SCRIPT_LINKNAME = 10,
-    T4_COOP_ENTITY_FIELD_SCRIPT_NOTE_WORTHY = 11,
-    T4_COOP_ENTITY_FIELD_CUSTOM_BEGIN = 12
+    GAME_ENTITY_SCRIPT_FIELD_SCRIPT_LINKNAME = 10,
+    GAME_ENTITY_SCRIPT_FIELD_SCRIPT_NOTE_WORTHY = 11,
+    GAME_ENTITY_SCRIPT_FIELD_CUSTOM_BEGIN = 12
 };
-void G_T4Coop_SetEntityScriptField(uint32_t entnum, uint32_t fieldOffset, const char *value);
-const char *G_T4Coop_GetEntityScriptField(uint32_t entnum, uint32_t fieldOffset);
-void G_T4Coop_ClearEntityScriptFields();
-void G_T4Coop_SetEntityCustomScriptField(uint32_t entnum, const char *fieldName, const char *value);
-void G_T4Coop_SetEntityCustomScriptFieldByOffset(uint32_t entnum, uint32_t fieldOffset, const char *value);
-const char *G_T4Coop_GetEntityCustomScriptField(uint32_t entnum, uint32_t fieldOffset);
-void G_T4Coop_AddEntityCustomScriptFields();
-void G_T4Coop_ClearEntityCustomScriptFields(uint32_t entnum);
+void G_SetEntityScriptField(uint32_t entnum, uint32_t fieldOffset, const char *value);
+const char *G_GetEntityScriptField(uint32_t entnum, uint32_t fieldOffset);
+void G_ClearEntityScriptFields();
+void G_SetEntityCustomScriptField(uint32_t entnum, const char *fieldName, const char *value);
+void G_SetEntityCustomScriptFieldByOffset(uint32_t entnum, uint32_t fieldOffset, const char *value);
+const char *G_GetEntityCustomScriptField(uint32_t entnum, uint32_t fieldOffset);
+const char *G_GetEntityCustomScriptFieldByName(uint32_t entnum, const char *fieldName);
+void G_AddEntityCustomScriptFields();
+void G_ClearEntityCustomScriptFields(uint32_t entnum);
 void __cdecl G_LoadStructs();
 int32_t G_SpawnStruct();
 
@@ -1091,6 +1112,7 @@ void __cdecl VEH_StepSlideMove(gentity_s *ent, int32_t gravity, float frameTime)
 bool __cdecl VEH_SlideMove(gentity_s *ent, int32_t gravity, float frameTime);
 void __cdecl VEH_AirMove(gentity_s *ent, int32_t gravity, float frameTime);
 void __cdecl VEH_GroundPlant(gentity_s *ent, int32_t gravity, float frameTime);
+void __cdecl VEH_GroundPlantForPhysics(gentity_s *ent, vehicle_physic_t *phys, int32_t gravity, float frameTime);
 void __cdecl VEH_DebugLine(float *start, float *end, float r, float g, float b);
 void __cdecl VEH_GetWheelOrigin(gentity_s *ent, int32_t idx, float *origin);
 void __cdecl AdvanceVehicleRotation(gentity_s *ent, float frameTime);
@@ -1130,6 +1152,7 @@ char __cdecl Player_ActivateCmd(gentity_s *ent);
 void __cdecl Player_ActivateHoldCmd(gentity_s *ent);
 void __cdecl Player_UseEntity(gentity_s *playerEnt, gentity_s *useEnt);
 void __cdecl Player_UpdateCursorHints(gentity_s *ent);
+void __cdecl Player_UpdateVehicleFriendlyOverlay(gentity_s *ent);
 int32_t __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int32_t prevHintEntIndex);
 int32_t __cdecl compare_use(float *pe1, float *pe2);
 int32_t __cdecl Player_GetItemCursorHint(const gclient_s *client, const gentity_s *traceEnt);

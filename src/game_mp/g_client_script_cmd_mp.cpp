@@ -18,7 +18,15 @@
 #include "g_utils_mp.h"
 #include <xanim/dobj.h>
 #include <database/db_t4_oat_adapter.h>
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+#include "actor_runtime/game/actor_navigation.h"
+#include "actor_runtime/game/pathnode.h"
+#include "actor_runtime/game/sentient.h"
+#include <game/g_bsp.h>
+#endif
+#include "g_main_mp.h"
 #include "iw3_campaign_coop.h"
+#include <algorithm>
 #include <unordered_map>
 #include <cmath>
 #include <cstring>
@@ -333,12 +341,11 @@ namespace
             return;
         }
 
-        constexpr uint32_t noMeleeFlag = 0x02000000u;
         gclient_s *client = g_entities[entref.entnum].client;
         if (Scr_GetInt(0))
-            client->ps.pm_flags &= ~noMeleeFlag;
+            client->ps.pm_flags &= ~PMF_SCRIPT_NO_MELEE;
         else
-            client->ps.pm_flags |= noMeleeFlag;
+            client->ps.pm_flags |= PMF_SCRIPT_NO_MELEE;
     }
 
     void IW3Campaign_SetStancePermission(scr_entref_t entref, uint32_t noStanceFlag)
@@ -368,6 +375,69 @@ namespace
     void __cdecl IW3Campaign_AllowProne(scr_entref_t entref)
     {
         IW3Campaign_SetStancePermission(entref, PMF_SCRIPT_NO_PRONE);
+    }
+
+    void __cdecl IW3Campaign_AllowLean(scr_entref_t entref)
+    {
+        IW3Campaign_SetStancePermission(entref, PMF_SCRIPT_NO_LEAN);
+    }
+
+    void __cdecl IW3Campaign_SetVelocity(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_GENTITIES || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("setVelocity requires a player entity");
+            return;
+        }
+        if (Scr_GetNumParam() != 1)
+        {
+            Scr_Error("setVelocity requires one vector");
+            return;
+        }
+        Scr_GetVector(0, g_entities[entref.entnum].client->ps.velocity);
+    }
+
+    void __cdecl IW3Campaign_ForceViewmodelAnimation(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_GENTITIES || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("forceViewmodelAnimation requires a player entity");
+            return;
+        }
+        if (Scr_GetNumParam() != 2)
+        {
+            Scr_Error("forceViewmodelAnimation requires a weapon and animation name");
+            return;
+        }
+
+        const char *weaponName = Scr_GetString(0);
+        const int weaponIndex = G_GetWeaponIndexForName(weaponName);
+        Scr_VerifyWeaponIndex(weaponIndex, weaponName);
+        const char *animationName = Scr_GetString(1);
+        int weaponState;
+        if (!I_stricmp(animationName, "reload"))
+            weaponState = 7;
+        else if (!I_stricmp(animationName, "fire"))
+            weaponState = 5;
+        else if (!I_stricmp(animationName, "NVG_up"))
+            weaponState = 26;
+        else if (!I_stricmp(animationName, "NVG_down"))
+            weaponState = 25;
+        else
+        {
+            Scr_Error(va("Animation name \"%s\" is not supported by this function.\n", animationName));
+            return;
+        }
+
+        playerState_s &ps = g_entities[entref.entnum].client->ps;
+        ps.weapFlags |= 0x400u;
+        ps.forcedViewAnimWeaponIdx = static_cast<uint32_t>(weaponIndex);
+        ps.forcedViewAnimWeaponState = weaponState;
+        if (Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 intro forceviewmodel request: player %u weapon %u state %d flag 0x%08x current weapon %u/state %d/time %d.\n",
+                entref.entnum, ps.forcedViewAnimWeaponIdx, ps.forcedViewAnimWeaponState,
+                ps.weapFlags, ps.weapon, ps.weaponstate, ps.weaponTime);
     }
 
     void __cdecl IW3Campaign_EnableHealthShield(scr_entref_t entref)
@@ -582,6 +652,17 @@ void __cdecl PlayerCmd_giveWeapon(scr_entref_t entref)
     }
     wasGivenWeapon = G_GivePlayerWeapon(&pSelf->client->ps, weaponIndex, weaponModel);
 LABEL_20:
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+    {
+        const bool ownsWeapon = weaponIndex > 0 && weaponIndex < 256
+            && Com_BitCheckAssert(ps->weapons, weaponIndex, 16);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 intro loadout giveweapon: player %u requested '%s' index %d model %u given %d owns %d current %d state %d viewmodel %u ammoClip %d ammoStock %d.\n",
+            entref.entnum, weaponName ? weaponName : "<null>", weaponIndex, weaponModel,
+            wasGivenWeapon, ownsWeapon, ps->weapon, ps->weaponstate, ps->viewmodelIndex,
+            weaponIndex > 0 && weaponIndex < 256 ? ps->ammoclip[BG_ClipForWeapon(weaponIndex)] : -1,
+            weaponIndex > 0 && weaponIndex < 256 ? ps->ammo[BG_AmmoForWeapon(weaponIndex)] : -1);
+    }
     if (wasGivenWeapon)
     {
         _snprintf(svcmd, 0x40u, "%c \"%i\"", 74, 1);
@@ -964,6 +1045,11 @@ void __cdecl PlayerCmd_switchToWeapon(scr_entref_t entref)
     if (Com_BitCheckAssert(client->ps.weapons, iWeaponIndex, 16))
     {
         G_SelectWeaponIndex(entref.entnum, iWeaponIndex);
+        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 intro loadout switchtoweapon: player %u requested '%s' index %u, current %u state %d time %d owns %d.\n",
+                entref.entnum, pszWeaponName, iWeaponIndex, client->ps.weapon, client->ps.weaponstate,
+                client->ps.weaponTime, Com_BitCheckAssert(client->ps.weapons, iWeaponIndex, 16));
         Scr_AddBool(1);
     }
     else
@@ -1351,6 +1437,202 @@ void __cdecl PlayerCmd_botmovement(scr_entref_t entref)
     SV_BotSetUsercmdMovement(player->s.number, Scr_GetInt(0), Scr_GetInt(1));
 }
 
+void __cdecl PlayerCmd_campaignpathfind(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Scr_MakeArray();
+        return;
+    }
+    if (Scr_GetNumParam() != 1)
+    {
+        Scr_Error("campaignpathfind requires one destination vector");
+        return;
+    }
+
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    float goal[3];
+    Scr_GetVector(0, goal);
+
+    // Keep this path private to the Bot Warfare player. Path_FindPath uses the
+    // live authored campaign graph and its current dynamic-link state; it does
+    // not claim nodes or overwrite any campaign actor's actor_s::Path.
+    path_t route;
+    Path_Begin(&route);
+    route.eTeam = TEAM_ALLIES;
+    const bool found = Path_FindPath(&route, TEAM_ALLIES, player->r.currentOrigin, goal, true) != 0;
+
+    static bool reportedPathDiagnostic = false;
+    if (!reportedPathDiagnostic)
+    {
+        pathsort_t startNodes[8]{};
+        pathsort_t goalNodes[8]{};
+        int startNodeCount = 0;
+        int goalNodeCount = 0;
+        const pathnode_t *startNode = Path_NearestNode(player->r.currentOrigin, startNodes, -2, 192.0f,
+            &startNodeCount, 8, NEAREST_NODE_DO_HEIGHT_CHECK);
+        const pathnode_t *goalNode = Path_NearestNode(goal, goalNodes, -2, 192.0f,
+            &goalNodeCount, 8, NEAREST_NODE_DO_HEIGHT_CHECK);
+        uint32_t linkedNodes = 0;
+        uint32_t activeLinks = 0;
+        if (gameWorldCurrent && gameWorldCurrent->path.nodes)
+        {
+            for (uint32_t i = 0; i < gameWorldCurrent->path.nodeCount; ++i)
+            {
+                const pathnode_t &node = gameWorldCurrent->path.nodes[i];
+                if (node.constant.totalLinkCount)
+                    ++linkedNodes;
+                if (node.dynamic.wLinkCount > 0)
+                    activeLinks += static_cast<uint32_t>(node.dynamic.wLinkCount);
+            }
+        }
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 campaign companion path check: nodes=%u start_nearest=%s goal_nearest=%s route=%s points=%u authored_link_nodes=%u active_links=%u\n",
+            g_path.actualNodeCount, startNode ? "yes" : "no", goalNode ? "yes" : "no",
+            found ? "yes" : "no", route.wPathLen, linkedNodes, activeLinks);
+        reportedPathDiagnostic = true;
+    }
+
+    Scr_MakeArray();
+    if (!found || route.wPathLen <= 0)
+        return;
+
+    const int pointCount = std::min<int>(route.wPathLen, 32);
+    for (int point = 0; point < pointCount; ++point)
+    {
+        Scr_AddVector(route.pts[point].vOrigPoint);
+        Scr_AddArray();
+    }
+#else
+    Scr_MakeArray();
+#endif
+}
+
+void __cdecl PlayerCmd_campaignenemy(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player || !player->sentient || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Scr_AddUndefined();
+        return;
+    }
+
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    gentity_s *best = nullptr;
+    float searchRange = 1800.0f;
+    if (Scr_GetNumParam() > 0)
+    {
+        const float requestedRange = Scr_GetFloat(0);
+        if (std::isfinite(requestedRange) && requestedRange > 0.0f)
+            searchRange = requestedRange > 10000.0f ? 10000.0f : requestedRange;
+    }
+    const float searchRangeSq = searchRange * searchRange;
+    float bestDistanceSq = searchRangeSq;
+    const team_t hostileTeam = Sentient_EnemyTeam(static_cast<unsigned int>(player->sentient->eTeam));
+    const dvar_s *combatDebugDvar = Dvar_FindVar("iw3_campaign_bot_warfare_debug");
+    const bool combatDebug = combatDebugDvar
+        && combatDebugDvar->type == DVAR_TYPE_BOOL
+        && combatDebugDvar->current.enabled;
+    int activeActors = 0;
+    int activeSentients = 0;
+    int hostileTeamActors = 0;
+    int hostileAliveActors = 0;
+    int hostileIgnoredActors = 0;
+    int hostileAliveWithin1800 = 0;
+    int hostileAliveUnignoredWithin1800 = 0;
+    int validHostileTargets = 0;
+    int nearestEntity = ENTITYNUM_NONE;
+    int nearestTeam = TEAM_FREE;
+    float nearestDistanceSq = FLT_MAX;
+    int nearestHostileEntity = ENTITYNUM_NONE;
+    float nearestHostileDistanceSq = FLT_MAX;
+    for (int i = 0; i < MAX_GENTITIES; ++i)
+    {
+        gentity_s *candidate = &g_entities[i];
+        sentient_s *sentient = candidate->sentient;
+        if (combatDebug && candidate->r.inuse && candidate->actor)
+        {
+            ++activeActors;
+            if (sentient && sentient->inuse)
+            {
+                ++activeSentients;
+                if (sentient->eTeam == hostileTeam)
+                {
+                    ++hostileTeamActors;
+                    if (candidate->health > 0)
+                        ++hostileAliveActors;
+                    if (sentient->bIgnoreMe || sentient->bIgnoreAll)
+                        ++hostileIgnoredActors;
+                }
+                const float dx = candidate->r.currentOrigin[0] - player->r.currentOrigin[0];
+                const float dy = candidate->r.currentOrigin[1] - player->r.currentOrigin[1];
+                const float dz = candidate->r.currentOrigin[2] - player->r.currentOrigin[2];
+                const float candidateDistanceSq = dx * dx + dy * dy + dz * dz;
+                if (sentient->eTeam == hostileTeam)
+                {
+                    if (candidateDistanceSq < nearestHostileDistanceSq)
+                    {
+                        nearestHostileDistanceSq = candidateDistanceSq;
+                        nearestHostileEntity = i;
+                    }
+                    if (candidateDistanceSq < searchRangeSq && candidate->health > 0)
+                    {
+                        ++hostileAliveWithin1800;
+                        if (!sentient->bIgnoreMe && !sentient->bIgnoreAll)
+                            ++hostileAliveUnignoredWithin1800;
+                    }
+                }
+                if (candidateDistanceSq < nearestDistanceSq)
+                {
+                    nearestDistanceSq = candidateDistanceSq;
+                    nearestEntity = i;
+                    nearestTeam = sentient->eTeam;
+                }
+            }
+        }
+        if (candidate == player || !candidate->r.inuse || !candidate->actor || !sentient
+            || !sentient->inuse || sentient->bIgnoreMe || sentient->bIgnoreAll
+            || sentient->eTeam != hostileTeam || candidate->health <= 0)
+            continue;
+
+        const float dx = candidate->r.currentOrigin[0] - player->r.currentOrigin[0];
+        const float dy = candidate->r.currentOrigin[1] - player->r.currentOrigin[1];
+        const float dz = candidate->r.currentOrigin[2] - player->r.currentOrigin[2];
+        const float distanceSq = dx * dx + dy * dy + dz * dz;
+        if (combatDebug && distanceSq < searchRangeSq)
+            ++validHostileTargets;
+        if (distanceSq < bestDistanceSq)
+        {
+            bestDistanceSq = distanceSq;
+            best = candidate;
+        }
+    }
+    if (combatDebug && !best)
+    {
+        static int nextCampaignEnemyDiagnosticTime = 0;
+        if (level.time >= nextCampaignEnemyDiagnosticTime)
+        {
+            nextCampaignEnemyDiagnosticTime = level.time + 1000;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 campaign enemy scan: bot=%d botTeam=%d expectedHostile=%d searchRange=%.0f actors=%d sentients=%d hostileTeam=%d hostileAlive=%d hostileIgnored=%d hostileAliveInRange=%d hostileAliveUnignoredInRange=%d eligibleInRange=%d nearest=%d nearestTeam=%d nearestDistance=%.1f nearestHostile=%d hostileDistance=%.1f\n",
+                player->s.number, player->sentient->eTeam, hostileTeam, searchRange, activeActors, activeSentients,
+                hostileTeamActors, hostileAliveActors, hostileIgnoredActors, hostileAliveWithin1800,
+                hostileAliveUnignoredWithin1800, validHostileTargets, nearestEntity, nearestTeam,
+                nearestDistanceSq < FLT_MAX ? std::sqrt(nearestDistanceSq) : -1.0f,
+                nearestHostileEntity,
+                nearestHostileDistanceSq < FLT_MAX ? std::sqrt(nearestHostileDistanceSq) : -1.0f);
+        }
+    }
+    if (best)
+        Scr_AddEntity(best);
+    else
+        Scr_AddUndefined();
+#else
+    Scr_AddUndefined();
+#endif
+}
+
 void __cdecl PlayerCmd_isbot(scr_entref_t entref)
 {
     gentity_s *player = BotCommand_GetPlayer(entref);
@@ -1707,6 +1989,10 @@ void __cdecl PlayerCmd_SetViewmodel(scr_entref_t entref)
             "%s",
             "modelIndex == (modelNameIndex_t) modelIndex");
     pSelf->client->sess.viewmodelIndex = modelIndex;
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 intro loadout setviewmodel: player %u requested '%s' model index %d; playerState viewmodel %u.\n",
+            entref.entnum, modelName, modelIndex, pSelf->client->ps.viewmodelIndex);
 }
 
 void __cdecl PlayerCmd_GetViewmodel(scr_entref_t entref)
@@ -3113,45 +3399,31 @@ void __cdecl PlayerCmd_SetReverb(scr_entref_t entref)
 //void __cdecl PlayerCmd_DeactivateReverb(scr_entref_t *entref)
 void __cdecl PlayerCmd_DeactivateReverb(scr_entref_t e)
 {
-    scr_entref_t *entref = &e; // HACK
-
-    uint16_t v1; // r30
-    const char *v2; // r3
-    double Float; // fp31
-    uint32_t NumParam; // r3
-    int32_t ConstString; // r10
-
-    v1 = e.entnum;
+    const uint16_t clientNum = e.entnum;
     if (e.classnum)
+        Scr_ObjectError("not an entity");
+    if (clientNum >= MAX_GENTITIES)
+        MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", __LINE__, 0, "%s", "clientNum < MAX_GENTITIES");
+    if (!g_entities[clientNum].client)
+        Scr_ObjectError(va("entity %i is not a player", clientNum));
+
+    float fadeTime = 0.0f;
+    const uint32_t numParams = Scr_GetNumParam();
+    if (numParams != 1 && numParams != 2)
     {
-        v2 = "not an entity";
+        Scr_Error("Incorrect number of parameters\n");
+        return;
     }
-    else
-    {
-        if (g_entities[e.entnum].client)
-            goto LABEL_6;
-        v2 = va("entity %i is not a player", e.entnum);
-    }
-    Scr_ObjectError(v2);
-LABEL_6:
-    Float = 0.0;
-    NumParam = Scr_GetNumParam();
-    if (NumParam != 1)
-    {
-        if (NumParam != 2)
-        {
-            Scr_Error(
-                "USAGE: player deactivateReverb(\"priority\", fadetime = 0);\n"
-                "Valid priorities are \"snd_enveffectsprio_level\" or \"snd_enveffectsprio_shellshock\", fadetime is the time spe"
-                "nt fading to the next lowest active reverb priority level in seconds\n");
-            return;
-        }
-        Float = Scr_GetFloat(1);
-    }
-    ConstString = Scr_GetConstString(0);
-    if (ConstString != scr_const.snd_enveffectsprio_level && ConstString != scr_const.snd_enveffectsprio_shellshock)
+    if (numParams == 2)
+        fadeTime = Scr_GetFloat(1);
+
+    const uint32_t priorityName = Scr_GetConstString(0);
+    int priority = 1;
+    if (priorityName == scr_const.snd_enveffectsprio_shellshock)
+        priority = 2;
+    else if (priorityName != scr_const.snd_enveffectsprio_level)
         Scr_Error("priority must be 'snd_enveffectsprio_level' or 'snd_enveffectsprio_shellshock'\n");
-    SV_GameSendServerCommand(v1, SV_CMD_RELIABLE, va("%c %i \"%s\" %g %g %g", 68, Float));
+    SV_GameSendServerCommand(clientNum, SV_CMD_RELIABLE, va("deactivatereverb %i %g", priority, fadeTime));
 }
 
 void __cdecl PlayerCmd_SetChannelVolumes(scr_entref_t entref)
@@ -4207,7 +4479,7 @@ void __cdecl PlayerCmd_SetRank(scr_entref_t entref)
     }
 }
 
-const BuiltinMethodDef methods[88] =
+const BuiltinMethodDef methods[90] =
 {
   { "giveweapon", &PlayerCmd_giveWeapon, 0 },
   { "takeweapon", &PlayerCmd_takeWeapon, 0 },
@@ -4299,6 +4571,8 @@ const BuiltinMethodDef methods[88] =
   { "botaction", &PlayerCmd_botaction, 0 },
   { "botstop", &PlayerCmd_botstop, 0 },
   { "botmovement", &PlayerCmd_botmovement, 0 },
+  { "campaignpathfind", &PlayerCmd_campaignpathfind, 0 },
+  { "campaignenemy", &PlayerCmd_campaignenemy, 0 },
   { "ishost", &PlayerCmd_ishost, 0 },
   { "isbot", &PlayerCmd_isbot, 0 }
 }; // idb
@@ -4341,11 +4615,14 @@ void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
         if (!strcmp(*pName, "allowstand")) return IW3Campaign_AllowStand;
         if (!strcmp(*pName, "allowcrouch")) return IW3Campaign_AllowCrouch;
         if (!strcmp(*pName, "allowprone")) return IW3Campaign_AllowProne;
+        if (!strcmp(*pName, "allowlean")) return IW3Campaign_AllowLean;
+        if (!strcmp(*pName, "setvelocity")) return IW3Campaign_SetVelocity;
+        if (!strcmp(*pName, "forceviewmodelanimation")) return IW3Campaign_ForceViewmodelAnimation;
         if (!strcmp(*pName, "enablehealthshield")) return IW3Campaign_EnableHealthShield;
         if (!I_stricmp(*pName, "notifyoncommand")) return IW3Campaign_NotifyOnCommand;
-        // CoD4 compiles the optional arcade script library with campaign
-        // scripts. Keep its leaderboard-only method recognized; the existing
-        // handler reports an error only if arcade mode actually invokes it.
+        // This is an optional platform leaderboard extension. CoD4's SP
+        // server sends `upscore`, but its client-side leaderboard callback is
+        // disabled in this PC build; keep it explicit if arcade mode invokes it.
         if (!strcmp(*pName, "uploadscore") || !strcmp(*pName, "getcurrentarcadehighscore"))
             return T4_UnsupportedArcadeLeaderboard;
     }

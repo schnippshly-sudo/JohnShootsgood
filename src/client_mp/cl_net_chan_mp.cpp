@@ -8,12 +8,12 @@
 #include <qcommon/qcommon.h>
 #include <cgame_mp/cg_local_mp.h>
 
-void __cdecl CL_Netchan_Decode(uint8_t *data, int size)
+void __cdecl CL_Netchan_Decode(int32_t localClientNum, uint8_t *data, int size)
 {
     int i, index;
     byte key, * string;
 
-    clientConnection_t* clc = CL_GetLocalClientConnection(0);
+    clientConnection_t* clc = CL_GetLocalClientConnection(localClientNum);
 
     string = (byte*)clc->reliableCommands[clc->reliableAcknowledge & (MAX_RELIABLE_COMMANDS - 1)];
     key = clc->challenge ^ clc->serverMessageSequence;

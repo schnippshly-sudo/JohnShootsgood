@@ -1,0 +1,7 @@
+Final MP-only candidate process module snapshot
+PID: 26272
+Executable: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+Loaded gameplay runtime: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.dll
+KisakCOD-SpRuntime.dll loaded: no
+KisakCOD-SpRuntime.dll present beside executable: no
+The process was observed after the Bog B frontend/campaign routing checks; its active gameplay module was the MP DLL only.

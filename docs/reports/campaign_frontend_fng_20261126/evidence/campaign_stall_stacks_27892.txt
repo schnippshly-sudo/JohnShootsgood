@@ -1,0 +1,445 @@
+Error: Change all symbol paths attempts to access 'C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.pdb' failed: 0x7e - The specified module could not be found.
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Error                                          C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.pdb
+Deferred                                       srv*C:\CODmashup\symbols*https://msdl.microsoft.com/download/symbols
+Opened log file 'C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_stall_stacks_27892.txt'
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.422 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29680.1004 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+
+Loading Dump File [C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_stall_27892_20261126.dmp]
+User Mini Dump File with Full Memory : Only application data is available
+
+Error: Change all symbol paths attempts to access 'C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.pdb' failed: 0x7e - The specified module could not be found.
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Error                                          C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.pdb
+Deferred                                       srv*C:\CODmashup\symbols*https://msdl.microsoft.com/download/symbols
+Symbol search path is: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.pdb;srv*C:\CODmashup\symbols*https://msdl.microsoft.com/download/symbols
+Executable search path is: 
+Windows 10 Version 26300 MP (12 procs) Free x64
+Product: WinNt, suite: SingleUserTS Personal
+Edition build lab: 26100.1.amd64fre.ge_release.240331-1435
+Debug session time: Thu Nov 26 08:12:29.000 2026 (UTC - 7:00)
+System Uptime: 0 days 16:00:32.634
+Process Uptime: 0 days 0:10:57.000
+.NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'
+...............................................................
+...............................................
+For analysis of this file, run !analyze -v
+*** WARNING: Unable to verify checksum for KisakCOD-MpRuntime.dll
+KisakCOD_MpRuntime!FreeChildValue+0xe4:
+6072ca84 eb2a            jmp     KisakCOD_MpRuntime!FreeChildValue+0x110 (6072cab0)
+0:000:x86> ~* kb; q
+
+.  0  Id: 6cf4.66b8 Suspend: 0 Teb: 00eeb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+00ddf264 6072c06c     00000759 0000ff89 00000759 KisakCOD_MpRuntime!FreeChildValue+0xe4
+00ddf280 6072bf62     00000759 0000ffff 00000759 KisakCOD_MpRuntime!ClearObjectInternal+0xac
+00ddf298 6072e3d0     00000759 00000000 00ddf2bc KisakCOD_MpRuntime!ClearObject+0x42
+00ddf2a8 60734be4     00000759 00000155 00000000 KisakCOD_MpRuntime!RemoveRefToObject+0x90
+00ddf2bc 604e8db9     00000000 6284aa2c 604cb24a KisakCOD_MpRuntime!Scr_RemoveClassMap+0x84
+00ddf2c8 604cb24a     00000018 66f6780c 00ddf324 KisakCOD_MpRuntime!GScr_FreeScripts+0x9
+00ddf2d8 60745d25     00000001 60752c63 000b0898 KisakCOD_MpRuntime!G_ShutdownGame+0x13a
+00ddf2e0 60752c63     000b0898 00000010 00000010 KisakCOD_MpRuntime!SV_ShutdownGameProgs+0x35
+00ddf324 606da270     60af18c8 00000000 60808125 KisakCOD_MpRuntime!SV_Shutdown+0x123
+00ddf330 60808125     6033d508 00000010 00ddf4c4 KisakCOD_MpRuntime!Com_Quit_f+0xa0
+00ddf390 75a0a84f     000b0898 00000010 00000000 KisakCOD_MpRuntime!MainWndProc+0x155
+00ddf3bc 759f983d     6033d508 000b0898 00000010 user32!_InternalCallWinProc+0x2b
+00ddf4c4 759f880a     6033d508 00000000 00000010 user32!UserCallWinProcCheckWow+0x49d
+00ddf538 75aa0821     00000010 00ddf5c0 607fb9d6 user32!DispatchMessageWorker+0x48a
+00ddf544 607fb9d6     00ddf564 0000000b 00000000 user32!DispatchMessageA+0x11
+00ddf5d0 607fab8f     00ddf5dc 7fffffff 00ddf600 KisakCOD_MpRuntime!Win_GetEvent+0x86
+00ddf5f4 606d7b7c     00ddf610 00000000 00832128 KisakCOD_MpRuntime!Sys_GetEvent+0xf
+00ddf6a8 603def05     f4242560 00003450 00833fb0 KisakCOD_MpRuntime!Com_EventLoop+0x3c
+00ddf70c 606d8499     00000001 00ddf754 608345e2 KisakCOD_MpRuntime!Com_Frame_Try_Block_Function+0x175
+00ddf718 608345e2     57b8997f f4242560 00003450 KisakCOD_MpRuntime!Com_Frame+0x39
+*** WARNING: Unable to verify checksum for KisakCOD-Unified.exe
+00ddf754 0077318e     00eea000 00000000 00000001 KisakCOD_MpRuntime!`anonymous namespace'::Frame+0x52
+00ddfedc 007b45b0     00750000 00000000 01261b66 KisakCOD_Unified!WinMain+0x115e
+(Inline) --------     -------- -------- -------- KisakCOD_Unified!invoke_main+0x1a
+00ddff28 760e5d49     00eea000 760e5d30 00ddff90 KisakCOD_Unified!__scrt_common_main_seh+0xfb
+00ddff38 777bc88b     00eea000 4af1fb75 00000000 kernel32!BaseThreadInitThunk+0x19
+00ddff90 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+00ddffa0 00000000     007b4679 00eea000 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   1  Id: 6cf4.5eb8 Suspend: 0 Teb: 00f03000 Unfrozen
+DBGHELP: Timeout to store: c:\codmashup\symbols*https://msdl.microsoft.com/download/symbols
+ChildEBP RetAddr      Args to Child              
+038bf920 76ca0308     000004f4 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+038bf990 76ca0272     000004f4 ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+038bf9a4 606e9c9e     000004f4 ffffffff 6046c63b KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObject+0xe
+038bf9b0 6046c63b     60332c20 00000006 7362a0a0 KisakCOD_MpRuntime!Sys_WaitStartDatabase+0xe
+038bf9c4 606e9b6b     00000006 00000006 00000006 KisakCOD_MpRuntime!DB_Thread+0x3b
+038bf9e4 760e5d49     00000006 760e5d30 038bfa4c KisakCOD_MpRuntime!Sys_ThreadMain+0x4b
+038bf9f4 777bc88b     00000006 49a7fea9 00000000 kernel32!BaseThreadInitThunk+0x19
+038bfa4c 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+038bfa5c 00000000     60332c20 00000006 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   2  Id: 6cf4.60cc Suspend: 0 Teb: 00f2f000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17dff444 76ca117f     00000001 17dff618 00000001 ntdll_77750000!NtWaitForMultipleObjects+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+17dff5d4 76ca0fd8     00000001 17dff618 00000000 KERNELBASE!WaitForMultipleObjectsEx+0x18f
+17dff5f0 600f308a     00000001 17dff618 00000000 KERNELBASE!WaitForMultipleObjects+0x18
+17dff720 600dbb2b     000001f4 00000000 00000000 dsound!CThread::TpWaitObjectArray+0x7b
+17dff770 600f2f35     031e062c 00000000 031e062c dsound!CDirectSoundAdministrator::ThreadProc+0x3b
+17dff788 600f2b6f     600f2f60 600f2f60 031e062c dsound!CThread::ThreadLoop+0x46
+17dff798 600f2f80     600f2f60 600f2f60 17dff7b8 dsound!CThread::PrivateThreadProc+0x4e
+17dff7a8 760e5d49     031e062c 760e5d30 17dff810 dsound!CThread::ThreadStartRoutine+0x20
+17dff7b8 777bc88b     031e062c 5df3fcf5 00000000 kernel32!BaseThreadInitThunk+0x19
+17dff810 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+17dff820 00000000     600f2f60 031e062c 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   3  Id: 6cf4.2b2c Suspend: 0 Teb: 00f3b000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+185bf9b4 76ca0308     000006d8 00000000 185bf9fc ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+185bfa24 76ca0272     000006d8 00000001 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+185bfa38 606e9c7e     000006d8 00000001 6063ec6c KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObjectTimeout+0xe
+185bfa44 6063ec6c     60332c20 00000021 00000001 KisakCOD_MpRuntime!Sys_WaitForWorkerCmd+0xe
+185bfa5c 6058e737     63845c60 00000001 00000001 KisakCOD_MpRuntime!R_ProcessWorkerCmdsWithTimeout+0x11c
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!RB_RenderThreadIdle+0x22
+185bfa70 606e9b6b     00000001 00000001 00000001 KisakCOD_MpRuntime!RB_RenderThread+0xd7
+185bfa90 760e5d49     00000001 760e5d30 185bfaf8 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b
+185bfaa0 777bc88b     00000001 5277fe1d 00000000 kernel32!BaseThreadInitThunk+0x19
+185bfaf8 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+185bfb08 00000000     60332c20 00000001 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   4  Id: 6cf4.27d4 Suspend: 0 Teb: 00f3f000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+186ff7e8 76ca0308     000006d8 00000000 186ff830 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+186ff858 76ca0272     000006d8 00000001 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+186ff86c 606e9c7e     000006d8 00000001 6063f33d KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObjectTimeout+0xe
+186ff878 6063f33d     60332c20 00000002 00000002 KisakCOD_MpRuntime!Sys_WaitForWorkerCmd+0xe
+186ff890 606e9b6b     00000002 00000002 00000002 KisakCOD_MpRuntime!R_WorkerThread+0x3d
+186ff8b0 760e5d49     00000002 760e5d30 186ff918 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b
+186ff8c0 777bc88b     00000002 5243fdfd 00000000 kernel32!BaseThreadInitThunk+0x19
+186ff918 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+186ff928 00000000     60332c20 00000002 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   5  Id: 6cf4.51e4 Suspend: 0 Teb: 00f43000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1883fcf8 76ca0308     000006d8 00000000 1883fd40 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1883fd68 76ca0272     000006d8 00000001 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+1883fd7c 606e9c7e     000006d8 00000001 6063f33d KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObjectTimeout+0xe
+1883fd88 6063f33d     60332c20 00000003 00000003 KisakCOD_MpRuntime!Sys_WaitForWorkerCmd+0xe
+1883fda0 606e9b6b     00000003 00000003 00000003 KisakCOD_MpRuntime!R_WorkerThread+0x3d
+1883fdc0 760e5d49     00000003 760e5d30 1883fe28 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b
+1883fdd0 777bc88b     00000003 52affacd 00000000 kernel32!BaseThreadInitThunk+0x19
+1883fe28 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+1883fe38 00000000     60332c20 00000003 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   6  Id: 6cf4.5530 Suspend: 0 Teb: 00f4f000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1d3efc4c 777a51b7     000007b4 1cbc83b8 00000010 ntdll_77750000!NtWaitForWorkViaWorkerFactory+0xc
+1d3efe10 760e5d49     1cbc73c0 760e5d30 1d3efe78 ntdll_77750000!TppWorkerThread+0x347
+1d3efe20 777bc88b     1cbc73c0 5712fa9d 00000000 kernel32!BaseThreadInitThunk+0x19
+1d3efe78 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+1d3efe88 00000000     777a4e70 1cbc73c0 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   7  Id: 6cf4.6bdc Suspend: 0 Teb: 00f53000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2065f56c 76ca0308     00000954 00000000 2065f5b4 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2065f5dc 76ca0272     00000954 00000010 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+2065f5f0 606e9be2     00000954 00000010 2065f654 KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObjectTimeout+0xf
+2065f600 605bded6     00000010 1800f810 00000000 KisakCOD_MpRuntime!Sys_WaitForCinematicsHostOutstandingRequestEventTimeout+0x12
+2065f654 605c0aa5     60332c20 00000004 00000000 KisakCOD_MpRuntime!R_CinematicThread_WaitForHostEvent+0xc6
+2065f768 606e9b6b     00000004 00000004 00000004 KisakCOD_MpRuntime!R_Cinematic_Thread+0x25
+2065f788 760e5d49     00000004 760e5d30 2065f7f0 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b
+2065f798 777bc88b     00000004 6a49f315 00000000 kernel32!BaseThreadInitThunk+0x19
+2065f7f0 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+2065f800 00000000     60332c20 00000004 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   8  Id: 6cf4.6298 Suspend: 0 Teb: 00f6f000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+266cf9d4 76d8dddf     000009cc 00000000 00000000 ntdll_77750000!NtFsControlFile+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+266cfa18 0075a3b9     000009cc 00000000 6e63f543 KERNELBASE!ConnectNamedPipe+0x4f
+266cfb78 760e5d49     00000000 760e5d30 266cfbe0 KisakCOD_Unified!`anonymous namespace'::BridgeThreadMain+0x2a9
+266cfb88 777bc88b     00000000 6c40ff05 00000000 kernel32!BaseThreadInitThunk+0x19
+266cfbe0 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+266cfbf0 00000000     0075a110 00000000 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+   9  Id: 6cf4.4eb4 Suspend: 0 Teb: 00fab000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+017fef34 76ca0308     00000b1c 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+017fefa4 76ca0272     00000b1c ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+017fefb8 54ab1fd9     00000b1c ffffffff 23db8dc8 KERNELBASE!WaitForSingleObject+0x12
+017feff4 54aaf743     54ab02d5 1cfa9800 23db8dc0 nvd3dum+0x1381fd9
+017ff760 54abbc97     1ce29df0 54abbc60 017ff7a8 nvd3dum+0x137f743
+017ff770 54dc9630     15bf6150 2f6f6a44 54dc95d8 nvd3dum+0x138bc97
+017ff7a8 760e5d49     1ce29df0 760e5d30 017ff810 nvd3dum!SetDependencyInfo+0x260190
+017ff7b8 777bc88b     1ce29df0 4b53fcf5 00000000 kernel32!BaseThreadInitThunk+0x19
+017ff810 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+017ff820 00000000     54dc95d8 1ce29df0 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  10  Id: 6cf4.3900 Suspend: 0 Teb: 00faf000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1821fc90 76ca0308     00000ad0 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1821fd00 76ca0272     00000ad0 ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+1821fd14 54adc612     00000ad0 ffffffff 03a18f38 KERNELBASE!WaitForSingleObject+0x12
+1821fd38 54adc490     00000000 1821fd7c 54dc9630 nvd3dum+0x13ac612
+1821fd44 54dc9630     23de11cc 36316090 54dc95d8 nvd3dum+0x13ac490
+1821fd7c 760e5d49     03a18f38 760e5d30 1821fde4 nvd3dum!SetDependencyInfo+0x260190
+1821fd8c 777bc88b     03a18f38 520df901 00000000 kernel32!BaseThreadInitThunk+0x19
+1821fde4 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+1821fdf4 00000000     54dc95d8 03a18f38 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  11  Id: 6cf4.6638 Suspend: 0 Teb: 00fb3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1822f944 76ca0308     00000ad0 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1822f9b4 76ca0272     00000ad0 ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+1822f9c8 54adc612     00000ad0 ffffffff 03a18f58 KERNELBASE!WaitForSingleObject+0x12
+1822f9ec 54adc490     00000001 1822fa30 54dc9630 nvd3dum+0x13ac612
+1822f9f8 54dc9630     23de11d4 363267dc 54dc95d8 nvd3dum+0x13ac490
+1822fa30 760e5d49     03a18f58 760e5d30 1822fa98 nvd3dum!SetDependencyInfo+0x260190
+1822fa40 777bc88b     03a18f58 520efe7d 00000000 kernel32!BaseThreadInitThunk+0x19
+1822fa98 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+1822faa8 00000000     54dc95d8 03a18f58 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  12  Id: 6cf4.5d84 Suspend: 0 Teb: 00fb7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1823fb90 76ca0308     00000ad0 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1823fc00 76ca0272     00000ad0 ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+1823fc14 54adc612     00000ad0 ffffffff 03a19018 KERNELBASE!WaitForSingleObject+0x12
+1823fc38 54adc490     00000002 1823fc7c 54dc9630 nvd3dum+0x13ac612
+1823fc44 54dc9630     23de11dc 36336190 54dc95d8 nvd3dum+0x13ac490
+1823fc7c 760e5d49     03a19018 760e5d30 1823fce4 nvd3dum!SetDependencyInfo+0x260190
+1823fc8c 777bc88b     03a19018 520ff801 00000000 kernel32!BaseThreadInitThunk+0x19
+1823fce4 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+1823fcf4 00000000     54dc95d8 03a19018 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  13  Id: 6cf4.5cc8 Suspend: 0 Teb: 00fbb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+189ffd3c 76ca0308     00000ad0 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+189ffdac 76ca0272     00000ad0 ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+189ffdc0 54adc612     00000ad0 ffffffff 03a18fd8 KERNELBASE!WaitForSingleObject+0x12
+189ffde4 54adc490     00000003 189ffe28 54dc9630 nvd3dum+0x13ac612
+189ffdf0 54dc9630     23de11e4 368f63c4 54dc95d8 nvd3dum+0x13ac490
+189ffe28 760e5d49     03a18fd8 760e5d30 189ffe90 nvd3dum!SetDependencyInfo+0x260190
+189ffe38 777bc88b     03a18fd8 52b3fa75 00000000 kernel32!BaseThreadInitThunk+0x19
+189ffe90 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+189ffea0 00000000     54dc95d8 03a18fd8 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  14  Id: 6cf4.630c Suspend: 0 Teb: 00fbf000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+18a0fd18 76ca0308     00000ad0 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+18a0fd88 76ca0272     00000ad0 ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+18a0fd9c 54adc612     00000ad0 ffffffff 03a18f78 KERNELBASE!WaitForSingleObject+0x12
+18a0fdc0 54adc490     00000004 18a0fe04 54dc9630 nvd3dum+0x13ac612
+18a0fdcc 54dc9630     23de11ec 36b063e8 54dc95d8 nvd3dum+0x13ac490
+18a0fe04 760e5d49     03a18f78 760e5d30 18a0fe6c nvd3dum!SetDependencyInfo+0x260190
+18a0fe14 777bc88b     03a18f78 528cfa89 00000000 kernel32!BaseThreadInitThunk+0x19
+18a0fe6c 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+18a0fe7c 00000000     54dc95d8 03a18f78 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  15  Id: 6cf4.71ac Suspend: 0 Teb: 00fc3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+18a1fc24 76ca0308     00000ad0 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+18a1fc94 76ca0272     00000ad0 ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+18a1fca8 54adc612     00000ad0 ffffffff 03a18fb8 KERNELBASE!WaitForSingleObject+0x12
+18a1fccc 54adc490     00000005 18a1fd10 54dc9630 nvd3dum+0x13ac612
+18a1fcd8 54dc9630     23de11f4 36b160fc 54dc95d8 nvd3dum+0x13ac490
+18a1fd10 760e5d49     03a18fb8 760e5d30 18a1fd78 nvd3dum!SetDependencyInfo+0x260190
+18a1fd20 777bc88b     03a18fb8 528df99d 00000000 kernel32!BaseThreadInitThunk+0x19
+18a1fd78 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+18a1fd88 00000000     54dc95d8 03a18fb8 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  16  Id: 6cf4.4bec Suspend: 0 Teb: 00fc7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2066f7a4 76ca117f     00000003 2c9d0134 00000001 ntdll_77750000!NtWaitForMultipleObjects+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2066f934 76ca0fd8     00000003 2c9d0134 00000000 KERNELBASE!WaitForMultipleObjectsEx+0x18f
+2066f950 54bf25f4     00000003 2c9d0134 00000000 KERNELBASE!WaitForMultipleObjects+0x18
+2066fa24 54abbc97     31ab83a0 54abbc60 2066fa6c nvd3dum!SetDependencyInfo+0x89154
+2066fa34 54dc9630     39490750 0e766780 54dc95d8 nvd3dum+0x138bc97
+2066fa6c 760e5d49     31ab83a0 760e5d30 2066fad4 nvd3dum!SetDependencyInfo+0x260190
+2066fa7c 777bc88b     31ab83a0 6a4afe31 00000000 kernel32!BaseThreadInitThunk+0x19
+2066fad4 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+2066fae4 00000000     54dc95d8 31ab83a0 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  17  Id: 6cf4.27b0 Suspend: 0 Teb: 00fcb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2082fa3c 76ca0308     00000944 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2082faac 76ca0272     00000944 ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+2082fac0 54adc612     00000944 ffffffff 31abac00 KERNELBASE!WaitForSingleObject+0x12
+2082fae4 54adc490     00000000 2082fb28 54dc9630 nvd3dum+0x13ac612
+2082faf0 54dc9630     15d2cc18 0e9266c4 54dc95d8 nvd3dum+0x13ac490
+2082fb28 760e5d49     31abac00 760e5d30 2082fb90 nvd3dum!SetDependencyInfo+0x260190
+2082fb38 777bc88b     31abac00 6aaeff75 00000000 kernel32!BaseThreadInitThunk+0x19
+2082fb90 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+2082fba0 00000000     54dc95d8 31abac00 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  18  Id: 6cf4.663c Suspend: 0 Teb: 00fcf000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2087f7dc 76ca0308     0000043c 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2087f84c 76ca0272     0000043c ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+2087f860 54adc612     0000043c ffffffff 31abac60 KERNELBASE!WaitForSingleObject+0x12
+2087f884 54adc490     00000000 2087f8c8 54dc9630 nvd3dum+0x13ac612
+2087f890 54dc9630     23de1454 0e976524 54dc95d8 nvd3dum+0x13ac490
+2087f8c8 760e5d49     31abac60 760e5d30 2087f930 nvd3dum!SetDependencyInfo+0x260190
+2087f8d8 777bc88b     31abac60 6aabfdd5 00000000 kernel32!BaseThreadInitThunk+0x19
+2087f930 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+2087f940 00000000     54dc95d8 31abac60 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  19  Id: 6cf4.2ad4 Suspend: 0 Teb: 00fd3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+208cfb80 76ca0308     0000043c 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+208cfbf0 76ca0272     0000043c ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+208cfc04 54adc612     0000043c ffffffff 31aba8c0 KERNELBASE!WaitForSingleObject+0x12
+208cfc28 54adc490     00000001 208cfc6c 54dc9630 nvd3dum+0x13ac612
+208cfc34 54dc9630     23de145c 0e9c6180 54dc95d8 nvd3dum+0x13ac490
+208cfc6c 760e5d49     31aba8c0 760e5d30 208cfcd4 nvd3dum!SetDependencyInfo+0x260190
+208cfc7c 777bc88b     31aba8c0 6aa0f831 00000000 kernel32!BaseThreadInitThunk+0x19
+208cfcd4 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+208cfce4 00000000     54dc95d8 31aba8c0 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  20  Id: 6cf4.5c10 Suspend: 0 Teb: 00fd7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2106fd14 76ca0308     0000043c 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2106fd84 76ca0272     0000043c ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+2106fd98 54adc612     0000043c ffffffff 31aba900 KERNELBASE!WaitForSingleObject+0x12
+2106fdbc 54adc490     00000002 2106fe00 54dc9630 nvd3dum+0x13ac612
+2106fdc8 54dc9630     23de1464 0f1663ec 54dc95d8 nvd3dum+0x13ac490
+2106fe00 760e5d49     31aba900 760e5d30 2106fe68 nvd3dum!SetDependencyInfo+0x260190
+2106fe10 777bc88b     31aba900 6b2afa8d 00000000 kernel32!BaseThreadInitThunk+0x19
+2106fe68 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+2106fe78 00000000     54dc95d8 31aba900 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  21  Id: 6cf4.2c8c Suspend: 0 Teb: 00fdb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+21ebfe00 76ca0308     0000043c 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+21ebfe70 76ca0272     0000043c ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+21ebfe84 54adc612     0000043c ffffffff 237e7028 KERNELBASE!WaitForSingleObject+0x12
+21ebfea8 54adc490     00000003 21ebfeec 54dc9630 nvd3dum+0x13ac612
+21ebfeb4 54dc9630     23de146c 0ffb6300 54dc95d8 nvd3dum+0x13ac490
+21ebfeec 760e5d49     237e7028 760e5d30 21ebff54 nvd3dum!SetDependencyInfo+0x260190
+21ebfefc 777bc88b     237e7028 6bc7fbb1 00000000 kernel32!BaseThreadInitThunk+0x19
+21ebff54 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+21ebff64 00000000     54dc95d8 237e7028 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  22  Id: 6cf4.2a1c Suspend: 0 Teb: 00fdf000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+21f0f7cc 76ca0308     0000043c 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+21f0f83c 76ca0272     0000043c ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+21f0f850 54adc612     0000043c ffffffff 237e70e8 KERNELBASE!WaitForSingleObject+0x12
+21f0f874 54adc490     00000004 21f0f8b8 54dc9630 nvd3dum+0x13ac612
+21f0f880 54dc9630     23de1474 0fe06554 54dc95d8 nvd3dum+0x13ac490
+21f0f8b8 760e5d49     237e70e8 760e5d30 21f0f920 nvd3dum!SetDependencyInfo+0x260190
+21f0f8c8 777bc88b     237e70e8 6bdcfdc5 00000000 kernel32!BaseThreadInitThunk+0x19
+21f0f920 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+21f0f930 00000000     54dc95d8 237e70e8 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  23  Id: 6cf4.9cc Suspend: 0 Teb: 00fe3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+21f5fda8 76ca0308     0000043c 00000000 00000000 ntdll_77750000!NtWaitForSingleObject+0xc
+WARNING: Stack unwind information not available. Following frames may be wrong.
+21f5fe18 76ca0272     0000043c ffffffff 00000000 KERNELBASE!WaitForSingleObjectEx+0x88
+21f5fe2c 54adc612     0000043c ffffffff 237e70a8 KERNELBASE!WaitForSingleObject+0x12
+21f5fe50 54adc490     00000005 21f5fe94 54dc9630 nvd3dum+0x13ac612
+21f5fe5c 54dc9630     23de147c 0fe56378 54dc95d8 nvd3dum+0x13ac490
+21f5fe94 760e5d49     237e70a8 760e5d30 21f5fefc nvd3dum!SetDependencyInfo+0x260190
+21f5fea4 777bc88b     237e70a8 6bd9fa19 00000000 kernel32!BaseThreadInitThunk+0x19
+21f5fefc 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+21f5ff0c 00000000     54dc95d8 237e70a8 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  24  Id: 6cf4.39c4 Suspend: 0 Teb: 00feb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+037bf7b4 777a51b7     00000060 1cb00760 00000010 ntdll_77750000!NtWaitForWorkViaWorkerFactory+0xc
+037bf978 760e5d49     01251878 760e5d30 037bf9e0 ntdll_77750000!TppWorkerThread+0x347
+037bf988 777bc88b     01251878 4957fd05 00000000 kernel32!BaseThreadInitThunk+0x19
+037bf9e0 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+037bf9f0 00000000     777a4e70 01251878 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  25  Id: 6cf4.6664 Suspend: 0 Teb: 00fef000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+3210fd58 777a51b7     00000630 15afc1f0 00000010 ntdll_77750000!NtWaitForWorkViaWorkerFactory+0xc
+3210ff1c 760e5d49     03abe678 760e5d30 3210ff84 ntdll_77750000!TppWorkerThread+0x347
+3210ff2c 777bc88b     03abe678 783cfb61 00000000 kernel32!BaseThreadInitThunk+0x19
+3210ff84 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+3210ff94 00000000     777a4e70 03abe678 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  26  Id: 6cf4.14bc Suspend: 0 Teb: 00ff3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1833f7f8 777a51b7     00000060 1ce52028 00000010 ntdll_77750000!NtWaitForWorkViaWorkerFactory+0xc
+1833f9bc 760e5d49     01251878 760e5d30 1833fa24 ntdll_77750000!TppWorkerThread+0x347
+1833f9cc 777bc88b     01251878 521ffec1 00000000 kernel32!BaseThreadInitThunk+0x19
+1833fa24 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+1833fa34 00000000     777a4e70 01251878 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+
+  27  Id: 6cf4.2950 Suspend: 0 Teb: 00ff7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17b3f604 777a51b7     00000060 3b658e10 00000010 ntdll_77750000!NtWaitForWorkViaWorkerFactory+0xc
+17b3f7c8 760e5d49     01251878 760e5d30 17b3f830 ntdll_77750000!TppWorkerThread+0x347
+17b3f7d8 777bc88b     01251878 5d9ffcd5 00000000 kernel32!BaseThreadInitThunk+0x19
+17b3f830 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!__RtlUserThreadStart+0x2b
+17b3f840 00000000     777a4e70 01251878 00000000 ntdll_77750000!_RtlUserThreadStart+0x1b
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'

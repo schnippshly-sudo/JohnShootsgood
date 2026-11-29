@@ -21,12 +21,15 @@
 #include <script/scr_vm.h>
 #include <server/sv_game.h>
 #include <game/bullet.h>
+#include <database/db_t4_oat_adapter.h>
 
 const dvar_t *heli_barrelMaxVelocity;
 
-vehicleEffects vehEffects[1][8];
+vehicleEffects vehEffects[2][8];
 
-scr_vehicle_s s_vehicles[8];
+// CoD4 SP permits 64 script vehicles per map; campaign maps use the larger pool.
+static constexpr int MAX_SCRIPT_VEHICLES = 64;
+scr_vehicle_s s_vehicles[MAX_SCRIPT_VEHICLES];
 
 gentity_s *__cdecl G_VehSpawnSoundBlend_MP()
 {
@@ -322,7 +325,7 @@ void __cdecl G_VehiclesInit(int32_t restarting)
     __int16 i; // [esp+0h] [ebp-4h]
 
     InitInfos(restarting);
-    for (i = 0; i < 8; ++i)
+    for (i = 0; i < MAX_SCRIPT_VEHICLES; ++i)
         s_vehicles[i].entNum = ENTITYNUM_NONE;
     level.vehicles = s_vehicles;
 }
@@ -356,7 +359,7 @@ void __cdecl G_VehiclesSetupSpawnedEnts()
     gentity_s *ent; // [esp+4h] [ebp-8h]
     __int16 i; // [esp+8h] [ebp-4h]
 
-    for (i = 0; i < 8; ++i)
+    for (i = 0; i < MAX_SCRIPT_VEHICLES; ++i)
     {
         if (s_vehicles[i].entNum != ENTITYNUM_NONE)
         {
@@ -374,16 +377,32 @@ void __cdecl SetupCollisionMap(gentity_s *ent)
 {
     gentity_s *cmEnt; // [esp+0h] [ebp-4h]
 
-    cmEnt = GetCollisionMap(SL_ConvertToString(G_ModelName(ent->model)));
+    const char *modelName = SL_ConvertToString(G_ModelName(ent->model));
+    cmEnt = GetCollisionMap(modelName);
     if (cmEnt)
     {
         if (cmEnt->s.index.brushmodel)
         {
+            if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignPlayerCollisionDiagnostics"))
+            {
+                Com_Printf(CON_CHANNEL_DONT_FILTER,
+                    "Campaign vehicle collision setup: entity=%d model=%s collmap=%d brush=%u modelContents=0x%x beforeContents=0x%x linked=%d.\n",
+                    ent->s.number, modelName, cmEnt->s.number, cmEnt->s.index.brushmodel,
+                    CM_ContentsOfModel(cmEnt->s.index.brushmodel), ent->r.contents, ent->r.linked);
+            }
             ent->s.index.brushmodel = cmEnt->s.index.brushmodel;
             SV_SetBrushModel(ent);
             ent->r.contents = CONTENTS_VEHICLE;
             if ((ent->spawnflags & 1) != 0)
                 ent->r.contents |= CONTENTS_USE;
+            if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignPlayerCollisionDiagnostics"))
+            {
+                Com_Printf(CON_CHANNEL_DONT_FILTER,
+                    "Campaign vehicle collision linked: entity=%d model=%s contents=0x%x bmodel=%d solid=0x%x linked=%d bounds=[%.1f %.1f %.1f]/[%.1f %.1f %.1f].\n",
+                    ent->s.number, modelName, ent->r.contents, ent->r.bmodel, ent->s.solid,
+                    ent->r.linked, ent->r.mins[0], ent->r.mins[1], ent->r.mins[2],
+                    ent->r.maxs[0], ent->r.maxs[1], ent->r.maxs[2]);
+            }
         }
         else
         {
@@ -427,14 +446,14 @@ void __cdecl SpawnVehicle(gentity_s *ent, const char *typeName)
     int32_t i; // [esp+Ch] [ebp-4h]
 
     veh = 0;
-    for (i = 0; i < 8; ++i)
+    for (i = 0; i < MAX_SCRIPT_VEHICLES; ++i)
     {
         veh = &s_vehicles[i];
         if (veh->entNum == ENTITYNUM_NONE)
             break;
     }
-    if (i == 8)
-        Com_Error(ERR_DROP, "Hit max vehicle count [%d]", 8);
+    if (i == MAX_SCRIPT_VEHICLES)
+        Com_Error(ERR_DROP, "Hit max vehicle count [%d]", MAX_SCRIPT_VEHICLES);
     infoIdx = VEH_GetVehicleInfoFromName(typeName);
     if (infoIdx < 0)
         Com_Error(ERR_DROP, "Can't find info for script vehicle [%s]", typeName);
@@ -1755,6 +1774,11 @@ void __cdecl G_VehSpawner(gentity_s *pSelf)
 
     G_LevelSpawnString("vehicletype", 0, &typeName);
     SpawnVehicle(pSelf, typeName);
+    // The map-start vehicle pass runs before GSC can spawn later vehicle
+    // groups. Mirror CoD4 SP's !load collision-map setup for those dynamic
+    // campaign vehicles as well.
+    if (DB_IsIW3CampaignSession() && !level.initializing && pSelf->scr_vehicle)
+        SetupCollisionMap(pSelf);
 }
 
 void __cdecl G_VehCollmapSpawner(gentity_s *pSelf)

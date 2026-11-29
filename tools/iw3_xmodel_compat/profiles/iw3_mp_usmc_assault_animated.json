@@ -1,0 +1,22 @@
+{
+  "destination_family": "iw3_mp_player",
+  "target_skeleton_export": "../../../../../Research/CharacterCompatibilityIW3/oat-dump/mp_crash/model_export/body_mp_usmc_assault_lod0.xmodel_export",
+  "canonical_bone_names_export": "D:/SteamLibrary/steamapps/common/Call of Duty 4/model_export/base_character/base_character.XMODEL_EXPORT",
+  "gdt_type": "animated",
+  "allow_parent_fallback": true,
+  "bone_map_rules": [
+    {"pattern": "^j_coat(front|rear)_(le|ri)$", "destination": "pelvis"},
+    {"pattern": "^j_(brow|cheek|eye_lid_(bot|top)|eyeball|jaw|levator|lip|mouth|chin|head_end|helmet|gas_mask)(_|$).*", "destination": "j_head"},
+    {"pattern": "^tag_eye$", "destination": "j_head"},
+    {"pattern": "^j_(index|mid|pinky|ring|thumb)_le_.*$", "destination": "j_wrist_le"},
+    {"pattern": "^j_(index|mid|pinky|ring|thumb)_ri_.*$", "destination": "j_wrist_ri"}
+  ],
+  "lod_distances": [1000000],
+  "collision_lod": "None",
+  "hit_box_model": "base_character\\multiPlayer_HitBoxModelChar.XMODEL_EXPORT",
+  "bone_controllers": [],
+  "bone_stabilizers": [],
+  "physics_preset": "",
+  "material_path_prefix_map": {"mc/": ""},
+  "zone_name": "iw3_xmodel_compatibility"
+}

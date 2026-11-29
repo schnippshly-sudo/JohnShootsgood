@@ -3,6 +3,9 @@
 #include "bg_local.h"
 #include <qcommon/mem_track.h>
 #include <universal/q_parse.h>
+#include <database/database.h>
+#include <database/db_t4_oat_adapter.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <script/scr_animtree.h>
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include <game_mp/actor_runtime/game/actor_animapi.h>
@@ -737,8 +740,58 @@ int32_t __cdecl BG_AnimScriptAnimation(playerState_s *ps, aistateEnum_t state, s
             iassert(ret < NUM_ANIM_MOVETYPES);
 
             iassert(scriptItem->numCommands);
-
-            return BG_ExecuteCommand(ps, &scriptItem->commands[ps->clientNum % scriptItem->numCommands], 0, 1, force) != -1;
+            const int commandIndex = ps->clientNum % scriptItem->numCommands;
+            const int32_t result = BG_ExecuteCommand(ps, &scriptItem->commands[commandIndex], 0, 1, force);
+            const dvar_s *campaignBotDebug = Dvar_FindVar("iw3_campaign_bot_warfare_debug");
+            if (ps->clientNum == 1 && campaignBotDebug
+                && campaignBotDebug->type == DVAR_TYPE_BOOL && campaignBotDebug->current.enabled)
+            {
+                static bool initialized[MAX_CLIENTS]{};
+                static int lastWeapon[MAX_CLIENTS]{};
+                static int lastAnimType[MAX_CLIENTS]{};
+                static int lastMoveType[MAX_CLIENTS]{};
+                static int lastStrafe[MAX_CLIENTS]{};
+                static int lastWeaponPosition[MAX_CLIENTS]{};
+                static int lastLegsAnim[MAX_CLIENTS]{};
+                static int lastTorsoAnim[MAX_CLIENTS]{};
+                const int weaponIndex = ps->weapon;
+                const WeaponDef *weaponDef = BG_GetWeaponDef(weaponIndex);
+                const int animType = BG_GetConditionBit(&bgs->clientinfo[ps->clientNum], ANIM_COND_PLAYERANIMTYPE);
+                const int moveType = BG_GetConditionBit(&bgs->clientinfo[ps->clientNum], ANIM_COND_MOVETYPE);
+                const int strafe = BG_GetConditionValue(&bgs->clientinfo[ps->clientNum], ANIM_COND_STRAFING);
+                const int weaponPosition = BG_GetConditionValue(&bgs->clientinfo[ps->clientNum], ANIM_COND_WEAPON_POSITION);
+                const int legsAnim = ps->legsAnim & 0xFFFFFDFF;
+                const int torsoAnim = ps->torsoAnim & 0xFFFFFDFF;
+                const bool changed = !initialized[ps->clientNum]
+                    || lastWeapon[ps->clientNum] != weaponIndex
+                    || lastAnimType[ps->clientNum] != animType
+                    || lastMoveType[ps->clientNum] != moveType
+                    || lastStrafe[ps->clientNum] != strafe
+                    || lastWeaponPosition[ps->clientNum] != weaponPosition
+                    || lastLegsAnim[ps->clientNum] != legsAnim
+                    || lastTorsoAnim[ps->clientNum] != torsoAnim;
+                if (changed && legsAnim >= 0 && torsoAnim >= 0
+                    && legsAnim < globalScriptData->numAnimations && torsoAnim < globalScriptData->numAnimations)
+                {
+                    const char *weaponName = weaponDef && weaponDef->szInternalName
+                        ? weaponDef->szInternalName : "unknown";
+                    Com_Printf(CON_CHANNEL_ANIM,
+                        "IW3 campaign bot animation: client=%d weapon=%u/%s animType=%d/%s moveType=%d strafe=%d weaponPosition=%d legs=%s torso=%s\n",
+                        ps->clientNum, weaponIndex, weaponName, animType, BG_GetPlayerAnimTypeName(animType),
+                        moveType, strafe, weaponPosition,
+                        globalScriptData->animations[legsAnim].name,
+                        globalScriptData->animations[torsoAnim].name);
+                    initialized[ps->clientNum] = true;
+                    lastWeapon[ps->clientNum] = weaponIndex;
+                    lastAnimType[ps->clientNum] = animType;
+                    lastMoveType[ps->clientNum] = moveType;
+                    lastStrafe[ps->clientNum] = strafe;
+                    lastWeaponPosition[ps->clientNum] = weaponPosition;
+                    lastLegsAnim[ps->clientNum] = legsAnim;
+                    lastTorsoAnim[ps->clientNum] = torsoAnim;
+                }
+            }
+            return result != -1;
         }
         else
         {
@@ -1149,9 +1202,82 @@ uint32_t __cdecl BG_GetConditionBit(const clientInfo_t *ci, uint32_t condition)
 
 animScriptData_t *__cdecl BG_GetAnimationForIndex(int32_t client, uint32_t index)
 {
-    if (index >= globalScriptData->numAnimations)
+    // The CGame contexts each carry their own bgs_t. globalScriptData is the
+    // legacy single-context alias set by BG_AnimParseAnimScript; after a
+    // secondary CGame shuts down it can still point into that cleared context.
+    // Resolve from the currently bound BGS first, which also keeps server calls
+    // on level_bgs and each local CGame on its own animation data.
+    animScriptData_t *scriptData = bgs ? &bgs->animScriptData : globalScriptData;
+    if (!scriptData)
+        Com_Error(ERR_DROP, "BG_GetAnimationForIndex: no active animation script data");
+    if (index >= scriptData->numAnimations)
+    {
+        Com_PrintError(CON_CHANNEL_ERROR,
+            "BG_GetAnimationForIndex: client=%d index=%u activeCount=%u globalCount=%u bgs=%p activeData=%p globalData=%p.\n",
+            client, index, scriptData->numAnimations,
+            globalScriptData ? globalScriptData->numAnimations : 0u,
+            bgs, scriptData, globalScriptData);
         Com_Error(ERR_DROP, "BG_GetAnimationForIndex: index out of bounds");
-    return (animScriptData_t *)((char *)globalScriptData + 104 * index);
+    }
+    return reinterpret_cast<animScriptData_t *>(&scriptData->animations[index]);
+}
+
+static int BG_GetCampaignPlayerAnimType(const WeaponDef *weaponDef)
+{
+    if (!weaponDef || !DB_IsIW3CampaignSession() || weaponDef->playerAnimType != 0)
+        return weaponDef ? weaponDef->playerAnimType : 0;
+
+    // CoD4 SP weapon definitions leave playerAnimType as "none", while the
+    // unified campaign player uses the native MP animation scripts. Adapt the
+    // authored SP weapon class into the MP animation taxonomy without changing
+    // the weapon asset or selecting individual animation clips.
+    const char *animTypeName = nullptr;
+    const char *name = weaponDef->szInternalName ? weaponDef->szInternalName : "";
+    switch (weaponDef->weapClass)
+    {
+    case WEAPCLASS_PISTOL:
+        animTypeName = "pistol";
+        break;
+    case WEAPCLASS_SMG:
+        animTypeName = "smg";
+        break;
+    case WEAPCLASS_RIFLE:
+    case WEAPCLASS_MG:
+        if (I_stricmp(name, "dragunov") == 0 || I_stricmp(name, "m40a3") == 0
+            || I_stricmp(name, "m21") == 0 || I_stricmp(name, "barrett") == 0
+            || I_stricmp(name, "remington700") == 0)
+            animTypeName = "sniper";
+        else
+            animTypeName = "autorifle";
+        break;
+    case WEAPCLASS_SPREAD:
+        animTypeName = "other";
+        break;
+    case WEAPCLASS_GRENADE:
+        animTypeName = strstr(name, "m203") || strstr(name, "gp25") ? "m203" : "grenade";
+        break;
+    case WEAPCLASS_ROCKETLAUNCHER:
+        animTypeName = "rocketlauncher";
+        break;
+    case WEAPCLASS_TURRET:
+        animTypeName = "turret";
+        break;
+    default:
+        break;
+    }
+
+    if (!animTypeName)
+        return weaponDef->playerAnimType;
+
+    for (int animType = 0; animType < 64; ++animType)
+    {
+        const char *candidate = BG_GetPlayerAnimTypeName(animType);
+        if (!candidate)
+            break;
+        if (I_stricmp(candidate, animTypeName) == 0)
+            return animType;
+    }
+    return weaponDef->playerAnimType;
 }
 
 void __cdecl BG_AnimUpdatePlayerStateConditions(pmove_t *pmove)
@@ -1162,7 +1288,7 @@ void __cdecl BG_AnimUpdatePlayerStateConditions(pmove_t *pmove)
 
     iassert(weaponDef);
 
-    BG_SetConditionBit(ps->clientNum, ANIM_COND_PLAYERANIMTYPE, weaponDef->playerAnimType);
+    BG_SetConditionBit(ps->clientNum, ANIM_COND_PLAYERANIMTYPE, BG_GetCampaignPlayerAnimType(weaponDef));
     BG_SetConditionBit(ps->clientNum, ANIM_COND_WEAPONCLASS, weaponDef->weapClass);
 
     if ((ps->eFlags & 0x40000) != 0)
@@ -2059,7 +2185,7 @@ void __cdecl BG_AnimPlayerConditions(const entityState_s *es, clientInfo_t *ci)
     ret = BG_GetConditionBit(ci, ANIM_COND_MOVETYPE);
     iassert(ret < NUM_ANIM_MOVETYPES);
 
-    BG_SetConditionBit(es->clientNum, ANIM_COND_PLAYERANIMTYPE, weaponDef->playerAnimType);
+    BG_SetConditionBit(es->clientNum, ANIM_COND_PLAYERANIMTYPE, BG_GetCampaignPlayerAnimType(weaponDef));
     BG_SetConditionBit(es->clientNum, ANIM_COND_WEAPONCLASS, weaponDef->weapClass);
 
     if ((es->lerp.eFlags & 0x40000) != 0)
@@ -2202,7 +2328,7 @@ void __cdecl BG_LoadAnim()
     // BG_LoadAnim is also used by the local MP client. The retained tree is
     // server actor state, and the client does not own the server script tree.
     if (bgs == &level_bgs)
-        T4Actor_CaptureGenericHumanAnimTree();
+        JSGActor_CaptureGenericHumanAnimTree();
 #endif
     BG_FindAnimTrees();
     Scr_EndLoadAnimTrees();

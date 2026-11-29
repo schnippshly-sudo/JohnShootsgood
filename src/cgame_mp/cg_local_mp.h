@@ -20,7 +20,7 @@
 #define MAX_CLIENT_CORPSES 8
 
 #define STATIC_MAX_LOCAL_CLIENTS 1
-#define MAX_LOCAL_CLIENTS 1
+#define MAX_LOCAL_CLIENTS 2
 
 #define MAX_COMPASS_ACTORS 64
 
@@ -468,9 +468,9 @@ struct cgs_t // sizeof=0x3A24
 // KISAK: a stray '#define CS_EFFECT_NAMES 244' (the SP value) lived here and shadowed the CS_EFFECT_NAMES = 1598
 // enumerator from client_mp.h, so CG_ConfigStringModified indexed cgs->fxs[] 1354 slots too far.
 
-extern weaponInfo_s cg_weaponsArray[1][128];
-extern cg_s cgArray[1];
-extern cgs_t cgsArray[1];
+extern weaponInfo_s cg_weaponsStorage[2][128];
+extern cg_s cgArrayStorage[2];
+extern cgs_t cgsArrayStorage[2];
 
 struct clientConnection_t;
 struct snd_alias_t;
@@ -694,7 +694,7 @@ void __cdecl CG_DrawCenterString(
     float fontscale,
     float *color,
     int32_t textStyle);
-void __cdecl CG_ClearOverheadFade();
+void __cdecl CG_ClearOverheadFade(int32_t localClientNum);
 void __cdecl CG_Draw2D(int32_t localClientNum);
 void __cdecl CG_DrawChatMessages(int32_t localClientNum);
 void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum);
@@ -927,7 +927,7 @@ void __cdecl SetupPoseControllers(int32_t localClientNum, DObj_s *obj, centity_s
 void __cdecl VehicleFXTest(int32_t localClientNum, const DObj_s *obj, centity_s *cent, vehfx_t *fxInfo);
 double __cdecl GetSpeed(int32_t localClientNum, centity_s *cent);
 void __cdecl CG_VehSphereCoordsToPos(float sphereDistance, float sphereYaw, float sphereAltitude, float *result);
-void __cdecl CG_Veh_Init();
+void __cdecl CG_Veh_Init(int32_t localClientNum);
 
 
 // cg_snapshot_mp
@@ -1047,7 +1047,7 @@ struct CompassActor // sizeof=0x30
     int32_t perks;
 };
 void __cdecl TRACK_cg_compassfriendlies();
-void __cdecl CG_ClearCompassPingData();
+void __cdecl CG_ClearCompassPingData(int32_t localClientNum);
 void __cdecl CG_CompassUpdateVehicleInfo(int32_t localClientNum, int32_t entityIndex);
 CompassVehicle *__cdecl GetVehicle(int32_t localClientNum, int32_t entityNum);
 void __cdecl CG_CompassRadarPingEnemyPlayers(int32_t localClientNum, float oldRadarProgress, float newRadarProgress);
@@ -1130,7 +1130,7 @@ void __cdecl CG_CopyClientSideSoundEntityOrientation(
 
 
 // cg_animtree_mp
-void __cdecl CGScr_LoadAnimTrees();
+void __cdecl CGScr_LoadAnimTrees(int localClientNum);
 void __cdecl CG_FreeClientDObjInfo(int32_t localClientNum);
 void __cdecl CG_SetDObjInfo(int32_t localClientNum, int32_t iEntNum, int32_t iEntType, XModel *pXModel);
 bool __cdecl CG_CheckDObjInfoMatches(int32_t localClientNum, int32_t iEntNum, int32_t iEntType, XModel *pXModel);
@@ -1241,6 +1241,7 @@ extern const dvar_t *cg_hudGrenadeIconMaxRangeFrag;
 extern const dvar_t *cg_drawFPS;
 extern const dvar_t *cg_drawVersionX;
 extern const dvar_t *cg_thirdPerson;
+extern const dvar_t *iw3_campaign_thirdPerson;
 extern const dvar_t *cg_overheadNamesNearDist;
 extern const dvar_t *cg_drawHealth;
 extern const dvar_t *cg_brass;
@@ -1279,6 +1280,7 @@ extern const dvar_t *cg_hudDamageIconWidth;
 extern const dvar_t *cg_overheadNamesFarScale;
 extern const dvar_t *cg_hudProneY;
 extern const dvar_t *cg_draw2D;
+extern const dvar_t *hud_drawhud;
 extern const dvar_t *cg_gun_x;
 extern const dvar_t *cg_crosshairAlpha;
 extern const dvar_t *cg_friendlyNameFadeIn;
@@ -1400,15 +1402,14 @@ extern const dvar_t *cg_hudChatIntermissionPosition;
 extern const dvar_t *cg_hudVotePosition;
 extern const dvar_t *cg_fs_debug;
 
-extern float cg_entityOriginArray[1][MAX_GENTITIES][3];
-extern weaponInfo_s cg_weaponsArray[1][128];
+extern int cg_activeLocalClientNum;
+extern float cg_entityOriginStorage[2][MAX_GENTITIES][3];
+extern weaponInfo_s cg_weaponsStorage[2][128];
 extern cgMedia_t cgMedia;
-extern centity_s cg_entitiesArray[1][MAX_GENTITIES];
-extern cg_s cgArray[1];
-extern cgs_t cgsArray[1];
-extern UiContext cgDC[1];
+extern centity_s cg_entitiesStorage[2][MAX_GENTITIES];
+extern UiContext cgDC[2];
 
-extern vehicleEffects vehEffects[1][8];
+extern vehicleEffects vehEffects[2][8];
 
 void CG_T4ResetScriptBlur(int32_t localClientNum);
 void CG_T4SetScriptBlur(int32_t localClientNum, int32_t durationMilliseconds, float blurRadius, int32_t priority);
@@ -1419,29 +1420,38 @@ extern uint16_t *s_flashTags[];
 
 inline centity_s *__cdecl CG_GetEntity(int32_t localClientNum, uint32_t entityIndex)
 {
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < 2);
     bcassert(entityIndex, MAX_GENTITIES);
 
-    return &cg_entitiesArray[localClientNum][entityIndex];
+    return &cg_entitiesStorage[localClientNum][entityIndex];
 }
 
 inline cg_s *CG_GetLocalClientGlobals(int32_t localClientNum)
 {
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < 2);
 
-    return &cgArray[localClientNum];
+    return &cgArrayStorage[localClientNum];
 }
 
 inline cgs_t *CG_GetLocalClientStaticGlobals(int32_t localClientNum)
 {
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < 2);
 
-    return &cgsArray[localClientNum];
+    return &cgsArrayStorage[localClientNum];
 }
 
 inline weaponInfo_s *__cdecl CG_GetLocalClientWeaponInfo(int localClientNum, int weaponIndex)
 {
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < 2);
 
-    return &cg_weaponsArray[localClientNum][weaponIndex];
+    return &cg_weaponsStorage[localClientNum][weaponIndex];
 }
+
+// The MP CGame advances one local context at a time. Legacy shared routines
+// still index these globals at [0]; bind that view to the context selected by
+// CG_Init/CG_DrawActiveFrame while preserving explicit accessor indexing.
+#define cg_entityOriginArray (&cg_entityOriginStorage[cg_activeLocalClientNum])
+#define cg_weaponsArray (&cg_weaponsStorage[cg_activeLocalClientNum])
+#define cg_entitiesArray (&cg_entitiesStorage[cg_activeLocalClientNum])
+#define cgArray (&cgArrayStorage[cg_activeLocalClientNum])
+#define cgsArray (&cgsArrayStorage[cg_activeLocalClientNum])

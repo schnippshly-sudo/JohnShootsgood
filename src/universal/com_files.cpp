@@ -2196,6 +2196,20 @@ void __cdecl FS_Flush(int f)
     fflush(v1);
 }
 
+void __cdecl FS_FlushDurable(int f)
+{
+    FILE *file = FS_FileForHandle(f);
+    if (fflush(file) != 0)
+        return;
+
+    const int descriptor = _fileno(file);
+    if (descriptor < 0)
+        return;
+    const intptr_t nativeHandle = _get_osfhandle(descriptor);
+    if (nativeHandle != -1)
+        FlushFileBuffers(reinterpret_cast<HANDLE>(nativeHandle));
+}
+
 #ifdef KISAK_MP
 bool Com_IsIW3CampaignCoopMap(const char *mapname)
 {

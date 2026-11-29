@@ -23,7 +23,7 @@ namespace
 
     AnimTreeSource animTreeSources[MAX_XANIMTREE_NUM];
     unsigned int animTreeSourceCount;
-    bool unavailableT4AnimTrees[2][MAX_XANIMTREE_NUM]{};
+    bool unavailableT4AnimTrees[SCR_XANIM_USER_COUNT][MAX_XANIMTREE_NUM]{};
 
     const AnimTreeSource *FindAnimTreeSource(const char *name)
     {
@@ -64,7 +64,7 @@ namespace
 bool Scr_IsT4AnimTreeUnavailable(uint32_t index, int user)
 {
 #ifdef KISAK_MP
-    return DB_IsT4CoopSession() && user >= 0 && user < 2 && index < MAX_XANIMTREE_NUM
+    return DB_IsT4CoopSession() && user >= 0 && user < SCR_XANIM_USER_COUNT && index < MAX_XANIMTREE_NUM
         && unavailableT4AnimTrees[user][index];
 #else
     (void)index;
@@ -111,19 +111,13 @@ bool Scr_IsT4AnimTreeSource(const char *filename)
 void Scr_ResetT4AnimTreeAvailability(int user)
 {
 #ifdef KISAK_MP
-    if (user >= 0 && user < 2)
+    if (user >= 0 && user < SCR_XANIM_USER_COUNT)
         std::memset(unavailableT4AnimTrees[user], 0, sizeof(unavailableT4AnimTrees[user]));
 #else
     (void)user;
 #endif
 }
 
-enum
-{
-    SCR_XANIM_CLIENT = 0,
-    SCR_XANIM_SERVER = 1,
-    SCR_XANIM_COUNT
-};
 enum
 {
     ANIMTREE_NAMES,

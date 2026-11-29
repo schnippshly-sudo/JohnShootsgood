@@ -7,24 +7,44 @@
 #include <script/scr_const.h>
 #include <cstring>
 #include "actor_orientation.h"
+#include "actor_cover_mp.h"
 #include <universal/com_math.h>
+#include <universal/com_files.h>
 #include <script/scr_stringlist.h>
 #include "../game_mp/actor_mp.h"
+#include "../../g_animscripted_mp.h"
+#include "../../g_utils_mp.h"
 #include <database/db_t4_oat_adapter.h>
 #include "../../iw3_campaign_coop.h"
 #include <qcommon/qcommon.h>
 
 AnimScriptList *g_animScriptTable[MAX_AI_SPECIES] = {};
 
+void IW3Campaign_WriteMeleeDiagnostic(const char *message)
+{
+    if (!message)
+        return;
+    char stampedMessage[1024];
+    Com_sprintf(stampedMessage, sizeof(stampedMessage), "time %d %s", level.time, message);
+    Com_Printf(CON_CHANNEL_AI, "%s\n", stampedMessage);
+    const int file = FS_FOpenFileAppend("jsg_campaign_melee_diagnostics.log");
+    if (file)
+    {
+        FS_Write(stampedMessage, static_cast<uint32_t>(strlen(stampedMessage)), file);
+        FS_Write("\n", 1, file);
+        FS_FCloseFile(file);
+    }
+}
+
 namespace
 {
-    AnimScriptList s_t4HumanAnimScripts{};
+    AnimScriptList s_jsgHumanAnimScripts{};
     AnimScriptList s_t4ZombieAnimScripts{};
     AnimScriptList s_t4DogAnimScripts{};
-    XAnim_s *s_t4GenericHumanAnimTree = nullptr;
-    int s_t4ScriptedAnimInitHandle = 0;
+    XAnim_s *s_jsgGenericHumanAnimTree = nullptr;
+    int s_jsgScriptedAnimInitHandle = 0;
 
-    void T4Actor_LoadAnimScript(scr_animscript_t &slot, const char *filename, bool required = false)
+    void JSGActor_LoadAnimScript(scr_animscript_t &slot, const char *filename, bool required = false)
     {
         slot.func = GScr_LoadScriptAndLabel(filename, "main", required ? 1 : 0);
         const char *name = strrchr(filename, '/');
@@ -33,9 +53,9 @@ namespace
     }
 }
 
-void T4Actor_CaptureGenericHumanAnimTree()
+void JSGActor_CaptureGenericHumanAnimTree()
 {
-    s_t4GenericHumanAnimTree = nullptr;
+    s_jsgGenericHumanAnimTree = nullptr;
     if (!DB_IsT4CoopSession()
         && !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         return;
@@ -46,27 +66,27 @@ void T4Actor_CaptureGenericHumanAnimTree()
     if (!tree.anims)
         Com_Error(ERR_DROP, "Could not find %s actor animation tree '%s'",
             DB_IsT4CoopSession() ? "WaW" : "CoD4", "generic_human");
-    s_t4GenericHumanAnimTree = tree.anims;
+    s_jsgGenericHumanAnimTree = tree.anims;
 }
 
-XAnim_s *T4Actor_GetGenericHumanAnimTree()
+XAnim_s *JSGActor_GetGenericHumanAnimTree()
 {
-    return s_t4GenericHumanAnimTree;
+    return s_jsgGenericHumanAnimTree;
 }
 
-int T4Actor_GetScriptedAnimInitHandle()
+int JSGActor_GetScriptedAnimInitHandle()
 {
-    return s_t4ScriptedAnimInitHandle;
+    return s_jsgScriptedAnimInitHandle;
 }
 
-void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
+void JSGActor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
 {
     // Script handles belong to one Scr_BeginLoadScripts/Scr_EndLoadScripts
     // cycle. Rebuild the species tables for each map load, as BO1 SP does.
-    s_t4HumanAnimScripts = {};
+    s_jsgHumanAnimScripts = {};
     s_t4ZombieAnimScripts = {};
     s_t4DogAnimScripts = {};
-    s_t4ScriptedAnimInitHandle = 0;
+    s_jsgScriptedAnimInitHandle = 0;
     for (AnimScriptList *&scripts : g_animScriptTable)
         scripts = nullptr;
 
@@ -106,12 +126,12 @@ void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
     if (loadHuman)
     {
         for (const AnimScriptEntry &entry : humanScripts)
-            T4Actor_LoadAnimScript(s_t4HumanAnimScripts.*entry.slot, entry.filename);
-        g_animScriptTable[AI_SPECIES_HUMAN] = &s_t4HumanAnimScripts;
+            JSGActor_LoadAnimScript(s_jsgHumanAnimScripts.*entry.slot, entry.filename);
+        g_animScriptTable[AI_SPECIES_HUMAN] = &s_jsgHumanAnimScripts;
         // CoD4 SP's human animscript table uses this same init label when an
         // actor enters AIS_SCRIPTEDANIM. Keep the campaign MP adapter on the
         // retail script path instead of substituting a WaW-only animation.
-        s_t4ScriptedAnimInitHandle = GScr_LoadScriptAndLabel("animscripts/scripted", "init", 1);
+        s_jsgScriptedAnimInitHandle = GScr_LoadScriptAndLabel("animscripts/scripted", "init", 1);
     }
 
     if (loadZombie)
@@ -133,9 +153,9 @@ void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
             { &AnimScriptList::flashed, "animscripts/flashed" },
         };
         for (const AnimScriptEntry &entry : zombieScripts)
-            T4Actor_LoadAnimScript(s_t4ZombieAnimScripts.*entry.slot, entry.filename, true);
-        if (!s_t4ScriptedAnimInitHandle)
-            s_t4ScriptedAnimInitHandle = GScr_LoadScriptAndLabel("animscripts/scripted", "init", 1);
+            JSGActor_LoadAnimScript(s_t4ZombieAnimScripts.*entry.slot, entry.filename, true);
+        if (!s_jsgScriptedAnimInitHandle)
+            s_jsgScriptedAnimInitHandle = GScr_LoadScriptAndLabel("animscripts/scripted", "init", 1);
         g_animScriptTable[AI_SPECIES_ZOMBIE] = &s_t4ZombieAnimScripts;
     }
 
@@ -153,13 +173,13 @@ void T4Actor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog)
             { &AnimScriptList::flashed, "maps/mp/animscripts/dog_flashed" },
         };
         for (const AnimScriptEntry &entry : dogScripts)
-            T4Actor_LoadAnimScript(s_t4DogAnimScripts.*entry.slot, entry.filename);
+            JSGActor_LoadAnimScript(s_t4DogAnimScripts.*entry.slot, entry.filename);
         g_animScriptTable[AI_SPECIES_DOG] = &s_t4DogAnimScripts;
         g_animScriptTable[AI_SPECIES_ZOMBIE_DOG] = &s_t4DogAnimScripts;
     }
 }
 
-bool T4Actor_HasRequiredAnimScripts(AISpecies species)
+bool JSGActor_HasRequiredAnimScripts(AISpecies species)
 {
     if (static_cast<unsigned int>(species) >= MAX_AI_SPECIES || !g_animScriptTable[species])
         return false;
@@ -168,7 +188,7 @@ bool T4Actor_HasRequiredAnimScripts(AISpecies species)
         && scripts->combat.func && scripts->pain.func && scripts->death.func;
     if (species == AI_SPECIES_ZOMBIE)
         return hasCoreAnimations && scripts->scripted.func && scripts->flashed.func
-            && s_t4ScriptedAnimInitHandle != 0;
+            && s_jsgScriptedAnimInitHandle != 0;
     return hasCoreAnimations;
 }
 
@@ -208,8 +228,8 @@ void __fastcall Actor_KillAnimScript(actor_s *self)
 
 namespace
 {
-    void T4Actor_CalcScriptedTransform(
-        DObj_s *obj, const T4ActorScriptedAnimState &scripted, float *origin, float *angles)
+    void JSGActor_CalcScriptedTransform(
+        DObj_s *obj, const JSGActorScriptedAnimState &scripted, float *origin, float *angles)
     {
         float rotation[2] = {};
         float translation[3] = {};
@@ -222,7 +242,7 @@ namespace
         AxisToAngles(worldAxis, angles);
     }
 
-    void T4Actor_ReduceScriptedOriginError(float *origin, float *error, float maxChange)
+    void JSGActor_ReduceScriptedOriginError(float *origin, float *error, float maxChange)
     {
         const float lengthSq = error[0] * error[0] + error[1] * error[1] + error[2] * error[2];
         if (lengthSq <= 0.0f)
@@ -238,7 +258,7 @@ namespace
         }
     }
 
-    void T4Actor_ReduceScriptedAnglesError(float *angles, float *error, float maxChange)
+    void JSGActor_ReduceScriptedAnglesError(float *angles, float *error, float maxChange)
     {
         for (int i = 0; i < 3; ++i)
         {
@@ -263,9 +283,9 @@ namespace
         }
     }
 
-    void T4Actor_ClearScriptedAnimState(actor_s *self, float blendTime)
+    void JSGActor_ClearScriptedAnimState(actor_s *self, float blendTime)
     {
-        T4ActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
+        JSGActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
         if (scripted.active && scripted.anim && self->ent)
         {
             DObj_s *obj = Com_GetServerDObj(self->ent->s.number);
@@ -281,7 +301,10 @@ namespace
 
 bool __fastcall Actor_ScriptedAnim_Start(actor_s *self, ai_state_t)
 {
-    return self && self->species == AI_SPECIES_ZOMBIE
+    const bool iw3Human = self && self->species == AI_SPECIES_HUMAN
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    const bool t4Zombie = self && self->species == AI_SPECIES_ZOMBIE && DB_IsT4CoopSession();
+    return (iw3Human || t4Zombie)
         && T4Actor_GetScriptExtension(self)->scriptedAnim.pending;
 }
 
@@ -294,10 +317,10 @@ void __fastcall Actor_ScriptedAnim_Finish(actor_s *self, ai_state_t nextState)
     // replacement before the state machine processes POP + PUSH as SET.
     // The old clip has already been cleared by Actor_StopScriptedAnim; keep
     // the new pending request for the following ScriptedAnim_Start.
-    const T4ActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
+    const JSGActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
     if (nextState == AIS_SCRIPTEDANIM && scripted.pending)
         return;
-    T4Actor_ClearScriptedAnimState(self, 0.1f);
+    JSGActor_ClearScriptedAnimState(self, 0.1f);
 }
 
 bool __cdecl Actor_QueueScriptedAnim(actor_s *self, float rate, float blendTime)
@@ -307,10 +330,10 @@ bool __cdecl Actor_QueueScriptedAnim(actor_s *self, float rate, float blendTime)
     if (!self || !self->ent || (self->species != AI_SPECIES_ZOMBIE && !iw3CampaignHuman)
         || !self->Physics.bIsAlive || !(rate > 0.0f) || !(blendTime >= 0.0f)
         || !g_animScriptTable[self->species] || !g_animScriptTable[self->species]->scripted.func
-        || !T4Actor_GetScriptedAnimInitHandle())
+        || !JSGActor_GetScriptedAnimInitHandle())
         return false;
 
-    T4ActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
+    JSGActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
     if (scripted.active || scripted.pending)
         Actor_StopScriptedAnim(self);
     memset(&scripted, 0, sizeof(scripted));
@@ -342,7 +365,7 @@ bool __cdecl Actor_BeginScriptedAnim(actor_s *self, const float *origin, const f
         || self->eSimulatedState[self->simulatedStateLevel] != AIS_SCRIPTEDANIM)
         return false;
 
-    T4ActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
+    JSGActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
     if (!scripted.pending)
         return false;
 
@@ -371,6 +394,16 @@ bool __cdecl Actor_BeginScriptedAnim(actor_s *self, const float *origin, const f
     Vec3Copy(origin, scripted.axis[3]);
     AnglesToAxis(angles, reinterpret_cast<mat3x3 &>(scripted.axis));
 
+    // CoD4 captures the inverse linked-parent basis for scripted root motion.
+    // The MP actor state is shared with T4, so apply this SP rule only to IW3
+    // human actors and retain T4's existing actor transform semantics.
+    if (iw3CampaignHuman && self->ent->tagInfo)
+    {
+        float parentAxis[4][3];
+        G_CalcTagParentAxis(self->ent, parentAxis);
+        MatrixInverseOrthogonal43(parentAxis, self->ent->tagInfo->parentInvAxis);
+    }
+
     const bool restart = !XAnimIsLooped(XAnimGetAnims(tree), anim);
     if (XAnimSetCompleteGoalWeightKnobAll(
             obj, anim, root, 1.0f, blendTime, rate, notifyName, 2, restart) == 1)
@@ -382,7 +415,7 @@ bool __cdecl Actor_BeginScriptedAnim(actor_s *self, const float *origin, const f
         self->ent->flags |= FL_REPEAT_ANIM_UPDATE;
 
     float initialOrigin[3], initialAngles[3];
-    T4Actor_CalcScriptedTransform(obj, scripted, initialOrigin, initialAngles);
+    JSGActor_CalcScriptedTransform(obj, scripted, initialOrigin, initialAngles);
     for (int i = 0; i < 3; ++i)
         scripted.originError[i] = self->ent->r.currentOrigin[i] - initialOrigin[i];
     AnglesSubtract(self->ent->r.currentAngles, initialAngles, scripted.anglesError);
@@ -400,16 +433,18 @@ void __cdecl Actor_ScriptedAnim_Notify(gentity_s *ent, unsigned int notifyName, 
                 && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))))
         return;
 
-    T4ActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(ent->actor)->scriptedAnim;
+    JSGActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(ent->actor)->scriptedAnim;
     if (!scripted.active || scripted.notifyName != notifyName
         || strcmp(SL_ConvertToString(notetrackName), "end") != 0)
         return;
 
     scripted.notetrackEnded = true;
-    Com_Printf(CON_CHANNEL_SERVER,
-        "Scripted actor end notetrack: entity %d animation %s elapsed %d ms.\n",
-        ent->s.number, XAnimGetAnimName(XAnimGetAnims(G_GetActorAnimTree(ent->actor)), scripted.anim),
-        level.time - scripted.startTime);
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 scripted actor end notetrack: entity %d animation %s elapsed %d ms.\n",
+            ent->s.number, XAnimGetAnimName(XAnimGetAnims(G_GetActorAnimTree(ent->actor)), scripted.anim),
+            level.time - scripted.startTime);
 }
 
 void __cdecl Actor_StopScriptedAnim(actor_s *self)
@@ -417,9 +452,9 @@ void __cdecl Actor_StopScriptedAnim(actor_s *self)
     if (!self)
         return;
 
-    T4ActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
+    JSGActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
     const bool wasQueued = scripted.active || scripted.pending;
-    T4Actor_ClearScriptedAnimState(self, 0.1f);
+    JSGActor_ClearScriptedAnimState(self, 0.1f);
     if (wasQueued && self->simulatedStateLevel >= 0
         && self->eSimulatedState[self->simulatedStateLevel] == AIS_SCRIPTEDANIM)
         Actor_PopState(self);
@@ -433,16 +468,25 @@ actor_think_result_t __fastcall Actor_ScriptedAnim_Think(actor_s *self)
     if (!self->ent || !g_animScriptTable[self->species]
         || !g_animScriptTable[self->species]->scripted.func)
     {
-        T4Actor_ClearScriptedAnimState(self, 0.1f);
+        JSGActor_ClearScriptedAnimState(self, 0.1f);
         if (self->simulatedStateLevel > 0
             && self->eSimulatedState[self->simulatedStateLevel] == AIS_SCRIPTEDANIM)
             Actor_PopState(self);
         return ACTOR_THINK_REPEAT;
     }
 
-    T4ActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
+    JSGActorScriptedAnimState &scripted = T4Actor_GetScriptExtension(self)->scriptedAnim;
     self->pszDebugInfo = "animscripted";
-    if (!self->noDodgeMove)
+    // CoD4 SP's scripted-actor contract uses keepNodeDuringScriptedAnim to
+    // decide whether the actor retains its claimed navigation node. The WaW
+    // co-op runtime uses noDodgeMove for its own scripted animation policy;
+    // keep that behavior isolated to the T4 profile.
+    const bool keepClaimedNode = DB_IsT4CoopSession()
+        ? self->noDodgeMove != 0
+        : (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
+            ? T4Actor_GetScriptExtension(self)->keepNodeDuringScriptedAnim
+            : self->noDodgeMove != 0);
+    if (!keepClaimedNode)
     {
         Actor_ClearKeepClaimedNode(self);
         Sentient_ClaimNode(self->sentient, nullptr);
@@ -470,12 +514,21 @@ actor_think_result_t __fastcall Actor_ScriptedAnim_Think(actor_s *self)
     }
 
     float origin[3], angles[3];
-    T4Actor_CalcScriptedTransform(obj, scripted, origin, angles);
-    T4Actor_ReduceScriptedOriginError(origin, scripted.originError, 0.25f);
+    JSGActor_CalcScriptedTransform(obj, scripted, origin, angles);
+    JSGActor_ReduceScriptedOriginError(origin, scripted.originError, 0.25f);
     // WaW's entity default anglelerprate is 540 degrees/second; actor updates run at 20 Hz.
-    T4Actor_ReduceScriptedAnglesError(angles, scripted.anglesError, 27.0f);
-    Vec3Copy(origin, self->ent->r.currentOrigin);
-    Vec3Copy(angles, self->ent->r.currentAngles);
+    JSGActor_ReduceScriptedAnglesError(angles, scripted.anglesError, 27.0f);
+    const bool iw3CampaignHuman = self->species == AI_SPECIES_HUMAN
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    if (iw3CampaignHuman)
+    {
+        G_AnimScripted_UpdateEntityOriginAndAngles(self->ent, origin, angles);
+    }
+    else
+    {
+        Vec3Copy(origin, self->ent->r.currentOrigin);
+        Vec3Copy(angles, self->ent->r.currentAngles);
+    }
     Actor_SetDesiredAngles(&self->CodeOrient, angles[0], angles[1]);
     Vec3Clear(self->Physics.vVelocity);
     Vec3Clear(self->Physics.vWishDelta);
@@ -504,8 +557,66 @@ actor_think_result_t __fastcall Actor_ScriptedAnim_Think(actor_s *self)
                 level.time - scripted.startTime);
         }
     }
+    else if (iw3CampaignHuman && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+    {
+        static int lastIW3TraceTime[MAX_GENTITIES]{};
+        const int entityNum = self->ent->s.number;
+        if (entityNum >= 0 && entityNum < MAX_GENTITIES
+            && level.time - lastIW3TraceTime[entityNum] >= 2000)
+        {
+            lastIW3TraceTime[entityNum] = level.time;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG IW3 scripted actor: entity %d anim '%s' time %.3f endNotetrack %d finished %d origin [%.1f %.1f %.1f] linked %u.\n",
+                entityNum, XAnimGetAnimName(XAnimGetAnims(tree), scripted.anim), animTime,
+                scripted.notetrackEnded, animFinished, self->ent->r.currentOrigin[0],
+                self->ent->r.currentOrigin[1], self->ent->r.currentOrigin[2],
+                self->ent->tagInfo ? 1u : 0u);
+        }
+    }
     if (!animFinished)
         return ACTOR_THINK_DONE;
+
+    Actor_PopState(self);
+    return ACTOR_THINK_REPEAT;
+}
+
+bool __fastcall Actor_CustomAnim_Start(actor_s *self, ai_state_t)
+{
+    if (self && self->ent)
+        Scr_Notify(self->ent, actor_scr_const.begin_custom_anim, 0);
+    return true;
+}
+
+actor_think_result_t __fastcall Actor_CustomAnim_Think(actor_s *self)
+{
+    if (!self || !self->ent)
+        return ACTOR_THINK_DONE;
+
+    iassert(self->AnimScriptSpecific.func);
+    self->pszDebugInfo = "animcustom";
+
+    // Match CoD4 SP's actor setting while retaining the separate WaW co-op
+    // policy used by the shared scripted-animation state.
+    const bool keepClaimedNode = DB_IsT4CoopSession()
+        ? self->noDodgeMove != 0
+        : (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
+            ? T4Actor_GetScriptExtension(self)->keepNodeDuringScriptedAnim
+            : self->noDodgeMove != 0);
+    if (!keepClaimedNode)
+    {
+        Actor_ClearKeepClaimedNode(self);
+        Sentient_ClaimNode(self->sentient, nullptr);
+    }
+
+    Actor_ClearPath(self);
+    Actor_AnimSpecific(self, &self->AnimScriptSpecific, AI_ANIM_USE_BOTH_DELTAS, true);
+    if (Actor_IsAnimScriptAlive(self))
+    {
+        Actor_PreThink(self);
+        iassert(self->eAnimMode != AI_ANIM_UNKNOWN);
+        Actor_UpdateOriginAndAngles(self);
+        return ACTOR_THINK_DONE;
+    }
 
     Actor_PopState(self);
     return ACTOR_THINK_REPEAT;
@@ -586,6 +697,75 @@ void __fastcall Actor_AnimStop(actor_s *self, scr_animscript_t *pAnimScriptFunc)
         Actor_SetAnimScript(self, pAnimScriptFunc, AI_MOVE_STOP, AI_ANIM_MOVE_CODE, AI_ANIM_FUNCTION_STOP);
         self->bUseGoalWeight = 0;
     }
+}
+
+void __fastcall Actor_AnimCombat(actor_s *self)
+{
+    const dvar_s *meleeDiagnostics = Dvar_FindVar("iw3_campaignMeleeDiagnostics");
+    if (meleeDiagnostics && meleeDiagnostics->current.enabled && self && self->ent)
+    {
+        static int lastCombatDiagnosticTime[MAX_GENTITIES]{};
+        const int entityNum = self->ent->s.number;
+        if (entityNum >= 0 && entityNum < MAX_GENTITIES
+            && level.time - lastCombatDiagnosticTime[entityNum] >= 1000)
+        {
+            lastCombatDiagnosticTime[entityNum] = level.time;
+            const gentity_s *target = Actor_GetTargetEntity(self);
+            char message[512];
+            Com_sprintf(message, sizeof(message),
+                "IW3 campaign combat animscript selected: actor %d target %d team %d state %d origin [%.1f %.1f %.1f].",
+                entityNum, target ? target->s.number : -1, self->sentient ? self->sentient->eTeam : TEAM_FREE,
+                self->eState[self->stateLevel], self->ent->r.currentOrigin[0],
+                self->ent->r.currentOrigin[1], self->ent->r.currentOrigin[2]);
+            IW3Campaign_WriteMeleeDiagnostic(message);
+        }
+    }
+    Actor_CheckCollisions(self);
+    Actor_ClearPileUp(self);
+    self->bUseGoalWeight = false;
+
+    const bool fixedNode = self->fixedNode;
+    const pathnode_t *claimedNode = self->sentient->pClaimedNode;
+    if (fixedNode && claimedNode != self->codeGoal.node)
+        claimedNode = nullptr;
+
+    if (!fixedNode || self->exposedStartTime + 2000 < level.time)
+    {
+        if (claimedNode && self->species == AI_SPECIES_HUMAN
+            && Actor_IsNearClaimedNode(self))
+        {
+            scr_animscript_t *coverScript = nullptr;
+            if (Actor_Cover_PickAttackScript(self, claimedNode, false, &coverScript))
+            {
+                if (coverScript)
+                {
+                    Actor_SetAnimScript(self, coverScript, AI_MOVE_STOP, AI_ANIM_MOVE_CODE,
+                        AI_ANIM_FUNCTION_STOP);
+                    return;
+                }
+                if (!self->fixedNode)
+                    Actor_NodeClaimRevoked(self, 5000);
+            }
+        }
+    }
+
+    const ai_animmode_t animMode = self->pCloseEnt.isDefined()
+        ? AI_ANIM_MOVE_CODE : AI_ANIM_USE_BOTH_DELTAS;
+    Actor_SetAnimScript(self, &g_animScriptTable[self->species]->combat, AI_MOVE_STOP, animMode,
+        AI_ANIM_FUNCTION_STOP);
+}
+
+void __fastcall Actor_AnimRun(actor_s *self, scr_animscript_t *pAfterMoveAnimScriptFunc)
+{
+    iassert(Actor_HasPath(self));
+    iassert(pAfterMoveAnimScriptFunc);
+    if (self->Path.iPathEndTime && self->Path.iPathEndTime - level.time < 200)
+        Actor_SetAnimScript(self, pAfterMoveAnimScriptFunc, AI_MOVE_STOP_SOON, AI_ANIM_MOVE_CODE,
+            AI_ANIM_FUNCTION_MOVE);
+    else
+        Actor_SetAnimScript(self, &g_animScriptTable[self->species]->move, AI_MOVE_RUN, AI_ANIM_MOVE_CODE,
+            AI_ANIM_FUNCTION_MOVE);
+    self->bUseGoalWeight = false;
 }
 
 void __fastcall Actor_AnimMoveAway(actor_s *self, scr_animscript_t *pAnimScriptFunc)

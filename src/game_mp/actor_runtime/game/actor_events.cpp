@@ -1,6 +1,9 @@
 #include "actor_events.h"
 #include <game_mp/g_main_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include "actor_senses.h"
+#include "actor_badplace.h"
+#include "actor_grenade_campaign.h"
 #include <game/bullet.h>
 #include "../game_mp/actor_mp.h"
 #include "actor_event_listeners.h"
@@ -8,6 +11,108 @@
 #include <script/scr_vm.h>
 #include "../game_mp/g_misc_mp.h"
 #include <script/scr_const.h>
+
+static int Actor_PickCampaignSuppressionSlot(actor_s *actor, sentient_s *suppressor)
+{
+    IW3SuppressionLine *lines = T4Actor_GetScriptExtension(actor)->suppressionLines;
+    int oldest = 0;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (lines[i].suppressor == suppressor)
+            return i;
+        if (lines[i].time < lines[oldest].time)
+            oldest = i;
+    }
+    return oldest;
+}
+
+static void Actor_AddCampaignSuppressionLine(actor_s *actor, sentient_s *suppressor,
+    const float *start, const float *end)
+{
+    const bool hostile = actor->sentient->eTeam != suppressor->eTeam;
+    if (hostile)
+    {
+        actor->suppressionMeter = actor->suppressionMeter + 0.15f;
+        if (actor->suppressionMeter > 1.0f)
+            actor->suppressionMeter = 1.0f;
+        bool nearCover = Actor_NearClaimNode(actor, 32.0f);
+        if (!nearCover)
+        {
+            pathnode_t *node = Sentient_NearestNode(actor->sentient);
+            nearCover = node && Path_IsCoverNode(node)
+                && Actor_PointNearPoint(actor->ent->r.currentOrigin, node->constant.vOrigin, 32.0f);
+        }
+        if (!nearCover)
+        {
+            Scr_AddEntity(suppressor->ent);
+            Scr_Notify(actor->ent, actor_scr_const.bulletwhizby, 1u);
+            return;
+        }
+    }
+    else if (!suppressor->ent->client)
+    {
+        if (actor->ignoreSuppression || !suppressor->ent->actor
+            || Actor_IsMoving(suppressor->ent->actor))
+            return;
+        const dvar_t *friendlyDist = Dvar_FindVar("ai_friendlySuppressionDist");
+        const float dx = start[0] - actor->ent->r.currentOrigin[0];
+        const float dy = start[1] - actor->ent->r.currentOrigin[1];
+        const float dz = start[2] - actor->ent->r.currentOrigin[2];
+        const float maxDist = friendlyDist ? friendlyDist->current.value : 128.0f;
+        if (dx * dx + dy * dy + dz * dz > maxDist * maxDist)
+            return;
+    }
+
+    IW3SuppressionLine *lines = T4Actor_GetScriptExtension(actor)->suppressionLines;
+    IW3SuppressionLine *line = &lines[Actor_PickCampaignSuppressionSlot(actor, suppressor)];
+    line->time = level.time;
+    line->suppressor = suppressor;
+    line->clipPlane[0] = start[1] - end[1];
+    line->clipPlane[1] = end[0] - start[0];
+    line->clipPlane[2] = start[1] * line->clipPlane[1] + start[0] * line->clipPlane[0];
+    if (actor->ent->r.currentOrigin[0] * line->clipPlane[0]
+            + actor->ent->r.currentOrigin[1] * line->clipPlane[1] > line->clipPlane[2])
+    {
+        line->clipPlane[0] = -line->clipPlane[0];
+        line->clipPlane[1] = -line->clipPlane[1];
+        line->clipPlane[2] = -line->clipPlane[2];
+    }
+    line->movementOnly = !hostile;
+
+    if (hostile)
+    {
+        if (actor->ignoreSuppression)
+        {
+            Scr_AddEntity(suppressor->ent);
+            Scr_Notify(actor->ent, actor_scr_const.bulletwhizby, 1u);
+        }
+        else
+        {
+            if (!actor->suppressionStartTime)
+                actor->suppressionStartTime = level.time;
+            Scr_AddEntity(suppressor->ent);
+            Scr_Notify(actor->ent, scr_const.suppression, 1u);
+        }
+        return;
+    }
+
+    if (actor->eState[actor->stateLevel] == AIS_EXPOSED && Actor_HasPath(actor))
+    {
+        const float lineX = end[0] - start[0];
+        const float lineY = end[1] - start[1];
+        const float lineLenSq = lineX * lineX + lineY * lineY;
+        if (lineLenSq > 0.0f)
+        {
+            const float t = ((actor->ent->r.currentOrigin[0] - start[0]) * lineX
+                + (actor->ent->r.currentOrigin[1] - start[1]) * lineY) / lineLenSq;
+            const float projectedX = start[0] + t * lineX;
+            const float projectedY = start[1] + t * lineY;
+            if (actor->Path.lookaheadDir[0] * (projectedX - actor->ent->r.currentOrigin[0])
+                    + actor->Path.lookaheadDir[1] * (projectedY - actor->ent->r.currentOrigin[1]) > 0.0f)
+                Actor_ClearPath(actor);
+        }
+    }
+}
 
 const struct $97E41B13BD0B431546CEBD7708497565 // sizeof=0xC
 {                                       // XREF: .rdata:g_ai_event_info/r
@@ -733,6 +838,8 @@ void __cdecl Actor_EventGrenadePing(actor_s *self, gentity_s *originator, const 
     {
         __debugbreak();
     }
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        Actor_GrenadePing(self, originator);
 }
 
 void __fastcall Actor_EventGunshot(actor_s *self, sentient_s *originator, const float *vOrigin)
@@ -866,6 +973,9 @@ void __fastcall Actor_EventBullet(
     {
         Actor_WasAttackedBy(self, originator->sentient);
         Actor_GetPerfectInfo(self, originator->sentient);
+        if (suppression == DO_SUPPRESSION
+            && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            Actor_AddCampaignSuppressionLine(self, originator->sentient, vStart, vEnd);
     }
 }
 

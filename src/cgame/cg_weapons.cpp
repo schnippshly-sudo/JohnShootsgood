@@ -37,6 +37,26 @@
 #include <client/cl_scrn.h>
 #endif
 
+static weaponInfo_s *CG_GetWeaponInfoForLocalClient(int localClientNum, uint32_t weaponIndex)
+{
+#ifdef KISAK_MP
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
+    return CG_GetLocalClientWeaponInfo(localClientNum, weaponIndex);
+#else
+    iassert(localClientNum == 0);
+    return &cg_weaponsArray[0][weaponIndex];
+#endif
+}
+
+static void CG_AssertLocalClientSupported(int localClientNum)
+{
+#ifdef KISAK_MP
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
+#else
+    iassert(localClientNum == 0);
+#endif
+}
+
 const float MYLERP_START = 0.3f;
 const float MYLERP_END = 0.1f;
 
@@ -223,10 +243,17 @@ void __cdecl CG_RegisterWeapon(int32_t localClientNum, uint32_t weaponNum)
     {
         iassert(weaponNum < BG_GetNumWeapons());
         iassert(weaponNum + WEAPON_HINT_OFFSET <= LAST_WEAPON_HINT);
-        iassert(localClientNum == 0);
-
-        weapInfo = &cg_weaponsArray[0][weaponNum]; // KISAKTODO :refactor to CG_GetLocalClientWeaponInfo();
+        weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponNum);
         weapDef = BG_GetWeaponDef(weaponNum);
+        if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled())
+        {
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 bot weapon registration: weapon=%u registered=%d handXModel=%p gunXModel0=%p existingDObj=%p tree=%p.\n",
+                weaponNum, weapInfo->registered, weapDef ? weapDef->handXModel : nullptr,
+                weapDef ? weapDef->gunXModel[0] : nullptr,
+                weapInfo->viewModelDObj, weapInfo->tree);
+            Com_FlushLogFile(true);
+        }
         if (!weapInfo->registered)
         {
             SCR_UpdateLoadScreen();
@@ -339,6 +366,13 @@ void __cdecl CG_RegisterWeapon(int32_t localClientNum, uint32_t weaponNum)
                 weapInfo->translatedAIOverlayDescription = weapDef->szOverlayName;
             }
         }
+        if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled())
+        {
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 bot weapon registration result: weapon=%u registered=%d infoDObj=%p tree=%p.\n",
+                weaponNum, weapInfo->registered, weapInfo->viewModelDObj, weapInfo->tree);
+            Com_FlushLogFile(true);
+        }
     }
 }
 
@@ -396,7 +430,7 @@ void __cdecl CG_UpdateWeaponViewmodels(int32_t localClientNum)
 
     for (weaponIndex = 1; weaponIndex < BG_GetNumWeapons(); ++weaponIndex)
     {
-        weaponInfo_s *weapInfo = &cg_weaponsArray[0][weaponIndex];
+        weaponInfo_s *weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
         const uint8_t requestedModel = cgameGlob->nextSnap->ps.weaponmodels[weaponIndex];
         if (weapInfo->weapModelIdx != requestedModel)
         {
@@ -458,8 +492,7 @@ void __cdecl ChangeViewmodelDobj(
     {
         bcassert(weaponNum, BG_GetNumWeapons());
         iassert(newHands);
-        iassert(localClientNum == 0);
-        weapInfo = &cg_weaponsArray[0][weaponNum]; // KISAKTODO: refactor to CG_GetLocalClientWeaponInfo()
+        weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponNum);
         weapDef = BG_GetWeaponDef(weaponNum);
         if (weapDef->gunXModel[weaponModel])
         {
@@ -527,19 +560,18 @@ void __cdecl CG_UpdateHandViewmodels(int32_t localClientNum, XModel *handModel)
     uint32_t weaponIndex; // [esp+Ch] [ebp-4h]
 
     iassert(handModel);
-    iassert(localClientNum == 0);
     for (weaponIndex = 1; weaponIndex < BG_GetNumWeapons(); ++weaponIndex)
     {
-        iassert(localClientNum == 0);
-        if (cg_weaponsArray[0][weaponIndex].handModel != handModel)
+        weaponInfo_s *weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
+        if (weapInfo->handModel != handModel)
             ChangeViewmodelDobj(
                 localClientNum,
                 weaponIndex,
                 CG_GetLocalClientGlobals(localClientNum)->predictedPlayerState.weaponmodels[weaponIndex],
                 handModel,
-                cg_weaponsArray[0][weaponIndex].gogglesModel,
-                cg_weaponsArray[0][weaponIndex].rocketModel,
-                cg_weaponsArray[0][weaponIndex].knifeModel,
+                weapInfo->gogglesModel,
+                weapInfo->rocketModel,
+                weapInfo->knifeModel,
                 1);
     }
 }
@@ -720,8 +752,7 @@ void __cdecl CG_AddPlayerWeapon(
         && (cent->nextState.lerp.eFlags & 0x300) == 0
         && (cent->nextState.lerp.eFlags & 0x20000) == 0)
     {
-        iassert(localClientNum == 0);
-        weapInfo = &cg_weaponsArray[0][weaponNum];
+        weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponNum);
         iassert(weapInfo->viewModelDObj);
         static bool loggedHybridViewmodelState = false;
         if (!loggedHybridViewmodelState && ps && ps->pm_type == PM_NORMAL)
@@ -963,8 +994,16 @@ void __cdecl CG_UpdateViewWeaponAnim(int32_t localClientNum)
         if (weaponIndex > 0)
         {
             CG_RegisterWeapon(localClientNum, weaponIndex);
-            iassert(localClientNum == 0);
-            weapInfo = &cg_weaponsArray[0][weaponIndex];
+            weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
+            if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled())
+            {
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 bot viewmodel state: weapon=%d info=%p registered=%d infoDObj=%p mappedDObj=%p tree=%p handle=%d.\n",
+                    weaponIndex, weapInfo, weapInfo->registered, weapInfo->viewModelDObj,
+                    Com_GetClientDObj(CG_WeaponDObjHandle(weaponIndex), localClientNum),
+                    weapInfo->tree, CG_WeaponDObjHandle(weaponIndex));
+                Com_FlushLogFile(true);
+            }
             iassert(weapInfo->viewModelDObj);
             UpdateViewmodelAttachments(localClientNum, weaponIndex, ps->weaponmodels[weaponIndex], weapInfo);
             WeaponRunXModelAnims(localClientNum, ps, weapInfo);
@@ -1150,7 +1189,7 @@ void __cdecl StartWeaponAnim(
 
     iassert((animIndex > WEAP_ANIM_VIEWMODEL_START) && (animIndex < WEAP_ANIM_VIEWMODEL_END));
 
-    anims = XAnimGetAnims(cg_weaponsArray[0][weaponNum].tree);
+    anims = XAnimGetAnims(CG_GetWeaponInfoForLocalClient(localClientNum, weaponNum)->tree);
     iassert(anims);
     weapDef = BG_GetWeaponDef(weaponNum);
     rate = GetWeaponAnimRate(weapDef, anims, animIndex);
@@ -1239,8 +1278,7 @@ void __cdecl ResetWeaponAnimTrees(int32_t localClientNum, const playerState_s *p
 
     for (weapIndex = 1; weapIndex < BG_GetNumWeapons(); ++weapIndex)
     {
-        iassert(localClientNum == 0);
-        obj = cg_weaponsArray[0][weapIndex].viewModelDObj;
+        obj = CG_GetWeaponInfoForLocalClient(localClientNum, weapIndex)->viewModelDObj;
         if (obj)
         {
             animTree = DObjGetTree(obj);
@@ -1297,8 +1335,7 @@ char __cdecl UpdateViewmodelAttachments(
     weaponInfo_s *weapInfoa; // [esp+28h] [ebp+14h]
 
     iassert(weapInfo);
-    iassert(localClientNum == 0);
-    weapInfoa = &cg_weaponsArray[0][weaponNum];
+    weapInfoa = CG_GetWeaponInfoForLocalClient(localClientNum, weaponNum);
     newRocket = 0;
     newKnife = 0;
 	newGoggles = 0;
@@ -1783,7 +1820,6 @@ void __cdecl CG_AddViewWeapon(int32_t localClientNum)
     float vAxis[3][3]; // [esp+114h] [ebp-24h] BYREF
 
     drawgun = 1;
-    iassert(localClientNum == 0);
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     ps = &cgameGlob->predictedPlayerState;
     cgameGlob->refdef.dof.viewModelStart = 0.0f;
@@ -2691,15 +2727,14 @@ void __cdecl CG_FireWeapon(
     {
         if (weapon < BG_GetNumWeapons())
         {
-            iassert(localClientNum == 0);
-            weapInfo = CG_GetLocalClientWeaponInfo(0, weapon);
+            weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weapon);
             weaponDef = BG_GetWeaponDef(weapon);
             iassert(weaponDef);
 #ifdef KISAK_MP
             CG_ResolveT4WeaponEffects(weaponDef);
 #endif
             cent->bMuzzleFlash = 1;
-            iassert(localClientNum == 0);
+            CG_AssertLocalClientSupported(localClientNum);
             cgameGlob = CG_GetLocalClientGlobals(localClientNum);;
             nextSnap = cgameGlob->nextSnap;
 
@@ -4041,7 +4076,7 @@ void __cdecl CG_BulletHitEvent_Internal(
     iassert(normal);
     iassert(surfType >= 0 && surfType < SURF_TYPECOUNT);
     iassert(damage >= 0);
-    iassert(localClientNum == 0);
+    CG_AssertLocalClientSupported(localClientNum);
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     CG_GetEntity(localClientNum, sourceEntityNum);
@@ -4057,7 +4092,7 @@ void __cdecl CG_BulletHitEvent_Internal(
     if (hitSound)
         CG_PlaySoundAlias(localClientNum, ENTITYNUM_WORLD, position, hitSound);
 
-    iassert(localClientNum == 0);
+    CG_AssertLocalClientSupported(localClientNum);
 
     time = cgameGlob->time;
     if (fx && (normal[0] != 0.0 || normal[1] != 0.0 || normal[2] != 0.0))
@@ -4238,8 +4273,8 @@ void __cdecl CG_MeleeBloodEvent(int32_t localClientNum, const centity_s *cent)
 
     dobjHandle = CG_WeaponDObjHandle(cent->nextState.weapon);
     weapon = cent->nextState.weapon;
-    iassert(localClientNum == 0);
-    if (cg_weaponsArray[0][weapon].knifeModel)
+    CG_AssertLocalClientSupported(localClientNum);
+    if (CG_GetWeaponInfoForLocalClient(localClientNum, weapon)->knifeModel)
     {
         if (cg_blood->current.enabled)
             CG_PlayBoltedEffect(localClientNum, cgMedia.fxKnifeBlood, dobjHandle, scr_const.tag_knife_fx);
@@ -4352,8 +4387,8 @@ char __cdecl CG_ScopeIsOverlayed(int32_t localClientNum)
 {
     float zoom; // [esp+8h] [ebp-4h] BYREF
 
-    iassert(localClientNum == 0);
-    if (clientUIActives[0].connectionState < CA_ACTIVE)
+    CG_AssertLocalClientSupported(localClientNum);
+    if (clientUIActives[localClientNum].connectionState < CA_ACTIVE)
         return 0;
 
     if (CG_PlayerUsingScopedTurret(localClientNum))
@@ -4390,8 +4425,8 @@ void CG_DisplayViewmodelAnim(int localClientNum)
     int ViewmodelWeaponIndex; // r4
     weaponInfo_s *LocalClientWeaponInfo; // r3
 
-    iassert(localClientNum == 0);
-    ViewmodelWeaponIndex = BG_GetViewmodelWeaponIndex(&cgArray[0].predictedPlayerState);
+    CG_AssertLocalClientSupported(localClientNum);
+    ViewmodelWeaponIndex = BG_GetViewmodelWeaponIndex(&CG_GetLocalClientGlobals(localClientNum)->predictedPlayerState);
     if (ViewmodelWeaponIndex > 0)
     {
         LocalClientWeaponInfo = CG_GetLocalClientWeaponInfo(localClientNum, ViewmodelWeaponIndex);

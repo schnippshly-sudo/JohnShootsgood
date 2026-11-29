@@ -29,6 +29,7 @@ int __cdecl G_EntAttach(gentity_s *ent, char *modelName, uint32_t tagName, int i
 int __cdecl G_EntDetach(gentity_s *ent, const char *modelName, uint32_t tagName);
 void __cdecl G_EntDetachAll(gentity_s *ent);
 int __cdecl G_EntLinkTo(gentity_s *ent, gentity_s *parent, uint32_t tagName);
+int __cdecl G_EntIsLinkedTo(gentity_s *ent, gentity_s *parent);
 int __cdecl G_EntLinkToInternal(gentity_s *ent, gentity_s *parent, uint32_t tagName);
 int __cdecl G_EntLinkToWithOffset(
     gentity_s *ent,
@@ -40,8 +41,10 @@ void __cdecl G_EntUnlink(gentity_s *ent);
 void __cdecl G_UpdateTagInfo(gentity_s *ent, int bParentHasDObj);
 void __cdecl G_UpdateTagInfoOfChildren(gentity_s *parent, int bHasDObj);
 void __cdecl G_CalcTagParentAxis(gentity_s *ent, float (*parentAxis)[3]);
+void __cdecl G_CalcTagParentRelAxis(gentity_s *ent, float (*parentRelAxis)[3]);
 void __cdecl G_CalcTagAxis(gentity_s *ent, int bAnglesOnly);
 void __cdecl G_SetFixedLink(gentity_s *ent, int eAngles);
+void __cdecl G_UpdateIW3CampaignViewAngleClamp(gclient_s *client, const float *worldAnglesCenter);
 void __cdecl G_GeneralLink(gentity_s *ent);
 void __cdecl G_SafeDObjFree(gentity_s *ent);
 int __cdecl G_DObjUpdateServerTime(gentity_s *ent, int bNotify);
@@ -50,6 +53,7 @@ void __cdecl G_DObjCalcBone(const gentity_s *ent, int boneIndex);
 DObjAnimMat *__cdecl G_DObjGetLocalTagMatrix(gentity_s *ent, uint32_t tagName);
 int __cdecl G_DObjGetWorldTagMatrix(gentity_s *ent, uint32_t tagName, mat4x3 &tagMat);
 int __cdecl G_DObjGetWorldTagPos(gentity_s *ent, uint32_t tagName, float *pos);
+void __cdecl G_DObjGetWorldTagPos_CheckTagExists(const gentity_s *ent, uint32_t tagName, float *pos);
 DObjAnimMat *__cdecl G_DObjGetLocalBoneIndexMatrix(gentity_s *ent, int boneIndex);
 void __cdecl G_DObjGetWorldBoneIndexPos(gentity_s *ent, int boneIndex, float *pos);
 void __cdecl G_DObjGetWorldBoneIndexMatrix(gentity_s *ent, int boneIndex, float (*tagMat)[3]);
@@ -77,6 +81,8 @@ void __cdecl G_RunSoundWait(gentity_s *ent);
 int __cdecl G_AnimScriptSound(int client, snd_alias_list_t *aliasList);
 void __cdecl G_SetOrigin(gentity_s *ent, const float *origin);
 void __cdecl G_SetAngle(gentity_s *ent, const float *angle);
+void __cdecl G_ReduceOriginError(float *origin, float *originError, double maxChange);
+void __cdecl G_ReduceAnglesError(float *angles, float *anglesError, double maxChange);
 void __cdecl G_SetConstString(uint16_t *to, char *from);
 const char *__cdecl G_GetEntityTypeName(const gentity_s *ent);
 int __cdecl G_rand();

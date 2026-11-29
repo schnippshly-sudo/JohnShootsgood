@@ -2111,22 +2111,27 @@ void __cdecl FX_UpdateSpotLight(FxCmd* cmd)
         system = cmd->system;
         if (!cmd->system)
             MyAssertHandler(".\\EffectsCore\\fx_update.cpp", 1831, 0, "%s", "system");
-        FX_BeginIteratingOverEffects_Cooperative(system);
-        if (system->activeSpotLightEffectCount > 0)
+        // The spotlight effect belongs to the shared FX simulation. Advance
+        // it once, while allowing each CGame view to draw from its own camera.
+        if (cmd->localClientNum == 0)
         {
-            if (system->activeSpotLightEffectCount != 1)
-                MyAssertHandler(".\\EffectsCore\\fx_update.cpp", 1836, 0, "%s", "system->activeSpotLightEffectCount == 1");
-            for (effect = FX_EffectFromHandle(system, system->activeSpotLightEffectHandle);
-                InterlockedExchangeAdd(&effect->status, 0x20000000) >= 0x20000000;
-                InterlockedExchangeAdd(&effect->status, -536870912))
+            FX_BeginIteratingOverEffects_Cooperative(system);
+            if (system->activeSpotLightEffectCount > 0)
             {
-                ;
+                if (system->activeSpotLightEffectCount != 1)
+                    MyAssertHandler(".\\EffectsCore\\fx_update.cpp", 1836, 0, "%s", "system->activeSpotLightEffectCount == 1");
+                for (effect = FX_EffectFromHandle(system, system->activeSpotLightEffectHandle);
+                    InterlockedExchangeAdd(&effect->status, 0x20000000) >= 0x20000000;
+                    InterlockedExchangeAdd(&effect->status, -536870912))
+                {
+                    ;
+                }
+                FX_UpdateSpotLightEffect(system, effect);
+                InterlockedExchangeAdd(&effect->status, -536870912);
             }
-            FX_UpdateSpotLightEffect(system, effect);
-            InterlockedExchangeAdd(&effect->status, -536870912);
+            if (!InterlockedDecrement(&system->iteratorCount) && system->needsGarbageCollection)
+                FX_RunGarbageCollection(system);
         }
-        if (!InterlockedDecrement(&system->iteratorCount) && system->needsGarbageCollection)
-            FX_RunGarbageCollection(system);
         if (fx_draw->current.enabled)
             FX_DrawSpotLight(system);
     }
@@ -2237,7 +2242,7 @@ void __cdecl FX_UpdateEffectBolt(FxSystem *system, FxEffect *effect)
 
 void __cdecl FX_UpdateNonDependent(FxCmd *cmd)
 {
-    if (fx_enable->current.enabled)
+    if (cmd->localClientNum == 0 && fx_enable->current.enabled)
         FX_Update(cmd->system, cmd->localClientNum, 1);
 }
 
@@ -2309,6 +2314,9 @@ void __cdecl FX_RunPhysics(int32_t localClientNum)
 {
     FxSystem *system; // [esp+0h] [ebp-4h]
 
+    if (localClientNum != 0)
+        return;
+
     system = FX_GetSystem(localClientNum);
     Sys_EnterCriticalSection(CRITSECT_PHYSICS);
     Phys_RunToTime(localClientNum, PHYS_WORLD_FX, system->msecNow);
@@ -2317,7 +2325,9 @@ void __cdecl FX_RunPhysics(int32_t localClientNum)
 
 void __cdecl FX_UpdateRemaining(FxCmd *cmd)
 {
-    if (fx_enable->current.enabled)
+    // The secondary local CGame is another view of the same effects, not an
+    // additional simulation tick. It still builds view-specific scene verts.
+    if (cmd->localClientNum == 0 && fx_enable->current.enabled)
         FX_Update(cmd->system, cmd->localClientNum, 0);
     CG_AddSceneTracerBeams(cmd->localClientNum);
     CG_GenerateSceneVerts(cmd->localClientNum);
@@ -2325,7 +2335,8 @@ void __cdecl FX_UpdateRemaining(FxCmd *cmd)
 
 void __cdecl FX_BeginUpdate(int32_t localClientNum)
 {
-    FX_BeginMarks(localClientNum);
+    if (localClientNum == 0)
+        FX_BeginMarks(localClientNum);
     FX_Beam_Begin();
     FX_PostLight_Begin();
     FX_SpriteBegin();
@@ -2334,6 +2345,9 @@ void __cdecl FX_BeginUpdate(int32_t localClientNum)
 void __cdecl FX_EndUpdate(int32_t localClientNum)
 {
     FxSystem *system;
+
+    if (localClientNum != 0)
+        return;
 
     if (!fx_enable->current.enabled)
     {
@@ -2514,6 +2528,9 @@ void __cdecl FX_SetNextUpdateCamera(int32_t localClientNum, const refdef_s *refd
 void __cdecl FX_SetNextUpdateTime(int32_t localClientNum, int32_t time)
 {
     FxSystem *system; // [esp+0h] [ebp-4h]
+
+    if (localClientNum != 0)
+        return;
 
     system = FX_GetSystem(localClientNum);
     if (time < system->msecNow)

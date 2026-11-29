@@ -2,8 +2,8 @@
   <PropertyGroup>
     <JohnShootsgoodBuildRoot Condition="'$(JOHNSHOOTSGOOD_BUILD_ROOT)' != ''">$(JOHNSHOOTSGOOD_BUILD_ROOT)</JohnShootsgoodBuildRoot>
     <JohnShootsgoodBuildRoot Condition="'$(JohnShootsgoodBuildRoot)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..\..\..\Build\JohnShootsgood'))</JohnShootsgoodBuildRoot>
-    <BaseIntermediateOutputPath>$(JohnShootsgoodBuildRoot)\game-control\obj\</BaseIntermediateOutputPath>
-    <MSBuildProjectExtensionsPath>$(JohnShootsgoodBuildRoot)\game-control\obj\</MSBuildProjectExtensionsPath>
+    <BaseIntermediateOutputPath>$(JohnShootsgoodBuildRoot)\game-control\obj\$(MSBuildProjectName)\</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>$(JohnShootsgoodBuildRoot)\game-control\obj\$(MSBuildProjectName)\</MSBuildProjectExtensionsPath>
     <OutputPath>$(JohnShootsgoodBuildRoot)\game-control\bin\</OutputPath>
   </PropertyGroup>
 </Project>

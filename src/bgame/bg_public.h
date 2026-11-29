@@ -141,8 +141,9 @@ enum entity_event_t : __int32
     EV_SOUND_ALIAS_NOTIFY = 0x87,
     EV_SOUND_ALIAS_NOTIFY_AS_MASTER = 0x88,
     EV_SOUND_ALIAS_ADD_NOTIFY = 0x89,
-
-    EV_MAX_EVENTS = 0x8A,
+    // Keep IW3 campaign events separate from WaW's event-number assignments.
+    EV_IW3_BULLET_TRACER = 0x8A,
+    EV_MAX_EVENTS = 0x8B,
 };
 #elif KISAK_SP
 enum entity_event_t : __int32
@@ -614,17 +615,38 @@ static_assert(sizeof(corpse_ent_t) == 0x4);
 
 struct missile_ent_t // sizeof=0x3C
 {                                       // ...
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    // CoD4 SP actor grenade response caches the predicted landing point in
+    // the first four words of the mover/missile union. Keep the cache at the
+    // same offsets for the unified campaign runtime; the enclosing entity
+    // union is already sized by mover_ent_t and remains unchanged.
+    float predictLandPos[3];
+    int32_t predictLandTime;
+    // CoD4 SP stores its grenade prediction timestamp in the same union
+    // prefix. Keep campaign missile members aligned with the SP script
+    // helpers while this runtime shares the MP entity allocation.
+    int32_t timestamp;
+#endif
     float time;
     int32_t timeOfBirth;
     float travelDist;
     float surfaceNormal[3];
     team_t team;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    // CoD4 SP stores the grenade throwback marker after the owner team.
+    // This is campaign-only MP actor data; preserve the shared MP prefix.
+    int32_t thrownBack;
+#endif
     float curvature[3];
     float targetOffset[3];
     MissileStage stage;
     MissileFlightMode flightMode;
 };
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+static_assert(sizeof(missile_ent_t) == 0x54);
+#else
 static_assert(sizeof(missile_ent_t) == 0x3C);
+#endif
 
 enum EntHandler_t : uint8_t
 {
@@ -812,6 +834,9 @@ struct gentity_s
     // lifetime, stored at the MP-only tail to preserve every existing offset.
     struct animscripted_s *scripted;
     float angleLerpRate;
+    // SP script entity field used by authored trigger and mission logic.
+    // Append to preserve the offsets consumed by the existing MP runtime.
+    gentity_s *activator;
 };
 #elif KISAK_SP
 

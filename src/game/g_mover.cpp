@@ -6,6 +6,8 @@
 
 #ifdef KISAK_MP
 #include <game_mp/g_utils_mp.h>
+#include <game_mp/g_animscripted_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #elif KISAK_SP
 #include <server/sv_public.h>
 #include "g_main.h"
@@ -528,9 +530,34 @@ char __cdecl G_MoverPush(gentity_s *pusher, float *move, float *amove, gentity_s
 void __cdecl G_RunMover(gentity_s *ent)
 {
 #ifdef KISAK_MP
+    // SP evaluates scripted root motion before resolving a linked mover's
+    // final attachment pose. Running it after G_GeneralLink overwrites the
+    // freshly resolved animated-tag transform.
+    if (ent->scripted && !ent->actor
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        IW3Campaign_AnimScriptedThink(ent);
+
     if (ent->tagInfo)
     {
         G_GeneralLink(ent);
+        if (ent->s.number == 2031
+            && !I_stricmp(Dvar_GetString("mapname"), "cargoship")
+            && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+        {
+            static int nextCrewLinkTraceTime = 0;
+            if (level.time >= nextCrewLinkTraceTime)
+            {
+                nextCrewLinkTraceTime = level.time + 1000;
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Crew Expendable linked mover result: time %d child %u parent %u scripted %u origin [%.1f %.1f %.1f] parentOrigin [%.1f %.1f %.1f] local [%.1f %.1f %.1f].\n",
+                    level.time, ent->s.number, ent->tagInfo->parent->s.number,
+                    ent->scripted ? 1u : 0u,
+                    ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+                    ent->tagInfo->parent->r.currentOrigin[0], ent->tagInfo->parent->r.currentOrigin[1],
+                    ent->tagInfo->parent->r.currentOrigin[2], ent->tagInfo->axis[3][0],
+                    ent->tagInfo->axis[3][1], ent->tagInfo->axis[3][2]);
+            }
+        }
     }
     else if (ent->s.lerp.pos.trType != TR_STATIONARY || ent->s.lerp.apos.trType != TR_STATIONARY)
     {

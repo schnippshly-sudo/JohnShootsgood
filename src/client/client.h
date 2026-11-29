@@ -553,7 +553,11 @@ void __cdecl ScrPlace_ApplyRect(
     int32_t horzAlign,
     int32_t vertAlign);
 
+#ifdef KISAK_MP
+extern struct ScreenPlacement scrPlaceView[2];
+#else
 extern struct ScreenPlacement scrPlaceView[1];
+#endif
 extern struct ScreenPlacement scrPlaceFull;
 extern float cg_hudSplitscreenScale;
 extern ScreenPlacement scrPlaceFullUnsafe;

@@ -275,7 +275,13 @@ void __cdecl HudElem_DestroyAll()
 void __cdecl HudElem_SetLocalizedString(game_hudelem_s *hud, int32_t offset)
 {
 #ifdef KISAK_MP
-    if (Scr_GetType(0) == VAR_INTEGER)
+    if (DB_IsIW3CampaignSession())
+    {
+        char string[1024];
+        Scr_ConstructMessageString(0, 0, "Hud Elem String", string, sizeof(string));
+        *(int *)((char *)&hud->elem.type + fields_0[offset].ofs) = G_LocalizedStringIndex(string);
+    }
+    else if (Scr_GetType(0) == VAR_INTEGER)
     {
         char numericLabel[16];
         Com_sprintf(numericLabel, sizeof(numericLabel), "%d", Scr_GetInt(0));

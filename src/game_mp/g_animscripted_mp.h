@@ -33,3 +33,4 @@ void IW3Campaign_AnimScriptedStart(
     unsigned int notifyName);
 void IW3Campaign_AnimScriptedStop(gentity_s *ent);
 void IW3Campaign_AnimScriptedThink(gentity_s *ent);
+void G_AnimScripted_UpdateEntityOriginAndAngles(gentity_s *ent, const float *origin, const float *angles);

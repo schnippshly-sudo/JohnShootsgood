@@ -234,6 +234,22 @@ void __cdecl SP_script_model(gentity_s *pSelf)
     InitScriptMover(pSelf);
     pSelf->r.svFlags |= 4u;
     pSelf->r.contents = MASK_WEAPONCLIP;
+#if defined(KISAK_MP)
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) && pSelf->model)
+    {
+        const char *modelName = SL_ConvertToString(G_ModelName(pSelf->model));
+        const char *exploder = "";
+        G_LevelSpawnString("script_prefab_exploder", "", &exploder);
+        if (!exploder[0])
+            G_LevelSpawnString("script_exploder", "", &exploder);
+        // SP Cargo Ship authors distant, hidden model="fx" exploder markers.
+        // The campaign script reads their origin on the server and emits the
+        // actual effect; these helpers are never rendered to the client.
+        // Keep them out of MP snapshots from the first gamestate onward.
+        if (modelName && !I_stricmp(modelName, "fx") && exploder[0])
+            pSelf->r.svFlags |= 1u; // SVF_NOCLIENT
+    }
+#endif
     SV_LinkEntity(pSelf);
 #if defined(KISAK_MP)
     if (DB_IsT4CoopSession() || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
@@ -241,8 +257,9 @@ void __cdecl SP_script_model(gentity_s *pSelf)
         // WaW MakeFakeAI accepts script_model entities only after they have
         // been marked as supporting the original scripted-animation path.
         pSelf->flags |= FL_SUPPORTS_ANIMSCRIPTED;
+        const dvar_t *scriptModelDiagnostic = Dvar_FindVar("g_debugScriptModelSpawn");
         static unsigned int t4ScriptModelTraceCount = 0;
-        if (t4ScriptModelTraceCount < 256)
+        if (scriptModelDiagnostic && scriptModelDiagnostic->current.enabled && t4ScriptModelTraceCount < 256)
         {
             ++t4ScriptModelTraceCount;
             const char *modelName = pSelf->model

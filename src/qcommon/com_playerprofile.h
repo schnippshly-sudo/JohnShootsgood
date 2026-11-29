@@ -9,6 +9,11 @@ char __cdecl Com_DeletePlayerProfile(const char *profileName);
 char __cdecl Com_NewPlayerProfile(const char *profileName);
 bool __cdecl Com_IsValidPlayerProfileDir(const char *profileName);
 void __cdecl Com_ChangePlayerProfile(int localClientNum, char *profileName);
+#ifdef KISAK_MP
+void Com_RegisterCampaignProfileDvars();
+void Com_LoadCampaignProfileDvars();
+void Com_SaveCampaignProfileDvars();
+#endif
 void __cdecl Com_CheckSetRecommended(int localClientNum);
 void __cdecl Com_SetRecommended(int localClientNum, int restart);
 void Sys_RegisterInfoDvars();

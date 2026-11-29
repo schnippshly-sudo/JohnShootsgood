@@ -17,6 +17,7 @@
 #include "actor_dvars.h"
 #include "g_debug.h"
 #include "actor_exposed.h"
+#include "actor_senses.h"
 
 #include <algorithm>
 #include "../game_mp/actor_mp.h"
@@ -31,6 +32,29 @@
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
+
+void __cdecl TurretNode_GetAngles(const pathnode_t *node, float *angleMin, float *angleMax)
+{
+    iassert(node);
+    iassert(angleMin);
+    iassert(angleMax);
+    iassert(node->constant.type == NODE_TURRET);
+
+    const int turretEntNumber = node->dynamic.turretEntNumber;
+    if (turretEntNumber >= 0)
+    {
+        iassert(turretEntNumber < MAX_GENTITIES);
+        const gentity_s *ent = &g_entities[turretEntNumber];
+        iassert(ent->pTurretInfo);
+        *angleMin = AngleNormalize360(ent->pTurretInfo->arcmin[1]);
+        *angleMax = AngleNormalize360(ent->pTurretInfo->arcmax[1]);
+    }
+    else
+    {
+        *angleMin = 315.0f;
+        *angleMax = 45.0f;
+    }
+}
 
 static void Path_GetSpawnflags(pathnode_t *node, int)
 {
@@ -52,6 +76,7 @@ node_field_t fields_3[12] = // "fields"
   { "type", 0, { 4 }, F_INT, Path_GetType },
   { NULL, 0, { 0 }, F_INT, NULL }
 };
+
 
 // These are WaW/IW3 node values. BO1 inserts NODE_COVER_PILLAR at 0xA and
 // shifts every later value; that T5-only enum must not reinterpret T4 path data.
@@ -2010,6 +2035,50 @@ void __cdecl Path_Update()
     Path_UpdateBadPlaces();
 }
 
+static void Path_DrawFriendlyChain(const float *viewPos)
+{
+    gentity_s *player = &g_entities[0];
+    if (!player->r.inuse || !player->sentient || !g_path.actualNodeCount)
+        return;
+
+    pathnode_t *current = ai_showFriendlyChains->current.integer == 2
+        ? Sentient_NearestNode(player->sentient)
+        : player->sentient->pActualChainPos;
+    if (!current || !current->constant.wChainId)
+        return;
+
+    const int chainId = current->constant.wChainId;
+    for (unsigned int i = 0; i < g_path.actualNodeCount; ++i)
+    {
+        pathnode_t *node = &gameWorldCurrent->path.nodes[i];
+        if (node == current || node->constant.wChainId != chainId)
+            continue;
+
+        Path_DrawDebugNode(viewPos, node);
+        G_AddDebugString(node->constant.vOrigin, colorWhite, 1.0f,
+            va("%i", node->constant.wChainDepth), 0);
+        if (node->constant.fRadius != 0.0f)
+            G_DebugCircle(node->constant.vOrigin, node->constant.fRadius, colorWhite, 1, 1, 0);
+    }
+
+    Path_DrawDebugNode(viewPos, current);
+    G_AddDebugString(current->constant.vOrigin, colorWhite, 1.0f,
+        va("CURRENT %i", current->constant.wChainDepth), 0);
+    if (current->constant.fRadius != 0.0f)
+        G_DebugCircle(current->constant.vOrigin, current->constant.fRadius, colorWhite, 1, 1, 0);
+
+    for (actor_s *actor = Actor_FirstActor(1 << TEAM_ALLIES); actor;
+        actor = Actor_NextActor(actor, 1 << TEAM_ALLIES))
+    {
+        pathnode_t *desired = IW3Campaign_GetDesiredChainPos(actor);
+        if (!desired)
+            continue;
+        float eye[3];
+        Actor_GetEyePosition(actor, eye);
+        G_DebugLine(eye, desired->constant.vOrigin, colorCyan, 0);
+    }
+}
+
 void __cdecl Path_DrawDebug()
 {
     unsigned int wLinkCount; // [esp+Ch] [ebp-38h]
@@ -2071,6 +2140,9 @@ void __cdecl Path_DrawDebug()
             Path_DrawDebugFindPath(level.gentities->client->ps.origin);
         if ( ai_showVisData->current.integer )
             Path_DrawVisData();
+        if (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
+            && ai_showFriendlyChains->current.integer)
+            Path_DrawFriendlyChain(viewPos);
         if ( ai_showBadPlaces->current.enabled )
             Path_DrawBadPlaces();
     }

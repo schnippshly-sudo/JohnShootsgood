@@ -141,6 +141,7 @@ void __cdecl FS_ConvertPath(char *s);
 void __cdecl FS_InitFilesystem();
 uint32_t __cdecl FS_FOpenFileByMode(char *qpath, int *f, fsMode_t mode);
 void __cdecl FS_Flush(int f);
+void __cdecl FS_FlushDurable(int f);
 void __cdecl FS_FreeFileList(const char **list);
 
 void __cdecl FS_CopyFile(char *fromOSPath, char *toOSPath);

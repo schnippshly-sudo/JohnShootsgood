@@ -60,6 +60,7 @@ const dvar_t *enable_moving_paths;
 const dvar_t *ai_showNodes;
 const dvar_t *ai_showNodesDist;
 const dvar_t *ai_showNearestNode;
+const dvar_t *ai_showFriendlyChains;
 const dvar_t *ai_debugFindPath;
 const dvar_t *ai_debugFindPathDirect;
 const dvar_t *ai_debugFindPathLock;
@@ -84,6 +85,8 @@ void T4Actor_RegisterDvars()
     ai_showNodesDist = Dvar_RegisterFloat("ai_showNodesDist", 384.0f, 0.0f, FLT_MAX, 0x80u, "");
     ai_showNearestNode = Dvar_RegisterInt("ai_showNearestNode", 0, 0, 64, 0x80u,
         "Show nodes closest to AI");
+    ai_showFriendlyChains = Dvar_RegisterInt("ai_showFriendlyChains", 0, 0, 2, 0x80u,
+        "Display debug information for friendly chains");
     ai_debugFindPath = Dvar_RegisterInt("ai_debugFindPath", 0, 0, 5, 0x80u,
         "Display AI find-path debugging information");
     ai_debugFindPathDirect = Dvar_RegisterBool("ai_debugFindPathDirect", false, 0x80u,

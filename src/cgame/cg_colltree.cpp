@@ -2,11 +2,18 @@
 #include "cg_local.h"
 #include "cg_public.h"
 
+#ifdef KISAK_MP
+#include <cgame_mp/cg_local_mp.h>
+#define CG_COLL_WORLD_LOCAL_CLIENT_COUNT MAX_LOCAL_CLIENTS
+#else
+#define CG_COLL_WORLD_LOCAL_CLIENT_COUNT STATIC_MAX_LOCAL_CLIENTS
+#endif
+
 #include <qcommon/mem_track.h>
 #include <qcommon/threads.h>
 
-CgEntCollWorld cgEntCollWorld[1];
-CgEntCollNode cgEntCollNodes[1][MAX_GENTITIES];
+CgEntCollWorld cgEntCollWorld[CG_COLL_WORLD_LOCAL_CLIENT_COUNT];
+CgEntCollNode cgEntCollNodes[CG_COLL_WORLD_LOCAL_CLIENT_COUNT][MAX_GENTITIES];
 int32_t cgCollWorldLocalClientNum;
 
 enum
@@ -16,8 +23,8 @@ enum
 
 void __cdecl TRACK_CG_CollWorld()
 {
-    track_static_alloc_internal(cgEntCollWorld, 16412, "cgEntCollWorld", 25);
-    track_static_alloc_internal(cgEntCollNodes, 20480, "cgEntCollNodes", 25);
+    track_static_alloc_internal(cgEntCollWorld, sizeof(cgEntCollWorld), "cgEntCollWorld", 25);
+    track_static_alloc_internal(cgEntCollNodes, sizeof(cgEntCollNodes), "cgEntCollNodes", 25);
 }
 
 void __cdecl CG_SetCollWorldLocalClientNum(int32_t localClientNum)
@@ -41,7 +48,7 @@ void __cdecl CG_ClearEntityCollWorld(int32_t localClientNum)
     uint16_t sectorIndex; // [esp+14h] [ebp-8h]
     CgEntCollWorld *world; // [esp+18h] [ebp-4h]
 
-    //bcassert(localClientNum, STATIC_MAX_LOCAL_CLIENTS);
+    iassert(localClientNum >= 0 && localClientNum < CG_COLL_WORLD_LOCAL_CLIENT_COUNT);
 
     memset((uint8_t *)&cgEntCollWorld[localClientNum], 0, sizeof(CgEntCollWorld));
     memset((uint8_t *)cgEntCollNodes[localClientNum], 0, sizeof(cgEntCollNodes[localClientNum]));

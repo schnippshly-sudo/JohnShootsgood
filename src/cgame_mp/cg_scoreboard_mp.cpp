@@ -562,13 +562,13 @@ double __cdecl CG_DrawScoreboard_ListBanner(
 
     if (!CG_CheckDrawScoreboardLine(localClientNum, piDrawLine, y, h))
         return y;
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
             1071,
             0,
             "%s\n\t(localClientNum) = %i",
-            "(localClientNum == 0)",
+            "localClientNum indexes supported CGame storage",
             localClientNum);
     scrPlace = &scrPlaceView[localClientNum];
     v17 = CG_BannerScoreboardScaleMultiplier() * 0.3499999940395355;

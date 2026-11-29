@@ -269,6 +269,7 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     client = &level.clients[clientNum];
     ClientClearFields(client);
     memset((uint8_t *)client, 0, sizeof(gclient_s));
+    client->groundTiltEntNum = ENTITYNUM_NONE;
     if (clientNum >= 0x40)
         MyAssertHandler(
             ".\\game_mp\\g_client_mp.cpp",
@@ -381,23 +382,75 @@ void __cdecl ClientBegin(int32_t clientNum)
         float spawnOrigin[3];
         float spawnAngles[3];
         const int wasInitializing = level.initializing;
+        const bool isBotWarfareTestClient = svs.clients[clientNum].bIsTestClient;
 
         // Match the campaign host lifecycle: establish the participant at its
         // authored start in ClientBegin, then run the retail map main once.
         client->sess.connected = CON_CONNECTED;
         client->sess.sessionState = SESS_STATE_PLAYING;
-        client->sess.cs.team = TEAM_FREE;
+        // Campaign actors and every campaign Bot Warfare player share the
+        // authored allied side. This is only a sentient/team classification;
+        // the campaign branch still bypasses all MP team/class callbacks.
+        client->sess.cs.team = TEAM_ALLIES;
         client->sess.maxHealth = Dvar_GetInt("g_player_maxhealth");
         client->ps.pm_type = PM_NORMAL;
         if (!G_GetIW3CampaignSpawnPoint(spawnOrigin, spawnAngles))
             Com_Error(ERR_DROP, "CoD4 campaign map %s cannot initialize its player without info_player_start.\n",
                 Dvar_GetString("mapname"));
 
+        if (isBotWarfareTestClient)
+        {
+            // Spawn beside the first human campaign player, keeping a full
+            // player-width gap. If the host has not entered yet, retain the
+            // authored start and let the Bot Warfare script initialize later.
+            for (int hostNum = 0; hostNum < level.maxclients; ++hostNum)
+            {
+                if (hostNum == clientNum || svs.clients[hostNum].bIsTestClient
+                    || level.clients[hostNum].sess.connected != CON_CONNECTED
+                    || !g_entities[hostNum].r.inuse || !g_entities[hostNum].client)
+                    continue;
+                const float yaw = level.clients[hostNum].ps.viewangles[1] * 0.017453292519943295f;
+                // The campaign playerstate can still contain the pre-map
+                // snapshot origin during a map reload. The linked entity is
+                // the authoritative, collision-resolved spawn location.
+                spawnOrigin[0] = g_entities[hostNum].r.currentOrigin[0] - std::sin(yaw) * 72.0f;
+                spawnOrigin[1] = g_entities[hostNum].r.currentOrigin[1] + std::cos(yaw) * 72.0f;
+                spawnOrigin[2] = g_entities[hostNum].r.currentOrigin[2];
+                spawnAngles[0] = 0.0f;
+                spawnAngles[1] = level.clients[hostNum].ps.viewangles[1];
+                spawnAngles[2] = 0.0f;
+                break;
+            }
+        }
+
         level.initializing = 1;
+        if (isBotWarfareTestClient)
+        {
+            // Put the native NA_BOT slot under neutral scripted control before
+            // its first simulated frame; the unmanaged fallback generates
+            // random stance and movement buttons during ClientBegin.
+            SV_BotClearUsercmd(clientNum);
+        }
         ClientSpawn(&g_entities[clientNum], spawnOrigin, spawnAngles);
         CalculateRanks();
-        if (GScr_RunIW3CampaignLevelMain())
-            Scr_SetLoading(0);
+        if (!isBotWarfareTestClient)
+        {
+            // Retail CoD4 SP exposes the initialized local player as
+            // level.player before it enters the authored map main. Many map
+            // mains use it before maps/_load.gsc runs, so establish the same
+            // script variable in the unified campaign lifecycle.
+            GScr_SetIW3CampaignLevelPlayer(&g_entities[clientNum]);
+            G_RunActorTypeLoadScripts();
+            G_FinishIW3CampaignActorAnimationScripts();
+            GScr_RunIW3CampaignLevelMain();
+            GScr_StartupIW3CampaignBotWarfare();
+        }
+        else
+        {
+            // This path registers a genuine NA_BOT test client with the
+            // campaign Bot Warfare adapter after its player state exists.
+            GScr_IW3CampaignBotWarfareClientSpawned(&g_entities[clientNum]);
+        }
         level.initializing = wasInitializing;
         Com_Printf(CON_CHANNEL_SERVER,
             "CoD4 campaign player initialized in ClientBegin: client %d connected %d, session %d, team %d, pm_type %d, health %d, weapon %d, origin [%.1f %.1f %.1f].\n",
@@ -478,6 +531,7 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     ClientClearFields(client);
     memset((uint8_t *)client, 0, sizeof(gclient_s));
     memcpy(&client->sess, &savedSess, sizeof(client->sess));
+    client->groundTiltEntNum = ENTITYNUM_NONE;
     client->lastServerTime = savedServerTime;
     client->spectatorClient = -1;
     client->ps.stats[STAT_SPAWN_COUNT] = savedSpawnCount + 1;
@@ -498,6 +552,13 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     client->ps.clientNum = index;
     client->ps.viewlocked_entNum = ENTITYNUM_NONE;
     SV_GetUsercmd(client - level.clients, &client->sess.cmd);
+    if (iw3CampaignCoop && svs.clients[index].bIsTestClient)
+    {
+        client->sess.cmd.buttons = 0;
+        client->sess.cmd.forwardmove = 0;
+        client->sess.cmd.rightmove = 0;
+        client->buttons = 0;
+    }
     client->ps.eFlags ^= 2u;
     client->ps.viewHeightTarget = 60;
     client->ps.viewHeightCurrent = 60.0;
@@ -515,6 +576,8 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     if (iw3CampaignCoop && !ent->r.linked)
         SV_LinkEntity(ent);
     client->ps.pm_flags |= PMF_RESPAWNED;
+    if (iw3CampaignCoop && svs.clients[index].bIsTestClient)
+        client->ps.pm_flags &= ~(PMF_PRONE | PMF_DUCKED);
     SetClientViewAngle(ent, spawn_angles);
     client->inactivityTime = level.time + 1000 * g_inactivity->current.integer;
     if (client->latched_buttons)
@@ -609,6 +672,9 @@ void __cdecl ClientDisconnect(int32_t clientNum)
     }
     if (ent->client != client)
         MyAssertHandler(".\\game_mp\\g_client_mp.cpp", 592, 0, "%s", "ent->client == client");
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && svs.clients[clientNum].bIsTestClient)
+        GScr_IW3CampaignBotWarfareClientDisconnected(ent);
     HudElem_ClientDisconnect(ent);
     if (Scr_IsSystemActive() && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
         Scr_PlayerDisconnect(ent);
@@ -636,6 +702,16 @@ uint32_t __cdecl G_GetNonPVSPlayerInfo(gentity_s *pSelf, float *vPosition, int32
     float vOfs_4; // [esp+38h] [ebp-8h]
     int32_t iBaseEnt; // [esp+3Ch] [ebp-4h]
 
+    // Campaign test clients have no network PVS history. Do not run the normal
+    // compass-neighbor scan for them or against them.
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && pSelf->s.number >= 0
+        && pSelf->s.number < 64
+        && svs.clients[pSelf->s.number].bIsTestClient)
+    {
+        return 0;
+    }
+
     team = pSelf->client->sess.cs.team;
     if (team == TEAM_SPECTATOR)
         return 0;
@@ -654,6 +730,10 @@ uint32_t __cdecl G_GetNonPVSPlayerInfo(gentity_s *pSelf, float *vPosition, int32
         if (pEnt->r.inuse
             && pEnt->client
             && pEnt->client->sess.sessionState == SESS_STATE_PLAYING
+            && !(Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+                && pEnt->s.number >= 0
+                && pEnt->s.number < 64
+                && svs.clients[pEnt->s.number].bIsTestClient)
             && (pEnt->client->sess.cs.team == team || v4)
             && pSelf != pEnt
             && !SV_inSnapshot(vPosition, pEnt->s.number))

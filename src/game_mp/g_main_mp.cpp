@@ -24,6 +24,7 @@
 
 #include "g_public_mp.h"
 #include "g_utils_mp.h"
+#include "g_targets_mp.h"
 #include "iw3_campaign_coop.h"
 #include "../game/sentient.h"
 #include "actor_runtime/game/enthandle.h"
@@ -44,6 +45,8 @@
 
 #include <script/scr_const.h>
 #include <script/scr_main.h>
+#include <script/scr_memorytree.h>
+#include <script/scr_variable.h>
 #include <script/scr_vm.h>
 
 #include <qcommon/cmd.h>
@@ -53,6 +56,7 @@
 #include <xanim/dobj_utils.h>
 
 #include <universal/com_files.h>
+#include <universal/com_math.h>
 #include <universal/com_sndalias.h>
 #include <universal/profile.h>
 
@@ -185,6 +189,18 @@ const dvar_t *g_motd    ;
 const dvar_t *g_TeamColor_EnemyTeam;
 const dvar_t *g_debugDamage;
 const dvar_t *g_clonePlayerMaxVelocity;
+const dvar_t *ai_coverScore_coverType;
+const dvar_t *ai_coverScore_distance;
+const dvar_t *ai_coverScore_engagement;
+const dvar_t *ai_coverScore_nodeAngle;
+const dvar_t *ai_coverScore_playerLos;
+const dvar_t *ai_coverScore_priority;
+const dvar_t *ai_coverScore_targetDir;
+const dvar_t *ai_coverScore_visibility;
+const dvar_t *ai_debugCoverSelection;
+const dvar_t *g_drawGrenadeHints;
+const dvar_t *ai_showSuppression;
+const dvar_t *ai_debugGrenadeHintArc;
 
 const dvar_t *voice_global;
 const dvar_t *voice_localEcho;
@@ -194,10 +210,18 @@ bgs_t level_bgs;
 level_locals_t level;
 gentity_s g_entities[MAX_GENTITIES];
 gclient_s g_clients[64];
-const char *g_entinfoNames[3] =
+float g_iw3CampaignMapSunColor[3] = { 1.0f, 1.0f, 1.0f };
+float g_iw3CampaignMapSunDirection[3] = { 0.0f, 0.0f, 1.0f };
+const char *g_entinfoNames[9] =
 {
     "off",
-    "all ents",
+    "all ents / draw lines / draw info",
+    "selected ent / draw lines / draw info",
+    "selected ent / draw info",
+    "all ents / draw goal lines and radii",
+    "selected ent / draw goal lines and radii",
+    "reserved",
+    "selected entity animation",
     NULL
 };
 
@@ -205,9 +229,9 @@ void __cdecl TRACK_g_main()
 {
     track_static_alloc_internal(&level, sizeof(level), "level", 9);
     track_static_alloc_internal(g_entities, 643072, "g_entities", 9);
-    track_static_alloc_internal(g_clients, 811264, "g_clients", 9);
+    track_static_alloc_internal(g_clients, sizeof(g_clients), "g_clients", 9);
     //track_static_alloc_internal(entityHandlers, 960, "entityHandlers", 9);
-    track_static_alloc_internal(g_entinfoNames, 12, "g_entinfoNames", 0);
+    track_static_alloc_internal(g_entinfoNames, sizeof(g_entinfoNames), "g_entinfoNames", 0);
 }
 
 int32_t __cdecl G_GetSavePersist()
@@ -306,6 +330,8 @@ static bool G_SessionUsesActorRuntime()
 
 static cmd_function_s s_t4ActorDumpCommand;
 static bool s_t4ActorDumpCommandRegistered;
+static cmd_function_s s_iw3CampaignMeleeTestCommand;
+static bool s_iw3CampaignMeleeTestCommandRegistered;
 static cmd_function_s s_iw3CampaignVehicleDumpCommand;
 static bool s_iw3CampaignVehicleDumpCommandRegistered;
 static cmd_function_s s_t4DebugViewActorCommand;
@@ -647,6 +673,81 @@ static void __cdecl G_DumpT4Actors_f()
     Com_Printf(CON_CHANNEL_SERVER, "JSG actor dump end: live=%u corpses=%u.\n", actorCount, corpseCount);
 }
 
+// Test setup only: put the live client near the nearest living opposing human
+// actor. The actor remains autonomous; normal threat selection, combat scripts,
+// animation notetracks, and the native melee trace still decide the outcome.
+static void __cdecl G_TestPlayerNearNearestEnemyActor_f()
+{
+    const dvar_s *meleeDiagnostics = Dvar_FindVar("iw3_campaignMeleeDiagnostics");
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || !meleeDiagnostics || !meleeDiagnostics->current.enabled)
+    {
+        Com_Printf(CON_CHANNEL_AI,
+            "JSG melee test positioning is available only in a CoD4 campaign test session with iw3_campaignMeleeDiagnostics enabled.\n");
+        return;
+    }
+
+    gentity_s *player = nullptr;
+    for (int i = 0; i < level.numConnectedClients; ++i)
+    {
+        const int clientNum = level.sortedClients[i];
+        if (clientNum >= 0 && clientNum < level.num_entities
+            && level.gentities[clientNum].r.inuse && level.gentities[clientNum].client
+            && level.gentities[clientNum].sentient)
+        {
+            player = &level.gentities[clientNum];
+            break;
+        }
+    }
+    if (!player)
+    {
+        Com_Printf(CON_CHANNEL_AI, "JSG melee test positioning found no connected sentient player.\n");
+        return;
+    }
+
+    actor_s *targetActor = nullptr;
+    float closestDistanceSq = FLT_MAX;
+    for (int i = 0; i < level.num_entities; ++i)
+    {
+        gentity_s *candidate = &level.gentities[i];
+        if (!candidate->r.inuse || !candidate->actor || !candidate->sentient
+            || candidate->health <= 0 || !candidate->actor->Physics.bIsAlive
+            || candidate->sentient->eTeam == player->sentient->eTeam)
+            continue;
+
+        const float distanceSq = Vec3DistanceSq(player->r.currentOrigin, candidate->r.currentOrigin);
+        if (distanceSq < closestDistanceSq)
+        {
+            closestDistanceSq = distanceSq;
+            targetActor = candidate->actor;
+        }
+    }
+    if (!targetActor || !targetActor->ent)
+    {
+        Com_Printf(CON_CHANNEL_AI, "JSG melee test positioning found no living opposing human actor.\n");
+        return;
+    }
+
+    float forward[3];
+    YawVectors(targetActor->ent->r.currentAngles[1], forward, nullptr);
+    float playerOrigin[3] = {
+        targetActor->ent->r.currentOrigin[0] + forward[0] * 56.0f,
+        targetActor->ent->r.currentOrigin[1] + forward[1] * 56.0f,
+        targetActor->ent->r.currentOrigin[2]
+    };
+    float playerAngles[3] = { 0.0f, AngleNormalize360(targetActor->ent->r.currentAngles[1] + 180.0f), 0.0f };
+    TeleportPlayer(player, playerOrigin, playerAngles);
+
+    char record[768];
+    Com_sprintf(record, sizeof(record),
+        "JSG melee test positioned player %d at [%.1f %.1f %.1f] near live opposing actor %d team %d at [%.1f %.1f %.1f], distance %.1f.\n",
+        player->s.number, playerOrigin[0], playerOrigin[1], playerOrigin[2],
+        targetActor->ent->s.number, targetActor->sentient->eTeam,
+        targetActor->ent->r.currentOrigin[0], targetActor->ent->r.currentOrigin[1],
+        targetActor->ent->r.currentOrigin[2], sqrtf(closestDistanceSq));
+    IW3Campaign_WriteMeleeDiagnostic(record);
+}
+
 #endif
 
 void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, int32_t savepersist)
@@ -665,6 +766,8 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     Swap_Init();
     EntHandle::Init();
     memset((uint8_t *)&level, 0, sizeof(level));
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        level.campaignLoading = IW3_CAMPAIGN_LOADING_LEVEL;
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     s_t4DebugViewRestoreValid = false;
 #endif
@@ -679,6 +782,12 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         {
             Cmd_AddCommandInternal("jsg_actor_dump", G_DumpT4Actors_f, &s_t4ActorDumpCommand);
             s_t4ActorDumpCommandRegistered = true;
+        }
+        if (!s_iw3CampaignMeleeTestCommandRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_campaign_test_player_near_enemy",
+                G_TestPlayerNearNearestEnemyActor_f, &s_iw3CampaignMeleeTestCommand);
+            s_iw3CampaignMeleeTestCommandRegistered = true;
         }
         if (!s_iw3CampaignVehicleDumpCommandRegistered)
         {
@@ -845,6 +954,7 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     G_InitVehiclePaths();
     G_VehiclesInit(restart);
     G_InitTurrets();
+    G_InitTargetsMP();
     G_SpawnEntitiesFromString();
     G_SetupVehiclePaths();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
@@ -905,8 +1015,13 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     Scr_AllocGameVariable();
     G_LoadStructs();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-    if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
-        T4Coop_RunAITypeLoadScripts();
+    if (DB_IsIW3CampaignSession())
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "CoD4 campaign actor type/spawner scripts deferred until ClientBegin creates the local player.\n");
+    }
+    else if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        G_RunActorTypeLoadScripts();
 #endif
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: loading CoD4 gametype.\n");
@@ -988,6 +1103,60 @@ const dvar_s *G_RegisterDvars()
     DvarLimits minp; // [esp+8h] [ebp-14h]
 
     g_cheats = Dvar_RegisterBool("sv_cheats", true, DVAR_NOFLAG, "Enable cheats");
+    if (DB_IsIW3CampaignSession())
+    {
+        Dvar_RegisterBool("hud_gasMaskOverlay", 0, DVAR_SAVED,
+            "Signals the original FacemaskOverlay HUD menu to draw, controlled by campaign script.");
+        Dvar_RegisterBool("iw3_campaignIntroDiagnostics", false, DVAR_NOFLAG,
+            "Trace original IW3 campaign player loadout, weapon animation, and player-link initialization.");
+        Dvar_RegisterBool("iw3_campaignDialogueDiagnostics", false, DVAR_NOFLAG,
+            "Trace CoD4 campaign dialogue alias delivery, playback, completion, and subtitles.");
+        Dvar_RegisterBool("iw3_campaignMotionDiagnostics", false, DVAR_NOFLAG,
+            "Sample Cargo client interpolation, player-camera attachment, and crew transform timing.");
+        Dvar_RegisterBool("iw3_campaignPlayerCollisionDiagnostics", false, DVAR_NOFLAG,
+            "Rate-limit player movement traces that hit actors, vehicles, or players.");
+        Dvar_RegisterBool("iw3_campaignPathDiagnostics", false, DVAR_NOFLAG,
+            "Log CoD4 campaign A* exhaustion reasons and node/link rejections.");
+        Dvar_RegisterBool("iw3_campaignMeleeDiagnostics", false, DVAR_NOFLAG,
+            "Trace CoD4 campaign actor combat-script selection and native melee callbacks.");
+        Dvar_RegisterBool("iw3_campaignActorStartupDiagnostics", false, DVAR_NOFLAG,
+            "Dump live actor entities after campaign actor initialization and before retail map startup.");
+        Dvar_RegisterBool("iw3_campaignNameTagDiagnostics", false, DVAR_NOFLAG,
+            "Trace authored CoD4 friendly actor names as they enter the campaign client configstrings.");
+    }
+    if (DB_IsT4CoopSession() || DB_IsIW3CampaignSession())
+        Dvar_RegisterBool("g_debugScriptModelSpawn", 0, DVAR_CHEAT,
+            "Print script_model spawn details for campaign diagnostics.");
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        // CoD4 SP cover scoring is part of the actor behavior, not a visual
+        // approximation. Register its authored weights and debug switch only
+        // for the campaign runtime that consumes them.
+        ai_coverScore_coverType = Dvar_RegisterFloat("ai_coverScore_coverType", 2.0f, 0.0f, FLT_MAX, 0x82u,
+            "Cover node score used when weighting based on concealment vs. cover nodes");
+        ai_coverScore_distance = Dvar_RegisterFloat("ai_coverScore_distance", 16.0f, 0.0f, FLT_MAX, 0x82u,
+            "Cover node score used when weighting based on distance to node");
+        ai_coverScore_engagement = Dvar_RegisterFloat("ai_coverScore_engagement", 4.0f, 0.0f, FLT_MAX, 0x82u,
+            "Cover node score used when weighting based on engagement distance to enemy");
+        ai_coverScore_nodeAngle = Dvar_RegisterFloat("ai_coverScore_nodeAngle", 4.0f, 0.0f, FLT_MAX, 0x82u,
+            "Cover node score used when weighting based on node angles to enemy");
+        ai_coverScore_playerLos = Dvar_RegisterFloat("ai_coverScore_playerLos", 8.0f, 0.0f, FLT_MAX, 0x82u,
+            "Cover node score used when weighting based on blocking the player's LOS");
+        ai_coverScore_priority = Dvar_RegisterFloat("ai_coverScore_priority", 8.0f, 0.0f, FLT_MAX, 0x82u,
+            "Cover node score used when weighting based on node priority flag");
+        ai_coverScore_targetDir = Dvar_RegisterFloat("ai_coverScore_targetDir", 4.0f, 0.0f, FLT_MAX, 0x82u,
+            "Cover node score used when weighting based on direction to enemy");
+        ai_coverScore_visibility = Dvar_RegisterFloat("ai_coverScore_visibility", 8.0f, 0.0f, FLT_MAX, 0x82u,
+            "Cover node score used when weighting based on visibility to enemy node");
+        ai_debugCoverSelection = Dvar_RegisterBool("ai_debugCoverSelection", false, 0x81u,
+            "Enable debugging information for cover selection");
+        g_drawGrenadeHints = Dvar_RegisterInt("g_drawGrenadeHints", 0, 0, 0x7FFFFFFF, 0x80u,
+            "Draw debug information for grenades");
+        ai_showSuppression = Dvar_RegisterInt("ai_showSuppression", -1, -1, ENTITYNUM_NONE, 0x80u,
+            "Draw the suppression planes for this entity");
+        ai_debugGrenadeHintArc = Dvar_RegisterFloat("ai_debugGrenadeHintArc", 150.0f, 0.0f, 180.0f, 0x80u,
+            "Debug arc used when selecting grenade hint positions");
+    }
     Dvar_RegisterString("gamename", "KisakCoD4", DVAR_SERVERINFO | DVAR_ROM, "The name of the game");
     Dvar_RegisterString("gamedate", __DATE__, DVAR_ROM, "The date compiled");
     Dvar_RegisterString("sv_mapname", (char *)"", DVAR_SERVERINFO | DVAR_ROM, "The current map name");
@@ -1037,6 +1206,12 @@ const dvar_s *G_RegisterDvars()
         const dvar_t *maxHealth = Dvar_RegisterInt("g_player_maxhealth", 100, 10, 2000, 0x62u,
             "Player's maximum health");
         Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign player health setting: %d.\n", maxHealth->current.integer);
+        Dvar_RegisterBool("ai_friendlySuppression", true, 0x1082u,
+            "Whether AI fire will suppress teammates or not.");
+        Dvar_RegisterInt("ai_friendlyFireBlockDuration", 2000, 0,
+            0x7FFFFFFF, 0x1082u, "Friendly fire movement block duration");
+        Dvar_RegisterFloat("ai_friendlySuppressionDist", 128.0f, 0.0f, 2048.0f, 0x1082u,
+            "Maximum distance for friendly fire movement blocking");
         Dvar_RegisterInt("mis_01", 0, 0, 20, DVAR_SAVED, "CoD4 campaign mission progress");
         Dvar_RegisterString("mis_difficulty",
             (char *)"00000000000000000000000000000000000000000000000000", DVAR_SAVED,
@@ -1476,7 +1651,7 @@ void G_LoadAnimTreeInstances()
     if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         // Actor corpses use a profile-specific human tree owned by this server.
-        XAnim_s *actorAnims = T4Actor_GetGenericHumanAnimTree();
+        XAnim_s *actorAnims = JSGActor_GetGenericHumanAnimTree();
         if (!actorAnims)
             Com_Error(ERR_DROP, "%s actor corpse animation tree '%s' was not captured",
                 DB_IsT4CoopSession() ? "WaW" : "CoD4", "generic_human");
@@ -1595,6 +1770,14 @@ void __cdecl G_ShutdownGame(int32_t freeScripts)
     }
     EntHandle::Shutdown();
     SV_track_shutdown();
+#ifdef KISAK_UNIFIED_RUNTIME
+	if (Dvar_GetInt("developer"))
+		Com_Printf(CON_CHANNEL_SERVER,
+			"Script teardown accounting: values=%u objects=%u refs=%u threads=%u memoryNodes=%d memoryBuckets=%d.\n",
+			scrVarPub.numScriptValues, scrVarPub.numScriptObjects,
+			scrVarPub.totalObjectRefCount, scrVarPub.numScriptThreads,
+			scrMemTreeGlob.totalAlloc, scrMemTreeGlob.totalAllocBuckets);
+#endif
 }
 
 int32_t G_FreeAnimTreeInstances()
@@ -1851,7 +2034,10 @@ void __cdecl G_RunThink(gentity_s *ent)
     int32_t thinktime; // [esp+4h] [ebp-4h]
 
     if (ent->scripted && !ent->actor
-        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && ent->s.eType != ET_SCRIPTMOVER
+        && ent->s.eType != ET_PLANE
+        && ent->s.eType != ET_PRIMARY_LIGHT)
         IW3Campaign_AnimScriptedThink(ent);
 
     thinktime = ent->nextthink;
@@ -2111,6 +2297,15 @@ void __cdecl G_RunFrame(int32_t levelTime)
         MyAssertHandler(".\\game_mp\\g_main_mp.cpp", 2043, 0, "%s\n\t(bgs) = %p", "(bgs == &level_bgs)", bgs);
     bgs = 0;
     ShowEntityInfo();
+    if (level.campaignLoading == IW3_CAMPAIGN_LOADING_LEVEL
+        && level.framenum > level.campaignLoadingStartFrame)
+    {
+        // SP runs the authored map main and one full frame before ending its
+        // loading window. In unified MP the authored main is deferred until
+        // ClientBegin, so the frame in which it starts is not that full frame.
+        Scr_SetLoading(0);
+        level.campaignLoading = IW3_CAMPAIGN_LOADING_DONE;
+    }
 }
 
 void __cdecl G_ClientDoPerFrameNotifies(gentity_s *ent)

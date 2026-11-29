@@ -430,7 +430,46 @@ void __cdecl RB_StandardDrawCommands(const GfxViewInfo *viewInfo)
     R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_SCENE);
     R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_SCENE);
     if (R_GetClearColor(clearColor) || (whichToClearForScene & 0xFE) != 0)
-        R_ClearScreen(gfxCmdBufState.prim.device, whichToClearForScene, clearColor, 1.0, 0, 0);
+    {
+        // Each local view owns a disjoint rectangle in the shared scene
+        // target. Clear only this view so the following view preserves the
+        // color and depth already submitted for its sibling.
+        const GfxViewport *clearViewport = !viewInfo->isRenderingFullScreen
+            ? &viewInfo->sceneViewport : nullptr;
+        static unsigned int splitClearDiagnosticCount[2] = {};
+        const dvar_s *splitRenderProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+        const int localClientNum = static_cast<int>(viewInfo->localClientNum);
+        if (splitRenderProbe && splitRenderProbe->type == DVAR_TYPE_BOOL
+            && splitRenderProbe->current.enabled && localClientNum >= 0 && localClientNum < 2
+            && splitClearDiagnosticCount[localClientNum] < 2)
+        {
+            Com_Printf(CON_CHANNEL_GFX,
+                "IW3 split scene clear: client=%d viewCount=%u fullscreen=%d rect=%p [%d,%d %dx%d] sceneHeight=%d.\n",
+                localClientNum, backEndData->viewInfoCount, viewInfo->isRenderingFullScreen ? 1 : 0,
+                clearViewport, viewInfo->sceneViewport.x, viewInfo->sceneViewport.y,
+                viewInfo->sceneViewport.width, viewInfo->sceneViewport.height, vidConfig.sceneHeight);
+            ++splitClearDiagnosticCount[localClientNum];
+        }
+        GfxViewport savedSceneViewport;
+        bool restoreSceneViewport = false;
+        if (clearViewport)
+        {
+            // D3D9 clips Clear rectangles against the currently bound viewport.
+            // SCENE and FRAME_BUFFER share a back buffer, so changing their
+            // logical target does not necessarily reset the hardware viewport
+            // left by the previous local view. Clear in full-target coordinates
+            // and restore this view's viewport before its depth/color passes.
+            savedSceneViewport = viewInfo->sceneViewport;
+            GfxViewport clearBounds = {};
+            clearBounds.width = gfxCmdBufSourceState.renderTargetWidth;
+            clearBounds.height = gfxCmdBufSourceState.renderTargetHeight;
+            R_SetViewport(&gfxCmdBufState, &clearBounds);
+            restoreSceneViewport = true;
+        }
+        R_ClearScreen(gfxCmdBufState.prim.device, whichToClearForScene, clearColor, 1.0, 0, clearViewport);
+        if (restoreSceneViewport)
+            R_SetViewport(&gfxCmdBufState, &savedSceneViewport);
+    }
     memcpy(&gfxCmdBufState, &gfxCmdBufState, sizeof(gfxCmdBufState));
     if (DB_IsT4WorldSession() && !R_T4Scene_HasSubmitted(data))
         R_T4Preview_DrawGameScene(true, viewInfo);

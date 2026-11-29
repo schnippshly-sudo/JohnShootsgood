@@ -229,6 +229,7 @@ void Com_PrintMessage(const char *fmt, ...);
 void __cdecl Com_PrintMessage(int channel, const char* msg, int error);
 #endif
 void __cdecl Com_LogPrintMessage(int channel, const char* msg);
+void __cdecl Com_FlushLogFile(bool durable);
 void Com_OpenLogFile();
 void Com_DPrintf(int channel, const char* fmt, ...);
 void Com_PrintError(int channel, const char* fmt, ...);
@@ -736,10 +737,10 @@ void __cdecl Com_InitDObj();
 void __cdecl Com_ShutdownDObj();
 void __cdecl DB_SaveDObjs();
 void __cdecl DB_LoadDObjs();
-DObj_s *Com_DObjCloneToBuffer(uint32_t entnum);
+DObj_s *Com_DObjCloneToBuffer(uint32_t entnum, int localClientNum);
 void Com_ServerDObjClean(int handle);
 bool Com_ServerDObjDirty(int handle);
-void Com_DObjCloneFromBuffer(uint32_t entnum);
+void Com_DObjCloneFromBuffer(uint32_t entnum, int localClientNum);
 
 /*
 ==============================================================

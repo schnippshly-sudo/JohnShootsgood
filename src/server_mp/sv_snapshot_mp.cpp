@@ -1035,7 +1035,11 @@ void __cdecl SV_BuildClientSnapshot(client_t *client)
                 v19 = v3;
                 dst = (uint8_t *)v5;
                 v1 = (uint8_t *)SV_GameClientNum(clientNum);
-                memcpy(dst, v1, 0x2F64u);
+                // clientSnapshot_t embeds the extended IW3 campaign player
+                // state. Copy the complete current structure so appended
+                // linked-view and forced-viewmodel fields reach the snapshot
+                // encoder; 0x2F64 is the pre-extension retail MP size.
+                memcpy(dst, v1, sizeof(playerState_s));
                 clientNum = *((uint32_t *)dst + 55);
                 if ((uint32_t)clientNum >= 0x400)
                     Com_Error(ERR_DROP, "SV_BuildClientSnapshot: bad gEnt");
@@ -1107,6 +1111,30 @@ void __cdecl SV_BuildClientSnapshot(client_t *client)
                 else
                 {
                     SV_AddEntitiesVisibleFromPoint(position, clientNum, &eNums);
+                    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+                        && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+                    {
+                        static bool loggedCrewSnapshot = false;
+                        if (!loggedCrewSnapshot)
+                        {
+                            loggedCrewSnapshot = true;
+                            const int traced[] = { 2021, 2022, 2023, 2024, 2025, 2026, 2027, 2029, 2030, 2031, 2814 };
+                            for (int tracedNum : traced)
+                            {
+                                bool selected = false;
+                                for (int entityIndex = 0; entityIndex < eNums.numSnapshotEntities; ++entityIndex)
+                                    selected |= eNums.snapshotEntities[entityIndex] == tracedNum;
+                                const gentity_s *entity = SV_GentityNum(tracedNum);
+                                Com_Printf(CON_CHANNEL_SERVER,
+                                    "Crew Expendable server snapshot: time %d entity %d selected %u type %u model %u flags 0x%x solid 0x%x origin [%.1f %.1f %.1f] linked %u clusters %d.\n",
+                                    svs.time, tracedNum, selected ? 1u : 0u, entity->s.eType,
+                                    entity->s.index.xmodel, entity->s.lerp.eFlags, entity->s.solid,
+                                    entity->r.currentOrigin[0], entity->r.currentOrigin[1],
+                                    entity->r.currentOrigin[2], entity->r.linked ? 1u : 0u,
+                                    SV_SvEntityForGentity(const_cast<gentity_s *>(entity))->numClusters);
+                            }
+                        }
+                    }
                     for (i = 0; i < eNums.numSnapshotEntities; ++i)
                     {
                         v15 = SV_GentityNum(eNums.snapshotEntities[i]);
@@ -1412,6 +1440,26 @@ void __cdecl SV_SendMessageToClient(msg_t *msg, client_t *client)
         msg->cursize - 4,
         sizeof(svCompressedBuf) - 4)
         + 4;
+
+    if (client->header.netchan.remoteAddress.type == NA_BOT)
+    {
+        const dvar_s *observerProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
+        if (observerProbe && observerProbe->type == DVAR_TYPE_BOOL && observerProbe->current.enabled)
+        {
+            static unsigned int botMirrorMessageCount = 0;
+            ++botMirrorMessageCount;
+            if (botMirrorMessageCount == 1 || (botMirrorMessageCount % 30) == 0)
+            {
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW3 campaign bot mirror source: message=%u client=%d state=%d rawBytes=%d compressedBytes=%d delta=%d gamestate=%d ack=%d outgoingSeq=%d.\n",
+                    botMirrorMessageCount, (int)(client - svs.clients), client->header.state,
+                    msg->cursize, compressedSize, client->header.deltaMessage,
+                    client->gamestateMessageNum, client->messageAcknowledge,
+                    client->header.netchan.outgoingSequence);
+                Com_FlushLogFile(true);
+            }
+        }
+    }
         
     if (compressedSize < 4)
     {
@@ -2087,13 +2135,17 @@ void __cdecl SV_SendClientMessages()
     }
     SV_DisablePacketData();
     g_archivingSnapshot = 1;
-    if (sv.state == SS_GAME)
+    // Campaign sessions do not use the MP archived-snapshot history (the
+    // 1,200-frame ring feeds killcam-style MP consumers). Keeping it enabled
+    // only advances a signed absolute byte cursor until SV_CheckOverflow
+    // restarts the campaign after roughly 42 minutes.
+    if (sv.state == SS_GAME && !DB_IsIW3CampaignSession())
     {
         MSG_Init(&g_archiveMsg, tempServerMsgBuf, 0x20000);
         SV_ArchiveSnapshot(&g_archiveMsg);
     }
     SV_GetServerStaticHeader();
-    if (sv.state == SS_GAME)
+    if (sv.state == SS_GAME && !DB_IsIW3CampaignSession())
     {
         if (g_archiveMsg.overflowed)
         {

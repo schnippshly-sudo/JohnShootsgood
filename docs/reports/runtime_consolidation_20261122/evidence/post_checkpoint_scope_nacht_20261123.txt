@@ -1,0 +1,16 @@
+Post-checkpoint-scope MP-only build check — 2026-11-23
+Map: nazi_zombie_prototype (T4 Zombies)
+Fresh process and isolated home: campaign-route-checks-20261123\26-post-checkpoint-dewire-nazi-zombie-prototype; PID 10068.
+Observed: active Nacht world, first-person 1911 and HUD. Runtime console records four T4 zombie actor spawns, actor movement goals, XAnim root deltas and animation-state transitions. This does not establish combat, damage, corpse presentation, round progression, or dismemberment.
+Runtime module snapshot: KisakCOD-MpRuntime.dll loaded; KisakCOD-SpRuntime.dll absent. No fatal engine error was logged.
+Known nonfatal script errors in this run: four UI expression failures and repeated unknown sound alias break_boards in maps/_zombiemode_utility.gsc:659 via _zombiemode_blockers.gsc:641.
+SHA-256 EXE: 
+00A653B7C2D1B0F19C2C4E94120F22A691A15C0BC86F3B92CB1EA83158CC54DA
+SHA-256 MP runtime: 
+5BF2BA807A17E1266BA2EE03FAA05C8E4B1371E9EA200F6D729A4CEE55B906B2
+SHA-256 Miles provider: 
+54BDD8E2E633E1C751E2D88AFB2810BBAF60C85E385F4B1EFC00DC08F7F80486
+Screenshot: post_checkpoint_scope_nacht_20261123.jpg
+Runtime log: post_checkpoint_scope_nacht_runtime_20261123.log
+Console log: post_checkpoint_scope_nacht_console_20261123.log
+This run used the rebuilt candidate after checkpoint probe/archive sources were removed from normal target and campaign save status was made explicitly unsupported.

@@ -11,6 +11,7 @@
 #ifdef KISAK_MP
 #include <client_mp/client_mp.h>
 #include <cgame_mp/cg_local_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #elif KISAK_SP
 #include "cg_main.h"
 #include "cg_pose.h"
@@ -528,6 +529,13 @@ int32_t __cdecl CG_GetEntityBModelContents(const centity_s *cent)
 #ifdef KISAK_MP
     if (cent->nextState.eType == ET_T4_ACTOR)
         return CONTENTS_ACTOR;
+    if (cent->nextState.eType == ET_VEHICLE)
+    {
+        if (DB_IsT4CoopSession()
+            || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+            return CONTENTS_VEHICLE;
+        return CONTENTS_CLIPSHOT;
+    }
 #endif
     return 1;
 }

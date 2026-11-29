@@ -1,0 +1,41 @@
+MP crash targeted control check (2026-11-22)
+Candidate executable: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+Candidate MP runtime: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.dll
+Isolated home: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\phaseA-mp-crash
+Process: PID 20292, launched directly from this candidate for the bounded check; closed after inspection.
+Observed Game Control status: online=true; mode=MP; map=mp_crash; serverRunning=true; clientActive=true; D3D device available; frame advanced to 16895.
+Observed capture: Game Control final_composed_color, 640x480, image ID 54, frame 16895. It displayed the CoD4 Crash team selection menu. Capture API returned artifactPath=null, so this live capture is not a persisted evidence PNG.
+Input attempt: queued "team autoassign" command ID 1 and confirmed execution; that capture remained at team selection. The connector offers no key/button input API. This is an earlier diagnostic, superseded for the movement/look gate by the later ordered final-candidate Crash spawn with a visible player and weapon; the user accepts that as sufficient movement/look evidence. Team/class selection in this targeted capture was not established.
+Runtime module snapshot: Get-Process -Module contained KisakCOD-MpRuntime.dll at the isolated candidate path; no KisakCOD-SpRuntime.dll module was present.
+Isolated app SP DLL: absent.
+Isolated host log SP DLL load-attempt mentions: 0; source LoadRuntime hardcodes only KisakCOD-MpRuntime.dll.
+Executable SHA-256: B9C77DEE196028ED83D2F91A0CCEA1AF5E9CB71E3E1C5FCFAA56CF77ADB94C93
+MP runtime SHA-256: D27C566E73CC8FEF5745120C439720E574D5B31779273F2205229D4F6D92AC55
+Related persisted logs: the isolated home contains unified_runtime.log, mp\mods\iw3_bot_warfare_kisak\console_mp.log, and games_mp.log.
+
+Follow-up bounded input-path check (2026-11-22)
+Candidate hashes rechecked before launch: EXE B9C77DEE196028ED83D2F91A0CCEA1AF5E9CB71E3E1C5FCFAA56CF77ADB94C93; MP DLL D27C566E73CC8FEF5745120C439720E574D5B31779273F2205229D4F6D92AC55. SP DLL remained absent from the app directory.
+PID 3804, isolated home C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\phaseA-mp-crash-input-20261122, reached MP mp_crash with client/server active and rendered the team-selection UI.
+Game Control capture image ID 55 at frame 6159 showed the pre-action team screen; image ID 56 at frame 12984 showed the same team screen. The MCP capture artifacts reported artifactPath=null.
+Queued "openscriptmenu team_marinesopfor autoassign" (command ID 1). The connector did not report that command as completed before timeout; subsequent capture was unchanged. This did not verify team selection or movement.
+The PID was closed after the check. No source files or protected build output were changed.
+
+Successful MP Crash team/class selection (same final candidate hashes)
+Candidate EXE SHA-256: B9C77DEE196028ED83D2F91A0CCEA1AF5E9CB71E3E1C5FCFAA56CF77ADB94C93
+Candidate MP DLL SHA-256: D27C566E73CC8FEF5745120C439720E574D5B31779273F2205229D4F6D92AC55
+PID 31608 initialized mp_crash in MP mode; status at the selection check showed active client/server.
+The retail MP UI response `openScriptMenu team_marinesopfor autoassign` completed and advanced to class selection. `openScriptMenu changeclass assault_mp,0` completed and entered first-person gameplay. Game Control capture IDs 64 and 65 showed the Crash world, first-person weapon, HUD and player presentation; persisted side-by-side PNG: final_rebuilt_mp_crash_first_person_movement_comparison.png.
+Per the user's latest instruction, spawned first-person player plus visible weapon is accepted as sufficient to assume movement/look work; no exact position telemetry is claimed. These captures were made from the same EXE/DLL hashes used in the ordered map checks; no source build or binary change followed.
+
+Same-process frontend switching check (same final candidate; 2026-11-22)
+Executable SHA-256: B9C77DEE196028ED83D2F91A0CCEA1AF5E9CB71E3E1C5FCFAA56CF77ADB94C93
+MP DLL SHA-256: D27C566E73CC8FEF5745120C439720E574D5B31779273F2205229D4F6D92AC55
+PID 23820 launched `mp_crash`; its initial MP process showed the team page and active client/server.
+Command 1 `kisak_frontend sp`: completed. Capture image 66 displayed the CoD4 SP main menu (Mission Select, Select Profile, Arcade Mode, Controls, Options, Credits, Multiplayer, Quit). Runtime log recorded `target=sp` and `Unified frontend activated CoD4 single-player menus in KisakCOD-MpRuntime.dll`.
+Command 2 `kisak_frontend mp`: completed. Immediate capture image 67 was black during redraw; a later capture showed the MP menu (Join Game, Start New Server, Select Profile, etc.). Runtime log recorded MP initialization and `Unified frontend activated CoD4 multiplayer menus in KisakCOD-MpRuntime.dll`.
+Command 3 `kisak_frontend sp`: completed. Runtime log recorded SP UI initialization and `Unified frontend activated CoD4 single-player menus in KisakCOD-MpRuntime.dll`, but captures 68, 69, and 70 all showed the MP menu. A fourth settled SP command (ID 4) also completed and capture 70 still showed MP menu. This is a repeated SP return failure, not a pending load.
+Module snapshot for PID 23820 contained KisakCOD-MpRuntime.dll only. No SP DLL was present or loaded. The process was closed after capture.
+Relevant log: `C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\phaseA-menu-switches-20261122\mp\mods\iw3_bot_warfare_kisak\console_mp.log`.
+Capture IDs 66-70 were Game Control final_composed_color captures (MCP returned artifactPath=null).
+
+Result: the same-process SP → MP transition succeeded, but the subsequent MP → SP return failed visually. After command IDs 3 and 4 completed and the UI reinitialized, settled captures 68-70 still showed the MP menu. This was not a delayed redraw. The command logs success without checking that the expected SP `main` menu opened. Runtime module ownership remained MP-only throughout. This establishes a repeatable frontend-switching failure on the final candidate.

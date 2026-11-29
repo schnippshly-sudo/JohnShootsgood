@@ -15,6 +15,7 @@
 #include <iomanip>
 #include <memory>
 #include <cstdlib>
+#include <cstring>
 #include <algorithm>
 #include <cctype>
 #include <map>
@@ -25,14 +26,24 @@
 #include <sddl.h>
 #include <aclapi.h>
 #include <delayimp.h>
+#include <dbghelp.h>
+#include <tlhelp32.h>
+
+// NVIDIA Optimus and AMD PowerXpress inspect the process executable's export
+// table when selecting a high-performance adapter. These flags were previously
+// exported only by the runtime DLL, which is loaded after the driver chooses
+// the process GPU.
+extern "C" __declspec(dllexport) DWORD NvOptimusEnablement = 1;
+extern "C" __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 1;
 
 #pragma comment(lib, "Advapi32.lib")
+#pragma comment(lib, "Dbghelp.lib")
 
 namespace fs = std::filesystem;
 
 namespace
 {
-constexpr uint32_t kRuntimeAbiVersion = 12;
+constexpr uint32_t kRuntimeAbiVersion = 13;
 
 struct Runtime
 {
@@ -82,6 +93,9 @@ struct BridgeCaptureResult
 {
 	bool ready = false;
 	bool succeeded = false;
+	bool presentSucceeded = false;
+	bool frontBufferCaptured = false;
+	int32_t presentResult = 0;
 	uint32_t width = 0;
 	uint32_t height = 0;
 	uint32_t frameNumber = 0;
@@ -89,6 +103,7 @@ struct BridgeCaptureResult
 	std::vector<uint8_t> pixels;
 };
 std::mutex g_bridgeStateMutex;
+std::mutex g_logMutex;
 BridgeState g_bridgeState;
 std::mutex g_bridgeCommandMutex;
 std::vector<BridgeCommand> g_bridgeCommands;
@@ -106,6 +121,7 @@ std::wstring g_bridgePipeName;
 fs::path g_bridgeHomeRoot;
 fs::path g_bridgeExePath;
 bool g_backgroundAutomation = false;
+bool g_consoleAttached = false;
 std::string g_mcpSessionToken;
 bool g_skipIntroMovies = false;
 std::atomic<bool> g_bridgeShutdownRequested{false};
@@ -354,11 +370,77 @@ bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
 
 void Log(const std::string &message)
 {
+	std::lock_guard<std::mutex> lock(g_logMutex);
 	if (g_log)
 	{
 		g_log << message << "\n";
 		g_log.flush();
 	}
+	if (g_consoleAttached)
+	{
+		HANDLE output = GetStdHandle(STD_OUTPUT_HANDLE);
+		if (output && output != INVALID_HANDLE_VALUE)
+		{
+			std::string line = message + "\r\n";
+			size_t writtenTotal = 0;
+			while (writtenTotal < line.size())
+			{
+				DWORD written = 0;
+				const DWORD remaining = static_cast<DWORD>(std::min<size_t>(line.size() - writtenTotal, 0x7fffffff));
+				if (!WriteFile(output, line.data() + writtenTotal, remaining, &written, nullptr) || !written)
+					break;
+				writtenTotal += written;
+			}
+		}
+	}
+}
+
+bool InitializeInteractiveConsole(std::string &error)
+{
+	if (!GetConsoleWindow() && !AllocConsole())
+	{
+		error = "AllocConsole failed with Win32 error " + std::to_string(GetLastError());
+		return false;
+	}
+	if (!SetConsoleTitleA("KisakCOD Unified"))
+	{
+		error = "SetConsoleTitle failed with Win32 error " + std::to_string(GetLastError());
+		return false;
+	}
+	// Background automation must not take focus, but the live console remains
+	// visible and available for selecting/copying diagnostics.
+	if (HWND consoleWindow = GetConsoleWindow())
+		ShowWindow(consoleWindow, SW_SHOWNOACTIVATE);
+
+	HANDLE input = CreateFileW(L"CONIN$", GENERIC_READ | GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+	HANDLE output = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE,
+		FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+	if (input == INVALID_HANDLE_VALUE || output == INVALID_HANDLE_VALUE ||
+		!SetStdHandle(STD_INPUT_HANDLE, input) || !SetStdHandle(STD_OUTPUT_HANDLE, output) ||
+		!SetStdHandle(STD_ERROR_HANDLE, output))
+	{
+		error = "Could not bind process standard handles to the unified console; Win32 error " +
+			std::to_string(GetLastError());
+		return false;
+	}
+
+	FILE *consoleInput = nullptr;
+	FILE *consoleOutput = nullptr;
+	FILE *consoleError = nullptr;
+	if (freopen_s(&consoleInput, "CONIN$", "r", stdin) != 0 || !consoleInput ||
+		freopen_s(&consoleOutput, "CONOUT$", "w", stdout) != 0 || !consoleOutput ||
+		freopen_s(&consoleError, "CONOUT$", "w", stderr) != 0 || !consoleError)
+	{
+		error = "Could not bind the unified host CRT streams to CONIN$/CONOUT$";
+		return false;
+	}
+	setvbuf(stderr, nullptr, _IONBF, 0);
+	SetConsoleMode(output, ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT |
+		ENABLE_VIRTUAL_TERMINAL_PROCESSING | ENABLE_LVB_GRID_WORLDWIDE);
+	SetConsoleMode(input, ENABLE_PROCESSED_INPUT | ENABLE_EXTENDED_FLAGS | ENABLE_QUICK_EDIT_MODE);
+	g_consoleAttached = true;
+	return true;
 }
 
 LONG CALLBACK DelayLoadFailureProbe(EXCEPTION_POINTERS *exception)
@@ -763,7 +845,10 @@ void StageIW3CampaignSupportZone(const fs::path &home, const fs::path &exeDir)
 	for (const wchar_t *zoneName : {
 		L"iw3_campaign_mp_models.ff",
 		L"iw3_campaign_sp_actor_models.ff",
-		L"iw3_campaign_mp_models_shocks.ff"})
+		L"iw3_campaign_mp_models_shocks.ff",
+		L"iw3_xmodel_compatibility.ff",
+		L"iw3_campaign_sp_cargoship_mark.ff",
+		L"iw3_campaign_sp_cargoship_boris.ff"})
 	{
 		const fs::path source = sourceDirectory / zoneName;
 		const fs::path destination = destinationDirectory / zoneName;
@@ -779,6 +864,49 @@ void StageIW3CampaignSupportZone(const fs::path &home, const fs::path &exeDir)
 		else
 			Log("Staged campaign support zone into isolated home: " + destination.string());
 	}
+}
+
+void StageIW3CampaignBotWarfareScript(const fs::path &home, const fs::path &exeDir)
+{
+	const fs::path sourceDirectory = exeDir.parent_path() / L"campaign_scripts";
+	const fs::path destinationDirectory = home / L"mods" / L"iw3_campaign_coop" / L"scripts" / L"sp";
+	std::error_code error;
+	fs::create_directories(destinationDirectory, error);
+	if (error)
+	{
+		Log("Could not create isolated campaign Bot Warfare script directory: " + error.message());
+		return;
+	}
+	for (const wchar_t *name : { L"iw3_campaign_bot_warfare.gsc", L"iw3_campaign_bot_internal.gsc" })
+	{
+		const fs::path source = sourceDirectory / name;
+		const fs::path destination = destinationDirectory / name;
+		if (!fs::is_regular_file(source))
+		{
+			Log("Campaign Bot Warfare script is missing from the unified output: " + source.string());
+			continue;
+		}
+		error.clear();
+		fs::copy_file(source, destination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage campaign Bot Warfare script into isolated home: " + error.message());
+		else
+			Log("Staged isolated IW3 campaign Bot Warfare GSC into home: " + destination.string());
+	}
+	const fs::path upstreamSource = sourceDirectory / L"iw3_bot_warfare";
+	const fs::path upstreamDestination = home / L"mods" / L"iw3_campaign_coop";
+	if (!fs::is_directory(upstreamSource))
+	{
+		Log("Upstream IW3 Bot Warfare module directory is missing from the unified output: " + upstreamSource.string());
+		return;
+	}
+	error.clear();
+	fs::copy(upstreamSource, upstreamDestination,
+		fs::copy_options::recursive | fs::copy_options::overwrite_existing, error);
+	if (error)
+		Log("Could not stage upstream IW3 Bot Warfare modules into isolated home: " + error.message());
+	else
+		Log("Staged upstream IW3 Bot Warfare modules into campaign home: " + upstreamDestination.string());
 }
 
 bool LoadRuntime(Runtime &runtime, int mode, const fs::path &exeDir)
@@ -838,6 +966,7 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
 		return false;
 	}
 	StageIW3CampaignSupportZone(home, exeDir);
+	StageIW3CampaignBotWarfareScript(home, exeDir);
 
 	std::string commandLine = "+set fs_cdpath \"\" +set fs_basepath " + QuoteEngineValue(basePath.string()) +
 		" +set fs_homepath " + QuoteEngineValue(home.string());
@@ -1042,10 +1171,18 @@ std::string HandleBridgeRequest(const std::string &request)
 			g_bridgeCaptureResults.erase(found);
 		}
 		std::ostringstream header;
+		std::ostringstream renderStage;
+		renderStage << (result.frontBufferCaptured ? "post-present-frontbuffer" : "pre-present-backbuffer")
+			<< "-present-0x" << std::hex << std::setw(8) << std::setfill('0') <<
+			static_cast<uint32_t>(result.presentResult);
 		header << "{\"captureId\":" << id << ",\"captureSucceeded\":" << (result.succeeded ? "true" : "false")
 			<< ",\"width\":" << result.width << ",\"height\":" << result.height
 			<< ",\"frameNumber\":" << result.frameNumber << ",\"byteLength\":" << result.pixels.size()
-			<< ",\"mapName\":\"" << JsonEscape(result.mapName) << "\",\"renderStage\":\"pre-present-backbuffer\",\"format\":\"BGRA32\"}\n";
+			<< ",\"mapName\":\"" << JsonEscape(result.mapName) << "\",\"renderStage\":\""
+			<< renderStage.str()
+			<< "\",\"presentSucceeded\":" << (result.presentSucceeded ? "true" : "false")
+			<< ",\"frontBufferCaptured\":" << (result.frontBufferCaptured ? "true" : "false")
+			<< ",\"presentResult\":" << result.presentResult << ",\"format\":\"BGRA32\"}\n";
 		std::string response = header.str();
 		if (result.succeeded && !result.pixels.empty())
 			response.append(reinterpret_cast<const char *>(result.pixels.data()), result.pixels.size());
@@ -1230,8 +1367,12 @@ void DrainBridgeCaptureRequests()
 		uint32_t height = 0;
 		uint32_t frameNumber = 0;
 		BOOL succeeded = FALSE;
+		BOOL presentSucceeded = FALSE;
+		BOOL frontBufferCaptured = FALSE;
+		int32_t presentResult = 0;
 		if (!g_active || !g_active->api || !g_active->api->getFrameCapture ||
-			!g_active->api->getFrameCapture(*capture, nullptr, 0, &requiredBytes, &width, &height, &frameNumber, &succeeded))
+			!g_active->api->getFrameCapture(*capture, nullptr, 0, &requiredBytes, &width, &height, &frameNumber,
+				&succeeded, &presentSucceeded, &frontBufferCaptured, &presentResult))
 		{
 			++capture;
 			continue;
@@ -1239,11 +1380,14 @@ void DrainBridgeCaptureRequests()
 
 		BridgeCaptureResult result;
 		result.ready = true;
+		result.presentSucceeded = presentSucceeded != FALSE;
+		result.frontBufferCaptured = frontBufferCaptured != FALSE;
 		result.succeeded = succeeded != FALSE && requiredBytes > 0 && requiredBytes <= 8u * 1024u * 1024u &&
 			width > 0 && height > 0 && static_cast<uint64_t>(width) * height * 4 == requiredBytes;
 		result.width = result.succeeded ? width : 0;
 		result.height = result.succeeded ? height : 0;
 		result.frameNumber = frameNumber;
+		result.presentResult = presentResult;
 		{
 			std::lock_guard<std::mutex> lock(g_bridgeStateMutex);
 			result.mapName = g_bridgeState.mapName;
@@ -1252,7 +1396,7 @@ void DrainBridgeCaptureRequests()
 		{
 			result.pixels.resize(requiredBytes);
 			result.succeeded = g_active->api->getFrameCapture(*capture, result.pixels.data(), requiredBytes,
-				&requiredBytes, &width, &height, &frameNumber, &succeeded) && succeeded != FALSE;
+				&requiredBytes, &width, &height, &frameNumber, &succeeded, nullptr, nullptr, nullptr) && succeeded != FALSE;
 			if (!result.succeeded)
 				result.pixels.clear();
 		}
@@ -1301,11 +1445,232 @@ void DestroyLoadedModules()
 	// The game owns long-lived worker threads. Runtime DLLs stay loaded for the
 	// process lifetime so those threads can never return into unmapped code.
 }
+
+fs::path CrashArtifactDirectory()
+{
+	wchar_t configured[32768]{};
+	const DWORD configuredLength = GetEnvironmentVariableW(L"KISAK_CRASH_DIRECTORY", configured,
+		static_cast<DWORD>(std::size(configured)));
+	if (configuredLength > 0 && configuredLength < std::size(configured))
+		return fs::path(configured);
+	wchar_t localAppData[32768]{};
+	const DWORD localLength = GetEnvironmentVariableW(L"LOCALAPPDATA", localAppData,
+		static_cast<DWORD>(std::size(localAppData)));
+	if (localLength > 0 && localLength < std::size(localAppData))
+		return fs::path(localAppData) / L"JohnShootsgood" / L"crashes";
+	return fs::temp_directory_path() / L"JohnShootsgood" / L"crashes";
+}
+
+std::string ModulePathForAddress(const DWORD64 address)
+{
+	MEMORY_BASIC_INFORMATION memory{};
+	if (!VirtualQuery(reinterpret_cast<const void *>(static_cast<uintptr_t>(address)), &memory, sizeof(memory))
+		|| !memory.AllocationBase)
+		return {};
+	wchar_t path[32768]{};
+	const DWORD length = GetModuleFileNameW(static_cast<HMODULE>(memory.AllocationBase), path,
+		static_cast<DWORD>(std::size(path)));
+	return length ? fs::path(path).string() : std::string{};
+}
+
+std::vector<std::string> LoadedModuleDescriptions()
+{
+	std::vector<std::string> modules;
+	HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+	if (snapshot == INVALID_HANDLE_VALUE)
+		return modules;
+	MODULEENTRY32W entry{};
+	entry.dwSize = sizeof(entry);
+	if (Module32FirstW(snapshot, &entry))
+	{
+		do
+		{
+			std::ostringstream line;
+			line << "0x" << std::hex << reinterpret_cast<uintptr_t>(entry.modBaseAddr)
+				<< "-0x" << (reinterpret_cast<uintptr_t>(entry.modBaseAddr) + entry.modBaseSize)
+				<< " " << fs::path(entry.szExePath).string();
+			modules.push_back(line.str());
+		} while (Module32NextW(snapshot, &entry));
+	}
+	CloseHandle(snapshot);
+	return modules;
+}
+
+std::vector<std::string> SymbolizedExceptionStack(EXCEPTION_POINTERS *exception)
+{
+	std::vector<std::string> frames;
+	if (!exception || !exception->ContextRecord)
+		return frames;
+	const std::string symbolPath = ExecutableDirectory().string();
+	HANDLE process = GetCurrentProcess();
+	SymSetOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS);
+	if (!SymInitialize(process, symbolPath.c_str(), TRUE))
+		return frames;
+	SymRefreshModuleList(process);
+	CONTEXT context = *exception->ContextRecord;
+	STACKFRAME64 frame{};
+	frame.AddrPC.Offset = context.Eip;
+	frame.AddrPC.Mode = AddrModeFlat;
+	frame.AddrFrame.Offset = context.Ebp;
+	frame.AddrFrame.Mode = AddrModeFlat;
+	frame.AddrStack.Offset = context.Esp;
+	frame.AddrStack.Mode = AddrModeFlat;
+	for (unsigned int index = 0; index < 96; ++index)
+	{
+		if (!StackWalk64(IMAGE_FILE_MACHINE_I386, process, GetCurrentThread(), &frame, &context,
+			nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) || !frame.AddrPC.Offset)
+			break;
+		std::ostringstream line;
+		line << "#" << std::dec << index << " 0x" << std::hex << frame.AddrPC.Offset;
+		char symbolStorage[sizeof(SYMBOL_INFO) + MAX_SYM_NAME]{};
+		auto *symbol = reinterpret_cast<SYMBOL_INFO *>(symbolStorage);
+		symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+		symbol->MaxNameLen = MAX_SYM_NAME;
+		DWORD64 displacement = 0;
+		if (SymFromAddr(process, frame.AddrPC.Offset, &displacement, symbol))
+			line << " " << symbol->Name << "+0x" << std::hex << displacement;
+		IMAGEHLP_LINE64 sourceLine{};
+		sourceLine.SizeOfStruct = sizeof(sourceLine);
+		DWORD sourceDisplacement = 0;
+		if (SymGetLineFromAddr64(process, frame.AddrPC.Offset, &sourceDisplacement, &sourceLine))
+			line << " " << sourceLine.FileName << ":" << std::dec << sourceLine.LineNumber;
+		const std::string module = ModulePathForAddress(frame.AddrPC.Offset);
+		if (!module.empty())
+			line << " [" << module << "]";
+		frames.push_back(line.str());
+	}
+	SymCleanup(process);
+	return frames;
+}
+
+bool WriteDurableCrashArtifact(const fs::path &path, const std::string &contents)
+{
+	HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+		FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
+	if (file == INVALID_HANDLE_VALUE)
+		return false;
+
+	size_t offset = 0;
+	bool succeeded = true;
+	while (offset < contents.size())
+	{
+		const DWORD chunk = static_cast<DWORD>(std::min<size_t>(contents.size() - offset, 0x7fffffff));
+		DWORD written = 0;
+		if (!WriteFile(file, contents.data() + offset, chunk, &written, nullptr) || !written)
+		{
+			succeeded = false;
+			break;
+		}
+		offset += written;
+	}
+	if (!FlushFileBuffers(file))
+		succeeded = false;
+	CloseHandle(file);
+	return succeeded;
+}
+
+LONG WINAPI CaptureUnhandledException(EXCEPTION_POINTERS *exception)
+{
+	try
+	{
+		const fs::path directory = CrashArtifactDirectory();
+		std::error_code error;
+		fs::create_directories(directory, error);
+		if (error)
+			return EXCEPTION_EXECUTE_HANDLER;
+		SYSTEMTIME now{};
+		GetSystemTime(&now);
+		wchar_t stem[96]{};
+		_snwprintf_s(stem, std::size(stem), _TRUNCATE, L"crash-%lu-%04u%02u%02u-%02u%02u%02u-%03u",
+			GetCurrentProcessId(), now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds);
+		const fs::path dumpPath = directory / (std::wstring(stem) + L".dmp");
+		const fs::path reportPath = directory / (std::wstring(stem) + L".json");
+		const fs::path stackPath = directory / (std::wstring(stem) + L".stack.txt");
+		const DWORD code = exception && exception->ExceptionRecord ? exception->ExceptionRecord->ExceptionCode : 0;
+		const DWORD faultingThreadId = GetCurrentThreadId();
+		const DWORD64 address = exception && exception->ExceptionRecord
+			? reinterpret_cast<DWORD64>(exception->ExceptionRecord->ExceptionAddress) : 0;
+		const std::string faultModule = ModulePathForAddress(address);
+		std::ostringstream initialReport;
+		initialReport << "{\"processId\":" << GetCurrentProcessId() << ",\"exceptionCode\":\"0x"
+			<< std::hex << code << "\",\"faultingThreadId\":" << std::dec << faultingThreadId
+			<< ",\"faultAddress\":\"0x" << std::hex << address << "\",\"faultingModule\":\""
+			<< JsonEscape(faultModule) << "\",\"minidumpPath\":\"" << JsonEscape(dumpPath.string())
+			<< "\",\"minidumpWritten\":false,\"stackPath\":\"" << JsonEscape(stackPath.string())
+			<< "\",\"stack\":[],\"modules\":[]}";
+		WriteDurableCrashArtifact(reportPath, initialReport.str());
+		MINIDUMP_EXCEPTION_INFORMATION dumpException{};
+		dumpException.ThreadId = faultingThreadId;
+		dumpException.ExceptionPointers = exception;
+		dumpException.ClientPointers = FALSE;
+		HANDLE dump = CreateFileW(dumpPath.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+			FILE_ATTRIBUTE_NORMAL, nullptr);
+		BOOL dumpWritten = FALSE;
+		if (dump != INVALID_HANDLE_VALUE)
+		{
+			const MINIDUMP_TYPE dumpType = static_cast<MINIDUMP_TYPE>(MiniDumpWithDataSegs | MiniDumpWithHandleData |
+				MiniDumpWithThreadInfo | MiniDumpWithUnloadedModules | MiniDumpWithIndirectlyReferencedMemory |
+				MiniDumpWithFullMemoryInfo);
+			dumpWritten = MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), dump, dumpType,
+				exception ? &dumpException : nullptr, nullptr, nullptr);
+			FlushFileBuffers(dump);
+			CloseHandle(dump);
+		}
+		const auto modules = LoadedModuleDescriptions();
+		const auto frames = SymbolizedExceptionStack(exception);
+		std::ostringstream stack;
+		stack << "Exception code: 0x" << std::hex << code << "\nFaulting thread ID: " << std::dec << faultingThreadId
+			<< "\nFault address: 0x" << std::hex << address
+			<< "\nFaulting module: " << faultModule << "\nMinidump: " << dumpPath.string()
+			<< "\nMinidump written: " << (dumpWritten ? "true" : "false") << "\n\nModules:\n";
+		for (const auto &module : modules)
+			stack << module << "\n";
+		stack << "\nSymbolized exception stack (x86):\n";
+		for (const auto &frame : frames)
+			stack << frame << "\n";
+		WriteDurableCrashArtifact(stackPath, stack.str());
+		std::ostringstream report;
+		report << "{\"processId\":" << GetCurrentProcessId() << ",\"exceptionCode\":\"0x"
+			<< std::hex << code << "\",\"faultingThreadId\":" << std::dec << faultingThreadId
+			<< ",\"faultAddress\":\"0x" << std::hex << address << "\",\"faultingModule\":\""
+			<< JsonEscape(faultModule) << "\",\"minidumpPath\":\"" << JsonEscape(dumpPath.string())
+			<< "\",\"minidumpWritten\":" << (dumpWritten ? "true" : "false")
+			<< ",\"stackPath\":\"" << JsonEscape(stackPath.string()) << "\",\"stack\":[";
+		for (size_t i = 0; i < frames.size(); ++i)
+		{
+			if (i)
+				report << ',';
+			report << '"' << JsonEscape(frames[i]) << '"';
+		}
+		report << "],\"modules\":[";
+		for (size_t i = 0; i < modules.size(); ++i)
+		{
+			if (i)
+				report << ',';
+			report << '"' << JsonEscape(modules[i]) << '"';
+		}
+		report << "]}";
+		WriteDurableCrashArtifact(reportPath, report.str());
+	}
+	catch (...)
+	{
+		OutputDebugStringW(L"KisakCOD: failed to persist native crash artifacts.\n");
+	}
+	return EXCEPTION_EXECUTE_HANDLER;
+}
 }
 
 int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 {
+	SetUnhandledExceptionFilter(CaptureUnhandledException);
 	AddVectoredExceptionHandler(1, DelayLoadFailureProbe);
+	const char *crashTestEnabled = std::getenv("KISAK_CRASH_CAPTURE_SELF_TEST");
+	if (crashTestEnabled && std::strcmp(crashTestEnabled, "1") == 0 &&
+		std::strstr(GetCommandLineA(), "--test-native-crash") != nullptr)
+	{
+		RaiseException(0xE0424A53, EXCEPTION_NONCONTINUABLE, 0, nullptr);
+		return 0;
+	}
 	const fs::path exeDir = ExecutableDirectory();
 	fs::path basePath;
 	fs::path homeRoot;
@@ -1321,14 +1686,20 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		ReportStartupFailure(pathError.empty() ? "KisakCOD Unified could not resolve the configured game-content roots." : pathError);
 		return 1;
 	}
-	g_skipIntroMovies = campaignCoop || _stricmp(initialMap.c_str(), "pel1a") == 0;
-	if (!g_backgroundAutomation)
+	if (!g_mcpSessionToken.empty())
 	{
-		AllocConsole();
-		SetConsoleTitleA("KisakCOD Unified");
-		freopen("CONIN$", "r", stdin);
-		freopen("CONOUT$", "w", stdout);
-		freopen("CONOUT$", "w", stderr);
+		const fs::path sessionCrashDirectory = homeRoot.parent_path() / L"logs";
+		SetEnvironmentVariableW(L"KISAK_CRASH_DIRECTORY", sessionCrashDirectory.c_str());
+	}
+	g_skipIntroMovies = campaignCoop || _stricmp(initialMap.c_str(), "pel1a") == 0;
+	// Background automation means the game window must not take focus; it does
+	// not mean the diagnostic console should be hidden. Initialization shows
+	// the attached console with SW_SHOWNOACTIVATE and enables text selection.
+	std::string consoleError;
+	if (!InitializeInteractiveConsole(consoleError))
+	{
+		ReportStartupFailure("KisakCOD Unified could not attach its live console: " + consoleError);
+		return 1;
 	}
 
 	std::error_code error;

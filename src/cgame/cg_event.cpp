@@ -470,8 +470,12 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                 CG_FireWeapon(localClientNum, cent, event, scr_const.tag_flash_2, 0, &cgameGlob->nextSnap->ps);
                 CG_FireWeapon(localClientNum, cent, event, scr_const.tag_flash_22, 0, &cgameGlob->nextSnap->ps);
                 return;
+#if defined(KISAK_SP) || defined(KISAK_UNIFIED_RUNTIME)
 #ifdef KISAK_SP
-            case EV_BULLET_TRACER: // 0x29
+            case EV_BULLET_TRACER: // CoD4 SP event 0x29
+#else
+            case EV_IW3_BULLET_TRACER: // unified CoD4 campaign extension event
+#endif
                 if (cent->nextState.eventParm || (cg_tracerChance->current.value * 32768.0f > (float)rand()))
                 {
                     CG_SpawnTracer(localClientNum, cent->nextState.lerp.pos.trBase, cent->nextState.lerp.u.turret.gunAngles);
@@ -492,8 +496,26 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                         v88 = CG_PlaySoundAliasByName(localClientNum, v86, cent->nextState.lerp.pos.trBase, v85);
                     else
                         v88 = CG_PlaySoundAliasAsMasterByName(localClientNum, v86, cent->nextState.lerp.pos.trBase, v85);
+                    if (DB_IsIW3CampaignSession()
+                        && Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
+                    {
+                        Com_Printf(CON_CHANNEL_CLIENT,
+                            "IW3 dialogue client event: alias='%s' event=%u entity=%u configIndex=%u origin=(%.1f %.1f %.1f) playback=%d.\n",
+                            v85 && v85[0] ? v85 : "<empty>", event, v86, cent->nextState.eventParm,
+                            cent->nextState.lerp.pos.trBase[0], cent->nextState.lerp.pos.trBase[1],
+                            cent->nextState.lerp.pos.trBase[2], v88);
+                        Com_FlushLogFile(true);
+                    }
+                    // A rejected/missing alias has no playback completion to
+                    // report. Do not turn the sound callback into a fabricated
+                    // zero-length script notification.
                     if (cgArray[0].demoType != DEMO_TYPE_CLIENT)
+                    {
+#if defined(KISAK_UNIFIED_RUNTIME)
+                        if (v88 != SND_PLAYBACKID_NOTPLAYED && v88 != 0)
+#endif
                         SND_AddLengthNotify(v88, (const snd_alias_t *)cent->nextState.number, SndLengthNotify_Script);
+                    }
                     Com_SetSoundAliasSeed(SoundAliasSeed);
                 }
 
@@ -506,7 +528,21 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                         const char *v90 = CL_GetConfigString(localClientNum, cent->nextState.eventParm + CS_SOUNDALIASES);
                         if (v90)
                         {
-                            SND_AddLengthNotify(SND_FindPlaybackId((const snd_alias_t *)cent->nextState.number, v90), (const snd_alias_t *)cent->nextState.number, SndLengthNotify_Script);
+                            const int playbackId = SND_FindPlaybackId((const snd_alias_t *)cent->nextState.number, v90);
+                            if (DB_IsIW3CampaignSession()
+                                && Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
+                            {
+                                Com_Printf(CON_CHANNEL_CLIENT,
+                                    "IW3 dialogue add-notify event: alias='%s' entity=%u playback=%d.\n",
+                                    v90[0] ? v90 : "<empty>", cent->nextState.number, playbackId);
+                                Com_FlushLogFile(true);
+                            }
+#if defined(KISAK_UNIFIED_RUNTIME)
+                            if (playbackId != SND_PLAYBACKID_NOTPLAYED && playbackId != 0)
+                                SND_AddLengthNotify(playbackId, (const snd_alias_t *)cent->nextState.number, SndLengthNotify_Script);
+#else
+                            SND_AddLengthNotify(playbackId, (const snd_alias_t *)cent->nextState.number, SndLengthNotify_Script);
+#endif
                         }
                     }
                 }

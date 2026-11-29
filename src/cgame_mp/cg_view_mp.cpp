@@ -23,10 +23,12 @@
 #include <game_mp/g_main_mp.h>
 #include <database/db_t4_oat_adapter.h>
 #include <gfx_d3d/r_t4_preview.h>
+#include <xanim/xanim.h>
 #include <cmath>
+#include <cstring>
 
-TestEffect s_testEffect[1];
-ClientViewParams clientViewParamsArray[1][1];
+TestEffect s_testEffect[MAX_LOCAL_CLIENTS];
+ClientViewParams clientViewParamsArray[1][MAX_LOCAL_CLIENTS];
 
 const dvar_t *cg_heliKillCamDist;
 const dvar_t *cg_heliKillCamFov;
@@ -49,68 +51,115 @@ struct T4ScriptBlurState
     bool active;
 };
 
-static T4ScriptBlurState s_t4ScriptBlur{};
+static T4ScriptBlurState s_t4ScriptBlur[2]{};
+
+static void CG_CargoAppendActiveAnimLeaves(
+    const XAnimTree_s *tree,
+    uint32_t infoIndex,
+    char *description,
+    size_t descriptionSize,
+    unsigned int depth,
+    unsigned int *leafCount)
+{
+    if (!tree || !tree->anims || !infoIndex || infoIndex >= 4096 || depth >= 16 || *leafCount >= 4)
+        return;
+
+    XAnimInfo *info = GetAnimInfo(infoIndex);
+    if (!info->inuse)
+        return;
+    if (info->children)
+    {
+        for (uint32_t childIndex = info->children; childIndex && *leafCount < 4;)
+        {
+            if (childIndex >= 4096)
+                break;
+            XAnimInfo *child = GetAnimInfo(childIndex);
+            const uint32_t nextChildIndex = child->next;
+            CG_CargoAppendActiveAnimLeaves(
+                tree, childIndex, description, descriptionSize, depth + 1, leafCount);
+            childIndex = nextChildIndex;
+        }
+        return;
+    }
+
+    if (info->state.weight <= 0.0001f || info->animIndex >= tree->anims->size)
+        return;
+
+    const char *animName = XAnimGetAnimName(tree->anims, info->animIndex);
+    if (!animName)
+        animName = "<unnamed>";
+    const size_t used = std::strlen(description);
+    if (used < descriptionSize)
+    {
+        Com_sprintf(description + used, (int)(descriptionSize - used), "%s%s@%.3f(w%.2f)",
+            *leafCount ? "," : "", animName, info->state.currentAnimTime, info->state.weight);
+        ++*leafCount;
+    }
+}
 
 void CG_T4ResetScriptBlur(int32_t localClientNum)
 {
-    iassert(localClientNum == 0);
-    s_t4ScriptBlur = {};
+    iassert(localClientNum >= 0 && localClientNum < 2);
+    s_t4ScriptBlur[localClientNum] = {};
 }
 
 float CG_T4GetScriptBlurRadius(int32_t localClientNum)
 {
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < 2);
     if (!DB_IsT4CoopSession())
         return 0.0f;
 
-    if (!s_t4ScriptBlur.active)
-        return s_t4ScriptBlur.currentRadius;
+    T4ScriptBlurState &blur = s_t4ScriptBlur[localClientNum];
+
+    if (!blur.active)
+        return blur.currentRadius;
 
     const int32_t time = CG_GetLocalClientGlobals(localClientNum)->time;
-    if (time >= s_t4ScriptBlur.endTime)
+    if (time >= blur.endTime)
     {
-        s_t4ScriptBlur.currentRadius = s_t4ScriptBlur.targetRadius;
-        s_t4ScriptBlur.active = false;
-        s_t4ScriptBlur.priority = 0;
-        return s_t4ScriptBlur.currentRadius;
+        blur.currentRadius = blur.targetRadius;
+        blur.active = false;
+        blur.priority = 0;
+        return blur.currentRadius;
     }
 
-    if (time <= s_t4ScriptBlur.startTime)
+    if (time <= blur.startTime)
     {
-        s_t4ScriptBlur.currentRadius = s_t4ScriptBlur.startRadius;
-        return s_t4ScriptBlur.currentRadius;
+        blur.currentRadius = blur.startRadius;
+        return blur.currentRadius;
     }
 
-    const float fraction = static_cast<float>(time - s_t4ScriptBlur.startTime)
-        / static_cast<float>(s_t4ScriptBlur.endTime - s_t4ScriptBlur.startTime);
-    s_t4ScriptBlur.currentRadius = s_t4ScriptBlur.startRadius
-        + (s_t4ScriptBlur.targetRadius - s_t4ScriptBlur.startRadius) * fraction;
-    return s_t4ScriptBlur.currentRadius;
+    const float fraction = static_cast<float>(time - blur.startTime)
+        / static_cast<float>(blur.endTime - blur.startTime);
+    blur.currentRadius = blur.startRadius
+        + (blur.targetRadius - blur.startRadius) * fraction;
+    return blur.currentRadius;
 }
 
 void CG_T4SetScriptBlur(int32_t localClientNum, int32_t durationMilliseconds, float blurRadius, int32_t priority)
 {
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < 2);
     if (!DB_IsT4CoopSession() || durationMilliseconds < 0 || !std::isfinite(blurRadius) || blurRadius < 0.0f
         || priority < 0 || priority > 2)
         return;
 
+    T4ScriptBlurState &blur = s_t4ScriptBlur[localClientNum];
     const float currentRadius = CG_T4GetScriptBlurRadius(localClientNum);
-    if (priority < s_t4ScriptBlur.priority)
+    if (priority < blur.priority)
         return;
 
     cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
-    s_t4ScriptBlur.startRadius = currentRadius;
-    s_t4ScriptBlur.targetRadius = blurRadius;
-    s_t4ScriptBlur.currentRadius = currentRadius;
-    s_t4ScriptBlur.startTime = cgameGlob->time;
-    s_t4ScriptBlur.endTime = cgameGlob->time + durationMilliseconds;
-    s_t4ScriptBlur.priority = priority;
-    s_t4ScriptBlur.active = durationMilliseconds > 0;
-    if (!s_t4ScriptBlur.active)
+    blur.startRadius = currentRadius;
+    blur.targetRadius = blurRadius;
+    blur.currentRadius = currentRadius;
+    blur.startTime = cgameGlob->time;
+    blur.endTime = cgameGlob->time + durationMilliseconds;
+    blur.priority = priority;
+    blur.active = durationMilliseconds > 0;
+    if (!blur.active)
     {
-        s_t4ScriptBlur.currentRadius = blurRadius;
-        s_t4ScriptBlur.priority = 0;
+        blur.currentRadius = blurRadius;
+        blur.priority = 0;
     }
 }
 
@@ -143,8 +192,8 @@ const dvar_t *cg_airstrikeKillCamNearBlurEnd;
 
 void __cdecl TRACK_cg_view()
 {
-    track_static_alloc_internal(s_testEffect, 84, "s_testEffect", 9);
-    track_static_alloc_internal(clientViewParamsArray, 16, "clientViewParamsArray", 10);
+    track_static_alloc_internal(s_testEffect, sizeof(s_testEffect), "s_testEffect", 9);
+    track_static_alloc_internal(clientViewParamsArray, sizeof(clientViewParamsArray), "clientViewParamsArray", 10);
 }
 
 static void CG_RefreshT4CoopMaterialsAndEffects(int localClientNum, int time)
@@ -789,11 +838,122 @@ void __cdecl CG_CalcViewValues(int32_t localClientNum)
             cgameGlob->refdef.viewaxis,
             cgameGlob->refdef.tanHalfFovY);
     }
+    if (localClientNum == 0 && DB_IsIW3CampaignSession()
+        && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+    {
+        static int nextCampaignCameraLogTime = 0;
+        if (cgameGlob->time >= nextCampaignCameraLogTime)
+        {
+            nextCampaignCameraLogTime = cgameGlob->time + 2500;
+            centity_s *cameraEnt = CG_GetEntity(localClientNum, 2031);
+            DObj_s *cameraObj = cameraEnt->nextValid
+                ? Com_GetClientDObj(cameraEnt->nextState.number, localClientNum)
+                : nullptr;
+            float tagPlayerOrigin[3]{};
+            const bool hasTagPlayer = cameraObj
+                && CG_DObjGetWorldTagPos(&cameraEnt->pose, cameraObj, scr_const.tag_player, tagPlayerOrigin);
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Crew Expendable rendered camera: time %d pm_type %d player [%.1f %.1f %.1f] view [%.1f %.1f %.1f] angles [%.1f %.1f %.1f] viewlocked 0x%x entity %u; cameraEntity 2031 valid %u type %u model %u flags 0x%x pose [%.1f %.1f %.1f] DObj %s tag_player %s [%.1f %.1f %.1f].\n",
+                cgameGlob->time, cgameGlob->predictedPlayerState.pm_type,
+                cgameGlob->predictedPlayerState.origin[0], cgameGlob->predictedPlayerState.origin[1],
+                cgameGlob->predictedPlayerState.origin[2], cgameGlob->refdef.vieworg[0],
+                cgameGlob->refdef.vieworg[1], cgameGlob->refdef.vieworg[2],
+                cgameGlob->refdefViewAngles[0], cgameGlob->refdefViewAngles[1],
+                cgameGlob->refdefViewAngles[2], cgameGlob->predictedPlayerState.eFlags & 0x300,
+                cgameGlob->predictedPlayerState.viewlocked_entNum, cameraEnt->nextValid ? 1u : 0u,
+                cameraEnt->nextState.eType, cameraEnt->nextState.index.brushmodel,
+                cameraEnt->nextState.lerp.eFlags,
+                cameraEnt->pose.origin[0], cameraEnt->pose.origin[1], cameraEnt->pose.origin[2],
+                cameraObj ? "present" : "missing", hasTagPlayer ? "present" : "missing",
+                tagPlayerOrigin[0], tagPlayerOrigin[1], tagPlayerOrigin[2]);
+        }
+    }
+    if (localClientNum == 0 && DB_IsIW3CampaignSession()
+        && !I_stricmp(Dvar_GetString("mapname"), "cargoship")
+        && Dvar_GetBool("iw3_campaignMotionDiagnostics"))
+    {
+        static int nextCargoMotionSampleTime = 0;
+        if (cgameGlob->time >= nextCargoMotionSampleTime
+            && cgameGlob->snap && cgameGlob->nextSnap)
+        {
+            nextCargoMotionSampleTime = cgameGlob->time + 1000;
+            const int snapTime = cgameGlob->snap->serverTime;
+            const int nextSnapTime = cgameGlob->nextSnap->serverTime;
+            const int snapshotSpan = nextSnapTime - snapTime;
+            const float interpolation = snapshotSpan > 0
+                ? (float)(cgameGlob->time - snapTime) / (float)snapshotSpan
+                : 0.0f;
+            centity_s *cameraEnt = CG_GetEntity(localClientNum, 2031);
+            DObj_s *cameraObj = cameraEnt->nextValid
+                ? Com_GetClientDObj(cameraEnt->nextState.number, localClientNum)
+                : nullptr;
+            float tagPlayerOrigin[3]{};
+            float playerCameraDelta[3]{};
+            const bool hasTagPlayer = cameraObj
+                && CG_DObjGetWorldTagPos(&cameraEnt->pose, cameraObj, scr_const.tag_player, tagPlayerOrigin);
+            float playerCameraDistance = -1.0f;
+            if (hasTagPlayer)
+            {
+                Vec3Sub(cgameGlob->predictedPlayerState.origin, tagPlayerOrigin, playerCameraDelta);
+                playerCameraDistance = Vec3Length(playerCameraDelta);
+            }
+            centity_s *heliEnt = CG_GetEntity(localClientNum, 2030);
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Cargo motion t=%d snap=%d..%d span=%d interp=%.3f frameMs=%d psSnap=[%.1f %.1f %.1f] psNext=[%.1f %.1f %.1f] player=[%.1f %.1f %.1f] view=[%.1f %.1f %.1f] camera2031=%s tag_player=%s[%.1f %.1f %.1f] playerTagDist=%.2f heli2030=%s[%.1f %.1f %.1f].\n",
+                cgameGlob->time, snapTime, nextSnapTime, snapshotSpan,
+                interpolation, cgameGlob->frametime,
+                cgameGlob->snap->ps.origin[0], cgameGlob->snap->ps.origin[1],
+                cgameGlob->snap->ps.origin[2], cgameGlob->nextSnap->ps.origin[0],
+                cgameGlob->nextSnap->ps.origin[1], cgameGlob->nextSnap->ps.origin[2],
+                cgameGlob->predictedPlayerState.origin[0], cgameGlob->predictedPlayerState.origin[1],
+                cgameGlob->predictedPlayerState.origin[2], cgameGlob->refdef.vieworg[0],
+                cgameGlob->refdef.vieworg[1], cgameGlob->refdef.vieworg[2],
+                cameraObj ? "present" : "missing", hasTagPlayer ? "present" : "missing",
+                tagPlayerOrigin[0], tagPlayerOrigin[1], tagPlayerOrigin[2], playerCameraDistance,
+                heliEnt->nextValid ? "present" : "missing", heliEnt->pose.origin[0],
+                heliEnt->pose.origin[1], heliEnt->pose.origin[2]);
+
+            for (unsigned int i = 0; i < 7; ++i)
+            {
+                const unsigned int entnum = 2021 + i;
+                centity_s *crewEnt = CG_GetEntity(localClientNum, entnum);
+                DObj_s *serverObj = com_sv_running && com_sv_running->current.enabled
+                    ? Com_GetServerDObj(entnum)
+                    : nullptr;
+                DObj_s *clientObj = crewEnt->nextValid
+                    ? Com_GetClientDObj(entnum, localClientNum)
+                    : nullptr;
+                XAnimTree_s *serverTree = serverObj ? DObjGetTree(serverObj) : nullptr;
+                XAnimTree_s *clientTree = clientObj ? DObjGetTree(clientObj) : nullptr;
+                char serverAnimNames[256]{};
+                char clientAnimNames[256]{};
+                unsigned int serverLeafCount = 0;
+                unsigned int clientLeafCount = 0;
+                if (serverTree)
+                    CG_CargoAppendActiveAnimLeaves(serverTree, serverTree->children,
+                        serverAnimNames, sizeof(serverAnimNames), 0, &serverLeafCount);
+                if (clientTree)
+                    CG_CargoAppendActiveAnimLeaves(clientTree, clientTree->children,
+                        clientAnimNames, sizeof(clientAnimNames), 0, &clientLeafCount);
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "Cargo crew %u valid=%u type=%u posType=%u current=[%.1f %.1f %.1f] next=[%.1f %.1f %.1f] rendered=[%.1f %.1f %.1f] serverClips=%s clientClips=%s.\n",
+                    entnum, crewEnt->nextValid ? 1u : 0u, crewEnt->nextState.eType,
+                    crewEnt->nextState.lerp.pos.trType,
+                    crewEnt->currentState.pos.trBase[0], crewEnt->currentState.pos.trBase[1],
+                    crewEnt->currentState.pos.trBase[2], crewEnt->nextState.lerp.pos.trBase[0],
+                    crewEnt->nextState.lerp.pos.trBase[1], crewEnt->nextState.lerp.pos.trBase[2],
+                    crewEnt->pose.origin[0], crewEnt->pose.origin[1], crewEnt->pose.origin[2],
+                    serverAnimNames[0] ? serverAnimNames : "<none>",
+                    clientAnimNames[0] ? clientAnimNames : "<none>");
+            }
+        }
+    }
 }
 
 void __cdecl CG_OffsetThirdPersonView(cg_s *cgameGlob)
 {
     float scale; // [esp+0h] [ebp-80h]
+    float thirdPersonAngle;
     float v2; // [esp+Ch] [ebp-74h]
     float v3; // [esp+10h] [ebp-70h]
     float v4; // [esp+18h] [ebp-68h]
@@ -827,7 +987,23 @@ void __cdecl CG_OffsetThirdPersonView(cg_s *cgameGlob)
     view[2] = cgameGlob->refdef.vieworg[2];
     view[2] = view[2] + 8.0;
     viewAngles[0] = viewAngles[0] * 0.5;
-    viewAngles[1] = viewAngles[1] - cg_thirdPersonAngle->current.value;
+    thirdPersonAngle = cg_thirdPersonAngle->current.value;
+    if (DB_IsIW3CampaignSession()
+        && iw3_campaign_thirdPerson->current.enabled
+        && cgameGlob->predictedPlayerState.pm_type < PM_DEAD)
+    {
+        thirdPersonAngle = 0.0f;
+        float adsFraction = cgameGlob->predictedPlayerState.fWeaponPosFrac;
+        if (adsFraction < 0.0f)
+            adsFraction = 0.0f;
+        else if (adsFraction > 1.0f)
+            adsFraction = 1.0f;
+
+        // Reuse the native angle offset and blend it with the existing ADS fraction.
+        // The default non-ADS view stays centered; ADS moves the camera 15 degrees.
+        thirdPersonAngle += 15.0f * adsFraction;
+    }
+    viewAngles[1] = viewAngles[1] - thirdPersonAngle;
     AngleVectors(viewAngles, forward, right, up);
     scale = -cg_thirdPersonRange->current.value;
     Vec3Mad(view, scale, forward, view);
@@ -990,6 +1166,18 @@ void __cdecl CG_OffsetFirstPersonView(cg_s *cgameGlob)
             cgameGlob->predictedPlayerState.leanf,
             16.0,
             20.0);
+        const playerState_s &ps = cgameGlob->predictedPlayerState;
+        if (ps.groundTiltAngles[0] != 0.0f || ps.groundTiltAngles[1] != 0.0f
+            || ps.groundTiltAngles[2] != 0.0f)
+        {
+            mat3x3 groundAxis;
+            mat3x3 viewAxis;
+            mat3x3 tiltedAxis;
+            AnglesToAxis(ps.groundTiltAngles, groundAxis);
+            AnglesToAxis(cgameGlob->refdefViewAngles, viewAxis);
+            MatrixMultiply(viewAxis, groundAxis, tiltedAxis);
+            AxisToAngles(tiltedAxis, cgameGlob->refdefViewAngles);
+        }
         if (cgameGlob->refdef.vieworg[2] < cgameGlob->predictedPlayerState.origin[2] + 8.0)
             cgameGlob->refdef.vieworg[2] = cgameGlob->predictedPlayerState.origin[2] + 8.0;
     }
@@ -1319,7 +1507,9 @@ void __cdecl CG_UpdateThirdPerson(int32_t localClientNum)
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
-    v1 = cg_thirdPerson->current.enabled || cgameGlob->nextSnap->ps.pm_type >= PM_DEAD;
+    v1 = cg_thirdPerson->current.enabled
+        || (DB_IsIW3CampaignSession() && iw3_campaign_thirdPerson->current.enabled)
+        || cgameGlob->nextSnap->ps.pm_type >= PM_DEAD;
     cgameGlob->renderingThirdPerson = v1;
     if (CG_VehLocalClientDriving(localClientNum))
         cgameGlob->renderingThirdPerson = 1;
@@ -1344,36 +1534,15 @@ bool __cdecl CG_KillCamEntityEnabled(int32_t localClientNum)
 
 const ClientViewParams *__cdecl CG_GetLocalClientViewParams(int32_t localClientNum)
 {
-    int32_t activeClientCountArrayIndex; // [esp+0h] [ebp-8h]
-    int32_t activeClientIndex; // [esp+4h] [ebp-4h]
-
-    activeClientIndex = CL_LocalActiveIndexFromClientNum(localClientNum);
-    activeClientCountArrayIndex = CL_GetLocalClientActiveCount() - 1;
-    if (activeClientIndex)
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
         MyAssertHandler(
             ".\\cgame_mp\\cg_view_mp.cpp",
             1323,
             0,
-            "activeClientIndex doesn't index ARRAY_COUNT( clientViewParamsArray[0] )\n\t%i not in [0, %i)",
-            activeClientIndex,
-            1);
-    if (activeClientCountArrayIndex)
-        MyAssertHandler(
-            ".\\cgame_mp\\cg_view_mp.cpp",
-            1324,
-            0,
-            "activeClientCountArrayIndex doesn't index ARRAY_COUNT( clientViewParamsArray )\n\t%i not in [0, %i)",
-            activeClientCountArrayIndex,
-            1);
-    if (activeClientIndex > activeClientCountArrayIndex)
-        MyAssertHandler(
-            ".\\cgame_mp\\cg_view_mp.cpp",
-            1325,
-            0,
-            "activeClientIndex <= activeClientCountArrayIndex\n\t%i, %i",
-            activeClientIndex,
-            activeClientCountArrayIndex);
-    return &clientViewParamsArray[activeClientCountArrayIndex][activeClientIndex];
+            "localClientNum doesn't index client view parameters\n\t%i not in [0, %i)",
+            localClientNum,
+            MAX_LOCAL_CLIENTS);
+    return &clientViewParamsArray[0][localClientNum];
 }
 
 void __cdecl CG_UpdateViewOffset(int32_t localClientNum)
@@ -1445,9 +1614,15 @@ int32_t __cdecl CG_DrawActiveFrame(
 
     prevState = 0;
     iassert(Sys_IsMainThread());
+    iassert(localClientNum >= 0 && localClientNum < 2);
+    cg_activeLocalClientNum = localClientNum;
     
     R_ClearScene(localClientNum);
-    FX_BeginUpdate(localClientNum);
+    // FX simulation and its scratch pools are shared. Begin the mark/effect
+    // frame once on the primary client; the bot CGame still builds its scene
+    // from the shared effects at its own camera.
+    if (!CL_IsCampaignBotViewActive(localClientNum))
+        FX_BeginUpdate(localClientNum);
     CG_SetCollWorldLocalClientNum(localClientNum);
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
@@ -1462,7 +1637,8 @@ int32_t __cdecl CG_DrawActiveFrame(
     cgameGlob->frametime = cgameGlob->time - cgameGlob->oldTime;
     if (cgameGlob->frametime < 0)
     {
-        FX_RewindTo(localClientNum, cgameGlob->time);
+        if (!CL_IsCampaignBotViewActive(localClientNum))
+            FX_RewindTo(localClientNum, cgameGlob->time);
         cgameGlob->frametime = 0;
         cgameGlob->oldTime = cgameGlob->time;
     }
@@ -1503,11 +1679,13 @@ int32_t __cdecl CG_DrawActiveFrame(
                 cgameGlob->refdef.vieworg[2] = cgameGlob->refdef.viewOffset[2];
                 cgameGlob->refdef.time = cgameGlob->time;
                 R_SetLodOrigin(&cgameGlob->refdef);
-                FX_SetNextUpdateTime(localClientNum, cgameGlob->time);
+                if (!CL_IsCampaignBotViewActive(localClientNum))
+                    FX_SetNextUpdateTime(localClientNum, cgameGlob->time);
                 R_T4Preview_UpdateEffects(localClientNum, cgameGlob->time);
                 CG_RefreshT4CoopMaterialsAndEffects(localClientNum, cgameGlob->time);
                 FX_FillUpdateCmd(localClientNum, &fxUpdateCmd);
-                R_UpdateNonDependentEffects(&fxUpdateCmd);
+                if (!CL_IsCampaignBotViewActive(localClientNum))
+                    R_UpdateNonDependentEffects(&fxUpdateCmd);
                 cgs = CG_GetLocalClientStaticGlobals(localClientNum);
                 if (cgameGlob->snap->ps.shellshockIndex)
                 {
@@ -1563,7 +1741,8 @@ int32_t __cdecl CG_DrawActiveFrame(
                     cgameGlob->kickAngles[2] = 0.0;
                 }
                 CL_SyncGpu(0);
-                CL_Input(localClientNum);
+                if (!CL_IsCampaignBotViewActive(localClientNum))
+                    CL_Input(localClientNum);
                 KISAK_NULLSUB();
                 CG_PredictPlayerState(localClientNum);
                 KISAK_NULLSUB();
@@ -1574,11 +1753,14 @@ int32_t __cdecl CG_DrawActiveFrame(
                 zfara = R_GetFarPlaneDist();
                 FX_SetNextUpdateCamera(localClientNum, &cgameGlob->refdef, zfara);
                 R_UpdateSpotLightEffect(&fxUpdateCmd);
-                SND_SetListener(
-                    localClientNum,
-                    cgameGlob->nextSnap->ps.clientNum,
-                    cgameGlob->refdef.vieworg,
-                    cgameGlob->refdef.viewaxis);
+                // Player 1 remains the single shared-audio listener while
+                // Player 2's view renders from the bot's server snapshot.
+                if (!CL_IsCampaignBotViewActive(localClientNum))
+                    SND_SetListener(
+                        localClientNum,
+                        cgameGlob->nextSnap->ps.clientNum,
+                        cgameGlob->refdef.vieworg,
+                        cgameGlob->refdef.viewaxis);
                 extern bool g_t4ViewModelHidden;
                 if (!DB_IsT4CoopSession() || !g_t4ViewModelHidden)
                     CG_AddViewWeapon(localClientNum);
@@ -1663,7 +1845,7 @@ void __cdecl CG_UpdateTestFX(int32_t localClientNum)
 {
     if (s_testEffect[localClientNum].respawnTime >= 1)
     {
-        if (CG_GetLocalClientGlobals(0)->time > s_testEffect[localClientNum].respawnTime + s_testEffect[localClientNum].time)
+        if (CG_GetLocalClientGlobals(localClientNum)->time > s_testEffect[localClientNum].respawnTime + s_testEffect[localClientNum].time)
             CG_PlayTestFx(localClientNum);
     }
 }

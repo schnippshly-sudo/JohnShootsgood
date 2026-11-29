@@ -14,6 +14,12 @@ threat_bias_t g_threatBias;
 int g_skipDebugString;
 char g_threatDebugStrings[10][64];
 
+bool __fastcall Actor_IsSuppressed(actor_s *self)
+{
+    iassert(self);
+    return self->suppressionStartTime > 0;
+}
+
 static const float AI_THREAT_DISTANCE_RATE = (float)(1.0 / (float)(2500.0 * 2500.0)) * 5000.0;
 
 const char *g_threatDebugLabels[10] =
@@ -29,6 +35,21 @@ const char *g_threatDebugLabels[10] =
   "Dist",
   "Scariness"
 };
+
+void __cdecl Actor_CanAttackAll(actor_s *self)
+{
+    const team_t enemyTeam = Sentient_EnemyTeam(self->sentient->eTeam);
+    if (enemyTeam == TEAM_FREE)
+        return;
+
+    const int enemyTeamMask = 1 << enemyTeam;
+    for (sentient_s *enemy = Sentient_FirstSentient(enemyTeamMask);
+        enemy;
+        enemy = Sentient_NextSentient(enemy, enemyTeamMask))
+    {
+        self->sentientInfo[enemy - level.sentients].attackTime = 0;
+    }
+}
 
 
 bool __fastcall Actor_CheckIgnore(sentient_s *self, sentient_s *enemy)
@@ -934,6 +955,17 @@ void __fastcall Actor_SetPotentialThreat(potential_threat_t *self, float yaw)
 void __fastcall Actor_ClearPotentialThreat(potential_threat_t *self)
 {
     self->isEnabled = 0;
+}
+
+bool __cdecl Actor_GetPotentialThreat(const potential_threat_t *self, float *potentialThreatDir)
+{
+    if (self->isEnabled)
+    {
+        potentialThreatDir[0] = self->direction[0];
+        potentialThreatDir[1] = self->direction[1];
+    }
+
+    return self->isEnabled;
 }
 
 void __cdecl Actor_PotentialThreat_Debug(actor_s *self)

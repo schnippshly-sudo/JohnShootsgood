@@ -17,6 +17,8 @@ actor_s *__fastcall Actor_Get(scr_entref_t entref);
 void __fastcall Actor_StartArrivalState(actor_s *self, ai_state_t newState);
 void __cdecl ActorCmd_StartTraverseArrival(scr_entref_t entref);
 void __cdecl ActorCmd_Melee(scr_entref_t entref);
+bool __cdecl ActorCmd_CheckGrenadeThrowToss(
+    actor_s *self, const float *start, const float *target, const char *method, float *velocity);
 void __cdecl ActorCmd_ReacquireStep(scr_entref_t entref);
 void __cdecl ActorCmd_FindReacquireNode(scr_entref_t entref);
 void __cdecl ActorCmd_GetReacquireNode(scr_entref_t entref);

@@ -1,0 +1,5 @@
+.sympath C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+.reload /f /n
+~* kv
+!locks
+qd

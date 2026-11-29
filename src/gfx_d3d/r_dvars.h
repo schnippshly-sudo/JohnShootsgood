@@ -85,6 +85,7 @@ extern const dvar_t *r_lodBiasSkinned;
 extern const dvar_t *r_portalBevels;
 extern const dvar_t *r_brightness;
 extern const dvar_t *r_drawWorld;
+extern const dvar_t *r_diagForceWorldTextureBind;
 extern const dvar_t *r_drawPrimHistogram;
 extern const dvar_t *r_debugLineWidth;
 extern const dvar_t *r_smp_worker;

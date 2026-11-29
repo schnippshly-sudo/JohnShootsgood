@@ -174,6 +174,28 @@ void __cdecl PM_playerTrace(
 {
     pmoveHandlers[pm->handler].trace(results, start, mins, maxs, end, passEntityNum, contentMask);
 
+#ifdef KISAK_MP
+    const dvar_t *collisionDiagnostics = Dvar_FindVar("iw3_campaignPlayerCollisionDiagnostics");
+    if (collisionDiagnostics && collisionDiagnostics->current.enabled
+        && (results->contents & (CONTENTS_ACTOR | CONTENTS_VEHICLE | CONTENTS_PLAYER)) != 0
+        && (results->fraction < 1.0f || results->startsolid || results->allsolid))
+    {
+        static int nextCollisionLogTime[2] = { 0, 0 };
+        const unsigned int handler = pm->handler < 2 ? pm->handler : 0;
+        const int sampleTime = pm->ps ? pm->ps->commandTime : 0;
+        if (sampleTime >= nextCollisionLogTime[handler])
+        {
+            nextCollisionLogTime[handler] = sampleTime + 250;
+            Com_Printf(CON_CHANNEL_DONT_FILTER,
+                "Campaign player collision trace: handler=%u client=%d pass=%d hit=%u mask=0x%x contents=0x%x fraction=%.3f startsolid=%d allsolid=%d start=[%.1f %.1f %.1f] end=[%.1f %.1f %.1f].\n",
+                handler, pm->ps ? pm->ps->clientNum : -1, passEntityNum,
+                Trace_GetEntityHitId(results), contentMask, results->contents,
+                results->fraction, results->startsolid, results->allsolid,
+                start[0], start[1], start[2], end[0], end[1], end[2]);
+        }
+    }
+#endif
+
     if (results->startsolid &&
         (results->contents & MASK_CHARACTER) != 0)
     {
@@ -570,7 +592,11 @@ void __cdecl PM_UpdateLean(
     int32_t leaning = 0; // [esp+90h] [ebp-4h]
 
     // Patched from 1.7
-#ifdef KISAK_MP
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+    if ((cmd->buttons & (BUTTON_LEAN_LEFT | BUTTON_LEAN_RIGHT)) != 0
+        && (ps->pm_flags & PMF_FROZEN) == 0
+        && (ps->pm_flags & PMF_SCRIPT_NO_LEAN) == 0)
+#elif KISAK_MP
     if ((cmd->buttons & (BUTTON_LEAN_LEFT | BUTTON_LEAN_RIGHT)) != 0 && (ps->pm_flags & PMF_FROZEN) == 0)
 #elif KISAK_SP
 	if ((cmd->buttons & (BUTTON_LEAN_LEFT | BUTTON_LEAN_RIGHT)) != 0 && (ps->pm_flags & PMF_FROZEN) == 0 && (ps->pm_flags & PMF_SCRIPT_NO_LEAN) == 0)

@@ -155,13 +155,30 @@ static void CMD_VEH_AttachPath_Campaign(scr_entref_t entref)
 {
     gentity_s *ent = GScr_GetVehicle(entref);
     scr_vehicle_s *vehicle = ent->scr_vehicle;
+    const vehicle_info_t *info = &s_vehicleInfos[vehicle->infoIdx];
     const int16_t nodeIndex = static_cast<int16_t>(GScr_GetVehicleNodeIndex(0));
     G_VehSetUpPathPos(&vehicle->pathPos, nodeIndex);
     Vec3Copy(vehicle->pathPos.origin, vehicle->phys.origin);
     Vec3Copy(vehicle->pathPos.angles, vehicle->phys.angles);
+    VEH_SetPosition(ent, vehicle->phys.origin, vehicle->phys.angles);
+    // CoD4 SP refreshes the wheel contact heights at the authored path
+    // position before grounding driveable vehicles. MP has four wheel slots
+    // (rather than SP's six), so use the actual unified-runtime layout.
+    for (int wheel = 0; wheel < 4; ++wheel)
+    {
+        const int boneIndex = vehicle->boneIndex.wheel[wheel];
+        if (boneIndex >= 0)
+        {
+            float wheelOrigin[3];
+            G_DObjGetWorldBoneIndexPos(ent, boneIndex, wheelOrigin);
+            vehicle->phys.wheelZPos[wheel] = wheelOrigin[2];
+        }
+    }
+    if (info->type == VEH_WHEELS_4 || info->type == VEH_TANK)
+        VEH_GroundPlant(ent, 0, 0.05f);
+    VEH_SetPosition(ent, vehicle->phys.origin, vehicle->phys.angles);
     Vec3Copy(vehicle->phys.origin, vehicle->phys.prevOrigin);
     Vec3Copy(vehicle->phys.angles, vehicle->phys.prevAngles);
-    VEH_SetPosition(ent, vehicle->phys.origin, vehicle->phys.angles);
 }
 
 static void CMD_VEH_StartPath_Campaign(scr_entref_t entref)
@@ -184,13 +201,32 @@ static void CMD_VEH_DontInterpolate_Campaign(scr_entref_t entref)
 
 static void CMD_VEH_GetAttachPos_Campaign(scr_entref_t entref)
 {
-    GScr_GetVehicle(entref);
+    gentity_s *ent = GScr_GetVehicle(entref);
+    const scr_vehicle_s *vehicle = ent->scr_vehicle;
+    const vehicle_info_t *info = &s_vehicleInfos[vehicle->infoIdx];
     vehicle_pathpos_t pathPos{};
+    vehicle_physic_t candidatePhys = vehicle->phys;
     G_VehSetUpPathPos(&pathPos, static_cast<int16_t>(GScr_GetVehicleNodeIndex(0)));
+    Vec3Copy(pathPos.origin, candidatePhys.origin);
+    Vec3Copy(pathPos.angles, candidatePhys.angles);
+    // Match the SP query semantics: use the authored path pose, refresh wheel
+    // contacts, then ground only drivable vehicles without changing live state.
+    for (int wheel = 0; wheel < 6; ++wheel)
+    {
+        const int boneIndex = vehicle->boneIndex.wheel[wheel];
+        if (boneIndex >= 0)
+        {
+            float wheelOrigin[3];
+            G_DObjGetWorldBoneIndexPos(ent, boneIndex, wheelOrigin);
+            candidatePhys.wheelZPos[wheel] = wheelOrigin[2];
+        }
+    }
+    if (info->type == VEH_WHEELS_4 || info->type == VEH_TANK)
+        VEH_GroundPlantForPhysics(ent, &candidatePhys, 0, 0.05f);
     Scr_MakeArray();
-    Scr_AddVector(pathPos.origin);
+    Scr_AddVector(candidatePhys.origin);
     Scr_AddArray();
-    Scr_AddVector(pathPos.angles);
+    Scr_AddVector(candidatePhys.angles);
     Scr_AddArray();
 }
 

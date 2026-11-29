@@ -2,6 +2,11 @@
 #include <game_mp/g_main_mp.h>
 #include "../game_mp/actor_mp.h"
 
+void __fastcall Actor_Generic_Finish(actor_s *, ai_state_t)
+{
+    // CoD4 SP's generic finish handler is intentionally empty.
+}
+
 void __fastcall Actor_Generic_Suspend(actor_s *self, ai_state_t eNextState)
 {
     PROF_SCOPED("genericsuspend");

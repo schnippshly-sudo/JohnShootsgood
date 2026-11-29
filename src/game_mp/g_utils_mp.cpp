@@ -4,6 +4,7 @@
 
 #include <universal/q_shared.h>
 #include "g_utils_mp.h"
+#include "g_targets_mp.h"
 #include "g_animscripted_mp.h"
 #include "../game/sentient.h"
 #include <qcommon/mem_track.h>
@@ -18,6 +19,7 @@
 #include <qcommon/qcommon.h>
 
 #include <script/scr_const.h>
+#include <script/scr_stringlist.h>
 #include <script/scr_memorytree.h>
 #include <script/scr_vm.h>
 #include <stringed/stringed_hooks.h>
@@ -626,6 +628,12 @@ int __cdecl G_EntLinkTo(gentity_s *ent, gentity_s *parent, uint32_t tagName)
     return 1;
 }
 
+int __cdecl G_EntIsLinkedTo(gentity_s *ent, gentity_s *parent)
+{
+    // CoD4 SP tests the direct link parent, not any ancestor in the link chain.
+    return ent && ent->tagInfo && ent->tagInfo->parent == parent;
+}
+
 int __cdecl G_EntLinkToInternal(gentity_s *ent, gentity_s *parent, uint32_t tagName)
 {
     int pm_type; // [esp+0h] [ebp-10h]
@@ -671,6 +679,33 @@ int __cdecl G_EntLinkToInternal(gentity_s *ent, gentity_s *parent, uint32_t tagN
     tagInfo->index = index;
     parent->tagChildren = ent;
     ent->tagInfo = tagInfo;
+
+    // SP preserves the inverse parent basis for linked entities with active
+    // root-motion animation. Keep the same reference basis in the campaign
+    // path so scripted deltas are transformed by parent motion since link time.
+    if (ent->scripted)
+    {
+        float parentAxis[4][3];
+        G_CalcTagParentAxis(ent, parentAxis);
+        MatrixInverseOrthogonal43(parentAxis, tagInfo->parentInvAxis);
+    }
+
+    if (!I_stricmp(Dvar_GetString("mapname"), "cargoship")
+        && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+    {
+        const char *entityClass = ent->classname ? SL_ConvertToString(ent->classname) : "";
+        if (ent->client || !I_strnicmp(entityClass, "actor_ally", 10))
+        {
+            const uint32_t parentModelString = parent->model ? G_ModelName(parent->model) : 0;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Crew Expendable passenger link: child %u class '%s' parent %u eType %d model '%s' tag '%s' childOrigin [%.1f %.1f %.1f] parentOrigin [%.1f %.1f %.1f].\n",
+                ent->s.number, entityClass, parent->s.number, parent->s.eType,
+                parentModelString ? SL_ConvertToString(parentModelString) : "<none>",
+                tagName ? SL_ConvertToString(tagName) : "<origin>",
+                ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+                parent->r.currentOrigin[0], parent->r.currentOrigin[1], parent->r.currentOrigin[2]);
+        }
+    }
 
     if (ent->client)
     {
@@ -762,6 +797,16 @@ void __cdecl G_EntUnlink(gentity_s *ent)
             else if (pm_type == PM_DEAD_LINKED)
             {
                 ent->client->ps.pm_type = PM_DEAD;
+            }
+            if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            {
+                ent->client->campaignLinkAnglesLocked = false;
+                ent->client->campaignLinkRotationMovesEyePos = false;
+                ent->client->campaignLinkUseTagAnglesForViewAngles = false;
+                ent->client->campaignPrevLinkAnglesSet = false;
+                ent->client->campaignLinkDoCollision = false;
+                ent->client->campaignLinkAnglesFrac = 0.0f;
+                ent->client->ps.pm_flags &= ~0x1000000u;
             }
         }
         Scr_SetString(&tagInfo->name, 0);
@@ -883,6 +928,18 @@ void __cdecl G_CalcTagParentAxis(gentity_s *ent, float (*parentAxis)[3])
         MatrixMultiply(axis, *(const mat3x3*)&tempAxis, *(mat3x3*)parentAxis);
         MatrixTransformVector43(mat->trans, tempAxis, &(*parentAxis)[9]);
     }
+
+}
+
+void __cdecl G_CalcTagParentRelAxis(gentity_s *ent, float (*parentRelAxis)[3])
+{
+    tagInfo_s *tagInfo = ent ? ent->tagInfo : nullptr;
+    if (!tagInfo)
+        MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 962, 0, "%s", "tagInfo");
+
+    float parentAxis[4][3];
+    G_CalcTagParentAxis(ent, parentAxis);
+    MatrixMultiply43(tagInfo->parentInvAxis, (const mat4x3 &)parentAxis, (mat4x3 &)*parentRelAxis);
 }
 
 void __cdecl G_CalcTagAxis(gentity_s *ent, int bAnglesOnly)
@@ -912,41 +969,138 @@ void __cdecl G_CalcTagAxis(gentity_s *ent, int bAnglesOnly)
     }
 }
 
+void __cdecl G_UpdateIW3CampaignViewAngleClamp(gclient_s *client, const float *worldAnglesCenter)
+{
+    if (!client || !worldAnglesCenter)
+        return;
+
+    for (int axis = 0; axis < 2; ++axis)
+    {
+        const float minClamp = client->campaignLinkAnglesMinClamp[axis];
+        const float maxClamp = client->campaignLinkAnglesMaxClamp[axis];
+        const float range = (maxClamp - minClamp) * 0.5f;
+        client->ps.viewAngleClampRange[axis] = range;
+        client->ps.viewAngleClampBase[axis] = AngleNormalize360(worldAnglesCenter[axis] + maxClamp - range);
+    }
+}
+
 void __cdecl G_SetFixedLink(gentity_s *ent, int eAngles)
 {
-    tagInfo_s *tagInfo; // [esp+1Ch] [ebp-64h]
-    float parentAxis[4][3]; // [esp+20h] [ebp-60h] BYREF
-    float axis[4][3]; // [esp+50h] [ebp-30h] BYREF
+    tagInfo_s *tagInfo;
+    float parentAxis[4][3];
+    float axis[4][3];
 
     G_CalcTagParentAxis(ent, parentAxis);
     tagInfo = ent->tagInfo;
     if (!tagInfo)
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 995, 0, "%s", "tagInfo");
-    if (eAngles)
+
+    // The CoD4 SP player-link methods carry view rotation, clamp, and eye
+    // offset state in gclient_s. Reproduce that behavior only for the IW3
+    // campaign profile; ordinary MP and WaW retain their native link path.
+    if (eAngles == 2 && ent->client && DB_IsIW3CampaignSession())
+    {
+        gclient_s *client = ent->client;
+        playerState_s *ps = &client->ps;
+        float linkedAngles[3];
+
+        AxisToAngles(*(const mat3x3 *)&parentAxis, linkedAngles);
+        if (client->campaignLinkAnglesLocked)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                const float delta = AngleNormalize180(linkedAngles[i] - ps->viewangles[i]);
+                ps->delta_angles[i] += delta;
+                ps->viewangles[i] += delta;
+            }
+        }
+        else
+        {
+            float worldQuat[4];
+            float linkChangeQuat[4];
+            float identityQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+            float viewMat[3][3];
+            float viewQuat[4];
+            float newViewQuat[4];
+            float newViewMat[3][3];
+            float newViewAngles[3];
+
+            G_UpdateIW3CampaignViewAngleClamp(client, linkedAngles);
+            AxisToQuat(parentAxis, worldQuat);
+            if (client->campaignPrevLinkAnglesSet)
+            {
+                QuatMultiply(client->campaignPrevLinkedInvQuat, worldQuat, linkChangeQuat);
+                QuatInverse(worldQuat, client->campaignPrevLinkedInvQuat);
+                QuatLerp(identityQuat, linkChangeQuat, client->campaignLinkAnglesFrac, linkChangeQuat);
+            }
+            else
+            {
+                client->campaignPrevLinkAnglesSet = true;
+                QuatInverse(worldQuat, client->campaignPrevLinkedInvQuat);
+                memcpy(linkChangeQuat, identityQuat, sizeof(linkChangeQuat));
+            }
+
+            AnglesToAxis(ps->viewangles, viewMat);
+            AxisToQuat(viewMat, viewQuat);
+            QuatMultiply(viewQuat, linkChangeQuat, newViewQuat);
+            QuatToAxis(newViewQuat, (mat3x3&)newViewMat);
+            AxisToAngles(*(const mat3x3 *)&newViewMat, newViewAngles);
+            for (int i = 0; i < 2; ++i)
+            {
+                const float delta = AngleNormalize180(newViewAngles[i] - ps->viewangles[i]);
+                ps->delta_angles[i] += delta;
+                ps->viewangles[i] += delta;
+            }
+
+            if (client->campaignLinkUseTagAnglesForViewAngles)
+            {
+                Vec3Copy(linkedAngles, client->campaignLinkAngles);
+            }
+            else
+            {
+                float relativeMat[3][3];
+                float relativeQuat[4];
+                float newRelativeQuat[4];
+                AnglesToAxis(client->campaignLinkAngles, relativeMat);
+                AxisToQuat(relativeMat, relativeQuat);
+                QuatMultiply(relativeQuat, linkChangeQuat, newRelativeQuat);
+                QuatToAxis(newRelativeQuat, (mat3x3&)relativeMat);
+                AxisToAngles((const mat3x3&)relativeMat, client->campaignLinkAngles);
+            }
+        }
+
+        if (client->campaignLinkRotationMovesEyePos)
+        {
+            float localViewOff[3] = { 0.0f, 0.0f, ps->viewHeightCurrent };
+            float worldViewOff[3];
+            MatrixTransformVector43(localViewOff, parentAxis, worldViewOff);
+            worldViewOff[2] -= ps->viewHeightCurrent;
+            Vec3Copy(worldViewOff, ent->r.currentOrigin);
+        }
+        else
+        {
+            Vec3Copy(parentAxis[3], ent->r.currentOrigin);
+        }
+    }
+    else if (eAngles)
     {
         if (eAngles == 1)
         {
             MatrixMultiply43(tagInfo->axis, parentAxis, axis);
-            ent->r.currentOrigin[0] = axis[3][0];
-            ent->r.currentOrigin[1] = axis[3][1];
-            ent->r.currentOrigin[2] = axis[3][2];
+            Vec3Copy(axis[3], ent->r.currentOrigin);
             ent->r.currentAngles[1] = vectoyaw(axis[0]);
         }
         else if (eAngles == 2)
         {
             MatrixTransformVector43(tagInfo->axis[3], parentAxis, axis[3]);
-            ent->r.currentOrigin[0] = axis[3][0];
-            ent->r.currentOrigin[1] = axis[3][1];
-            ent->r.currentOrigin[2] = axis[3][2];
+            Vec3Copy(axis[3], ent->r.currentOrigin);
         }
     }
     else
     {
         MatrixMultiply43(tagInfo->axis, parentAxis, axis);
-        ent->r.currentOrigin[0] = axis[3][0];
-        ent->r.currentOrigin[1] = axis[3][1];
-        ent->r.currentOrigin[2] = axis[3][2];
-        AxisToAngles(*(const mat3x3*)&axis, ent->r.currentAngles);
+        Vec3Copy(axis[3], ent->r.currentOrigin);
+        AxisToAngles(*(const mat3x3 *)&axis, ent->r.currentAngles);
     }
 }
 
@@ -1109,6 +1263,21 @@ int __cdecl G_DObjGetWorldTagPos(gentity_s *ent, uint32_t tagName, float *pos)
     ent_axis[3][2] = ent->r.currentOrigin[2];
     MatrixTransformVector43(mat->trans, ent_axis, pos);
     return 1;
+}
+
+void __cdecl G_DObjGetWorldTagPos_CheckTagExists(const gentity_s *ent, uint32_t tagName, float *pos)
+{
+    if (G_DObjGetWorldTagPos(const_cast<gentity_s *>(ent), tagName, pos))
+        return;
+
+    const DObj_s *serverDObj = Com_GetServerDObj(ent->s.number);
+    if (serverDObj && DObjGetNumModels(serverDObj) && DObjGetName(serverDObj))
+    {
+        Com_Error(ERR_DROP, "Missing tag [%s] on entity [%d] (%s)\n",
+            SL_ConvertToString(tagName), ent->s.number, DObjGetName(serverDObj));
+    }
+    Com_Error(ERR_DROP, "Missing tag [%s] on entity [%d]\n",
+        SL_ConvertToString(tagName), ent->s.number);
 }
 
 DObjAnimMat *__cdecl G_DObjGetLocalBoneIndexMatrix(gentity_s *ent, int boneIndex)
@@ -1392,6 +1561,7 @@ void __cdecl G_FreeEntity(gentity_s *ed)
         ActorCorpse_Free(ed);
 #endif
     IW3Campaign_AnimScriptedStop(ed);
+    Targ_RemoveMP(ed);
     G_EntUnlink(ed);
     while (ed->tagChildren)
         G_EntUnlink(ed->tagChildren);
@@ -1606,6 +1776,15 @@ void __cdecl G_RunSoundWait(gentity_s *ent)
         return;
 
     const uint16_t notifyString = ent->snd_wait.notifyString;
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 dialogue sound completion: entity=%u aliasIndex=%u duration=%d source=%s notify='%s'.\n",
+            ent->s.number, ent->snd_wait.index, duration,
+            ent->snd_wait.duration < 0 ? "fallback" : "client playback",
+            SL_ConvertToString(notifyString));
+        Com_FlushLogFile(true);
+    }
     Scr_Notify(ent, notifyString, 0);
     Scr_SetString(&ent->snd_wait.notifyString, 0);
     ent->snd_wait.index = 0;
@@ -1616,6 +1795,16 @@ int __cdecl G_AnimScriptSound(int client, snd_alias_list_t *aliasList)
 {
     uint8_t v2; // al
 
+    if (aliasList && aliasList->aliasName && aliasList->head
+        && aliasList->head->subtitle && aliasList->head->subtitle[0]
+        && DB_IsIW3CampaignSession()
+        && Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 dialogue animation sound request: alias='%s' entity=%d.\n",
+            aliasList->aliasName, client);
+        Com_FlushLogFile(true);
+    }
     v2 = G_SoundAliasIndex((char *)aliasList->aliasName);
     G_PlaySoundAlias(&g_entities[client], v2);
     return 0;
@@ -1691,5 +1880,55 @@ float __cdecl G_random()
 float __cdecl G_crandom()
 {
     return G_random() * 2.0f - 1.0f;
+}
+
+void __cdecl G_ReduceOriginError(float *origin, float *originError, double maxChange)
+{
+    const float errorLengthSq = originError[0] * originError[0]
+        + originError[1] * originError[1] + originError[2] * originError[2];
+    if (errorLengthSq == 0.0f)
+        return;
+
+    const float errorLength = sqrtf(errorLengthSq);
+    if (errorLength <= static_cast<float>(maxChange))
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            origin[i] += originError[i];
+            originError[i] = 0.0f;
+        }
+        return;
+    }
+
+    const float fraction = static_cast<float>(maxChange) / errorLength;
+    for (int i = 0; i < 3; ++i)
+    {
+        const float remaining = originError[i];
+        origin[i] += remaining * fraction;
+        originError[i] = remaining * (1.0f - fraction);
+    }
+}
+
+void __cdecl G_ReduceAnglesError(float *angles, float *anglesError, double maxChange)
+{
+    const float step = static_cast<float>(maxChange);
+    for (int i = 0; i < 3; ++i)
+    {
+        if (anglesError[i] > step)
+        {
+            angles[i] += step;
+            anglesError[i] -= step;
+        }
+        else if (anglesError[i] < -step)
+        {
+            angles[i] -= step;
+            anglesError[i] += step;
+        }
+        else
+        {
+            angles[i] += anglesError[i];
+            anglesError[i] = 0.0f;
+        }
+    }
 }
 

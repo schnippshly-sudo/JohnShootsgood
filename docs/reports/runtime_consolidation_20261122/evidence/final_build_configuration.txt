@@ -1,0 +1,7 @@
+Build tree: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122
+Configuration: Release
+Target: KisakCOD-Unified
+Gameplay target dependency: KisakCOD-MpRuntime only
+SP DLL in deployment: absent
+Linker map instrumentation: disabled in final configuration
+Campaign support fastfiles staged from the configured source directory into app\zone\english.

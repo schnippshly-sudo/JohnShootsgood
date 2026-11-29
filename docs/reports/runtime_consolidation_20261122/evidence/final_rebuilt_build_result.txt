@@ -1,0 +1,9 @@
+Final rebuilt candidate build:
+Command: cmake --build C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122 --config Release --target KisakCOD-Unified --parallel 12
+Result: exit code 0
+Targets linked: KisakCOD-MpRuntime.dll; KisakCOD-Unified.exe
+Linker map instrumentation: disabled
+Executable SHA-256: 00A653B7C2D1B0F19C2C4E94120F22A691A15C0BC86F3B92CB1EA83158CC54DA
+MP runtime SHA-256: 80B55C67069F52E2DA5DFF46952EE06DC47051DE19AB4B46D11C5D6A8F8C8A9E
+SP runtime: not built/staged in the isolated unified Release directory.
+Build warnings: existing Windows macro redefinitions for LOWORD, HIWORD, LOBYTE and HIBYTE.

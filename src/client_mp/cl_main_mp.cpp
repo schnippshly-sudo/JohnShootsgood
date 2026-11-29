@@ -29,6 +29,7 @@
 #include <ragdoll/ragdoll.h>
 #include <DynEntity/DynEntity_client.h>
 #include <database/database.h>
+#include <database/db_t4_oat_adapter.h>
 #include <sound/snd_local.h>
 #include <stringed/stringed_hooks.h>
 #include <gfx_d3d/r_init.h>
@@ -41,6 +42,19 @@
 #include <qcommon/com_bsp.h>
 
 #include <ui_mp/ui_mp.h>
+
+extern uiInfo_s uiInfoArray;
+
+#ifdef KISAK_UNIFIED_RUNTIME
+static bool s_returnToCampaignFrontendAfterDisconnect;
+
+bool __cdecl CL_ConsumeCampaignFrontendRestoreRequest()
+{
+    const bool requested = s_returnToCampaignFrontendAfterDisconnect;
+    s_returnToCampaignFrontendAfterDisconnect = false;
+    return requested;
+}
+#endif
 
 #ifdef WIN32
 #include <win32/win_steam.h>
@@ -127,15 +141,15 @@ BOOL cl_serverLoadingMap;
 //ping_t *cl_pinglist;
 ping_t cl_pinglist[16];
 
-bool cl_waitingOnServerToLoadMap[STATIC_MAX_LOCAL_CLIENTS];
+bool cl_waitingOnServerToLoadMap[CLIENT_OBSERVER_CONTEXT_COUNT];
 
 int32_t cl_maxLocalClients;
 int32_t old_com_frameTime;
 uint32_t frame_msec;
 
-clientConnection_t clientConnections[STATIC_MAX_LOCAL_CLIENTS];
-clientUIActive_t clientUIActives[STATIC_MAX_LOCAL_CLIENTS];
-clientActive_t clients[STATIC_MAX_LOCAL_CLIENTS];
+clientConnection_t clientConnections[CLIENT_OBSERVER_CONTEXT_COUNT];
+clientUIActive_t clientUIActives[CLIENT_OBSERVER_CONTEXT_COUNT];
+clientActive_t clients[CLIENT_OBSERVER_CONTEXT_COUNT];
 
 clientStatic_t cls;
 
@@ -152,9 +166,9 @@ $03EB187DDD3425F4F7BCEA9E0EB47FBF rconGlob;
 
 void __cdecl TRACK_cl_main()
 {
-    track_static_alloc_internal(clients, sizeof(clientActive_t) * STATIC_MAX_LOCAL_CLIENTS /*1776604*/, "clients", 9);
-    track_static_alloc_internal(clientConnections, sizeof(clientConnection_t) * STATIC_MAX_LOCAL_CLIENTS /*398824*/, "clientConnections", 9);
-    track_static_alloc_internal(clientUIActives, sizeof(clientUIActive_t) * STATIC_MAX_LOCAL_CLIENTS, "clientUIActives", 9);
+    track_static_alloc_internal(clients, sizeof(clientActive_t) * CLIENT_OBSERVER_CONTEXT_COUNT, "clients", 9);
+    track_static_alloc_internal(clientConnections, sizeof(clientConnection_t) * CLIENT_OBSERVER_CONTEXT_COUNT, "clientConnections", 9);
+    track_static_alloc_internal(clientUIActives, sizeof(clientUIActive_t) * CLIENT_OBSERVER_CONTEXT_COUNT, "clientUIActives", 9);
     track_static_alloc_internal(&cls, sizeof(clientStatic_t)/*3002480*/, "cls", 9);
 }
 
@@ -170,28 +184,28 @@ void __cdecl CL_GetAutoUpdate()
 
 char __cdecl CL_IsLocalClientActive(int32_t localClientNum)
 {
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
         MyAssertHandler(
             ".\\client_mp\\cl_main_mp.cpp",
             350,
             0,
             "%s\n\t(localClientNum) = %i",
-            "(localClientNum >= 0 && localClientNum < 1)",
+            "localClientNum indexes supported local-client storage",
             localClientNum);
-    return 1;
+    return localClientNum == 0 || clientUIActives[localClientNum].active;
 }
 
 int32_t __cdecl CL_LocalActiveIndexFromClientNum(int32_t localClientNum)
 {
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
         MyAssertHandler(
             ".\\client_mp\\cl_main_mp.cpp",
             498,
             0,
             "%s\n\t(localClientNum) = %i",
-            "(localClientNum >= 0 && localClientNum < 1)",
+            "localClientNum indexes supported local-client storage",
             localClientNum);
-    return 0;
+    return localClientNum;
 }
 
 int32_t __cdecl CL_ControllerIndexFromClientNum(int32_t clientIndex)
@@ -388,14 +402,14 @@ void __cdecl CL_ResetSkeletonCache(int32_t localClientNum)
         MyAssertHandler(".\\client_mp\\cl_main_mp.cpp", 1512, 0, "%s", "Sys_IsMainThread()");
     if (!clients)
         MyAssertHandler(".\\client_mp\\cl_main_mp.cpp", 1513, 0, "%s", "clients");
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
         MyAssertHandler(
             ".\\client_mp\\cl_main_mp.cpp",
             1514,
             0,
             "localClientNum doesn't index MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            CLIENT_OBSERVER_CONTEXT_COUNT);
     v1 = &clients[localClientNum];
     if (!++v1->skelTimeStamp)
         ++v1->skelTimeStamp;
@@ -405,11 +419,17 @@ void __cdecl CL_ResetSkeletonCache(int32_t localClientNum)
 
 void __cdecl CL_ClearState(int32_t localClientNum)
 {
-    if (localClientNum < MAX_LOCAL_CLIENTS)
+    const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
+    const bool observerProbeEnabled = campaignObserverProbe
+        && campaignObserverProbe->type == DVAR_TYPE_BOOL && campaignObserverProbe->current.enabled;
+    const bool campaignObserverActive = localClientNum == 1
+        && (observerProbeEnabled || CL_IsCampaignSplitScreenEnabled());
+    if (localClientNum == 0 || campaignObserverActive)
     {
         memset(CL_GetLocalClientGlobals(localClientNum), 0, sizeof(clientActive_t));
     }
-    Com_ClientDObjClearAllSkel();
+    if (localClientNum == 0)
+        Com_ClientDObjClearAllSkel();
 }
 
 void __cdecl CL_ClearStaticDownload()
@@ -655,6 +675,7 @@ void __cdecl CL_Setenv_f()
 void __cdecl CL_DisconnectLocalClient(int32_t localClientNum)
 {
     bool disconnected; // [esp+0h] [ebp-Ch]
+    const bool returnToCampaignFrontend = DB_IsIW3CampaignSession();
 
     SCR_StopCinematic(localClientNum);
     disconnected = CL_GetLocalClientConnectionState(localClientNum) > CA_LOGO;
@@ -662,7 +683,19 @@ void __cdecl CL_DisconnectLocalClient(int32_t localClientNum)
     if (disconnected)
     {
         if (CL_AllLocalClientsDisconnected())
+        {
+            // The retail pause-menu confirmation executes "disconnect". Once
+            // the campaign server is shut down by ERR_DISCONNECT, explicitly
+            // restore the CoD4 SP frontend because this unified process keeps
+            // the MP UI assets active by default.
+            if (returnToCampaignFrontend)
+            {
+                Com_Printf(CON_CHANNEL_SYSTEM,
+                    "Unified campaign disconnect: requesting the single-player frontend after shutdown cleanup.\n");
+                s_returnToCampaignFrontendAfterDisconnect = true;
+            }
             Com_Error(ERR_DISCONNECT, "PLATFORM_DISCONNECTED_FROM_SERVER");
+        }
     }
 }
 
@@ -1781,6 +1814,85 @@ void __cdecl CL_WriteDemoMessage(int32_t localClientNum, msg_t *msg, int32_t hea
     FS_Write((char *)&msg->data[headerBytes], len, clc->demofile);
 }
 
+static bool s_campaignObserverConnectionActive = false;
+
+bool __cdecl CL_IsCampaignSplitScreenEnabled()
+{
+    const dvar_s *splitScreen = Dvar_FindVar("iw3_campaign_splitScreen");
+    return DB_IsIW3CampaignSession() && splitScreen
+        && splitScreen->type == DVAR_TYPE_BOOL && splitScreen->current.enabled;
+}
+
+bool __cdecl CL_IsCampaignBotViewActive(int localClientNum)
+{
+    return localClientNum == 1 && CL_IsCampaignSplitScreenEnabled()
+        && clientUIActives[1].active && clientUIActives[1].cgameInitialized
+        && clientUIActives[1].connectionState == CA_ACTIVE;
+}
+
+void __cdecl CL_CampaignObserverReset()
+{
+    if (!s_campaignObserverConnectionActive)
+        return;
+
+    if (clientUIActives[1].cgameInitialized)
+        CL_ShutdownCGame(1);
+    memset(&clients[1], 0, sizeof(clients[1]));
+    memset(&clientConnections[1], 0, sizeof(clientConnections[1]));
+    memset(&clientUIActives[1], 0, sizeof(clientUIActives[1]));
+    s_campaignObserverConnectionActive = false;
+}
+
+bool __cdecl CL_CampaignObserverProcessPacket(netadr_t from, msg_t *msg)
+{
+    const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
+    const bool observerProbeEnabled = campaignObserverProbe
+        && campaignObserverProbe->type == DVAR_TYPE_BOOL && campaignObserverProbe->current.enabled;
+    if ((!observerProbeEnabled && !CL_IsCampaignSplitScreenEnabled()) || !msg || msg->cursize < 4
+        || *(uint32_t *)msg->data == 0xFFFFFFFFu)
+        return false;
+
+    clientConnection_t *observerConnection = &clientConnections[1];
+    if (!s_campaignObserverConnectionActive)
+    {
+        memset(&clients[1], 0, sizeof(clients[1]));
+        memset(observerConnection, 0, sizeof(*observerConnection));
+        memset(&clientUIActives[1], 0, sizeof(clientUIActives[1]));
+        observerConnection->serverAddress = from;
+        observerConnection->clientNum = -1;
+        observerConnection->challenge = 0; // test clients use the local direct-connect path
+        observerConnection->qport = 1;
+        clientUIActives[1].connectionState = CA_CONNECTED;
+        Netchan_Setup(NS_CLIENT1, &observerConnection->netchan, from, observerConnection->qport,
+            observerConnection->netchanOutgoingBuffer, sizeof(observerConnection->netchanOutgoingBuffer),
+            observerConnection->netchanIncomingBuffer, sizeof(observerConnection->netchanIncomingBuffer));
+        s_campaignObserverConnectionActive = true;
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 campaign observer initialized for bot downlink source %s; parsing into a separate client snapshot store.\n",
+            NET_AdrToString(from));
+    }
+
+    if (!NET_CompareAdr(from, observerConnection->netchan.remoteAddress))
+        return false;
+
+    static unsigned int observerPacketCount = 0;
+    const char decoded = CL_PacketEvent(1, from, msg, Sys_Milliseconds());
+    ++observerPacketCount;
+    if (observerPacketCount == 1 || (observerPacketCount % 30) == 0)
+    {
+        const dvar_s *cgameProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 campaign observer decode: packet=%u accepted=%d cgameProbe=%d state=%d clientNum=%d serverMessage=%d snapshot=%d cgameInitialized=%d.\n",
+            observerPacketCount, decoded != 0,
+            cgameProbe && cgameProbe->type == DVAR_TYPE_BOOL && cgameProbe->current.enabled,
+            clientUIActives[1].connectionState, observerConnection->clientNum,
+            observerConnection->serverMessageSequence, clients[1].snap.messageNum,
+            clientUIActives[1].cgameInitialized);
+        Com_FlushLogFile(true);
+    }
+    return decoded != 0;
+}
+
 char __cdecl CL_PacketEvent(int localClientNum, netadr_t from, msg_t *msg, int32_t time)
 {
     connstate_t connstate; // [esp+4h] [ebp-18h]
@@ -1810,7 +1922,7 @@ char __cdecl CL_PacketEvent(int localClientNum, netadr_t from, msg_t *msg, int32
                     clc->reliableAcknowledge = MSG_ReadLong(msg);
                     if (clc->reliableAcknowledge >= clc->reliableSequence - 128)
                     {
-                        CL_Netchan_Decode(&msg->data[msg->readcount], msg->cursize - msg->readcount);
+                        CL_Netchan_Decode(localClientNum, &msg->data[msg->readcount], msg->cursize - msg->readcount);
                         CL_ParseServerMessage(localClientNum, msg);
                         if (msg->overflowed)
                         {
@@ -2176,7 +2288,7 @@ void __cdecl CL_InitRenderer()
     R_BeginRegistration(&cls.vidConfig);
     ScrPlace_SetupUnsafeViewport(&scrPlaceFullUnsafe, 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
     ScrPlace_SetupViewport(&scrPlaceFull, 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
-    for (localClientNum = 0; localClientNum < 1; ++localClientNum)
+    for (localClientNum = 0; localClientNum < STATIC_MAX_LOCAL_CLIENTS; ++localClientNum)
         ScrPlace_SetupViewport(&scrPlaceView[localClientNum], 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
     cls.whiteMaterial = Material_RegisterHandle("white", IMAGE_TRACK_UI);
     cls.consoleMaterial = Material_RegisterHandle("console", IMAGE_TRACK_UI);
@@ -2199,7 +2311,7 @@ void __cdecl CL_UpdateWindowSize()
         CG_InitViewDimensions(0);
     ScrPlace_SetupUnsafeViewport(&scrPlaceFullUnsafe, 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
     ScrPlace_SetupViewport(&scrPlaceFull, 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
-    for (int localClientNum = 0; localClientNum < 1; ++localClientNum)
+    for (int localClientNum = 0; localClientNum < STATIC_MAX_LOCAL_CLIENTS; ++localClientNum)
         ScrPlace_SetupViewport(&scrPlaceView[localClientNum], 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
     g_console_field_width = cls.vidConfig.displayWidth - 48;
     g_consoleField.widthInPixels = cls.vidConfig.displayWidth - 48;
@@ -2346,7 +2458,7 @@ static void SetupGfxConfig(GfxConfiguration *config)
 {
     iassert(config);
 
-    config->maxClientViews = 1;
+    config->maxClientViews = 2;
     config->entCount = MAX_GENTITIES;
     config->entnumNone = ENTITYNUM_NONE;
     config->entnumOrdinaryEnd = ENTITYNUM_WORLD;
@@ -2586,9 +2698,263 @@ cmd_function_s CL_OpenScriptMenu_f_VAR;
 cmd_function_s UI_OpenMenu_f_VAR;
 cmd_function_s UI_CloseMenu_f_VAR;
 cmd_function_s UI_ListMenus_f_VAR;
+cmd_function_s UI_TestCampaignMenuMap_f_VAR;
+cmd_function_s UI_TestCampaignMenuDifficulty_f_VAR;
+cmd_function_s UI_TestCampaignPauseAction_f_VAR;
+static cmd_function_s CL_IW3DifficultyEasy_VAR;
+static cmd_function_s CL_IW3DifficultyMedium_VAR;
+static cmd_function_s CL_IW3DifficultyHard_VAR;
+static cmd_function_s CL_IW3DifficultyFu_VAR;
 cmd_function_s Com_WriteLocalizedSoundAliasFiles_VAR;
 cmd_function_s CL_SelectStringTableEntryInDvar_f_VAR;
 cmd_function_s KISAK_NULLSUB_VAR;
+
+static void CL_SetIW3CampaignDifficulty(int skill)
+{
+    // Retail CoD4's difficulty menu issues these commands from the client UI
+    // before the selected map's MP server exists. The SP command table is not
+    // linked into this runtime, so mirror its menu-facing dvar selection here.
+    const dvar_s *level = Dvar_FindVar("ui_load_level");
+    static const char *const campaignMaps[] = {
+        "killhouse", "cargoship", "coup", "blackout", "armada", "bog_a", "hunted",
+        "ac130", "bog_b", "airlift", "aftermath", "village_assault", "scoutsniper",
+        "sniperescape", "village_defend", "ambush", "icbm", "launchfacility_a",
+        "launchfacility_b", "jeepride", "airplane"
+    };
+    bool isCampaignMenuMap = false;
+    if (level)
+    {
+        for (const char *campaignMap : campaignMaps)
+        {
+            if (!I_stricmp(level->current.string, campaignMap))
+            {
+                isCampaignMenuMap = true;
+                break;
+            }
+        }
+    }
+    if (!isCampaignMenuMap)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Ignoring CoD4 campaign difficulty command outside Mission Select.\n");
+        return;
+    }
+
+    const dvar_s *gameSkill = Dvar_FindVar("g_gameskill");
+    if (!gameSkill)
+    {
+        gameSkill = Dvar_RegisterInt("g_gameskill", 1, 0, 3,
+            DVAR_SAVED | DVAR_SERVERINFO | DVAR_LATCH,
+            "CoD4 campaign game difficulty: 0 Recruit, 1 Regular, 2 Hardened, 3 Veteran");
+    }
+    Dvar_SetInt((dvar_s *)gameSkill, skill);
+    Com_Printf(CON_CHANNEL_SYSTEM, "CoD4 campaign difficulty selected: %d.\n", skill);
+}
+
+static void CL_IW3DifficultyEasy_f() { CL_SetIW3CampaignDifficulty(0); }
+static void CL_IW3DifficultyMedium_f() { CL_SetIW3CampaignDifficulty(1); }
+static void CL_IW3DifficultyHard_f() { CL_SetIW3CampaignDifficulty(2); }
+static void CL_IW3DifficultyFu_f() { CL_SetIW3CampaignDifficulty(3); }
+
+static itemDef_s *CL_FindVisibleCampaignAction(menuDef_t *menu, const char *actionNeedle)
+{
+    if (!menu || !actionNeedle)
+        return nullptr;
+    for (int i = 0; i < menu->itemCount; ++i)
+    {
+        itemDef_s *item = menu->items[i];
+        if (item && item->action && strstr(item->action, actionNeedle)
+            && Item_IsVisible(uiInfoArray.uiDC.localClientNum, item))
+            return item;
+    }
+    return nullptr;
+}
+
+static bool CL_CampaignTestCommandEnabled()
+{
+    if (Dvar_GetInt("developer") == 0)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG campaign UI test commands require developer 1.\n");
+        return false;
+    }
+    return true;
+}
+
+void UI_TestCampaignMenuMap_f()
+{
+    if (!CL_CampaignTestCommandEnabled() || Cmd_Argc() != 2)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "usage: jsg_campaignMenuMap <original campaign map>\n");
+        return;
+    }
+    struct CampaignMapMenuEntry { const char *map; const char *actMenu; };
+    static const CampaignMapMenuEntry campaignMaps[] = {
+        {"killhouse", "popmenu_act_pre"}, {"cargoship", "popmenu_act_pre"},
+        {"coup", "popmenu_act_pre"}, {"blackout", "popmenu_act_one"},
+        {"armada", "popmenu_act_one"}, {"bog_a", "popmenu_act_one"},
+        {"hunted", "popmenu_act_one"}, {"ac130", "popmenu_act_one"},
+        {"bog_b", "popmenu_act_one"}, {"airlift", "popmenu_act_one"},
+        {"aftermath", "popmenu_act_one"}, {"village_assault", "popmenu_act_two"},
+        {"scoutsniper", "popmenu_act_two"}, {"sniperescape", "popmenu_act_two"},
+        {"village_defend", "popmenu_act_two"}, {"ambush", "popmenu_act_two"},
+        {"icbm", "popmenu_act_three"}, {"launchfacility_a", "popmenu_act_three"},
+        {"launchfacility_b", "popmenu_act_three"}, {"jeepride", "popmenu_act_three"},
+        {"airplane", "popmenu_act_ep"},
+    };
+    const char *map = Cmd_Argv(1);
+    const CampaignMapMenuEntry *entry = nullptr;
+    for (const CampaignMapMenuEntry &candidate : campaignMaps)
+    {
+        if (!I_stricmp(candidate.map, map))
+        {
+            entry = &candidate;
+            break;
+        }
+    }
+    if (!entry)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG campaign UI test: unknown original campaign map '%s'.\n", map);
+        return;
+    }
+
+    UiContext *ui = &uiInfoArray.uiDC;
+    menuDef_t *mainMenu = Menus_FindByName(ui, "main_text");
+    itemDef_s *missionSelect = CL_FindVisibleCampaignAction(mainMenu, "\"open\" \"levels\"");
+    Com_Printf(CON_CHANNEL_SYSTEM,
+        "JSG campaign UI test: main menu=%d inStack=%d Mission Select=%d visible=%d selectedProfile='%s' progress=%d cheat=%d\n",
+        mainMenu != nullptr, mainMenu && Menus_MenuIsInStack(ui, mainMenu), missionSelect != nullptr,
+        missionSelect && Item_IsVisible(ui->localClientNum, missionSelect),
+        Dvar_GetString("com_playerProfile"), Dvar_GetInt("mis_01"), Dvar_GetBool("mis_cheat"));
+    if (!mainMenu || !Menus_MenuIsInStack(ui, mainMenu) || !missionSelect
+        || !Item_IsVisible(ui->localClientNum, missionSelect))
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG campaign UI test: original SP Mission Select item is not open/available.\n");
+        return;
+    }
+    Item_Action(ui, missionSelect);
+
+    menuDef_t *levelsMenu = Menus_FindByName(ui, "levels");
+    Com_Printf(CON_CHANNEL_SYSTEM, "JSG campaign UI test: after Mission Select action levels=%d inStack=%d\n",
+        levelsMenu != nullptr, levelsMenu && Menus_MenuIsInStack(ui, levelsMenu));
+    char actButtonNeedle[64];
+    Com_sprintf(actButtonNeedle, sizeof(actButtonNeedle), "\"open\" \"%s\"", entry->actMenu);
+    itemDef_s *actButton = CL_FindVisibleCampaignAction(levelsMenu, actButtonNeedle);
+    if (!levelsMenu || !Menus_MenuIsInStack(ui, levelsMenu) || !actButton)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "JSG campaign UI test: original Act button for '%s' is not selectable (levels=%d inStack=%d)\n",
+            map, levelsMenu != nullptr, levelsMenu && Menus_MenuIsInStack(ui, levelsMenu));
+        return;
+    }
+    Item_Action(ui, actButton);
+
+    menuDef_t *actMenu = Menus_FindByName(ui, entry->actMenu);
+    Com_Printf(CON_CHANNEL_SYSTEM, "JSG campaign UI test: after Act action menu=%s exists=%d inStack=%d\n",
+        entry->actMenu, actMenu != nullptr, actMenu && Menus_MenuIsInStack(ui, actMenu));
+    char mapActionNeedle[96];
+    Com_sprintf(mapActionNeedle, sizeof(mapActionNeedle), "\"ui_load_level\" \"%s\"", entry->map);
+    itemDef_s *missionButton = CL_FindVisibleCampaignAction(actMenu, mapActionNeedle);
+    if (!actMenu || !Menus_MenuIsInStack(ui, actMenu) || !missionButton
+        || !strstr(missionButton->action, "\"open\" \"popmenu_difficulty\""))
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "JSG campaign UI test: map '%s' is locked or has no original selectable mission entry. mis_01=%d mis_cheat=%d\n",
+            map, Dvar_GetInt("mis_01"), Dvar_GetBool("mis_cheat"));
+        return;
+    }
+    Item_Action(ui, missionButton);
+    menuDef_t *difficultyMenu = Menus_FindByName(ui, "popmenu_difficulty");
+    Com_Printf(CON_CHANNEL_SYSTEM,
+        "JSG campaign UI test: original Mission Select path selectable map=%s progress=%d cheat=%d difficultyMenu=%d ui_load_level=%s\n",
+        map, Dvar_GetInt("mis_01"), Dvar_GetBool("mis_cheat"),
+        difficultyMenu && Menus_MenuIsInStack(ui, difficultyMenu), Dvar_GetString("ui_load_level"));
+}
+
+void UI_TestCampaignMenuDifficulty_f()
+{
+    if (!CL_CampaignTestCommandEnabled() || Cmd_Argc() != 2)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "usage: jsg_campaignMenuDifficulty <recruit|regular|hardened|veteran>\n");
+        return;
+    }
+    const char *difficulty = Cmd_Argv(1);
+    const char *difficultyAction = nullptr;
+    if (!I_stricmp(difficulty, "recruit"))
+        difficultyAction = "\"execnow\" \"difficultyeasy\"";
+    else if (!I_stricmp(difficulty, "regular"))
+        difficultyAction = "\"execnow\" \"difficultymedium\"";
+    else if (!I_stricmp(difficulty, "hardened"))
+        difficultyAction = "\"execnow\" \"difficultyhard\"";
+    else if (!I_stricmp(difficulty, "veteran"))
+        difficultyAction = "\"execnow\" \"difficultyfu\"";
+    if (!difficultyAction)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG campaign UI test: unknown difficulty '%s'.\n", difficulty);
+        return;
+    }
+    UiContext *ui = &uiInfoArray.uiDC;
+    menuDef_t *difficultyMenu = Menus_FindByName(ui, "popmenu_difficulty");
+    if (!difficultyMenu || !Menus_MenuIsInStack(ui, difficultyMenu))
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG campaign UI test: original difficulty menu is not open.\n");
+        return;
+    }
+    itemDef_s *difficultyButton = CL_FindVisibleCampaignAction(difficultyMenu, difficultyAction);
+    if (!difficultyButton)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG campaign UI test: original difficulty '%s' is not selectable.\n", difficulty);
+        return;
+    }
+    const char *map = Dvar_GetString("ui_load_level");
+    Item_Action(ui, difficultyButton);
+    Com_Printf(CON_CHANNEL_SYSTEM,
+        "JSG campaign UI test: original difficulty action selected=%s map=%s g_gameskill=%d\n",
+        difficulty, map, Dvar_GetInt("g_gameskill"));
+}
+
+void UI_TestCampaignPauseAction_f()
+{
+    if (!CL_CampaignTestCommandEnabled() || Cmd_Argc() != 2)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "usage: jsg_campaignPauseAction <quit|confirm>\n");
+        return;
+    }
+    UiContext *ui = &uiInfoArray.uiDC;
+    const char *phase = Cmd_Argv(1);
+    if (!I_stricmp(phase, "quit"))
+    {
+        menuDef_t *pauseMenu = Menus_FindByName(ui, "pausedmenu");
+        itemDef_s *quit = Menu_FindItemByName(pauseMenu, "quit");
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "JSG pause action: pausedmenu=%d inStack=%d quitItem=%d visible=%d\n",
+            pauseMenu != nullptr, pauseMenu && Menus_MenuIsInStack(ui, pauseMenu), quit != nullptr,
+            quit && Item_IsVisible(ui->localClientNum, quit));
+        if (!pauseMenu || !Menus_MenuIsInStack(ui, pauseMenu) || !quit
+            || !Item_IsVisible(ui->localClientNum, quit))
+            return;
+        Item_Action(ui, quit);
+        menuDef_t *warning = Menus_FindByName(ui, "savegame_warning_noprofile");
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG pause action: original quit opened confirmation=%d\n",
+            warning && Menus_MenuIsInStack(ui, warning));
+        return;
+    }
+    if (!I_stricmp(phase, "confirm"))
+    {
+        menuDef_t *warning = Menus_FindByName(ui, "savegame_warning_noprofile");
+        itemDef_s *confirm = Menu_FindItemByName(warning, "rs");
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "JSG pause action: quit-confirmation=%d inStack=%d confirmItem=%d visible=%d\n",
+            warning != nullptr, warning && Menus_MenuIsInStack(ui, warning), confirm != nullptr,
+            confirm && Item_IsVisible(ui->localClientNum, confirm));
+        if (!warning || !Menus_MenuIsInStack(ui, warning) || !confirm
+            || !Item_IsVisible(ui->localClientNum, confirm))
+            return;
+        Item_Action(ui, confirm);
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG pause action: invoked original confirmation action\n");
+        return;
+    }
+    Com_Printf(CON_CHANNEL_SYSTEM, "JSG pause action: unknown phase '%s'.\n", phase);
+}
 
 void __cdecl CL_Record_f()
 {
@@ -3261,12 +3627,14 @@ void __cdecl Com_WriteLocalizedSoundAliasFiles()
             Com_Printf(CON_CHANNEL_SOUND, "Localizing sound alias subtitle text...\n");
             Com_Printf(CON_CHANNEL_SOUND, "Writing to StringEd file %s\n", stringEdExternalFileName);
             fileNames = FS_ListFiles("soundaliases", "csv", FS_LIST_PURE_ONLY, &fileCount);
+            const char *loadspecCurGame = DB_IsIW3CampaignSession() ? "all_sp" : "all_mp";
+            Com_Printf(CON_CHANNEL_SOUND, "Localizing sound aliases with %s scope.\n", loadspecCurGame);
             if (fileCount)
             {
                 mark = Hunk_HideTempMemory();
                 for (i = 0; i < fileCount; ++i)
                 {
-                    Com_ProcessSoundAliasFileLocalization((char*)fileNames[i], (char*)"all_mp");
+                    Com_ProcessSoundAliasFileLocalization((char*)fileNames[i], (char*)loadspecCurGame);
                     Hunk_ClearTempMemory();
                 }
                 Hunk_ShowTempMemory(mark);
@@ -3448,6 +3816,12 @@ void __cdecl CL_InitOnceForAllClients()
 
     v0 = Sys_MillisecondsRaw();
     srand(v0);
+    Dvar_RegisterBool("iw3_campaign_splitScreenProbe", false, DVAR_NOFLAG,
+        "Parse the campaign Bot Warfare client's snapshots into an isolated observer context; does not render a second view");
+    Dvar_RegisterBool("iw3_campaign_splitScreenCGameProbe", false, DVAR_NOFLAG,
+        "Initialize the observer's isolated CGame context for development validation; does not render a second view");
+    Dvar_RegisterBool("iw3_campaign_splitScreen", false, DVAR_NOFLAG,
+        "Render the human and campaign Bot Warfare companion in horizontal first-person split-screen on IW3 campaign maps");
     Con_Init();
     CL_InitInput();
     cl_noprint = Dvar_RegisterBool("cl_noprint", false, DVAR_NOFLAG, "Print nothing to the console");
@@ -3660,6 +4034,15 @@ void __cdecl CL_InitOnceForAllClients()
     Cmd_AddCommandInternal("openmenu", UI_OpenMenu_f, &UI_OpenMenu_f_VAR);
     Cmd_AddCommandInternal("closemenu", UI_CloseMenu_f, &UI_CloseMenu_f_VAR);
     Cmd_AddCommandInternal("listmenus", UI_ListMenus_f, &UI_ListMenus_f_VAR);
+    Cmd_AddCommandInternal("jsg_campaignMenuMap", UI_TestCampaignMenuMap_f, &UI_TestCampaignMenuMap_f_VAR);
+    Cmd_AddCommandInternal("jsg_campaignMenuDifficulty", UI_TestCampaignMenuDifficulty_f,
+        &UI_TestCampaignMenuDifficulty_f_VAR);
+    Cmd_AddCommandInternal("jsg_campaignPauseAction", UI_TestCampaignPauseAction_f,
+        &UI_TestCampaignPauseAction_f_VAR);
+    Cmd_AddCommandInternal("difficultyEasy", CL_IW3DifficultyEasy_f, &CL_IW3DifficultyEasy_VAR);
+    Cmd_AddCommandInternal("difficultyMedium", CL_IW3DifficultyMedium_f, &CL_IW3DifficultyMedium_VAR);
+    Cmd_AddCommandInternal("difficultyHard", CL_IW3DifficultyHard_f, &CL_IW3DifficultyHard_VAR);
+    Cmd_AddCommandInternal("difficultyFu", CL_IW3DifficultyFu_f, &CL_IW3DifficultyFu_VAR);
     Cmd_AddCommandInternal(
         "selectStringTableEntryInDvar",
         CL_SelectStringTableEntryInDvar_f,
@@ -3992,27 +4375,27 @@ bool __cdecl CL_IsServerLoadingMap()
 
 bool __cdecl CL_IsWaitingOnServerToLoadMap(int32_t localClientNum)
 {
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
         MyAssertHandler(
             ".\\client_mp\\cl_main_mp.cpp",
             5838,
             0,
             "localClientNum doesn't index STATIC_MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            CLIENT_OBSERVER_CONTEXT_COUNT);
     return cl_waitingOnServerToLoadMap[localClientNum];
 }
 
 void __cdecl CL_SetWaitingOnServerToLoadMap(int32_t localClientNum, bool waiting)
 {
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
         MyAssertHandler(
             ".\\client_mp\\cl_main_mp.cpp",
             5845,
             0,
             "localClientNum doesn't index STATIC_MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            CLIENT_OBSERVER_CONTEXT_COUNT);
     cl_waitingOnServerToLoadMap[localClientNum] = waiting;
 }
 

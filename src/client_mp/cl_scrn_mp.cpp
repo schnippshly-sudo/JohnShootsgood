@@ -45,6 +45,14 @@ static char __cdecl SCR_ShouldSkipUpdateScreen()
     connstate_t clcState; // [esp+0h] [ebp-Ch]
     DWORD timeNow; // [esp+4h] [ebp-8h]
 
+    // A secondary CGame may request loading-screen refreshes while it is
+    // binding local animation/render state. Rendering the active primary
+    // CGame re-entrantly here can run PMove while shared background state is
+    // bound to the secondary context.
+    if (clientUIActives[1].connectionState == CA_LOADING
+        && !clientUIActives[1].cgameInitialized)
+        return 1;
+
     clcState = clientUIActives[0].connectionState;
     if (clientUIActives[0].connectionState >= CA_ACTIVE)
         return 0;
@@ -81,7 +89,7 @@ void __cdecl SCR_UpdateScreen()
 
 void SCR_UpdateFrame()
 {
-    int refreshedUI; // [esp+8h] [ebp-4h]
+    int refreshedPrimaryUI; // [esp+8h] [ebp-4h]
 
     // SCR_Init runs before the renderer is registered. Startup/loading screen
     // updates can arrive in that interval, but SCR_DrawScreenField writes into
@@ -92,16 +100,75 @@ void SCR_UpdateFrame()
 
     iassert(Sys_IsMainThread() || Sys_IsRenderThread());
 
-    R_BeginFrame();
+    int screenWidth = 0;
+    int screenHeight = 0;
+    float screenAspect = 0.0f;
+    CL_GetScreenDimensions(&screenWidth, &screenHeight, &screenAspect);
+    const bool splitScreen = CL_IsCampaignBotViewActive(1);
+    if (screenWidth > 0 && screenHeight > 0)
+    {
+        const int primaryHeight = splitScreen ? (screenHeight + 1) / 2 : screenHeight;
+        cgs_t *primaryCgs = CG_GetLocalClientStaticGlobals(0);
+        primaryCgs->viewX = 0;
+        primaryCgs->viewY = 0;
+        primaryCgs->viewWidth = screenWidth;
+        primaryCgs->viewHeight = primaryHeight;
+        primaryCgs->viewAspect = screenAspect * (float)screenHeight / primaryHeight;
+        ScrPlace_SetupViewport(&scrPlaceView[0], 0, 0, screenWidth, primaryHeight);
+
+        if (splitScreen)
+        {
+            const int secondaryHeight = screenHeight - primaryHeight;
+            cgs_t *secondaryCgs = CG_GetLocalClientStaticGlobals(1);
+            secondaryCgs->viewX = 0;
+            secondaryCgs->viewY = primaryHeight;
+            secondaryCgs->viewWidth = screenWidth;
+            secondaryCgs->viewHeight = secondaryHeight;
+            secondaryCgs->viewAspect = screenAspect * (float)screenHeight / secondaryHeight;
+            ScrPlace_SetupViewport(&scrPlaceView[1], 0, primaryHeight, screenWidth, secondaryHeight);
+        }
+    }
+
     SND_InitFXSounds();
-    refreshedUI = CL_CGameRendering(0);
-    if (Sys_IsMainThread() && !refreshedUI)
-        CL_UpdateSound();
-    SCR_DrawScreenField(0, refreshedUI);
-    CL_DrawScreen(0);
+    if (splitScreen)
+    {
+        // Each local player owns a complete renderer frame. IW3's GfxBackEndData
+        // double buffer then gives the two views separate draw-surface, skinned
+        // model and command storage. The first frame draws normally but keeps the
+        // current D3D9 back buffer; only the second frame presents the composition.
+        R_BeginFrame();
+        refreshedPrimaryUI = CL_CGameRendering(0);
+        if (Sys_IsMainThread() && !refreshedPrimaryUI)
+            CL_UpdateSound();
+        SCR_DrawScreenField(0, refreshedPrimaryUI);
+        CL_DrawScreen(0);
+        R_EndFrame();
+        R_IssueRenderCommands(7); // Begin + execute, suppress only this frame's Present.
+
+        // The scene scratch and DObj skin-cache metadata are global to IW3. Drain
+        // any submitted backend work before R_ClearScene(1) and the next frame can
+        // recycle them. The frontend worker wait remains in R_IssueRenderCommands.
+        R_SyncRenderThread();
+
+        R_BeginFrame();
+        const int refreshedSecondaryUI = CL_CGameRendering(1);
+        SCR_DrawScreenField(1, refreshedSecondaryUI);
+        CL_DrawScreen(1);
+    }
+    else
+    {
+        R_BeginFrame();
+        refreshedPrimaryUI = CL_CGameRendering(0);
+        if (Sys_IsMainThread() && !refreshedPrimaryUI)
+            CL_UpdateSound();
+        SCR_DrawScreenField(0, refreshedPrimaryUI);
+        CL_DrawScreen(0);
+    }
+
     R_EndFrame();
     R_IssueRenderCommands(0xFFFFFFFF);
-    if (r_reflectionProbeGenerate->current.enabled && refreshedUI && CL_GetLocalClientGlobals(0)->serverTime > 1000)
+    if (!splitScreen && r_reflectionProbeGenerate->current.enabled
+        && refreshedPrimaryUI && CL_GetLocalClientGlobals(0)->serverTime > 1000)
         R_BspGenerateReflections();
 }
 
@@ -135,7 +202,8 @@ int __cdecl CL_CGameRendering(int localClientNum)
     }
     else
     {
-        CL_SendCmd(localClientNum);
+        if (!CL_IsCampaignBotViewActive(localClientNum))
+            CL_SendCmd(localClientNum);
         return 0;
     }
 }

@@ -1,0 +1,700 @@
+Opened log file 'C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_after_menu_error_stacks_25256.txt'
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.015 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29680.1004 X86
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+*** wait with pending attach
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\atlmfc.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\concurrency.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\cpp_rest.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\ObjectiveC.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\stl.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Data.Json.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Media.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\windows.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\winrt.natvis'
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Deferred                                       srv*
+Symbol search path is: srv*
+Executable search path is: 
+ModLoad: 00700000 007ef000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+ModLoad: 77750000 77914000   C:\WINDOWS\SYSTEM32\ntdll.dll
+ModLoad: 760d0000 761c0000   C:\WINDOWS\System32\KERNEL32.DLL
+ModLoad: 76b40000 76e1d000   C:\WINDOWS\System32\KERNELBASE.dll
+ModLoad: 76ec0000 77549000   C:\WINDOWS\System32\SHELL32.dll
+ModLoad: 776b0000 77735000   C:\WINDOWS\System32\msvcp_win.dll
+ModLoad: 761d0000 762e0000   C:\WINDOWS\System32\ucrtbase.dll
+ModLoad: 759d0000 75bc7000   C:\WINDOWS\System32\USER32.dll
+ModLoad: 759a0000 759bc000   C:\WINDOWS\System32\win32u.dll
+ModLoad: 75f20000 75f42000   C:\WINDOWS\System32\GDI32.dll
+ModLoad: 75fb0000 7609a000   C:\WINDOWS\System32\gdi32full.dll
+ModLoad: 76e30000 76eb6000   C:\WINDOWS\System32\ADVAPI32.dll
+ModLoad: 75be0000 75ca7000   C:\WINDOWS\System32\msvcrt.dll
+ModLoad: 751e0000 75265000   C:\WINDOWS\System32\sechost.dll
+ModLoad: 767b0000 7686c000   C:\WINDOWS\System32\RPCRT4.dll
+ModLoad: 73ef0000 740d8000   C:\WINDOWS\SYSTEM32\dbghelp.dll
+ModLoad: 753f0000 75687000   C:\WINDOWS\System32\combase.dll
+ModLoad: 768a0000 76940000   C:\WINDOWS\System32\OLEAUT32.dll
+ModLoad: 6e0e0000 6e110000   C:\WINDOWS\SYSTEM32\dbgcore.DLL
+ModLoad: 760a0000 760c5000   C:\WINDOWS\System32\IMM32.DLL
+ModLoad: 75e40000 75f14000   C:\WINDOWS\System32\shcore.dll
+ModLoad: 5ac40000 6e0d8000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.dll
+ModLoad: 75380000 753e9000   C:\WINDOWS\System32\WS2_32.dll
+ModLoad: 21100000 21198000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\mss32.dll
+ModLoad: 77550000 776a5000   C:\WINDOWS\System32\ole32.dll
+ModLoad: 5abc0000 5ac36000   C:\WINDOWS\SYSTEM32\DSOUND.dll
+ModLoad: 74e40000 74e73000   C:\WINDOWS\SYSTEM32\WINMM.dll
+ModLoad: 5a9c0000 5abbf000   C:\WINDOWS\SYSTEM32\d3dx9_43.dll
+ModLoad: 5a740000 5a82c000   C:\WINDOWS\SYSTEM32\DDRAW.dll
+ModLoad: 5a840000 5a9b9000   C:\WINDOWS\SYSTEM32\d3d9.dll
+ModLoad: 18000000 1803b000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\binkw32.dll
+ModLoad: 5a6f0000 5a736000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\steam_api.dll
+ModLoad: 5a4c0000 5a52d000   C:\WINDOWS\SYSTEM32\MSVCP140.dll
+ModLoad: 74e80000 74ed5000   C:\WINDOWS\SYSTEM32\powrprof.dll
+ModLoad: 5a230000 5a2ce000   C:\WINDOWS\SYSTEM32\ResampleDmo.DLL
+ModLoad: 5a530000 5a6e5000   C:\WINDOWS\SYSTEM32\MFPlat.DLL
+ModLoad: 74a80000 74bfe000   C:\WINDOWS\WinSxS\x86_microsoft.windows.gdiplus_6595b64144ccf1df_1.1.26100.10068_none_c79cb71038c78732\gdiplus.dll
+ModLoad: 5a200000 5a221000   C:\WINDOWS\SYSTEM32\winmmbase.dll
+ModLoad: 5a2e0000 5a4b2000   C:\WINDOWS\SYSTEM32\WMVCore.DLL
+ModLoad: 5a1e0000 5a1f5000   C:\WINDOWS\SYSTEM32\VCRUNTIME140.dll
+ModLoad: 741d0000 741f6000   C:\WINDOWS\SYSTEM32\dwmapi.dll
+ModLoad: 6e9f0000 6e9f7000   C:\WINDOWS\SYSTEM32\DCIMAN32.dll
+ModLoad: 74fd0000 74fd8000   C:\WINDOWS\SYSTEM32\VERSION.dll
+ModLoad: 5a0c0000 5a1cd000   C:\WINDOWS\SYSTEM32\dxgi.dll
+ModLoad: 5a0b0000 5a0b9000   C:\WINDOWS\SYSTEM32\msdmo.dll
+ModLoad: 75110000 7514f000   C:\WINDOWS\SYSTEM32\cfgmgr32.dll
+ModLoad: 5a060000 5a0a1000   C:\WINDOWS\SYSTEM32\WMASF.DLL
+ModLoad: 742e0000 742f4000   C:\WINDOWS\SYSTEM32\cryptsp.dll
+ModLoad: 5a020000 5a05b000   C:\WINDOWS\SYSTEM32\dxcore.dll
+ModLoad: 76a10000 76b1f000   C:\WINDOWS\System32\CRYPT32.dll
+ModLoad: 74300000 7430f000   C:\WINDOWS\SYSTEM32\UMPDC.dll
+ModLoad: 75300000 7537a000   C:\WINDOWS\System32\bcryptPrimitives.dll
+ModLoad: 59fe0000 5a00f000   C:\WINDOWS\SYSTEM32\RTWorkQ.DLL
+ModLoad: 73cb0000 73cd9000   C:\WINDOWS\SYSTEM32\ntmarta.dll
+ModLoad: 74210000 74290000   C:\WINDOWS\system32\uxtheme.dll
+ModLoad: 74a60000 74a6e000   C:\WINDOWS\SYSTEM32\msasn1.dll
+ModLoad: 59f10000 59f3b000   C:\WINDOWS\SYSTEM32\cryptnet.dll
+ModLoad: 74200000 7420a000   C:\WINDOWS\SYSTEM32\cryptbase.dll
+ModLoad: 75770000 757d8000   C:\WINDOWS\System32\wintrust.dll
+ModLoad: 76880000 7689b000   C:\WINDOWS\System32\imagehlp.dll
+ModLoad: 742a0000 742d2000   C:\WINDOWS\system32\rsaenh.dll
+ModLoad: 73da0000 73dbc000   C:\WINDOWS\SYSTEM32\bcrypt.dll
+ModLoad: 74320000 74a51000   C:\WINDOWS\SYSTEM32\windows.storage.dll
+ModLoad: 762f0000 76343000   C:\WINDOWS\System32\shlwapi.dll
+ModLoad: 51df0000 51e3f000   C:\WINDOWS\SYSTEM32\directxdatabasehelper.dll
+ModLoad: 74150000 74165000   C:\WINDOWS\SYSTEM32\kernel.appcore.dll
+ModLoad: 76b30000 76b36000   C:\WINDOWS\System32\PSAPI.DLL
+ModLoad: 75160000 751b4000   C:\WINDOWS\SYSTEM32\MSWSOCK.dll
+ModLoad: 59fc0000 59fd2000   C:\WINDOWS\system32\napinsp.dll
+ModLoad: 59e00000 59f03000   C:\WINDOWS\SYSTEM32\DNSAPI.dll
+ModLoad: 59fb0000 59fba000   C:\WINDOWS\SYSTEM32\DSPARSE.dll
+ModLoad: 74fe0000 75006000   C:\WINDOWS\SYSTEM32\IPHLPAPI.DLL
+ModLoad: 751d0000 751d7000   C:\WINDOWS\System32\NSI.dll
+ModLoad: 59f90000 59f9e000   C:\WINDOWS\System32\winrnr.dll
+ModLoad: 59f60000 59f7e000   C:\WINDOWS\system32\nlansp_c.dll
+ModLoad: 59f40000 59f52000   C:\WINDOWS\system32\wshbth.dll
+ModLoad: 59d90000 59df2000   C:\WINDOWS\System32\fwpuclnt.dll
+ModLoad: 59d80000 59d88000   C:\Windows\System32\rasadhlp.dll
+ModLoad: 75270000 752f9000   C:\WINDOWS\System32\clbcatq.dll
+ModLoad: 59cc0000 59d3f000   C:\WINDOWS\System32\MMDevApi.dll
+ModLoad: 741a0000 741cb000   C:\WINDOWS\System32\DEVOBJ.dll
+ModLoad: 59b40000 59caf000   C:\WINDOWS\SYSTEM32\AUDIOSES.DLL
+ModLoad: 59b20000 59b30000   C:\WINDOWS\SYSTEM32\resourcepolicyclient.dll
+ModLoad: 59a00000 59b11000   C:\Windows\System32\Windows.UI.dll
+ModLoad: 26f00000 26f21000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssmp3.asi
+ModLoad: 26400000 2642a000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssvoice.asi
+ModLoad: 59d50000 59d71000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\milesEq.flt
+ModLoad: 23000000 23006000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssdolby.flt
+ModLoad: 22300000 22307000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssds3d.flt
+ModLoad: 24100000 24112000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssdsp.flt
+ModLoad: 17c20000 17c31000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\msseax.flt
+ModLoad: 17c40000 17c47000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\msssrs.flt
+ModLoad: 599f0000 599f9000   C:\WINDOWS\SYSTEM32\avrt.dll
+ModLoad: 59950000 599ec000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\nvldumd.dll
+ModLoad: 598e0000 5993f000   C:\WINDOWS\SYSTEM32\wldp.dll
+ModLoad: 597b0000 598db000   C:\WINDOWS\SYSTEM32\drvstore.dll
+ModLoad: 55730000 597ab000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\nvgpucomp32.dll
+ModLoad: 55630000 55725000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\NvMemMapStorage.dll
+ModLoad: 78d50000 7cae5000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\nvd3dum.dll
+ModLoad: 738d0000 739cb000   C:\ProgramData\A-Volute\A-Volute.Nahimic\Modules\Scheduled\AudioDevProps2.dll
+ModLoad: 73810000 738bf000   C:\WINDOWS\SYSTEM32\apphelp.dll
+ModLoad: 55510000 55623000   C:\WINDOWS\system32\nvspcap.dll
+ModLoad: 74170000 7418e000   C:\WINDOWS\SYSTEM32\profapi.dll
+ModLoad: 554e0000 554ff000   C:\WINDOWS\SYSTEM32\gpapi.dll
+ModLoad: 553a0000 554e0000   C:\WINDOWS\System32\DriverStore\FileRepository\nvmii.inf_amd64_b41e5d35687ab875\nvppe.dll
+ModLoad: 55350000 5538d000   C:\WINDOWS\SYSTEM32\wdmaud.drv
+ModLoad: 55320000 5533d000   C:\WINDOWS\SYSTEM32\wdmaud2.drv
+ModLoad: 55310000 5531b000   C:\WINDOWS\SYSTEM32\msacm32.drv
+ModLoad: 552f0000 5530a000   C:\WINDOWS\SYSTEM32\MSACM32.dll
+ModLoad: 552e0000 552e8000   C:\WINDOWS\SYSTEM32\midimap.dll
+ModLoad: 739d0000 73a25000   C:\ProgramData\A-Volute\A-Volute.Nahimic\Modules\Scheduled\ProductInfo.dll
+ModLoad: 552a0000 552d8000   C:\ProgramData\A-Volute\A-Volute.Nahimic\Modules\Scheduled\ASM.Plugin.AudioDevProps2.dll
+ModLoad: 75880000 75999000   C:\WINDOWS\System32\MSCTF.dll
+(62a8.27d8): Break instruction exception - code 80000003 (first chance)
+eax=011b5000 ebx=00000000 ecx=77822f80 edx=77822f80 esi=77822f80 edi=77822f80
+eip=777ca5d0 esp=036bfbec ebp=036bfc18 iopl=0         nv up ei pl zr na pe nc
+cs=0023  ss=002b  ds=002b  es=002b  fs=0053  gs=002b             efl=00000246
+ntdll!DbgBreakPoint:
+777ca5d0 cc              int     3
+0:032> .sympath C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Symbol search path is: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Expanded Symbol search path is: c:\codmashup\build\johnshootsgood\unified\mp-only-20261122\app\release
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+0:032> .reload /f /n
+Reloading current modules
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\msseax.flt
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\msssrs.flt
+..*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\mss32.dll
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssds3d.flt
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssdolby.flt
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssdsp.flt
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssvoice.asi
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\mssmp3.asi
+.....................*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\miles\milesEq.flt
+..........................*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-MpRuntime.dll
+.......
+.................................................
+
+************* Symbol Loading Error Summary **************
+Module name            Error
+msseax                 The system cannot find the file specified
+msssrs                 The system cannot find the file specified
+binkw32                The system cannot find the file specified
+mss32                  The system cannot find the file specified
+mssds3d                The system cannot find the file specified
+mssdolby               The system cannot find the file specified
+mssdsp                 The system cannot find the file specified
+mssvoice               The system cannot find the file specified
+mssmp3                 The system cannot find the file specified
+directxdatabasehelper  The system cannot find the file specified
+ASM.Plugin.AudioDevPro The system cannot find the file specified
+midimap                The system cannot find the file specified
+MSACM32                The system cannot find the file specified
+msacm32                The system cannot find the file specified
+wdmaud2                The system cannot find the file specified
+wdmaud                 The system cannot find the file specified
+nvppe                  The system cannot find the file specified
+gpapi                  The system cannot find the file specified
+nvspcap                The system cannot find the file specified
+NvMemMapStorage        The system cannot find the file specified
+nvgpucomp32            The system cannot find the file specified
+drvstore               The system cannot find the file specified
+wldp                   The system cannot find the file specified
+nvldumd                The system cannot find the file specified
+avrt                   The system cannot find the file specified
+Windows.UI             The system cannot find the file specified
+resourcepolicyclient   The system cannot find the file specified
+AUDIOSES               The system cannot find the file specified
+MMDevApi               The system cannot find the file specified
+milesEq                The system cannot find the file specified
+rasadhlp               The system cannot find the file specified
+fwpuclnt               The system cannot find the file specified
+DNSAPI                 The system cannot find the file specified
+cryptnet               The system cannot find the file specified
+wshbth                 The system cannot find the file specified
+nlansp_c               The system cannot find the file specified
+winrnr                 The system cannot find the file specified
+DSPARSE                The system cannot find the file specified
+napinsp                The system cannot find the file specified
+RTWorkQ                The system cannot find the file specified
+dxcore                 The system cannot find the file specified
+WMASF                  The system cannot find the file specified
+msdmo                  The system cannot find the file specified
+dxgi                   The system cannot find the file specified
+VCRUNTIME140           The system cannot find the file specified
+winmmbase              The system cannot find the file specified
+ResampleDmo            The system cannot find the file specified
+WMVCore                The system cannot find the file specified
+MSVCP140               The system cannot find the file specified
+MFPlat                 The system cannot find the file specified
+steam_api              The system cannot find the file specified
+DDRAW                  The system cannot find the file specified
+d3d9                   The system cannot find the file specified
+d3dx9_43               The system cannot find the file specified
+DSOUND                 The system cannot find the file specified
+dbgcore                The system cannot find the file specified
+DCIMAN32               The system cannot find the file specified
+apphelp                The system cannot find the file specified
+AudioDevProps2         The system cannot find the file specified
+ProductInfo            The system cannot find the file specified
+ntmarta                The system cannot find the file specified
+bcrypt                 The system cannot find the file specified
+dbghelp                The system cannot find the file specified
+kernel.appcore         The system cannot find the file specified
+profapi                The system cannot find the file specified
+DEVOBJ                 The system cannot find the file specified
+dwmapi                 The system cannot find the file specified
+cryptbase              The system cannot find the file specified
+uxtheme                The system cannot find the file specified
+rsaenh                 The system cannot find the file specified
+cryptsp                The system cannot find the file specified
+UMPDC                  The system cannot find the file specified
+windows.storage        The system cannot find the file specified
+msasn1                 The system cannot find the file specified
+gdiplus                The system cannot find the file specified
+WINMM                  The system cannot find the file specified
+powrprof               The system cannot find the file specified
+VERSION                The system cannot find the file specified
+IPHLPAPI               The system cannot find the file specified
+cfgmgr32               The system cannot find the file specified
+MSWSOCK                The system cannot find the file specified
+NSI                    The system cannot find the file specified
+sechost                The system cannot find the file specified
+clbcatq                The system cannot find the file specified
+bcryptPrimitives       The system cannot find the file specified
+WS2_32                 The system cannot find the file specified
+combase                The system cannot find the file specified
+wintrust               The system cannot find the file specified
+MSCTF                  The system cannot find the file specified
+win32u                 The system cannot find the file specified
+USER32                 The system cannot find the file specified
+msvcrt                 The system cannot find the file specified
+shcore                 The system cannot find the file specified
+GDI32                  The system cannot find the file specified
+gdi32full              The system cannot find the file specified
+IMM32                  The system cannot find the file specified
+KERNEL32               The system cannot find the file specified
+ucrtbase               The system cannot find the file specified
+shlwapi                The system cannot find the file specified
+RPCRT4                 The system cannot find the file specified
+imagehlp               The system cannot find the file specified
+OLEAUT32               The system cannot find the file specified
+CRYPT32                The system cannot find the file specified
+PSAPI                  The system cannot find the file specified
+KERNELBASE             The system cannot find the file specified
+ADVAPI32               The system cannot find the file specified
+SHELL32                The system cannot find the file specified
+ole32                  The system cannot find the file specified
+msvcp_win              The system cannot find the file specified
+ntdll                  The system cannot find the file specified
+nvd3dum                The system cannot find the file specified
+
+You can troubleshoot most symbol related issues by turning on symbol loading diagnostics (!sym noisy) and repeating the command that caused symbols to be loaded.
+You should also verify that your symbol search path (.sympath) is correct.
+0:032> ~* kv
+
+   0  Id: 62a8.6c9c Suspend: 1 Teb: 010f9000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+012ff3d4 5b147b55     00000000 00000000 70b13d1d KisakCOD_MpRuntime!Key_GetBinding (FPO: [Non-Fpo]) (CONV: cdecl)
+012ff474 5b146708     012ff48c 70b13ddd 87799d38 KisakCOD_MpRuntime!`anonymous namespace'::CaptureSharedSettings+0x525 (FPO: [Non-Fpo]) (CONV: cdecl)
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!?A0x71e29b89::NotifyHostOfSharedSettingsChange+0x16 (Inline Function @ 5b146708) (CONV: cdecl)
+012ff4b4 0072318e     010f6000 00000000 00000001 KisakCOD_MpRuntime!`anonymous namespace'::Frame+0x68 (FPO: [Non-Fpo]) (CONV: cdecl)
+012ffc3c 007645b0     00700000 00000000 016a1b4e KisakCOD_Unified!WinMain+0x115e (FPO: [Non-Fpo]) (CONV: stdcall)
+(Inline) --------     -------- -------- -------- KisakCOD_Unified!invoke_main+0x1a (Inline Function @ 007645b0) (CONV: cdecl)
+012ffc88 760e5d49     010f6000 760e5d30 012ffcf0 KisakCOD_Unified!__scrt_common_main_seh+0xfb (FPO: [Non-Fpo]) (CONV: cdecl)
+WARNING: Stack unwind information not available. Following frames may be wrong.
+012ffc98 777bc88b     010f6000 c53166ce 00000000 KERNEL32!BaseThreadInitThunk+0x19
+012ffcf0 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+012ffd00 00000000     00764679 010f6000 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+   1  Id: 62a8.52c0 Suspend: 1 Teb: 01111000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+03bcfb04 76ca0272     00000488 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+03bcfb18 5affab9e     00000488 ffffffff 5ad7cdcb KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObject+0xe (Inline Function @ 5affab9e) (CONV: cdecl)
+03bcfb24 5ad7cdcb     5ac42c20 00000006 6df3c1a0 KisakCOD_MpRuntime!Sys_WaitStartDatabase+0xe (FPO: [0,0,0]) (CONV: cdecl)
+03bcfb38 5affaa6b     00000006 00000006 00000006 KisakCOD_MpRuntime!DB_Thread+0x3b (FPO: [Non-Fpo]) (CONV: cdecl)
+03bcfb58 760e5d49     00000006 760e5d30 03bcfbc0 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b (FPO: [Non-Fpo]) (CONV: stdcall)
+03bcfb68 777bc88b     00000006 c7a261fe 00000000 KERNEL32!BaseThreadInitThunk+0x19
+03bcfbc0 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+03bcfbd0 00000000     5ac42c20 00000006 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+   2  Id: 62a8.702c Suspend: 1 Teb: 01119000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+17effc30 760e5d49     01691878 760e5d30 17effc98 ntdll!NtWaitForWorkViaWorkerFactory+0xc
+17effc40 777bc88b     01691878 d3f166a6 00000000 KERNEL32!BaseThreadInitThunk+0x19
+17effc98 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+17effca8 00000000     777a4e70 01691878 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+   3  Id: 62a8.46b0 Suspend: 1 Teb: 01129000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1833feac 760e5d49     01691878 760e5d30 1833ff14 ntdll!NtWaitForWorkViaWorkerFactory+0xc
+1833febc 777bc88b     01691878 dc2d652a 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1833ff14 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1833ff24 00000000     777a4e70 01691878 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+   4  Id: 62a8.3df8 Suspend: 1 Teb: 01139000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+17dbf924 76ca0fd8     00000001 17dbf968 00000000 ntdll!ZwWaitForMultipleObjects+0xc
+17dbf940 5ac0308a     00000001 17dbf968 00000000 KERNELBASE!WaitForMultipleObjects+0x18
+17dbfa70 5ac14d78     ffffffff 00000000 00000000 DSOUND!DllCanUnloadNow+0x7c6a
+17dbfa90 5ac02f35     03480800 00000000 03480800 DSOUND!DllCanUnloadNow+0x19958
+17dbfaa8 5ac02b6f     5ac02f60 5ac02f60 03480800 DSOUND!DllCanUnloadNow+0x7b15
+17dbfacc 760e5d49     03480800 760e5d30 17dbfb34 DSOUND!DllCanUnloadNow+0x774f
+17dbfadc 777bc88b     03480800 d3c5610a 00000000 KERNEL32!BaseThreadInitThunk+0x19
+17dbfb34 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+17dbfb44 00000000     5ac02f60 03480800 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+   5  Id: 62a8.5d80 Suspend: 1 Teb: 0113d000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1813faac 76ca0fd8     00000001 1813faf0 00000000 ntdll!ZwWaitForMultipleObjects+0xc
+1813fac8 5ac0308a     00000001 1813faf0 00000000 KERNELBASE!WaitForMultipleObjects+0x18
+1813fbf8 5abebb2b     000001f4 00000000 00000000 DSOUND!DllCanUnloadNow+0x7c6a
+1813fc48 5ac02f35     0348062c 00000000 0348062c DSOUND!DirectSoundCreate8+0xd32b
+1813fc60 5ac02b6f     5ac02f60 5ac02f60 0348062c DSOUND!DllCanUnloadNow+0x7b15
+1813fc84 760e5d49     0348062c 760e5d30 1813fcec DSOUND!DllCanUnloadNow+0x774f
+1813fc94 777bc88b     0348062c dc0d66d2 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1813fcec 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1813fcfc 00000000     5ac02f60 0348062c 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+   6  Id: 62a8.722c Suspend: 1 Teb: 01141000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1857fe2c 76ca0fd8     00000002 034da48c 00000000 ntdll!ZwWaitForMultipleObjects+0xc
+1857fe48 5ac1cf6d     00000002 034da48c 00000000 KERNELBASE!WaitForMultipleObjects+0x18
+1857fe80 5ac1cc46     5ac1cc20 5ac1cc20 034da47c DSOUND!DllCanUnloadNow+0x21b4d
+1857fe94 760e5d49     034da47c 760e5d30 1857fefc DSOUND!DllCanUnloadNow+0x21826
+1857fea4 777bc88b     034da47c dc4964c2 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1857fefc 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1857ff0c 00000000     5ac1cc20 034da47c 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+   7  Id: 62a8.6bd4 Suspend: 1 Teb: 01145000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+186bc458 26f06d62     186bc938 00000010 186bed38 mssmp3!RIB_Main+0x916
+186bc45c 186bc938     00000010 186bed38 366055a0 mssmp3+0x6d62
+186bc460 00000000     186bed38 366055a0 26f182f0 0x186bc938
+
+   8  Id: 62a8.35cc Suspend: 1 Teb: 01149000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+187ffd70 76ca0272     000006e0 00000001 00000000 ntdll!NtWaitForSingleObject+0xc
+187ffd84 5affab7e     000006e0 00000001 5af4f93c KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObjectTimeout+0xe (Inline Function @ 5affab7e) (CONV: cdecl)
+187ffd90 5af4f93c     5ac42c20 0000001f 00000001 KisakCOD_MpRuntime!Sys_WaitForWorkerCmd+0xe (FPO: [0,0,0]) (CONV: cdecl)
+187ffda8 5ae9f3bd     5e157d60 00000001 00000001 KisakCOD_MpRuntime!R_ProcessWorkerCmdsWithTimeout+0x11c (FPO: [Non-Fpo]) (CONV: cdecl)
+187ffdbc 5affaa6b     00000001 00000001 00000001 KisakCOD_MpRuntime!RB_RenderThread+0x8d (FPO: [Non-Fpo]) (CONV: cdecl)
+187ffddc 760e5d49     00000001 760e5d30 187ffe44 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b (FPO: [Non-Fpo]) (CONV: stdcall)
+187ffdec 777bc88b     00000001 dc61647a 00000000 KERNEL32!BaseThreadInitThunk+0x19
+187ffe44 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+187ffe54 00000000     5ac42c20 00000001 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+   9  Id: 62a8.267c Suspend: 1 Teb: 0114d000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1893fb20 76ca0272     000006e0 00000001 00000000 ntdll!NtWaitForSingleObject+0xc
+1893fb34 5affab7e     000006e0 00000001 5af5000d KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObjectTimeout+0xe (Inline Function @ 5affab7e) (CONV: cdecl)
+1893fb40 5af5000d     5ac42c20 00000002 00000002 KisakCOD_MpRuntime!Sys_WaitForWorkerCmd+0xe (FPO: [0,0,0]) (CONV: cdecl)
+1893fb58 5affaa6b     00000002 00000002 00000002 KisakCOD_MpRuntime!R_WorkerThread+0x3d (FPO: [Non-Fpo]) (CONV: cdecl)
+1893fb78 760e5d49     00000002 760e5d30 1893fbe0 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b (FPO: [Non-Fpo]) (CONV: stdcall)
+1893fb88 777bc88b     00000002 dc8d61de 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1893fbe0 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1893fbf0 00000000     5ac42c20 00000002 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  10  Id: 62a8.60b4 Suspend: 1 Teb: 01151000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+18a7fdc4 76ca0272     000006e0 00000001 00000000 ntdll!NtWaitForSingleObject+0xc
+18a7fdd8 5affab7e     000006e0 00000001 5af5000d KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObjectTimeout+0xe (Inline Function @ 5affab7e) (CONV: cdecl)
+18a7fde4 5af5000d     5ac42c20 00000003 00000003 KisakCOD_MpRuntime!Sys_WaitForWorkerCmd+0xe (FPO: [0,0,0]) (CONV: cdecl)
+18a7fdfc 5affaa6b     00000003 00000003 00000003 KisakCOD_MpRuntime!R_WorkerThread+0x3d (FPO: [Non-Fpo]) (CONV: cdecl)
+18a7fe1c 760e5d49     00000003 760e5d30 18a7fe84 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b (FPO: [Non-Fpo]) (CONV: stdcall)
+18a7fe2c 777bc88b     00000003 dcb964ba 00000000 KERNEL32!BaseThreadInitThunk+0x19
+18a7fe84 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+18a7fe94 00000000     5ac42c20 00000003 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  11  Id: 62a8.4c80 Suspend: 1 Teb: 01159000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1d4cf664 76ca0272     00000784 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+1d4cf678 7a0d1fd9     00000784 ffffffff 367edce0 KERNELBASE!WaitForSingleObject+0x12
+1d4cf6b4 7a0cf743     7a0d02d5 16045800 367edcd8 nvd3dum+0x1381fd9
+1d4cfe20 7a0dbc97     15faa9e8 7a0dbc60 1d4cfe68 nvd3dum+0x137f743
+1d4cfe30 7a3e9630     15deb6e0 f2091368 7a3e95d8 nvd3dum+0x138bc97
+1d4cfe68 760e5d49     15faa9e8 760e5d30 1d4cfed0 nvd3dum!SetDependencyInfo+0x260190
+1d4cfe78 777bc88b     15faa9e8 d95264ee 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1d4cfed0 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1d4cfee0 00000000     7a3e95d8 15faa9e8 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  12  Id: 62a8.5ca0 Suspend: 1 Teb: 0115d000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1d60fa68 760e5d49     1cd58d00 760e5d30 1d60fad0 ntdll!NtWaitForWorkViaWorkerFactory+0xc
+1d60fa78 777bc88b     1cd58d00 d97e60ee 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1d60fad0 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1d60fae0 00000000     777a4e70 1cd58d00 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  13  Id: 62a8.5980 Suspend: 1 Teb: 01161000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1f99fc04 76ca0272     00000954 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+1f99fc18 7a0fc612     00000954 ffffffff 1cd96a88 KERNELBASE!WaitForSingleObject+0x12
+1f99fc3c 7a0fc490     00000000 1f99fc80 7a3e9630 nvd3dum+0x13ac612
+1f99fc48 7a3e9630     160a49cc f0dc1180 7a3e95d8 nvd3dum+0x13ac490
+1f99fc80 760e5d49     1cd96a88 760e5d30 1f99fce8 nvd3dum!SetDependencyInfo+0x260190
+1f99fc90 777bc88b     1cd96a88 db8766d6 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1f99fce8 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1f99fcf8 00000000     7a3e95d8 1cd96a88 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  14  Id: 62a8.5e30 Suspend: 1 Teb: 01165000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1f9ef7f4 76ca0272     00000954 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+1f9ef808 7a0fc612     00000954 ffffffff 1cd96aa8 KERNELBASE!WaitForSingleObject+0x12
+1f9ef82c 7a0fc490     00000001 1f9ef870 7a3e9630 nvd3dum+0x13ac612
+1f9ef838 7a3e9630     160a49d4 f0db1570 7a3e95d8 nvd3dum+0x13ac490
+1f9ef870 760e5d49     1cd96aa8 760e5d30 1f9ef8d8 nvd3dum!SetDependencyInfo+0x260190
+1f9ef880 777bc88b     1cd96aa8 db8062e6 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1f9ef8d8 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1f9ef8e8 00000000     7a3e95d8 1cd96aa8 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  15  Id: 62a8.1f54 Suspend: 1 Teb: 01169000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1fa3f87c 76ca0272     00000954 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+1fa3f890 7a0fc612     00000954 ffffffff 1cd96da8 KERNELBASE!WaitForSingleObject+0x12
+1fa3f8b4 7a0fc490     00000002 1fa3f8f8 7a3e9630 nvd3dum+0x13ac612
+1fa3f8c0 7a3e9630     160a49dc f0e615f8 7a3e95d8 nvd3dum+0x13ac490
+1fa3f8f8 760e5d49     1cd96da8 760e5d30 1fa3f960 nvd3dum!SetDependencyInfo+0x260190
+1fa3f908 777bc88b     1cd96da8 dbbd635e 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1fa3f960 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1fa3f970 00000000     7a3e95d8 1cd96da8 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  16  Id: 62a8.a58 Suspend: 1 Teb: 0116d000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1fa8f960 76ca0272     00000954 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+1fa8f974 7a0fc612     00000954 ffffffff 1cd96ec8 KERNELBASE!WaitForSingleObject+0x12
+1fa8f998 7a0fc490     00000003 1fa8f9dc 7a3e9630 nvd3dum+0x13ac612
+1fa8f9a4 7a3e9630     160a49e4 f0ed14dc 7a3e95d8 nvd3dum+0x13ac490
+1fa8f9dc 760e5d49     1cd96ec8 760e5d30 1fa8fa44 nvd3dum!SetDependencyInfo+0x260190
+1fa8f9ec 777bc88b     1cd96ec8 dbb6607a 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1fa8fa44 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1fa8fa54 00000000     7a3e95d8 1cd96ec8 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  17  Id: 62a8.3014 Suspend: 1 Teb: 01171000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1fadfb48 76ca0272     00000954 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+1fadfb5c 7a0fc612     00000954 ffffffff 1cd96dc8 KERNELBASE!WaitForSingleObject+0x12
+1fadfb80 7a0fc490     00000004 1fadfbc4 7a3e9630 nvd3dum+0x13ac612
+1fadfb8c 7a3e9630     160a49ec f0e816c4 7a3e95d8 nvd3dum+0x13ac490
+1fadfbc4 760e5d49     1cd96dc8 760e5d30 1fadfc2c nvd3dum!SetDependencyInfo+0x260190
+1fadfbd4 777bc88b     1cd96dc8 dbb36612 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1fadfc2c 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1fadfc3c 00000000     7a3e95d8 1cd96dc8 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  18  Id: 62a8.3be0 Suspend: 1 Teb: 01175000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+1fb2fbb8 76ca0272     00000954 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+1fb2fbcc 7a0fc612     00000954 ffffffff 1cd96b48 KERNELBASE!WaitForSingleObject+0x12
+1fb2fbf0 7a0fc490     00000005 1fb2fc34 7a3e9630 nvd3dum+0x13ac612
+1fb2fbfc 7a3e9630     160a49f4 f0f71134 7a3e95d8 nvd3dum+0x13ac490
+1fb2fc34 760e5d49     1cd96b48 760e5d30 1fb2fc9c nvd3dum!SetDependencyInfo+0x260190
+1fb2fc44 777bc88b     1cd96b48 dbac66a2 00000000 KERNEL32!BaseThreadInitThunk+0x19
+1fb2fc9c 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+1fb2fcac 00000000     7a3e95d8 1cd96b48 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  19  Id: 62a8.2884 Suspend: 1 Teb: 01179000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+21fafae4 76ca0272     00000940 00000010 00000000 ntdll!NtWaitForSingleObject+0xc
+21fafaf8 5affaae2     00000940 00000010 21fafb5c KERNELBASE!WaitForSingleObject+0x12
+(Inline) --------     -------- -------- -------- KisakCOD_MpRuntime!Sys_WaitForSingleObjectTimeout+0xf (Inline Function @ 5affaae2) (CONV: cdecl)
+21fafb08 5aeceba6     00000010 1800f810 00000004 KisakCOD_MpRuntime!Sys_WaitForCinematicsHostOutstandingRequestEventTimeout+0x12 (FPO: [Non-Fpo]) (CONV: cdecl)
+21fafb5c 5aed1775     5ac42c20 00000004 00000000 KisakCOD_MpRuntime!R_CinematicThread_WaitForHostEvent+0xc6 (FPO: [Non-Fpo]) (CONV: cdecl)
+21fafc70 5affaa6b     00000004 00000004 00000004 KisakCOD_MpRuntime!R_Cinematic_Thread+0x25 (FPO: [Non-Fpo]) (CONV: cdecl)
+21fafc90 760e5d49     00000004 760e5d30 21fafcf8 KisakCOD_MpRuntime!Sys_ThreadMain+0x4b (FPO: [Non-Fpo]) (CONV: stdcall)
+21fafca0 777bc88b     00000004 e5e466c6 00000000 KERNEL32!BaseThreadInitThunk+0x19
+21fafcf8 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+21fafd08 00000000     5ac42c20 00000004 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  20  Id: 62a8.56a0 Suspend: 1 Teb: 0117d000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2690f69c 0070a3b9     000009c4 00000000 d81b6a9e ntdll!ZwFsControlFile+0xc
+2690f7fc 760e5d49     00000000 760e5d30 2690f864 KisakCOD_Unified!`anonymous namespace'::BridgeThreadMain+0x2a9 (FPO: [Non-Fpo]) (CONV: stdcall)
+2690f80c 777bc88b     00000000 e28e625a 00000000 KERNEL32!BaseThreadInitThunk+0x19
+2690f864 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+2690f874 00000000     0070a110 00000000 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  21  Id: 62a8.2ee4 Suspend: 1 Teb: 01181000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+26a4fce4 55357d2b     00000003 26a4fd28 00000000 ntdll!ZwWaitForMultipleObjects+0xc
+26a4fe2c 55357b0c     55357ae0 55357ae0 26a4fe4c wdmaud+0x7d2b
+26a4fe3c 760e5d49     1ce76110 760e5d30 26a4fea4 wdmaud+0x7b0c
+26a4fe4c 777bc88b     1ce76110 e2ba649a 00000000 KERNEL32!BaseThreadInitThunk+0x19
+26a4fea4 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+26a4feb4 00000000     55357ae0 1ce76110 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  22  Id: 62a8.6718 Suspend: 1 Teb: 01185000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+26b8f890 767e045a     26b8f8c8 1cd22938 767e0400 ntdll!NtAlpcSendWaitReceivePort+0xc
+26b8f8ac 767b6802     26b8f8c8 228081f3 00000000 RPCRT4!I_RpcSend+0x120a
+26b8fd34 767b6ef4     5a2010a0 5a2025da 26b8fd58 RPCRT4!NdrClientCall2+0xbb2
+26b8fd48 5a215616     5a2010a0 5a2025da 26b8fd7c RPCRT4!NdrClientCall4+0x14
+26b8fda0 5a20f225     227cab00 227cab00 00000102 winmmbase!waveOutGetID+0x3bb6
+26b8fdc0 5a211797     227cab00 74e57550 74e57550 winmmbase!mmDrvInstall+0x1d25
+26b8fdd4 5ac021bb     1cddb268 227cab00 00000020 winmmbase!waveInUnprepareHeader+0x37
+26b8fdf4 5ac00d73     1cddb268 227cab00 00000001 DSOUND!DllCanUnloadNow+0x6d9b
+26b8fe30 5ac00e3d     26b8fe48 760e5d49 1823ed80 DSOUND!DllCanUnloadNow+0x5953
+26b8fe38 760e5d49     1823ed80 760e5d30 26b8fea0 DSOUND!DllCanUnloadNow+0x5a1d
+26b8fe48 777bc88b     1823ed80 e2a6649e 00000000 KERNEL32!BaseThreadInitThunk+0x19
+26b8fea0 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+26b8feb0 00000000     5ac00e30 1823ed80 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  23  Id: 62a8.5c0c Suspend: 1 Teb: 01189000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+26d8fd3c 76ca0272     00000a70 00000008 00000000 ntdll!NtWaitForSingleObject+0xc
+26d8fd50 211100fa     00000a70 00000008 21110030 KERNELBASE!WaitForSingleObject+0x12
+26d8fd6c 760e5d49     00000000 760e5d30 26d8fdd4 mss32!AIL_list_MIDI+0x227a
+00000000 00000000     00000000 00000000 00000000 KERNEL32!BaseThreadInitThunk+0x19
+
+  24  Id: 62a8.64fc Suspend: 1 Teb: 0118d000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+22fef8e0 76ca0fd8     00000003 1ce76974 00000000 ntdll!ZwWaitForMultipleObjects+0xc
+22fef8fc 7a2125f4     00000003 1ce76974 00000000 KERNELBASE!WaitForMultipleObjects+0x18
+22fef9d0 7a0dbc97     23beb4f0 7a0dbc60 22fefa18 nvd3dum!SetDependencyInfo+0x89154
+22fef9e0 7a3e9630     1d2f3c70 cdbb1718 7a3e95d8 nvd3dum+0x138bc97
+22fefa18 760e5d49     23beb4f0 760e5d30 22fefa80 nvd3dum!SetDependencyInfo+0x260190
+22fefa28 777bc88b     23beb4f0 e6e060be 00000000 KERNEL32!BaseThreadInitThunk+0x19
+22fefa80 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+22fefa90 00000000     7a3e95d8 23beb4f0 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  25  Id: 62a8.428c Suspend: 1 Teb: 01191000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+22fffaf0 76ca0272     000009cc ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+22fffb04 7a0fc612     000009cc ffffffff 2398dee0 KERNELBASE!WaitForSingleObject+0x12
+22fffb28 7a0fc490     00000000 22fffb6c 7a3e9630 nvd3dum+0x13ac612
+22fffb34 7a3e9630     15f543f8 cdba166c 7a3e95d8 nvd3dum+0x13ac490
+22fffb6c 760e5d49     2398dee0 760e5d30 22fffbd4 nvd3dum!SetDependencyInfo+0x260190
+22fffb7c 777bc88b     2398dee0 e6e161ea 00000000 KERNEL32!BaseThreadInitThunk+0x19
+22fffbd4 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+22fffbe4 00000000     7a3e95d8 2398dee0 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  26  Id: 62a8.6b30 Suspend: 1 Teb: 01195000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+220bfe1c 76ca0272     00000a98 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+220bfe30 7a0fc612     00000a98 ffffffff 23f80e58 KERNELBASE!WaitForSingleObject+0x12
+220bfe54 7a0fc490     00000000 220bfe98 7a3e9630 nvd3dum+0x13ac612
+220bfe60 7a3e9630     160a4c54 cd4e1398 7a3e95d8 nvd3dum+0x13ac490
+220bfe98 760e5d49     23f80e58 760e5d30 220bff00 nvd3dum!SetDependencyInfo+0x260190
+220bfea8 777bc88b     23f80e58 e615653e 00000000 KERNEL32!BaseThreadInitThunk+0x19
+220bff00 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+220bff10 00000000     7a3e95d8 23f80e58 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  27  Id: 62a8.5e74 Suspend: 1 Teb: 01199000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2210fbb8 76ca0272     00000a98 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+2210fbcc 7a0fc612     00000a98 ffffffff 23f80c58 KERNELBASE!WaitForSingleObject+0x12
+2210fbf0 7a0fc490     00000001 2210fc34 7a3e9630 nvd3dum+0x13ac612
+2210fbfc 7a3e9630     160a4c5c cd551134 7a3e95d8 nvd3dum+0x13ac490
+2210fc34 760e5d49     23f80c58 760e5d30 2210fc9c nvd3dum!SetDependencyInfo+0x260190
+2210fc44 777bc88b     23f80c58 e60e66a2 00000000 KERNEL32!BaseThreadInitThunk+0x19
+2210fc9c 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+2210fcac 00000000     7a3e95d8 23f80c58 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  28  Id: 62a8.6a40 Suspend: 1 Teb: 0119d000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2215fb64 76ca0272     00000a98 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+2215fb78 7a0fc612     00000a98 ffffffff 23f80c78 KERNELBASE!WaitForSingleObject+0x12
+2215fb9c 7a0fc490     00000002 2215fbe0 7a3e9630 nvd3dum+0x13ac612
+2215fba8 7a3e9630     160a4c64 cd5016e0 7a3e95d8 nvd3dum+0x13ac490
+2215fbe0 760e5d49     23f80c78 760e5d30 2215fc48 nvd3dum!SetDependencyInfo+0x260190
+2215fbf0 777bc88b     23f80c78 e60b6676 00000000 KERNEL32!BaseThreadInitThunk+0x19
+2215fc48 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+2215fc58 00000000     7a3e95d8 23f80c78 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  29  Id: 62a8.47e0 Suspend: 1 Teb: 011a1000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+221afa28 76ca0272     00000a98 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+221afa3c 7a0fc612     00000a98 ffffffff 23f80c98 KERNELBASE!WaitForSingleObject+0x12
+221afa60 7a0fc490     00000003 221afaa4 7a3e9630 nvd3dum+0x13ac612
+221afa6c 7a3e9630     160a4c6c cd5f17a4 7a3e95d8 nvd3dum+0x13ac490
+221afaa4 760e5d49     23f80c98 760e5d30 221afb0c nvd3dum!SetDependencyInfo+0x260190
+221afab4 777bc88b     23f80c98 e6046132 00000000 KERNEL32!BaseThreadInitThunk+0x19
+221afb0c 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+221afb1c 00000000     7a3e95d8 23f80c98 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  30  Id: 62a8.6150 Suspend: 1 Teb: 011a5000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+221ffb88 76ca0272     00000a98 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+221ffb9c 7a0fc612     00000a98 ffffffff 23f80cb8 KERNELBASE!WaitForSingleObject+0x12
+221ffbc0 7a0fc490     00000004 221ffc04 7a3e9630 nvd3dum+0x13ac612
+221ffbcc 7a3e9630     160a4c74 cd5a1104 7a3e95d8 nvd3dum+0x13ac490
+221ffc04 760e5d49     23f80cb8 760e5d30 221ffc6c nvd3dum!SetDependencyInfo+0x260190
+221ffc14 777bc88b     23f80cb8 e6016652 00000000 KERNEL32!BaseThreadInitThunk+0x19
+221ffc6c 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+221ffc7c 00000000     7a3e95d8 23f80cb8 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+  31  Id: 62a8.4e30 Suspend: 1 Teb: 011a9000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+2224f80c 76ca0272     00000a98 ffffffff 00000000 ntdll!NtWaitForSingleObject+0xc
+2224f820 7a0fc612     00000a98 ffffffff 23f80cd8 KERNELBASE!WaitForSingleObject+0x12
+2224f844 7a0fc490     00000005 2224f888 7a3e9630 nvd3dum+0x13ac612
+2224f850 7a3e9630     160a4c7c cd611588 7a3e95d8 nvd3dum+0x13ac490
+2224f888 760e5d49     23f80cd8 760e5d30 2224f8f0 nvd3dum!SetDependencyInfo+0x260190
+2224f898 777bc88b     23f80cd8 e63a62ce 00000000 KERNEL32!BaseThreadInitThunk+0x19
+2224f8f0 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+2224f900 00000000     7a3e95d8 23f80cd8 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+
+# 32  Id: 62a8.27d8 Suspend: 1 Teb: 011b5000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Stack unwind information not available. Following frames may be wrong.
+036bfc18 760e5d49     00000000 760e5d30 036bfc80 ntdll!DbgBreakPoint
+036bfc28 777bc88b     00000000 c77566be 00000000 KERNEL32!BaseThreadInitThunk+0x19
+036bfc80 777bc811     ffffffff 7780a40f 00000000 ntdll!RtlInitializeExceptionChain+0x6b
+036bfc90 00000000     77822f80 00000000 00000000 ntdll!RtlGetAppContainerNamedObjectPath+0x231
+0:032> !locks
+NTSDEXTS: Unable to resolve ntdll!RtlCriticalSectionList
+NTSDEXTS: Please check your symbols
+0:032> qd
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\x86\Visualizers\winrt.natvis'

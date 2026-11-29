@@ -9,6 +9,7 @@
 #include <universal/com_files.h>
 #include <universal/q_parse.h>
 #include <game_mp/g_public_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <server/sv_game.h>
 #include <stringed/stringed_hooks.h>
 #include <win32/win_local.h>
@@ -1089,6 +1090,24 @@ void __cdecl SV_SendClientGameState(client_t *client)
         return;
     }
     SV_SetServerStaticHeader();
+    if (sv_iw3CampaignProtocolVerbose && sv_iw3CampaignProtocolVerbose->current.enabled
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Com_Printf(
+            CON_CHANNEL_SERVER,
+            "IW3 campaign gamestate send: client=%s state=%d serverId(client/server)=%d/%d ack=%d gamestate=%d netchan(in/out)=%d/%d reliable=%d lastClientCommand=%d\n",
+            client->name,
+            client->header.state,
+            client->serverId,
+            sv_serverId_value,
+            client->messageAcknowledge,
+            client->gamestateMessageNum,
+            client->header.netchan.incomingSequence,
+            client->header.netchan.outgoingSequence,
+            client->reliableSequence,
+            client->lastClientCommand);
+        Com_FlushLogFile(true);
+    }
     Com_DPrintf(CON_CHANNEL_SERVER, "SV_SendClientGameState() for %s\n", client->name);
     Com_DPrintf(CON_CHANNEL_SERVER, "Going from CS_CONNECTED to CS_CLIENTLOADING for %s\n", client->name);
     client->header.state = CS_CLIENTLOADING;
@@ -1738,6 +1757,24 @@ void __cdecl SV_ExecuteClientMessage(client_t *cl, msg_t *msg)
     {
         if (cl->messageAcknowledge > cl->gamestateMessageNum)
         {
+            if (sv_iw3CampaignProtocolVerbose && sv_iw3CampaignProtocolVerbose->current.enabled
+                && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            {
+                Com_Printf(
+                    CON_CHANNEL_SERVER,
+                    "IW3 campaign gamestate resend reason=dropped-state-ack client=%s state=%d serverId(client/server)=%d/%d ack=%d gamestate=%d netchan(in/out)=%d/%d reliable=%d lastClientCommand=%d\n",
+                    cl->name,
+                    cl->header.state,
+                    cl->serverId,
+                    sv_serverId_value,
+                    cl->messageAcknowledge,
+                    cl->gamestateMessageNum,
+                    cl->header.netchan.incomingSequence,
+                    cl->header.netchan.outgoingSequence,
+                    cl->reliableSequence,
+                    cl->lastClientCommand);
+                Com_FlushLogFile(true);
+            }
             Com_DPrintf(CON_CHANNEL_SERVER, "%s : dropped gamestate, resending\n", cl->name);
             SV_SendClientGameState(cl);
             if (SV_ShouldAuthorizeAddress(cl->header.netchan.remoteAddress))

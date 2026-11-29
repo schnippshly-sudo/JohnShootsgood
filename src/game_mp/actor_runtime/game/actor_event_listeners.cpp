@@ -44,6 +44,60 @@ int g_listenerCount;
 AIEventListener g_AIEVlisteners[32];
 unsigned int array[63];
 
+int __cdecl Actor_FindEventFromString(unsigned __int16 eventString)
+{
+    for (int i = 0; i < ARRAY_COUNT(g_AIEV_scrConst_table); ++i)
+    {
+        if (g_AIEV_scrConst_table[i] && *g_AIEV_scrConst_table[i] == eventString)
+            return i;
+    }
+
+    Scr_Error(va("Unable to find AI event for [%s]", SL_ConvertToString(eventString)));
+    return 0;
+}
+
+void __cdecl Actor_EventListener_Add(int entIndex, unsigned __int16 eventString)
+{
+    const int event = Actor_FindEventFromString(eventString);
+    if (event <= 0)
+        return;
+
+    for (int i = 0; i < g_listenerCount; ++i)
+    {
+        if (g_AIEVlisteners[i].entIndex == entIndex)
+        {
+            Com_BitSetAssert(&array[2 * i], event, 0xFFFFFFF);
+            return;
+        }
+    }
+
+    if (g_listenerCount >= ARRAY_COUNT(g_AIEVlisteners))
+    {
+        Scr_Error(va("Max listeners exceeded; entity id: %d\n", entIndex));
+        return;
+    }
+
+    const int listenerIndex = g_listenerCount++;
+    g_AIEVlisteners[listenerIndex].entIndex = entIndex;
+    array[2 * listenerIndex] = 0;
+    Com_BitSetAssert(&array[2 * listenerIndex], event, 0xFFFFFFF);
+}
+
+void __cdecl Actor_EventListener_Remove(int entIndex, unsigned __int16 eventString)
+{
+    const int event = Actor_FindEventFromString(eventString);
+    for (int i = 0; i < g_listenerCount; ++i)
+    {
+        if (g_AIEVlisteners[i].entIndex != entIndex)
+            continue;
+
+        Com_BitClearAssert(&array[2 * i], event, 0xFFFFFFF);
+        if (!array[2 * i])
+            RemoveSwapWithLast(i);
+        return;
+    }
+}
+
 void __cdecl RemoveSwapWithLast(unsigned int listenerIndex)
 {
     int removeIndex; // [esp+0h] [ebp-4h]

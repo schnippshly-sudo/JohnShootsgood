@@ -270,7 +270,7 @@ LegacyHacks legacyHacks;
 static char g_mapname[64];
 static char g_gametype[64];
 static int ui_serverFilterType;
-static bool g_ingameMenusLoaded[1];
+static bool g_ingameMenusLoaded[2];
 
 uiInfo_s uiInfoArray; // On PC this array is just [1].
 sharedUiInfo_t sharedUiInfo;
@@ -1470,7 +1470,8 @@ void __cdecl UI_LoadIngameMenus(int localClientNum)
     if (!g_ingameMenusLoaded[localClientNum])
     {
         g_ingameMenusLoaded[localClientNum] = 1;
-        menuList = UI_LoadMenus((char*)"ui_mp/ingame.txt", 3);
+        const char *menuListName = DB_IsIW3CampaignSession() ? "ui/ingame.txt" : "ui_mp/ingame.txt";
+        menuList = UI_LoadMenus((char*)menuListName, 3);
         if (localClientNum)
             MyAssertHandler(
                 ".\\ui_mp\\ui_main_mp.cpp",
@@ -2832,6 +2833,7 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
     char addr; // [esp+884h] [ebp-21A8h] BYREF
     _BYTE v38[3]; // [esp+885h] [ebp-21A7h] BYREF
     char v39[1024]; // [esp+8A4h] [ebp-2188h] BYREF
+
     char pszAddress[32]; // [esp+CA4h] [ebp-1D88h] BYREF
     char pszName[32]; // [esp+CC4h] [ebp-1D68h] BYREF
     char s[1028]; // [esp+CE4h] [ebp-1D48h] BYREF
@@ -4880,7 +4882,6 @@ void __cdecl UI_Init(int localClientNum)
             if (codeMenus)
             {
                 AppendUnifiedFrontendMenus(frontendMenus, codeMenus);
-                UI_AddMenuList(&uiInfoArray.uiDC, codeMenus);
             }
             const bool forceUnifiedFrontendMenus = Dvar_GetBool("kisak_unified_frontend_force_menus");
             if (!g_mapname[0] || !IsFastFileLoad() || cod4SingleplayerFrontend || forceUnifiedFrontendMenus)
@@ -4888,8 +4889,13 @@ void __cdecl UI_Init(int localClientNum)
                 MenuList *gameMenus = UI_LoadMenus(
                     (char *)(cod4SingleplayerFrontend ? "ui/menus.txt" : "ui_mp/menus.txt"), 3);
                 AppendUnifiedFrontendMenus(frontendMenus, gameMenus);
-                UI_AddMenuList(&uiInfoArray.uiDC, gameMenus);
             }
+            // A MenuList loaded with the newly resident frontend zone can keep
+            // pointers to same-named menus from the previously active zone.
+            // Resolve its names only after DB_SelectUnifiedFrontendMenuZone
+            // has selected the destination assets, so main/main_text do not
+            // retain the MP definitions on the first SP switch.
+            AddUnifiedFrontendMenuSnapshot(&uiInfoArray.uiDC, frontendMenus);
         }
 #else
         if (IsFastFileLoad())
@@ -5234,6 +5240,15 @@ int __cdecl UI_SetActiveMenu(int localClientNum, uiMenuCommand_t menu)
         Dvar_SetIntByName("cl_paused", 0);
         Com_Printf(CON_CHANNEL_UI,
             "T4 co-op in-game menu is unavailable; keeping gameplay input active.\n");
+        return 1;
+    }
+    if (DB_IsIW3CampaignSession() && menu == UIMENU_INGAME)
+    {
+        uiInfoArray.currentMenuType = menu;
+        Dvar_SetIntByName("cl_paused", 1);
+        Key_SetCatcher(localClientNum, KEYCATCH_UI);
+        Menus_CloseAll(&uiInfoArray.uiDC);
+		Menus_OpenByName(&uiInfoArray.uiDC, "pausedmenu");
         return 1;
     }
     if (menu == UIMENU_NONE && Menu_Count(&uiInfoArray.uiDC) <= 0)

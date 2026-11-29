@@ -1,0 +1,641 @@
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Opened log file 'C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_return_stall_stacks_6040.txt'
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.016 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.015 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29680.1004 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+
+Loading Dump File [C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_return_stall_6040_20261126.dmp]
+User Mini Dump File with Full Memory : Only application data is available
+
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Symbol search path is: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Executable search path is: 
+Windows 10 Version 26300 MP (12 procs) Free x64
+Product: WinNt, suite: SingleUserTS Personal
+Edition build lab: 26100.1.amd64fre.ge_release.240331-1435
+Debug session time: Thu Nov 26 08:34:10.000 2026 (UTC - 7:00)
+System Uptime: 0 days 16:22:07.739
+Process Uptime: 0 days 0:05:17.000
+.NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'
+...............................................................
+........................................................
+
+************* Symbol Loading Error Summary **************
+Module name            Error
+ntdll                  The system cannot find the file specified
+
+You can troubleshoot most symbol related issues by turning on symbol loading diagnostics (!sym noisy) and repeating the command that caused symbols to be loaded.
+You should also verify that your symbol search path (.sympath) is correct.
+For analysis of this file, run !analyze -v
+*** WARNING: Unable to verify checksum for KisakCOD-MpRuntime.dll
+KisakCOD_MpRuntime!FreeChildValue+0x13d:
+6072cadd 8904b5446d7164  mov     dword ptr KisakCOD_MpRuntime!scrVarGlob+0xe0044 (64716d44)[esi*4],eax ds:002b:007988ec=00000000
+0:000:x86> .reload /f; .lines; ~* kv; q
+.*** WARNING: Unable to verify checksum for KisakCOD-Unified.exe
+.......*** WARNING: Unable to verify checksum for KisakCOD-Unified.exe
+.....................*** WARNING: Unable to verify checksum for KisakCOD-MpRuntime.dll
+..*** WARNING: Unable to verify checksum for mss32.dll
+.................................
+............................*** WARNING: Unable to verify checksum for mssmp3.asi
+.*** WARNING: Unable to verify checksum for mssvoice.asi
+.*** WARNING: Unable to verify checksum for milesEq.flt
+.*** WARNING: Unable to verify checksum for mssdolby.flt
+.*** WARNING: Unable to verify checksum for mssds3d.flt
+.*** WARNING: Unable to verify checksum for mssdsp.flt
+.*** WARNING: Unable to verify checksum for msseax.flt
+.*** WARNING: Unable to verify checksum for msssrs.flt
+.....................
+
+************* Symbol Loading Error Summary **************
+Module name            Error
+ntdll                  The system cannot find the file specified
+wow64                  The system cannot find the file specified
+wow64base              The system cannot find the file specified
+wow64win               The system cannot find the file specified
+wow64con               The system cannot find the file specified
+wow64cpu               The system cannot find the file specified
+ntdll                  The system cannot find the file specified
+kernel32               The system cannot find the file specified
+KERNELBASE             The system cannot find the file specified
+shell32                The system cannot find the file specified
+msvcp_win              The system cannot find the file specified
+ucrtbase               The system cannot find the file specified
+user32                 The system cannot find the file specified
+win32u                 The system cannot find the file specified
+gdi32                  The system cannot find the file specified
+gdi32full              The system cannot find the file specified
+advapi32               The system cannot find the file specified
+msvcrt                 The system cannot find the file specified
+sechost                The system cannot find the file specified
+rpcrt4                 The system cannot find the file specified
+dbghelp                The system cannot find the file specified
+combase                The system cannot find the file specified
+oleaut32               The system cannot find the file specified
+dbgcore                The system cannot find the file specified
+imm32                  The system cannot find the file specified
+SHCore                 The system cannot find the file specified
+ws2_32                 The system cannot find the file specified
+mss32                  The system cannot find the file specified
+ole32                  The system cannot find the file specified
+dsound                 The system cannot find the file specified
+d3d9                   The system cannot find the file specified
+ddraw                  The system cannot find the file specified
+winmm                  The system cannot find the file specified
+D3DX9_43               The system cannot find the file specified
+binkw32                The system cannot find the file specified
+steam_api              The system cannot find the file specified
+mfplat                 The system cannot find the file specified
+GdiPlus                The system cannot find the file specified
+WMVCORE                The system cannot find the file specified
+msvcp140               The system cannot find the file specified
+VCRUNTIME140           The system cannot find the file specified
+ResampleDmo            The system cannot find the file specified
+powrprof               The system cannot find the file specified
+winmmbase              The system cannot find the file specified
+version                The system cannot find the file specified
+dwmapi                 The system cannot find the file specified
+dxgi                   The system cannot find the file specified
+dciman32               The system cannot find the file specified
+cryptsp                The system cannot find the file specified
+WMASF                  The system cannot find the file specified
+cfgmgr32               The system cannot find the file specified
+msdmo                  The system cannot find the file specified
+DXCore                 The system cannot find the file specified
+crypt32                The system cannot find the file specified
+umpdc                  The system cannot find the file specified
+bcryptPrimitives       The system cannot find the file specified
+RTWorkQ                The system cannot find the file specified
+ntmarta                The system cannot find the file specified
+uxtheme                The system cannot find the file specified
+msasn1                 The system cannot find the file specified
+cryptnet               The system cannot find the file specified
+cryptbase              The system cannot find the file specified
+wintrust               The system cannot find the file specified
+imagehlp               The system cannot find the file specified
+rsaenh                 The system cannot find the file specified
+bcrypt                 The system cannot find the file specified
+windows.storage        The system cannot find the file specified
+shlwapi                The system cannot find the file specified
+directxdatabasehelper  The system cannot find the file specified
+kernel.appcore         The system cannot find the file specified
+psapi                  The system cannot find the file specified
+mswsock                The system cannot find the file specified
+NapiNSP                The system cannot find the file specified
+dnsapi                 The system cannot find the file specified
+dsparse                The system cannot find the file specified
+IPHLPAPI               The system cannot find the file specified
+nsi                    The system cannot find the file specified
+winrnr                 The system cannot find the file specified
+nlansp_c               The system cannot find the file specified
+wshbth                 The system cannot find the file specified
+FWPUCLNT               The system cannot find the file specified
+rasadhlp               The system cannot find the file specified
+clbcatq                The system cannot find the file specified
+MMDevAPI               The system cannot find the file specified
+devobj                 The system cannot find the file specified
+AudioSes               The system cannot find the file specified
+resourcepolicyclient   The system cannot find the file specified
+Windows.UI             The system cannot find the file specified
+mssmp3                 The system cannot find the file specified
+mssvoice               The system cannot find the file specified
+milesEq                The system cannot find the file specified
+mssdolby               The system cannot find the file specified
+mssds3d                The system cannot find the file specified
+mssdsp                 The system cannot find the file specified
+msseax                 The system cannot find the file specified
+msssrs                 The system cannot find the file specified
+avrt                   The system cannot find the file specified
+nvldumd                The system cannot find the file specified
+wldp                   The system cannot find the file specified
+drvstore               The system cannot find the file specified
+nvgpucomp32            The system cannot find the file specified
+NvMemMapStorage        The system cannot find the file specified
+nvd3dum                The system cannot find the file specified
+AudioDevProps2         The system cannot find the file specified
+apphelp                The system cannot find the file specified
+nvspcap                The system cannot find the file specified
+profapi                The system cannot find the file specified
+gpapi                  The system cannot find the file specified
+nvppe                  The system cannot find the file specified
+wdmaud                 The system cannot find the file specified
+wdmaud2                The system cannot find the file specified
+msacm32                The system cannot find the file specified
+msacm32                The system cannot find the file specified
+midimap                The system cannot find the file specified
+ProductInfo            The system cannot find the file specified
+ASM.Plugin.AudioDevPro The system cannot find the file specified
+msctf                  The system cannot find the file specified
+
+You can troubleshoot most symbol related issues by turning on symbol loading diagnostics (!sym noisy) and repeating the command that caused symbols to be loaded.
+You should also verify that your symbol search path (.sympath) is correct.
+Line number information will be loaded
+
+.  0  Id: 1798.6c9c Suspend: 0 Teb: 00797000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+005de504 6072c06c     00000486 0000fcb6 00000486 KisakCOD_MpRuntime!FreeChildValue+0x13d (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 4169]
+005de520 6072bf62     00000486 0000ffff 00000486 KisakCOD_MpRuntime!ClearObjectInternal+0xac (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 4209]
+005de538 6072e3d0     00000486 00000000 005de55c KisakCOD_MpRuntime!ClearObject+0x42 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 1368]
+005de548 60734be4     00000486 00000143 00000000 KisakCOD_MpRuntime!RemoveRefToObject+0x90 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 2553]
+005de55c 604e8db9     00000000 6284aa2c 604cb24a KisakCOD_MpRuntime!Scr_RemoveClassMap+0x84 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 2819]
+005de568 604cb24a     00000018 66f6780c 005de5c4 KisakCOD_MpRuntime!GScr_FreeScripts+0x9 (FPO: [0,0,4]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\game_mp\g_scr_main_mp.cpp @ 6113]
+005de578 60745d25     00000001 60752c63 613c3ec0 KisakCOD_MpRuntime!G_ShutdownGame+0x13a (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\game_mp\g_main_mp.cpp @ 1659]
+005de580 60752c63     613c3ec0 005de5e4 00403fb0 KisakCOD_MpRuntime!SV_ShutdownGameProgs+0x35 (FPO: [0,0,0]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\server\sv_game.cpp @ 919]
+005de5c4 606daf3a     005de5e4 55ba196c 0000357b KisakCOD_MpRuntime!SV_Shutdown+0x123 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\server_mp\sv_init_mp.cpp @ 1126]
+005de5d8 606d795c     005de5e4 54414c50 4d524f46 KisakCOD_MpRuntime!Com_ShutdownInternal+0xba (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\qcommon\common.cpp @ 784]
+005df5ec 606d84c1     005df630 608345e2 72619063 KisakCOD_MpRuntime!Com_ErrorCleanup+0x27c (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\qcommon\common.cpp @ 1463]
+005df5f4 608345e2     72619063 55ba196c 0000357b KisakCOD_MpRuntime!Com_Frame+0x61 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\qcommon\common.cpp @ 2485]
+005df630 0034318e     00796000 00000000 00000001 KisakCOD_MpRuntime!`anonymous namespace'::Frame+0x52 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\unified\unified_runtime.cpp @ 773]
+005dfdb8 003845b0     00320000 00000000 00a71b66 KisakCOD_Unified!WinMain+0x115e (FPO: [Non-Fpo]) (CONV: stdcall) [C:\CODmashup\Sources\JohnShootsgood\src\unified\unified_host.cpp @ 1770]
+(Inline) --------     -------- -------- -------- KisakCOD_Unified!invoke_main+0x1a (Inline Function @ 003845b0) (CONV: cdecl) [D:\a\_work\1\s\src\vctools\crt\vcstartup\src\startup\exe_common.inl @ 102]
+005dfe04 760e5d49     00796000 760e5d30 005dfe6c KisakCOD_Unified!__scrt_common_main_seh+0xfb (FPO: [Non-Fpo]) (CONV: cdecl) [D:\a\_work\1\s\src\vctools\crt\vcstartup\src\startup\exe_common.inl @ 288]
+WARNING: Stack unwind information not available. Following frames may be wrong.
+005dfe14 777bc88b     00796000 cda41935 00000000 kernel32!BaseThreadInitThunk+0x19
+005dfe6c 777bc811     ffffffff 7780a3ef 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+005dfe7c 00000000     00384679 00796000 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+
+   1  Id: 1798.32fc Suspend: 0 Teb: 007af000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+02bd0bd4 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   2  Id: 1798.1cac Suspend: 0 Teb: 007d7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1737f97c 00000000     00000001 1737f9c0 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   3  Id: 1798.6038 Suspend: 0 Teb: 007db000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+175ffd04 00000000     00000001 175ffd48 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   4  Id: 1798.4bd4 Suspend: 0 Teb: 007df000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17affaac 00000000     00000002 031f73d4 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   5  Id: 1798.6d18 Suspend: 0 Teb: 007e3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17c3fc24 00000000     00000670 00000005 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   6  Id: 1798.5f50 Suspend: 0 Teb: 007e7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17d7fd44 00000000     000006cc 00000001 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   7  Id: 1798.65f0 Suspend: 0 Teb: 007eb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17ebfeb8 00000000     000006cc 00000001 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   8  Id: 1798.168c Suspend: 0 Teb: 007ef000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17fff924 00000000     000006cc 00000001 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   9  Id: 1798.5c20 Suspend: 0 Teb: 007f7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+181bf10c 00000000     00000774 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  10  Id: 1798.4fe8 Suspend: 0 Teb: 007fb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+1cade664 a11e67f8     00007ffe 777a4e70 00000000 0xa2b1a0b4
+1cbdfbf4 760e5d49     1c367018 760e5d30 1cbdfc5c 0xa11e67f8
+1cbdfc04 777bc88b     1c367018 d1441b05 00000000 kernel32!BaseThreadInitThunk+0x19
+1cbdfc5c 777bc811     ffffffff 7780a3ef 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+1cbdfc6c 00000000     777a4e70 1c367018 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+
+  11  Id: 1798.54e0 Suspend: 0 Teb: 00600000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20b6fd60 00000000     00000988 00000010 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  12  Id: 1798.620c Suspend: 0 Teb: 00604000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20bbfcd4 00000000     00000958 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  13  Id: 1798.3a90 Suspend: 0 Teb: 00608000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20c0fed0 00000000     00000958 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  14  Id: 1798.69dc Suspend: 0 Teb: 0060c000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20c5fdf8 00000000     00000958 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  15  Id: 1798.2a44 Suspend: 0 Teb: 00610000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20cafbe0 00000000     00000958 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  16  Id: 1798.6cec Suspend: 0 Teb: 00614000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20cff8a0 00000000     00000958 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  17  Id: 1798.6a3c Suspend: 0 Teb: 00618000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20d509a4 00000000     00000031 00000001 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  18  Id: 1798.6dcc Suspend: 0 Teb: 0061c000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+22e6fd34 00000000     000009f0 00000000 60ca1da9 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  19  Id: 1798.65c4 Suspend: 0 Teb: 00620000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+22f40e64 a594cdb9     ffffffff 00000100 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+22f40e68 ffffffff     00000100 00000000 a594cdb9 0xa594cdb9
+22f40e6c 00000000     00000000 a594cdb9 ffffffff 0xffffffff
+
+  20  Id: 1798.1330 Suspend: 0 Teb: 00624000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20f5fa0c 00000000     00000a00 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  21  Id: 1798.5cc4 Suspend: 0 Teb: 00628000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20fafe7c 00000000     00000a00 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  22  Id: 1798.6f1c Suspend: 0 Teb: 0062c000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20fffc64 00000000     00000a00 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  23  Id: 1798.a08 Suspend: 0 Teb: 00630000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2104fcbc 00000000     00000a00 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  24  Id: 1798.35a8 Suspend: 0 Teb: 00634000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2109f8ec 00000000     00000a00 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  25  Id: 1798.7298 Suspend: 0 Teb: 00638000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+217f0e74 ec97ee59     eac9eb70 ed73ebbd f078ef91 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+217f0e78 eac9eb70     ed73ebbd f078ef91 eae8ee20 0xec97ee59
+217f0e7c ed73ebbd     f078ef91 eae8ee20 ebebea17 0xeac9eb70
+217f0e80 f078ef91     eae8ee20 ebebea17 ed89ed78 0xed73ebbd
+217f0e84 eae8ee20     ebebea17 ed89ed78 ea4fec65 0xf078ef91
+217f0e88 ebebea17     ed89ed78 ea4fec65 ec3be9d2 0xeae8ee20
+217f0e8c ed89ed78     ea4fec65 ec3be9d2 ec87ed22 0xebebea17
+217f0e90 ea4fec65     ec3be9d2 ec87ed22 f040ed5a 0xed89ed78
+217f0e94 ec3be9d2     ec87ed22 f040ed5a f222f319 0xea4fec65
+217f0e98 ec87ed22     f040ed5a f222f319 f25bf148 0xec3be9d2
+217f0e9c f040ed5a     f222f319 f25bf148 f084f1eb 0xec87ed22
+217f0ea0 f222f319     f25bf148 f084f1eb ef6cf047 0xf040ed5a
+217f0ea4 f25bf148     f084f1eb ef6cf047 ef19edd2 0xf222f319
+217f0ea8 f084f1eb     ef6cf047 ef19edd2 f3a2f20f 0xf25bf148
+217f0eac ef6cf047     ef19edd2 f3a2f20f f212f33e 0xf084f1eb
+217f0eb0 ef19edd2     f3a2f20f f212f33e f2bdf1d2 0xef6cf047
+217f0eb4 f3a2f20f     f212f33e f2bdf1d2 f19cf30f 0xef19edd2
+217f0eb8 f212f33e     f2bdf1d2 f19cf30f f117f067 0xf3a2f20f
+217f0ebc f2bdf1d2     f19cf30f f117f067 f62bf3e8 0xf212f33e
+217f0ec0 f19cf30f     f117f067 f62bf3e8 f518f560 0xf2bdf1d2
+217f0ec4 f117f067     f62bf3e8 f518f560 f6d1f5ec 0xf19cf30f
+217f0ec8 f62bf3e8     f518f560 f6d1f5ec f781f768 0xf117f067
+217f0ecc f518f560     f6d1f5ec f781f768 f653f70d 0xf62bf3e8
+217f0ed0 f6d1f5ec     f781f768 f653f70d f584f610 0xf518f560
+217f0ed4 f781f768     f653f70d f584f610 f513f420 0xf6d1f5ec
+217f0ed8 f653f70d     f584f610 f513f420 fa5ef810 0xf781f768
+217f0edc f584f610     f513f420 fa5ef810 fab7fb77 0xf653f70d
+217f0ee0 f513f420     fa5ef810 fab7fb77 fc12fb4e 0xf584f610
+217f0ee4 fa5ef810     fab7fb77 fc12fb4e f989fad3 0xf513f420
+217f0ee8 fab7fb77     fc12fb4e f989fad3 fb5df9a9 0xfa5ef810
+217f0eec fc12fb4e     f989fad3 fb5df9a9 fcccfcde 0xfab7fb77
+217f0ef0 f989fad3     fb5df9a9 fcccfcde fde7fcbb 0xfc12fb4e
+217f0ef4 fb5df9a9     fcccfcde fde7fcbb fe6cfe8e 0xf989fad3
+217f0ef8 fcccfcde     fde7fcbb fe6cfe8e 0044ff6f 0xfb5df9a9
+217f0efc fde7fcbb     fe6cfe8e 0044ff6f fef90004 0xfcccfcde
+217f0f00 fe6cfe8e     0044ff6f fef90004 006dff31 0xfde7fcbb
+217f0f04 0044ff6f     fef90004 006dff31 ff830091 0xfe6cfe8e
+217f0f08 fef90004     006dff31 ff830091 ffe7fef4 0x44ff6f
+217f0f0c 006dff31     ff830091 ffe7fef4 01b8013e 0xfef90004
+217f0f10 ff830091     ffe7fef4 01b8013e 027602ba 0x6dff31
+217f0f14 ffe7fef4     01b8013e 027602ba ff660091 0xff830091
+217f0f18 01b8013e     027602ba ff660091 01c4ffc8 0xffe7fef4
+217f0f1c 027602ba     ff660091 01c4ffc8 033f0375 0x1b8013e
+217f0f20 ff660091     01c4ffc8 033f0375 03990268 0x27602ba
+217f0f24 01c4ffc8     033f0375 03990268 00ad0303 0xff660091
+217f0f28 033f0375     03990268 00ad0303 ffdf00bc 0x1c4ffc8
+217f0f2c 03990268     00ad0303 ffdf00bc 037d0172 0x33f0375
+217f0f30 00ad0303     ffdf00bc 037d0172 013c021d 0x3990268
+217f0f34 ffdf00bc     037d0172 013c021d 012100cb 0xad0303
+217f0f38 037d0172     013c021d 012100cb fefe00c0 0xffdf00bc
+217f0f3c 013c021d     012100cb fefe00c0 fa15fc2d 0x37d0172
+217f0f40 012100cb     fefe00c0 fa15fc2d ffabfca0 0x13c021d
+217f0f44 fefe00c0     fa15fc2d ffabfca0 010d015d 0x12100cb
+217f0f48 fa15fc2d     ffabfca0 010d015d fbc6fddb 0xfefe00c0
+217f0f4c ffabfca0     010d015d fbc6fddb fa4bfa97 0xfa15fc2d
+217f0f50 010d015d     fbc6fddb fa4bfa97 0084fd21 0xffabfca0
+217f0f54 fbc6fddb     fa4bfa97 0084fd21 ffcd00b9 0x10d015d
+217f0f58 fa4bfa97     0084fd21 ffcd00b9 00ac0095 0xfbc6fddb
+217f0f5c 0084fd21     ffcd00b9 00ac0095 0308013c 0xfa4bfa97
+217f0f60 ffcd00b9     00ac0095 0308013c 01ef027d 0x84fd21
+217f0f64 00ac0095     0308013c 01ef027d 02cd026e 0xffcd00b9
+217f0f68 0308013c     01ef027d 02cd026e 024f0249 0xac0095
+217f0f6c 01ef027d     02cd026e 024f0249 04560279 0x308013c
+217f0f70 02cd026e     024f0249 04560279 05ee0676 0x1ef027d
+217f0f74 024f0249     04560279 05ee0676 028e03d8 0x2cd026e
+217f0f78 04560279     05ee0676 028e03d8 04190348 0x24f0249
+217f0f7c 05ee0676     028e03d8 04190348 030e0363 0x4560279
+217f0f80 028e03d8     04190348 030e0363 053e04ea 0x5ee0676
+217f0f84 04190348     030e0363 053e04ea 05fc0485 0x28e03d8
+217f0f88 030e0363     053e04ea 05fc0485 09390952 0x4190348
+217f0f8c 053e04ea     05fc0485 09390952 085d0807 0x30e0363
+217f0f90 05fc0485     09390952 085d0807 057e06c8 0x53e04ea
+217f0f94 09390952     085d0807 057e06c8 09ac084c 0x5fc0485
+217f0f98 085d0807     057e06c8 09ac084c 0b2e09d7 0x9390952
+217f0f9c 057e06c8     09ac084c 0b2e09d7 083f0a58 0x85d0807
+217f0fa0 09ac084c     0b2e09d7 083f0a58 06ea068f 0x57e06c8
+217f0fa4 0b2e09d7     083f0a58 06ea068f 0a6b0904 0x9ac084c
+217f0fa8 083f0a58     06ea068f 0a6b0904 0a7a0a01 0xb2e09d7
+217f0fac 06ea068f     0a6b0904 0a7a0a01 09e50ba6 0x83f0a58
+217f0fb0 0a6b0904     0a7a0a01 09e50ba6 08c20827 0x6ea068f
+217f0fb4 0a7a0a01     09e50ba6 08c20827 0a1309a9 0xa6b0904
+217f0fb8 09e50ba6     08c20827 0a1309a9 0bba0ab9 0xa7a0a01
+217f0fbc 08c20827     0a1309a9 0bba0ab9 09a00b28 0x9e50ba6
+217f0fc0 0a1309a9     0bba0ab9 09a00b28 097f08cc 0x8c20827
+217f0fc4 0bba0ab9     09a00b28 097f08cc 0a830a9c 0xa1309a9
+217f0fc8 09a00b28     097f08cc 0a830a9c 0a600ad6 0xbba0ab9
+217f0fcc 097f08cc     0a830a9c 0a600ad6 09bd0997 0x9a00b28
+217f0fd0 0a830a9c     0a600ad6 09bd0997 08c808ce 0x97f08cc
+217f0fd4 0a600ad6     09bd0997 08c808ce 06670885 0xa830a9c
+217f0fd8 09bd0997     08c808ce 06670885 0971069e 0xa600ad6
+217f0fdc 08c808ce     06670885 0971069e 0a070aeb 0x9bd0997
+217f0fe0 06670885     0971069e 0a070aeb 082a087f 0x8c808ce
+217f0fe4 0971069e     0a070aeb 082a087f 09ee0923 0x6670885
+217f0fe8 0a070aeb     082a087f 09ee0923 0c780b6b 0x971069e
+217f0fec 082a087f     09ee0923 0c780b6b 0ad50bfb 0xa070aeb
+217f0ff0 09ee0923     0c780b6b 0ad50bfb 084d0882 0x82a087f
+217f0ff4 0c780b6b     0ad50bfb 084d0882 0e240c61 0x9ee0923
+217f0ff8 0ad50bfb     084d0882 0e240c61 0b600b8c 0xc780b6b
+217f0ffc 084d0882     0e240c61 0b600b8c 0f300dab 0xad50bfb
+217f1000 0e240c61     0b600b8c 0f300dab 0be40dcf 0x84d0882
+217f1004 0b600b8c     0f300dab 0be40dcf 0f830d27 0xe240c61
+217f1008 0f300dab     0be40dcf 0f830d27 0c770e20 0xb600b8c
+217f100c 0be40dcf     0f830d27 0c770e20 0c800cda 0xf300dab
+217f1010 0f830d27     0c770e20 0c800cda 09840a94 0xbe40dcf
+217f1014 0c770e20     0c800cda 09840a94 0b7509f1 0xf830d27
+217f1018 0c800cda     09840a94 0b7509f1 0cac0c62 0xc770e20
+217f101c 09840a94     0b7509f1 0cac0c62 0b6e0ca3 0xc800cda
+217f1020 0b7509f1     0cac0c62 0b6e0ca3 08010960 0x9840a94
+217f1024 0cac0c62     0b6e0ca3 08010960 074807e2 0xb7509f1
+217f1028 0b6e0ca3     08010960 074807e2 0a1d0737 0xcac0c62
+217f102c 08010960     074807e2 0a1d0737 0ae00cb2 0xb6e0ca3
+217f1030 074807e2     0a1d0737 0ae00cb2 0966087b 0x8010960
+217f1034 0a1d0737     0ae00cb2 0966087b 08c309ef 0x74807e2
+217f1038 0ae00cb2     0966087b 08c309ef 08250865 0xa1d0737
+217f103c 0966087b     08c309ef 08250865 05c307d1 0xae00cb2
+217f1040 08c309ef     08250865 05c307d1 058704de 0x966087b
+217f1044 08250865     05c307d1 058704de 04c90530 0x8c309ef
+217f1048 05c307d1     058704de 04c90530 04330448 0x8250865
+217f104c 058704de     04c90530 04330448 0490049f 0x5c307d1
+217f1050 04c90530     04330448 0490049f 062a04fa 0x58704de
+217f1054 04330448     0490049f 062a04fa 06ff0609 0x4c90530
+217f1058 0490049f     062a04fa 06ff0609 0817079d 0x4330448
+217f105c 062a04fa     06ff0609 0817079d 077e090d 0x490049f
+217f1060 06ff0609     0817079d 077e090d 07ab06e4 0x62a04fa
+217f1064 0817079d     077e090d 07ab06e4 06550736 0x6ff0609
+217f1068 077e090d     07ab06e4 06550736 08ba0703 0x817079d
+217f106c 07ab06e4     06550736 08ba0703 08c7097d 0x77e090d
+217f1070 06550736     08ba0703 08c7097d 0668071e 0x7ab06e4
+217f1074 08ba0703     08c7097d 0668071e 0d0e096b 0x6550736
+217f1078 08c7097d     0668071e 0d0e096b 099a0c3b 0x8ba0703
+217f107c 0668071e     0d0e096b 099a0c3b 090b098a 0x8c7097d
+217f1080 0d0e096b     099a0c3b 090b098a 0bbd097d 0x668071e
+217f1084 099a0c3b     090b098a 0bbd097d 0c7a0c8a 0xd0e096b
+217f1088 090b098a     0bbd097d 0c7a0c8a 0cf90d0f 0x99a0c3b
+217f108c 0bbd097d     0c7a0c8a 0cf90d0f 08260a7d 0x90b098a
+217f1090 0c7a0c8a     0cf90d0f 08260a7d 0d2c0983 0xbbd097d
+217f1094 0cf90d0f     08260a7d 0d2c0983 0c3e0dc5 0xc7a0c8a
+217f1098 08260a7d     0d2c0983 0c3e0dc5 0b000b5a 0xcf90d0f
+217f109c 0d2c0983     0c3e0dc5 0b000b5a 0be40b24 0x8260a7d
+217f10a0 0c3e0dc5     0b000b5a 0be40b24 0b3d0b40 0xd2c0983
+217f10a4 0b000b5a     0be40b24 0b3d0b40 0afc0ba4 0xc3e0dc5
+217f10a8 0be40b24     0b3d0b40 0afc0ba4 0ea30bf3 0xb000b5a
+217f10ac 0b3d0b40     0afc0ba4 0ea30bf3 11371143 0xbe40b24
+217f10b0 0afc0ba4     0ea30bf3 11371143 0f060fdf 0xb3d0b40
+217f10b4 0ea30bf3     11371143 0f060fdf 0c7d0e5b 0xafc0ba4
+217f10b8 11371143     0f060fdf 0c7d0e5b 0e300bd0 0xea30bf3
+217f10bc 0f060fdf     0c7d0e5b 0e300bd0 0f270f2b 0x11371143
+217f10c0 0c7d0e5b     0e300bd0 0f270f2b 0beb0de0 0xf060fdf
+217f10c4 0e300bd0     0f270f2b 0beb0de0 0d7e0c5c 0xc7d0e5b
+217f10c8 0f270f2b     0beb0de0 0d7e0c5c 0cb80d29 0xe300bd0
+217f10cc 0beb0de0     0d7e0c5c 0cb80d29 0b590c16 0xf270f2b
+217f10d0 0d7e0c5c     0cb80d29 0b590c16 0a370a89 0xbeb0de0
+217f10d4 0cb80d29     0b590c16 0a370a89 07130933 0xd7e0c5c
+217f10d8 0b590c16     0a370a89 07130933 076b06ff 0xcb80d29
+217f10dc 0a370a89     07130933 076b06ff 064a06a1 0xb590c16
+217f10e0 07130933     076b06ff 064a06a1 08460789 0xa370a89
+217f10e4 076b06ff     064a06a1 08460789 04ae0699 0x7130933
+217f10e8 064a06a1     08460789 04ae0699 019603b1 0x76b06ff
+217f10ec 08460789     04ae0699 019603b1 fd4cff04 0x64a06a1
+217f10f0 04ae0699     019603b1 fd4cff04 fde6fccd 0x8460789
+217f10f4 019603b1     fd4cff04 fde6fccd ff02fe4e 0x4ae0699
+217f10f8 fd4cff04     fde6fccd ff02fe4e fef1ff96 0x19603b1
+217f10fc fde6fccd     ff02fe4e fef1ff96 fd70fe3f 0xfd4cff04
+217f1100 ff02fe4e     fef1ff96 fd70fe3f 000dfe69 0xfde6fccd
+217f1104 fef1ff96     fd70fe3f 000dfe69 ff7f00ac 0xff02fe4e
+217f1108 fd70fe3f     000dfe69 ff7f00ac fc69fd17 0xfef1ff96
+217f110c 000dfe69     ff7f00ac fc69fd17 fef7fd81 0xfd70fe3f
+217f1110 ff7f00ac     fc69fd17 fef7fd81 005fff28 0xdfe69
+217f1114 fc69fd17     fef7fd81 005fff28 0039014d 0xff7f00ac
+217f1118 fef7fd81     005fff28 0039014d fe9fff15 0xfc69fd17
+217f111c 005fff28     0039014d fe9fff15 00ecfff4 0xfef7fd81
+217f1120 0039014d     fe9fff15 00ecfff4 024b0139 0x5fff28
+217f1138 03460660     020200f8 04320389 06b1054a KisakCOD_Unified!UnDecorator::getPtrRefType+0xf1 (FPO: [Non-Fpo]) (CONV: thiscall) [D:\a\_work\1\s\src\vctools\langapi\undname\undname.cxx @ 4596]
+217f114c 02a70525     057702c4 074607b5 072f0677 0x3460660
+217f1150 057702c4     074607b5 072f0677 07400818 0x2a70525
+217f1154 074607b5     072f0677 07400818 03340485 0x57702c4
+217f1158 072f0677     07400818 03340485 068d04ca 0x74607b5
+217f115c 07400818     03340485 068d04ca 065b06b4 0x72f0677
+217f1160 03340485     068d04ca 065b06b4 056e067d 0x7400818
+217f1164 068d04ca     065b06b4 056e067d 07ae04ea 0x3340485
+217f1168 065b06b4     056e067d 07ae04ea 07b20978 0x68d04ca
+217f116c 056e067d     07ae04ea 07b20978 0341055a 0x65b06b4
+217f1170 07ae04ea     07b20978 0341055a fefe009a 0x56e067d
+217f1174 07b20978     0341055a fefe009a 02110025 0x7ae04ea
+217f1178 0341055a     fefe009a 02110025 0364033c 0x7b20978
+217f117c fefe009a     02110025 0364033c 01500239 0x341055a
+217f1180 02110025     0364033c 01500239 031801e2 0xfefe009a
+217f1184 0364033c     01500239 031801e2 01ab034f 0x2110025
+217f1188 01500239     031801e2 01ab034f 0086ffd7 0x364033c
+217f118c 031801e2     01ab034f 0086ffd7 05850336 0x1500239
+217f1190 01ab034f     0086ffd7 05850336 03800490 0x31801e2
+217f1194 0086ffd7     05850336 03800490 05ad04ee 0x1ab034f
+217f1198 05850336     03800490 05ad04ee fda0018b 0x86ffd7
+217f119c 03800490     05ad04ee fda0018b ff50fdb9 0x5850336
+217f11a0 05ad04ee     fda0018b ff50fdb9 00090083 0x3800490
+217f11a4 fda0018b     ff50fdb9 00090083 0137ff61 0x5ad04ee
+217f11a8 ff50fdb9     00090083 0137ff61 0310035b 0xfda0018b
+217f11ac 00090083     0137ff61 0310035b 01dd02ab 0xff50fdb9
+217f11b0 0137ff61     0310035b 01dd02ab 00f400f9 0x90083
+217f11b4 0310035b     01dd02ab 00f400f9 00e400be 0x137ff61
+217f11b8 01dd02ab     00f400f9 00e400be 02170151 0x310035b
+217f11bc 00f400f9     00e400be 02170151 02510213 0x1dd02ab
+217f11c0 00e400be     02170151 02510213 018102d4 0xf400f9
+217f11c4 02170151     02510213 018102d4 ffa6006e 0xe400be
+217f11c8 02510213     018102d4 ffa6006e 010fffa7 0x2170151
+217f11cc 018102d4     ffa6006e 010fffa7 01810152 0x2510213
+217f11d0 ffa6006e     010fffa7 01810152 01ef025a 0x18102d4
+217f11d4 010fffa7     01810152 01ef025a 035a0233 0xffa6006e
+217f11d8 01810152     01ef025a 035a0233 014f0331 0x10fffa7
+217f11dc 01ef025a     035a0233 014f0331 00f00062 0x1810152
+217f11e0 035a0233     014f0331 00f00062 02740198 0x1ef025a
+217f11e4 014f0331     00f00062 02740198 0138025b 0x35a0233
+217f11e8 00f00062     02740198 0138025b ffd5ffff 0x14f0331
+217f11ec 02740198     0138025b ffd5ffff 00a4ff95 0xf00062
+217f11f0 0138025b     ffd5ffff 00a4ff95 fd5a016d 0x2740198
+217f11f4 ffd5ffff     00a4ff95 fd5a016d f945f9c9 0x138025b
+217f11f8 00a4ff95     fd5a016d f945f9c9 fce5fb2a 0xffd5ffff
+217f11fc fd5a016d     f945f9c9 fce5fb2a f8f0fba5 0xa4ff95
+217f1200 f945f9c9     fce5fb2a f8f0fba5 f8fef80f 0xfd5a016d
+217f1204 fce5fb2a     f8f0fba5 f8fef80f fdc7fbb5 0xf945f9c9
+217f1208 f8f0fba5     f8fef80f fdc7fbb5 f960fc12 0xfce5fb2a
+217f120c f8fef80f     fdc7fbb5 f960fc12 f75cf6ef 0xf8f0fba5
+217f1210 fdc7fbb5     f960fc12 f75cf6ef fa5bf91c 0xf8fef80f
+217f1214 f960fc12     f75cf6ef fa5bf91c fd1bfbf8 0xfdc7fbb5
+217f1218 f75cf6ef     fa5bf91c fd1bfbf8 009fff67 0xf960fc12
+217f121c fa5bf91c     fd1bfbf8 009fff67 fcb8ff3c 0xf75cf6ef
+217f1220 fd1bfbf8     009fff67 fcb8ff3c fb2bfb74 0xfa5bf91c
+217f1224 009fff67     fcb8ff3c fb2bfb74 fdf9fc90 0xfd1bfbf8
+217f1228 fcb8ff3c     fb2bfb74 fdf9fc90 ffa6feba 0x9fff67
+217f122c fb2bfb74     fdf9fc90 ffa6feba fb31fcaf 0xfcb8ff3c
+217f1230 fdf9fc90     ffa6feba fb31fcaf 014dfde6 0xfb2bfb74
+217f1234 ffa6feba     fb31fcaf 014dfde6 fff6018e 0xfdf9fc90
+217f1238 fb31fcaf     014dfde6 fff6018e fe2aff27 0xffa6feba
+217f123c 014dfde6     fff6018e fe2aff27 fe0afd78 0xfb31fcaf
+217f1240 fff6018e     fe2aff27 fe0afd78 febdfe5e 0x14dfde6
+217f1244 fe2aff27     fe0afd78 febdfe5e fe6cff4c 0xfff6018e
+217f1248 fe0afd78     febdfe5e fe6cff4c fb47fcd1 0xfe2aff27
+217f124c febdfe5e     fe6cff4c fb47fcd1 fb27fa72 0xfe0afd78
+217f1250 fe6cff4c     fb47fcd1 fb27fa72 f97efb03 0xfebdfe5e
+217f1254 fb47fcd1     fb27fa72 f97efb03 f7fef77d 0xfe6cff4c
+217f1258 fb27fa72     f97efb03 f7fef77d faf5fb3a 0xfb47fcd1
+217f125c f97efb03     f7fef77d faf5fb3a f779f881 0xfb27fa72
+217f1260 f7fef77d     faf5fb3a f779f881 f7e1f724 0xf97efb03
+217f1264 faf5fb3a     f779f881 f7e1f724 f584f740 0xf7fef77d
+217f1268 f779f881     f7e1f724 f584f740 f70af578 0xfaf5fb3a
+217f126c f7e1f724     f584f740 f70af578 f8b8f913 0xf779f881
+217f1270 f584f740     f70af578 f8b8f913 f720f714 0xf7e1f724
+217f1274 f70af578     f8b8f913 f720f714 f9a7f87d 0xf584f740
+217f1278 f8b8f913     f720f714 f9a7f87d f9d3f9bf 0xf70af578
+217f127c f720f714     f9a7f87d f9d3f9bf f8d4f9ad 0xf8b8f913
+217f1280 f9a7f87d     f9d3f9bf f8d4f9ad f968f8f0 0xf720f714
+217f1284 f9d3f9bf     f8d4f9ad f968f8f0 fa14f9c2 0xf9a7f87d
+217f1288 f8d4f9ad     f968f8f0 fa14f9c2 fb5ffa37 0xf9d3f9bf
+217f128c f968f8f0     fa14f9c2 fb5ffa37 fef6fd7c 0xf8d4f9ad
+217f1290 fa14f9c2     fb5ffa37 fef6fd7c fbe5fe3c 0xf968f8f0
+217f1294 fb5ffa37     fef6fd7c fbe5fe3c fb5afad7 0xfa14f9c2
+
+  26  Id: 1798.6b48 Suspend: 0 Teb: 0063c000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+21930f74 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  27  Id: 1798.27ec Suspend: 0 Teb: 00640000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+21b80eb4 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  28  Id: 1798.11bc Suspend: 0 Teb: 00644000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+22290964 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  29  Id: 1798.6dc4 Suspend: 0 Teb: 00648000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+33c20c34 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  30  Id: 1798.6b04 Suspend: 0 Teb: 00654000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+02abe544 a11e67f8     00007ffe a0771704 00007ffe 0xa2b1a0b4
+1747fe08 760e5d49     00a61878 760e5d30 1747fe70 0xa11e67f8
+1747fe18 777bc88b     00a61878 dabe1929 00000000 kernel32!BaseThreadInitThunk+0x19
+1747fe70 777bc811     ffffffff 7780a3ef 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+1747fe80 00000000     777a4e70 00a61878 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+
+  31  Id: 1798.6208 Suspend: 0 Teb: 00658000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+02afdf94 a11e67f8     00007ffe 777a4e70 00000000 0xa2b1a0b4
+1783fcdc 760e5d49     00a61878 760e5d30 1783fd44 0xa11e67f8
+1783fcec 777bc88b     00a61878 da7a1a1d 00000000 kernel32!BaseThreadInitThunk+0x19
+1783fd44 777bc811     ffffffff 7780a3ef 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+1783fd54 00000000     777a4e70 00a61878 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'

@@ -3329,6 +3329,17 @@ void __cdecl VEH_GroundPlant(gentity_s *ent, int32_t gravity, float frameTime)
     VEH_GroundPlantInternal(ent, &ent->scr_vehicle->phys, gravity, frameTime);
 }
 
+#ifndef KISAK_SP
+void __cdecl VEH_GroundPlantForPhysics(gentity_s *ent, vehicle_physic_t *phys, int32_t gravity, float frameTime)
+{
+    iassert(ent);
+    iassert(ent->scr_vehicle);
+    iassert(phys);
+
+    VEH_GroundPlantInternal(ent, phys, gravity, frameTime);
+}
+#endif
+
 void VEH_UpdateSounds(gentity_s *ent)
 {
 #ifdef KISAK_SP

@@ -5,7 +5,11 @@
 #include <client_mp/client_mp.h>
 #endif
 
+#ifdef KISAK_MP
+ScreenPlacement scrPlaceView[2];
+#else
 ScreenPlacement scrPlaceView[1];
+#endif
 ScreenPlacement scrPlaceFull;
 float cg_hudSplitscreenScale;
 ScreenPlacement scrPlaceFullUnsafe;

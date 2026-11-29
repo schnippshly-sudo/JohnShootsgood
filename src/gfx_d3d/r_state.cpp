@@ -2433,6 +2433,9 @@ void __cdecl R_ClearScreenInternal(
     const char *v9; // eax
     int hr; // [esp+9Ch] [ebp-8h]
     GfxColor nativeColor; // [esp+A0h] [ebp-4h] BYREF
+    D3DRECT clearRect;
+    const D3DRECT *clearRects = nullptr;
+    DWORD clearRectCount = 0;
 
     iassert( device );
     if (r_logFile->current.integer)
@@ -2453,13 +2456,21 @@ void __cdecl R_ClearScreenInternal(
     }
     iassert( whichToClear );
     iassert( color );
-    //iassert( depth not in [0.0f, 1.0f]\n\t%g not in [%g, %g] );
+    if (viewport)
+    {
+        iassert(viewport->width > 0 && viewport->height > 0);
+        clearRect.x1 = viewport->x;
+        clearRect.y1 = viewport->y;
+        clearRect.x2 = viewport->x + viewport->width;
+        clearRect.y2 = viewport->y + viewport->height;
+        clearRects = &clearRect;
+        clearRectCount = 1;
+    }
     Byte4PackVertexColor(color, (uint8_t *)&nativeColor);
-    iassert( !viewport );
     do
     {
         if (r_logFile && r_logFile->current.integer)
-            RB_LogPrint("device->Clear( 0, 0, whichToClear, nativeColor.packed, depth, stencil )\n");
+            RB_LogPrint("device->Clear( clearRectCount, clearRects, whichToClear, nativeColor.packed, depth, stencil )\n");
         //hr = ((int(__stdcall *)(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))device->Clear)(
         //    device,
         //    0,
@@ -2468,7 +2479,7 @@ void __cdecl R_ClearScreenInternal(
         //    (GfxColor)nativeColor.packed,
         //    LODWORD(depth),
         //    stencil);
-        hr = device->Clear(0, 0, whichToClear, nativeColor.packed, depth, stencil);
+        hr = device->Clear(clearRectCount, clearRects, whichToClear, nativeColor.packed, depth, stencil);
         if (hr < 0)
         {
             do

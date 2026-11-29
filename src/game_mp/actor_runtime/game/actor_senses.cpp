@@ -1,4 +1,5 @@
 #include "actor_senses.h"
+#include "actor_navigation.h"
 #include <game_mp/g_main_mp.h>
 #include <database/db_t4_oat_adapter.h>
 #include <server/sv_world.h>
@@ -90,7 +91,7 @@ char __fastcall Actor_SightTrace(actor_s *self, const float *start, const float 
     {
         static int s_t4ZombiePlayerSightTraceTime[MAX_GENTITIES]{};
         const unsigned int entnum = self->ent->s.number;
-        if (level.time - s_t4ZombiePlayerSightTraceTime[entnum] >= 5000)
+        if ((Dvar_GetInt("developer") != 0) && level.time - s_t4ZombiePlayerSightTraceTime[entnum] >= 5000)
         {
             Com_Printf(CON_CHANNEL_SERVER,
                 "T4 zombie player sight trace: actor %d start [%.1f %.1f %.1f] end [%.1f %.1f %.1f] hit %d mask 0x%x result %d.\n",
@@ -325,7 +326,7 @@ char __fastcall Actor_CanSeeEntityEx(actor_s *self, const gentity_s *ent, float 
         pInfo = 0;
         bVisible = Actor_CanSeePointEx(self, vDestPos, fovDot, fMaxDistSqrd, ent->s.number);
     }
-    if (DB_IsT4CoopSession() && self->species == AI_SPECIES_ZOMBIE && ent->client
+        if ((Dvar_GetInt("developer") != 0) && DB_IsT4CoopSession() && self->species == AI_SPECIES_ZOMBIE && ent->client
         && self->ent->s.number < MAX_GENTITIES)
     {
         static int s_t4ZombiePlayerSightEvalTime[MAX_GENTITIES]{};
@@ -439,6 +440,33 @@ char __fastcall Actor_CanSeeEnemy(actor_s *self)
     //v2 = EntHandle::ent(&self->sentient->targetEnt);
     v2 = self->sentient->targetEnt.ent();
     return Actor_CanSeeEntity(self, v2);
+}
+
+bool __fastcall Actor_CanSeeEnemyViaClaimedNode(actor_s *self)
+{
+    const pathnode_t *claimedNode = self->sentient->pClaimedNode;
+    if (!claimedNode)
+        return false;
+
+    sentient_s *enemy = Actor_GetTargetSentient(self);
+    if (!enemy)
+        return false;
+
+    const pathnode_t *enemyNode = Sentient_NearestNode(enemy);
+    return enemyNode && Path_ExpandedNodeVisible(claimedNode, enemyNode);
+}
+
+bool __fastcall Actor_KnowAboutEnemy(actor_s *self, bool hadPath)
+{
+    sentient_s *enemy = Actor_GetTargetSentient(self);
+    if (!enemy)
+        return false;
+
+    if (!hadPath && Actor_CanSeeEnemyViaClaimedNode(self))
+        return true;
+
+    const sentient_info_t &info = self->sentientInfo[enemy - level.sentients];
+    return info.lastKnownPosTime != 0 && level.time - info.lastKnownPosTime < 10000;
 }
 
 void __fastcall Actor_UpdateSight(actor_s *self)

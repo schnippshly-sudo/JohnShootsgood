@@ -1,0 +1,358 @@
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Opened log file 'C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_stall_stacks_27892_symbols.txt'
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.016 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29680.1004 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+
+Loading Dump File [C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_stall_27892_20261126.dmp]
+User Mini Dump File with Full Memory : Only application data is available
+
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Symbol search path is: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Executable search path is: 
+Windows 10 Version 26300 MP (12 procs) Free x64
+Product: WinNt, suite: SingleUserTS Personal
+Edition build lab: 26100.1.amd64fre.ge_release.240331-1435
+Debug session time: Thu Nov 26 08:12:29.000 2026 (UTC - 7:00)
+System Uptime: 0 days 16:00:32.634
+Process Uptime: 0 days 0:10:57.000
+.NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'
+...............................................................
+...............................................
+
+************* Symbol Loading Error Summary **************
+Module name            Error
+ntdll                  The system cannot find the file specified
+
+You can troubleshoot most symbol related issues by turning on symbol loading diagnostics (!sym noisy) and repeating the command that caused symbols to be loaded.
+You should also verify that your symbol search path (.sympath) is correct.
+For analysis of this file, run !analyze -v
+*** WARNING: Unable to verify checksum for KisakCOD-MpRuntime.dll
+KisakCOD_MpRuntime!FreeChildValue+0xe4:
+6072ca84 eb2a            jmp     KisakCOD_MpRuntime!FreeChildValue+0x110 (6072cab0)
+0:000:x86> .reload /f; .lines; ~* kv; q
+.*** WARNING: Unable to verify checksum for KisakCOD-Unified.exe
+.......*** WARNING: Unable to verify checksum for KisakCOD-Unified.exe
+.....................*** WARNING: Unable to verify checksum for KisakCOD-MpRuntime.dll
+...*** WARNING: Unable to verify checksum for mss32.dll
+................................
+...............................................
+
+************* Symbol Loading Error Summary **************
+Module name            Error
+ntdll                  The system cannot find the file specified
+wow64                  The system cannot find the file specified
+wow64base              The system cannot find the file specified
+wow64win               The system cannot find the file specified
+wow64con               The system cannot find the file specified
+wow64cpu               The system cannot find the file specified
+ntdll                  The system cannot find the file specified
+kernel32               The system cannot find the file specified
+KERNELBASE             The system cannot find the file specified
+shell32                The system cannot find the file specified
+msvcp_win              The system cannot find the file specified
+ucrtbase               The system cannot find the file specified
+user32                 The system cannot find the file specified
+win32u                 The system cannot find the file specified
+gdi32                  The system cannot find the file specified
+gdi32full              The system cannot find the file specified
+advapi32               The system cannot find the file specified
+msvcrt                 The system cannot find the file specified
+sechost                The system cannot find the file specified
+rpcrt4                 The system cannot find the file specified
+dbghelp                The system cannot find the file specified
+combase                The system cannot find the file specified
+oleaut32               The system cannot find the file specified
+dbgcore                The system cannot find the file specified
+imm32                  The system cannot find the file specified
+SHCore                 The system cannot find the file specified
+ws2_32                 The system cannot find the file specified
+ole32                  The system cannot find the file specified
+mss32                  The system cannot find the file specified
+dsound                 The system cannot find the file specified
+D3DX9_43               The system cannot find the file specified
+ddraw                  The system cannot find the file specified
+winmm                  The system cannot find the file specified
+d3d9                   The system cannot find the file specified
+binkw32                The system cannot find the file specified
+steam_api              The system cannot find the file specified
+msvcp140               The system cannot find the file specified
+mfplat                 The system cannot find the file specified
+GdiPlus                The system cannot find the file specified
+WMVCORE                The system cannot find the file specified
+VCRUNTIME140           The system cannot find the file specified
+powrprof               The system cannot find the file specified
+ResampleDmo            The system cannot find the file specified
+winmmbase              The system cannot find the file specified
+dciman32               The system cannot find the file specified
+dwmapi                 The system cannot find the file specified
+dxgi                   The system cannot find the file specified
+version                The system cannot find the file specified
+cryptsp                The system cannot find the file specified
+WMASF                  The system cannot find the file specified
+cfgmgr32               The system cannot find the file specified
+msdmo                  The system cannot find the file specified
+DXCore                 The system cannot find the file specified
+crypt32                The system cannot find the file specified
+umpdc                  The system cannot find the file specified
+bcryptPrimitives       The system cannot find the file specified
+RTWorkQ                The system cannot find the file specified
+ntmarta                The system cannot find the file specified
+uxtheme                The system cannot find the file specified
+msasn1                 The system cannot find the file specified
+cryptnet               The system cannot find the file specified
+cryptbase              The system cannot find the file specified
+wintrust               The system cannot find the file specified
+imagehlp               The system cannot find the file specified
+rsaenh                 The system cannot find the file specified
+bcrypt                 The system cannot find the file specified
+windows.storage        The system cannot find the file specified
+shlwapi                The system cannot find the file specified
+directxdatabasehelper  The system cannot find the file specified
+kernel.appcore         The system cannot find the file specified
+psapi                  The system cannot find the file specified
+mswsock                The system cannot find the file specified
+NapiNSP                The system cannot find the file specified
+dnsapi                 The system cannot find the file specified
+dsparse                The system cannot find the file specified
+IPHLPAPI               The system cannot find the file specified
+nsi                    The system cannot find the file specified
+winrnr                 The system cannot find the file specified
+nlansp_c               The system cannot find the file specified
+wshbth                 The system cannot find the file specified
+FWPUCLNT               The system cannot find the file specified
+rasadhlp               The system cannot find the file specified
+clbcatq                The system cannot find the file specified
+MMDevAPI               The system cannot find the file specified
+devobj                 The system cannot find the file specified
+AudioSes               The system cannot find the file specified
+resourcepolicyclient   The system cannot find the file specified
+avrt                   The system cannot find the file specified
+nvldumd                The system cannot find the file specified
+wldp                   The system cannot find the file specified
+drvstore               The system cannot find the file specified
+nvgpucomp32            The system cannot find the file specified
+NvMemMapStorage        The system cannot find the file specified
+nvd3dum                The system cannot find the file specified
+AudioDevProps2         The system cannot find the file specified
+apphelp                The system cannot find the file specified
+nvspcap                The system cannot find the file specified
+profapi                The system cannot find the file specified
+gpapi                  The system cannot find the file specified
+nvppe                  The system cannot find the file specified
+wdmaud                 The system cannot find the file specified
+wdmaud2                The system cannot find the file specified
+msacm32                The system cannot find the file specified
+msacm32                The system cannot find the file specified
+midimap                The system cannot find the file specified
+ProductInfo            The system cannot find the file specified
+ASM.Plugin.AudioDevPro The system cannot find the file specified
+msctf                  The system cannot find the file specified
+
+You can troubleshoot most symbol related issues by turning on symbol loading diagnostics (!sym noisy) and repeating the command that caused symbols to be loaded.
+You should also verify that your symbol search path (.sympath) is correct.
+Line number information will be loaded
+
+.  0  Id: 6cf4.66b8 Suspend: 0 Teb: 00eeb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+00ddf264 6072c06c     00000759 0000ff89 00000759 KisakCOD_MpRuntime!FreeChildValue+0xe4 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 4152]
+00ddf280 6072bf62     00000759 0000ffff 00000759 KisakCOD_MpRuntime!ClearObjectInternal+0xac (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 4209]
+00ddf298 6072e3d0     00000759 00000000 00ddf2bc KisakCOD_MpRuntime!ClearObject+0x42 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 1368]
+00ddf2a8 60734be4     00000759 00000155 00000000 KisakCOD_MpRuntime!RemoveRefToObject+0x90 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 2553]
+00ddf2bc 604e8db9     00000000 6284aa2c 604cb24a KisakCOD_MpRuntime!Scr_RemoveClassMap+0x84 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\script\scr_variable.cpp @ 2819]
+00ddf2c8 604cb24a     00000018 66f6780c 00ddf324 KisakCOD_MpRuntime!GScr_FreeScripts+0x9 (FPO: [0,0,4]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\game_mp\g_scr_main_mp.cpp @ 6113]
+00ddf2d8 60745d25     00000001 60752c63 000b0898 KisakCOD_MpRuntime!G_ShutdownGame+0x13a (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\game_mp\g_main_mp.cpp @ 1659]
+00ddf2e0 60752c63     000b0898 00000010 00000010 KisakCOD_MpRuntime!SV_ShutdownGameProgs+0x35 (FPO: [0,0,0]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\server\sv_game.cpp @ 919]
+00ddf324 606da270     60af18c8 00000000 60808125 KisakCOD_MpRuntime!SV_Shutdown+0x123 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\server_mp\sv_init_mp.cpp @ 1126]
+00ddf330 60808125     6033d508 00000010 00ddf4c4 KisakCOD_MpRuntime!Com_Quit_f+0xa0 (FPO: [0,0,0]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\qcommon\common.cpp @ 953]
+00ddf390 75a0a84f     000b0898 00000010 00000000 KisakCOD_MpRuntime!MainWndProc+0x155 (FPO: [Non-Fpo]) (CONV: stdcall) [C:\CODmashup\Sources\JohnShootsgood\src\win32\win_wndproc.cpp @ 454]
+WARNING: Stack unwind information not available. Following frames may be wrong.
+00ddf3bc 759f983d     6033d508 000b0898 00000010 user32!Ordinal2713+0x77f
+00ddf4b8 759f880a     00ddf5d0 01c174f0 759f880a user32!MsgWaitForMultipleObjectsEx+0x7cd
+00ddf538 75aa0821     00000010 00ddf5c0 607fb9d6 user32!DispatchMessageW+0x4aa
+00ddf544 607fb9d6     00ddf564 0000000b 00000000 user32!DispatchMessageA+0x11
+00ddf4c4 759f880a     6033d508 00000000 00000010 KisakCOD_MpRuntime!Win_GetEvent+0x86 (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\win32\win_main.cpp @ 158]
+00ddf5f4 606d7b7c     00ddf610 00000000 00832128 user32!DispatchMessageW+0x4aa
+01c174f0 00000000     000074f0 00000000 600a0048 KisakCOD_MpRuntime!Com_EventLoop+0x3c (FPO: [Non-Fpo]) (CONV: cdecl) [C:\CODmashup\Sources\JohnShootsgood\src\qcommon\common.cpp @ 1167]
+
+   1  Id: 6cf4.5eb8 Suspend: 0 Teb: 00f03000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+031d0914 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   2  Id: 6cf4.60cc Suspend: 0 Teb: 00f2f000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17dff5d4 00000000     00000001 17dff618 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   3  Id: 6cf4.2b2c Suspend: 0 Teb: 00f3b000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+185bfa24 00000000     000006d8 00000001 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   4  Id: 6cf4.27d4 Suspend: 0 Teb: 00f3f000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+186ff858 00000000     000006d8 00000001 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   5  Id: 6cf4.51e4 Suspend: 0 Teb: 00f43000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1883fd68 00000000     000006d8 00000001 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   6  Id: 6cf4.5530 Suspend: 0 Teb: 00f4f000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+1d2ee5a4 a11e67f8     00007ffe 777a4e70 00000000 0xa2b1a0b4
+1d3efe10 760e5d49     1cbc73c0 760e5d30 1d3efe78 0xa11e67f8
+1d3efe20 777bc88b     1cbc73c0 5712fa9d 00000000 kernel32!BaseThreadInitThunk+0x19
+1d3efe78 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+1d3efe88 00000000     777a4e70 1cbc73c0 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+
+   7  Id: 6cf4.6bdc Suspend: 0 Teb: 00f53000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2065f5dc 00000000     00000954 00000010 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   8  Id: 6cf4.6298 Suspend: 0 Teb: 00f6f000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+266cfa18 00000000     000009cc 00000000 6e63f543 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+   9  Id: 6cf4.4eb4 Suspend: 0 Teb: 00fab000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+17c50994 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  10  Id: 6cf4.3900 Suspend: 0 Teb: 00faf000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1821fd00 00000000     00000ad0 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  11  Id: 6cf4.6638 Suspend: 0 Teb: 00fb3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1822f9b4 00000000     00000ad0 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  12  Id: 6cf4.5d84 Suspend: 0 Teb: 00fb7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+1cac0c64 00000000     1cac0c60 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  13  Id: 6cf4.5cc8 Suspend: 0 Teb: 00fbb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+189ffdac 00000000     00000ad0 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  14  Id: 6cf4.630c Suspend: 0 Teb: 00fbf000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+18a0fd88 00000000     00000ad0 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  15  Id: 6cf4.71ac Suspend: 0 Teb: 00fc3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+20330ae4 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  16  Id: 6cf4.4bec Suspend: 0 Teb: 00fc7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+207c0c94 00000000     00000000 00000000 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  17  Id: 6cf4.27b0 Suspend: 0 Teb: 00fcb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2082faac 00000000     00000944 ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  18  Id: 6cf4.663c Suspend: 0 Teb: 00fcf000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2087f84c 00000000     0000043c ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  19  Id: 6cf4.2ad4 Suspend: 0 Teb: 00fd3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+208d0be4 00000000     57555555 00000001 55555555 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  20  Id: 6cf4.5c10 Suspend: 0 Teb: 00fd7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+2106fd84 00000000     0000043c ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  21  Id: 6cf4.2c8c Suspend: 0 Teb: 00fdb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+21ebfe70 00000000     0000043c ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  22  Id: 6cf4.2a1c Suspend: 0 Teb: 00fdf000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+21f0f83c 00000000     0000043c ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  23  Id: 6cf4.9cc Suspend: 0 Teb: 00fe3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+21f5fe18 00000000     0000043c ffffffff 00000000 wow64cpu!TurboDispatchJumpAddressEnd+0x515 (FPO: [0,18388,0])
+
+  24  Id: 6cf4.39c4 Suspend: 0 Teb: 00feb000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+0317e584 a11e67f8     00007ffe a0771704 00007ffe 0xa2b1a0b4
+037bf978 760e5d49     01251878 760e5d30 037bf9e0 0xa11e67f8
+037bf988 777bc88b     01251878 4957fd05 00000000 kernel32!BaseThreadInitThunk+0x19
+037bf9e0 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+037bf9f0 00000000     777a4e70 01251878 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+
+  25  Id: 6cf4.6664 Suspend: 0 Teb: 00fef000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+21f9e6e4 a11e67f8     00007ffe 777a4e70 00000000 0xa2b1a0b4
+3210ff1c 760e5d49     03abe678 760e5d30 3210ff84 0xa11e67f8
+3210ff2c 777bc88b     03abe678 783cfb61 00000000 kernel32!BaseThreadInitThunk+0x19
+3210ff84 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+3210ff94 00000000     777a4e70 03abe678 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+
+  26  Id: 6cf4.14bc Suspend: 0 Teb: 00ff3000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+17ffe134 a11e67f8     00007ffe a0771704 00007ffe 0xa2b1a0b4
+1833f9bc 760e5d49     01251878 760e5d30 1833fa24 0xa11e67f8
+1833f9cc 777bc88b     01251878 521ffec1 00000000 kernel32!BaseThreadInitThunk+0x19
+1833fa24 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+1833fa34 00000000     777a4e70 01251878 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+
+  27  Id: 6cf4.2950 Suspend: 0 Teb: 00ff7000 Unfrozen
+ChildEBP RetAddr      Args to Child              
+WARNING: Frame IP not in any known module. Following frames may be wrong.
+17a1e294 a11e67f8     00007ffe 777a4e70 00000000 0xa2b1a0b4
+17b3f7c8 760e5d49     01251878 760e5d30 17b3f830 0xa11e67f8
+17b3f7d8 777bc88b     01251878 5d9ffcd5 00000000 kernel32!BaseThreadInitThunk+0x19
+17b3f830 777bc811     ffffffff 7780a3ee 00000000 ntdll_77750000!RtlInitializeExceptionChain+0x6b
+17b3f840 00000000     777a4e70 01251878 00000000 ntdll_77750000!RtlGetAppContainerNamedObjectPath+0x231
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'

@@ -12,6 +12,7 @@
 #include <qcommon/cmd.h>
 #include <cgame_mp/cg_local_mp.h>
 #include <devgui/devgui.h>
+#include <game_mp/iw3_campaign_coop.h>
 
 
 const dvar_t *cl_stanceHoldTime;
@@ -185,6 +186,23 @@ void __cdecl CL_WritePacket(int localClientNum)
         cmd = &nullcmd;
         memset(&buf, 0, sizeof(buf));
         MSG_Init(&buf, data, 2048);
+        if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
+            && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            && LocalClientGlobals->serverId != Dvar_GetInt("sv_serverid"))
+        {
+            static int lastMismatchLogTime = -1000;
+            const int now = Sys_Milliseconds();
+            if (now - lastMismatchLogTime >= 1000)
+            {
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 campaign client packet mismatch: clientId=%d serverDvar=%d serverMsg=%d netchan(in/out)=%d/%d reliable=%d connstate=%d\n",
+                    LocalClientGlobals->serverId, Dvar_GetInt("sv_serverid"),
+                    clc->serverMessageSequence, clc->netchan.incomingSequence,
+                    clc->netchan.outgoingSequence, clc->serverCommandSequence, connstate);
+                Com_FlushLogFile(true);
+                lastMismatchLogTime = now;
+            }
+        }
         MSG_WriteByte(&buf, LocalClientGlobals->serverId);
         MSG_WriteLong(&buf, clc->serverMessageSequence);
         MSG_WriteLong(&buf, clc->serverCommandSequence);
@@ -295,6 +313,25 @@ void __cdecl CL_WritePacket(int localClientNum)
         CL_Netchan_Transmit(&clc->netchan, (uint8_t *)compressedBuf, compressedSize);
         while (clc->netchan.unsentFragments)
             CL_Netchan_TransmitNextFragment(&clc->netchan);
+        if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
+            && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        {
+            static int lastCampaignPacketSampleTime = -1000;
+            const int now = Sys_Milliseconds();
+            if (now - lastCampaignPacketSampleTime >= 1000)
+            {
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 campaign client packet sample: state=%d serverId=%d serverDvar=%d serverMsgAck=%d reliable(server/ack)=%d/%d netchan(in/out)=%d/%d snapshot=%d valid=%d cmd=%d predictedTime=%d\n",
+                    CL_GetLocalClientConnectionState(localClientNum), LocalClientGlobals->serverId,
+                    Dvar_GetInt("sv_serverid"), clc->serverMessageSequence,
+                    clc->serverCommandSequence, clc->reliableAcknowledge,
+                    clc->netchan.incomingSequence, clc->netchan.outgoingSequence,
+                    LocalClientGlobals->snap.messageNum, LocalClientGlobals->snap.valid,
+                    LocalClientGlobals->cmdNumber, LocalClientGlobals->cgamePredictedDataServerTime);
+                Com_FlushLogFile(true);
+                lastCampaignPacketSampleTime = now;
+            }
+        }
         //LargeLocal::~LargeLocal(&compressedBuf_large_local);
     }
 }

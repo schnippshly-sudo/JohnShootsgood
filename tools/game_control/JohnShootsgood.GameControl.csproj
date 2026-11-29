@@ -4,10 +4,11 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <AssemblyName>JohnShootsgood.GameControl</AssemblyName>
+    <AssemblyName>JohnShootsgood.GameControl.Worker</AssemblyName>
     <RootNamespace>JohnShootsgood.GameControl</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="host/**/*.cs" />
     <PackageReference Include="ModelContextProtocol" Version="2.4.0" />
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.0" />
   </ItemGroup>

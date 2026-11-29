@@ -5186,7 +5186,6 @@ XAnim_s * Scr_GetAnimTree(uint32_t index)
 {
     VariableValue *v3; // r29
     int type; // r11
-    VariableUnion *v5; // r11
     const char *v9; // r3
     const char *v10; // r4
 
@@ -5196,15 +5195,14 @@ XAnim_s * Scr_GetAnimTree(uint32_t index)
         type = v3->type;
         if (type == VAR_INTEGER)
         {
-            if (v3->u.intValue <= scrAnimPub.xanim_num[1])
+            if (v3->u.intValue <= scrAnimPub.xanim_num[SCR_XANIM_SERVER])
             {
-                v5 = (VariableUnion *)(4 * v3->u.intValue);
-                if (*(uint32_t *)((char *)&scrAnimPub.xanim_num[-128] + (_DWORD)v5))
+                if (scrAnimPub.xanim_lookup[SCR_XANIM_SERVER][v3->u.intValue].anims)
                 {
 #ifdef KISAK_MP
-                    Scr_EnsureAnimTreeAvailable(v3->u.intValue, 1);
+                    Scr_EnsureAnimTreeAvailable(v3->u.intValue, SCR_XANIM_SERVER);
 #endif
-                    return *(XAnim_s **)((char *)&scrAnimPub.xanim_num[-128] + (_DWORD)v5);
+                    return scrAnimPub.xanim_lookup[SCR_XANIM_SERVER][v3->u.intValue].anims;
                 }
             }
             scrVarPub.error_message = "bad anim tree";
@@ -5226,7 +5224,7 @@ XAnim_s * Scr_GetAnimTree(uint32_t index)
         scrVarPub.error_message = error_message;
     }
     Scr_ErrorInternal();
-    return scrAnimPub.xanim_lookup[1][0].anims;
+    return scrAnimPub.xanim_lookup[SCR_XANIM_SERVER][0].anims;
 }
 
 #pragma warning(pop)

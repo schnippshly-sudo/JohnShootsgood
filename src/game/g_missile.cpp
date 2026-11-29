@@ -9,6 +9,11 @@
 
 #ifdef KISAK_MP
 #include <game_mp/g_utils_mp.h>
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+#include <game_mp/actor_runtime/game/actor_grenade_campaign.h>
+#include <game_mp/actor_runtime/game/actor_events.h>
+#include <game_mp/iw3_campaign_coop.h>
+#endif
 #elif KISAK_SP
 #include "g_local.h"
 #include "g_main.h"
@@ -291,7 +296,7 @@ void __cdecl G_ExplodeMissile(gentity_s *ent)
             BG_EvaluateTrajectory(&ent->s.lerp.pos, level.time, origin);
             G_SetOrigin(ent, origin);
         }
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_T4_ACTOR_RUNTIME)
         if (weapDef->weapType == WEAPTYPE_GRENADE)
             Actor_DissociateGrenade(ent);
 #endif
@@ -659,7 +664,7 @@ void __cdecl G_MakeMissilePickupItem(gentity_s *ent)
     iassert(item->giType == IT_WEAPON);
 }
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_T4_ACTOR_RUNTIME)
 void __cdecl RunMissile_BroadcastActorEvents(gentity_s *missile)
 {
     int32_t methodOfDeath; // r27
@@ -667,6 +672,10 @@ void __cdecl RunMissile_BroadcastActorEvents(gentity_s *missile)
 
     if (!missile)
         MyAssertHandler(".\\game\\g_missile.cpp", 1415, 0, "%s", "missile");
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        return;
+#endif
     methodOfDeath = entityHandlers[missile->handler].methodOfDeath;
     weapDef = BG_GetWeaponDef(missile->s.weapon);
     if (!weapDef)
@@ -730,7 +739,7 @@ void __cdecl G_RunMissile(gentity_s *ent)
         MyAssertHandler(".\\game\\g_missile.cpp", 2080, 0, "%s", "ent");
     if (ent->s.eType != ET_MISSILE)
         MyAssertHandler(".\\game\\g_missile.cpp", 2081, 0, "%s", "ent->s.eType == ET_MISSILE");
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_T4_ACTOR_RUNTIME)
     RunMissile_BroadcastActorEvents(ent);
 #endif
     weapDef = BG_GetWeaponDef(ent->s.weapon);
@@ -1474,7 +1483,7 @@ bool __cdecl BounceMissile(gentity_s *ent, trace_t *trace)
         ent->s.lerp.apos.trBase[1] = vAngles[1];
         ent->s.lerp.apos.trBase[2] = vAngles[2];
         ent->s.lerp.apos.trTime = level.time;
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_T4_ACTOR_RUNTIME)
         Actor_GrenadeBounced(ent, &g_entities[Trace_GetEntityHitId(trace)]);
 #endif
         if (contents)

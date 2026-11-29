@@ -8,6 +8,7 @@
 #include <universal/com_files.h>
 #include <database/database.h>
 #include <database/db_t4_oat_adapter.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <qcommon/qcommon.h>
 #include <universal/profile.h>
 #include <qcommon/threads.h>
@@ -716,6 +717,34 @@ static bool Scr_IsT4BotWarfareScriptSource(const char *filename)
         || !_stricmp(filename, "scripts/sp/bots_adapter_pt4.gsc") );
 }
 
+// Campaign Bot Warfare has its own source folder under the campaign co-op
+// mod. Keep these scripts separate from both the IW3 MP and T4SP packages.
+static bool Scr_IsIW3CampaignBotWarfareScriptSource(const char *filename)
+{
+	return filename && (!_stricmp(filename, "scripts/sp/iw3_campaign_bot_warfare.gsc")
+		|| !_stricmp(filename, "scripts/sp/iw3_campaign_bot_internal.gsc")
+		|| !_strnicmp(filename, "maps/mp/bots/", 13));
+}
+
+static bool Scr_ReadIW3CampaignBotWarfareScript(const char *filename, std::string &contents, std::string &source)
+{
+    if (!filename || !fs_homepath || !fs_homepath->current.string || !*fs_homepath->current.string)
+        return false;
+
+    char osPath[MAX_OSPATH];
+    FS_BuildOSPath(fs_homepath->current.string, "mods/iw3_campaign_coop", filename, osPath);
+    std::ifstream input(osPath, std::ios::binary);
+    if (!input)
+    {
+        Com_PrintWarning(CON_CHANNEL_PARSERSCRIPT, "IW3 campaign Bot Warfare source file not found at: %s\n", osPath);
+        return false;
+    }
+
+    contents.assign(std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>());
+    source = osPath;
+    return true;
+}
+
 static bool Scr_ReadT4BotWarfareScript(const char *filename, std::string &contents, std::string &source)
 {
     if (!filename || !fs_homepath || !fs_homepath->current.string || !*fs_homepath->current.string)
@@ -745,6 +774,25 @@ char *__cdecl Scr_ReadFile(const char *filename, char *extFilename, const char *
     // with the same names. Do not silently substitute an IW3 map script if
     // a required WaW dependency is absent from the retained fastfiles.
     bool useT4Source = Scr_IsT4CoopScriptSource(extFilename);
+    const bool useIW3CampaignBotSource = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && Scr_IsIW3CampaignBotWarfareScriptSource(extFilename);
+    if (useIW3CampaignBotSource)
+    {
+        std::string contents, source;
+        if (!Scr_ReadIW3CampaignBotWarfareScript(extFilename, contents, source))
+        {
+            Scr_AddSourceBufferInternal(extFilename, codePos, nullptr, -1, 1, archive);
+            return nullptr;
+        }
+        if (contents.find('\0') != std::string::npos)
+            Com_Error(ERR_DROP, "IW3 campaign Bot Warfare script contains an unexpected embedded NUL: %s", extFilename);
+        char *buffer = reinterpret_cast<char *>(Hunk_AllocateTempMemoryHigh(static_cast<int>(contents.size()) + 1, "IW3 campaign Bot Warfare script"));
+        std::memcpy(buffer, contents.data(), contents.size());
+        buffer[contents.size()] = '\0';
+        Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 campaign Bot Warfare script source: %s (%u bytes)\n", source.c_str(), static_cast<unsigned>(contents.size()));
+        Scr_AddSourceBufferInternal(extFilename, codePos, buffer, static_cast<int>(contents.size()), 1, archive);
+        return buffer;
+    }
 #ifdef KISAK_MP
     useT4Source = useT4Source || Scr_IsT4AnimTreeSource(extFilename);
 #endif

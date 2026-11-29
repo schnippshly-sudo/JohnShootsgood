@@ -61,7 +61,7 @@ actor_think_result_t __fastcall Actor_Negotiation_Think(actor_s *pSelf)
                         v3) )
             __debugbreak();
     }
-    if (s_t4NegotiationStartLogCount < 32)
+    if ((Dvar_GetInt("developer") != 0) && s_t4NegotiationStartLogCount < 32)
     {
         ++s_t4NegotiationStartLogCount;
         Com_Printf(CON_CHANNEL_SERVER,
@@ -90,7 +90,8 @@ actor_think_result_t __fastcall Actor_Negotiation_Think(actor_s *pSelf)
             static int lastTraceTime[MAX_GENTITIES]{};
             static unsigned int traceCount[MAX_GENTITIES]{};
             const unsigned int entnum = pSelf->ent->s.number;
-            if (traceCount[entnum] < 8 && level.time - lastTraceTime[entnum] >= 1000)
+            if ((Dvar_GetInt("developer") != 0) && traceCount[entnum] < 8
+                && level.time - lastTraceTime[entnum] >= 1000)
             {
                 ++traceCount[entnum];
                 lastTraceTime[entnum] = level.time;

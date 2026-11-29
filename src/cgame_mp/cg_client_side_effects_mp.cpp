@@ -24,7 +24,8 @@ int32_t g_clientEntSoundCount;
 ClientEntSound g_clientEntSounds[128];
 
 int32_t g_effectDefMapEntries;
-EffectDefMap g_effectDefMap[32];
+static constexpr int MAX_CLIENT_EFFECT_DEFS = 128;
+EffectDefMap g_effectDefMap[MAX_CLIENT_EFFECT_DEFS];
 
 float zeroVec3[3];
 
@@ -81,6 +82,12 @@ void __cdecl CG_LoadClientEffects(int32_t localClientNum, const char *filename)
 }
 
 const char *__cdecl CG_SkipClientExploderEntry(const char *line);
+const char *__cdecl CG_SkipClientLoopEffectEntry(int32_t localClientNum, const char *line);
+const char *__cdecl CG_SkipLineStartingWith(char *line, const char *skipLine);
+char *__cdecl CG_SkipText(char *line, const char *skipText);
+const char *__cdecl CG_ParseVec3Finish(char *line, float *origin);
+const char *__cdecl CG_ParseStringFinish(char *line, char *text, uint32_t bufferSize);
+const char *__cdecl CG_ParseFloatFinish(char *line, float *value);
 
 void __cdecl CG_ParseClientEffects(int32_t localClientNum, char *buffer)
 {
@@ -112,6 +119,18 @@ void __cdecl CG_ParseClientEffects(int32_t localClientNum, char *buffer)
                         // Exploder entries register server-triggered effects. They are
                         // driven by the campaign script and are not client-side placements.
                         line = CG_SkipClientExploderEntry(line);
+                        if (!line)
+                            return;
+                    }
+                    else if (CG_MatchLineStartingWith(line, "ent = maps\\_utility::createLoopEffect( ") ||
+                        CG_MatchLineStartingWith(line, "ent = maps\\mp\\_utility::createLoopEffect( "))
+                    {
+                        // The generated GSC runs on the authoritative server. Its
+                        // _createfx::fx_init path turns loopfx entries into
+                        // playLoopedFx entities, which are already replicated to
+                        // this client as ET_LOOP_FX. Do not spawn a second local
+                        // copy; consume the entry so later client effects parse.
+                        line = CG_SkipClientLoopEffectEntry(localClientNum, line);
                         if (!line)
                             return;
                     }
@@ -206,6 +225,65 @@ const char *__cdecl CG_SkipClientExploderEntry(const char *line)
     while (line && *line && *line != '}' && !CG_MatchLineStartingWith(line, "ent = "))
         line = CG_SkipRestOfLine(line);
     return line;
+}
+
+const char *__cdecl CG_SkipClientLoopEffectEntry(int32_t localClientNum, const char *line)
+{
+    float origin[3];
+    float angles[3];
+    float delay;
+    char fxDefName[256];
+    char errorText[128];
+    const char *field;
+
+    (void)localClientNum;
+    if (CG_MatchLineStartingWith(line, "ent = maps\\mp\\_utility::createLoopEffect( "))
+        field = CG_SkipLineStartingWith((char *)line, "ent = maps\\mp\\_utility::createLoopEffect( ");
+    else
+        field = CG_SkipLineStartingWith((char *)line, "ent = maps\\_utility::createLoopEffect( ");
+    if (!field)
+        return 0;
+    field = CG_SkipText((char *)field, "ent.v[ \"origin\" ] = (");
+    if (!field)
+        return 0;
+    field = CG_ParseVec3Finish((char *)field, origin);
+    if (!field)
+        return 0;
+    field = CG_SkipText((char *)field, "ent.v[ \"angles\" ] = (");
+    if (!field)
+        return 0;
+    field = CG_ParseVec3Finish((char *)field, angles);
+    if (!field)
+        return 0;
+    field = CG_SkipText((char *)field, "ent.v[ \"fxid\" ] = ");
+    if (!field)
+        return 0;
+    field = CG_ParseStringFinish((char *)field, fxDefName, sizeof(fxDefName));
+    if (!field)
+        return 0;
+    field = CG_SkipText((char *)field, "ent.v[ \"delay\" ] = ");
+    if (!field)
+        return 0;
+    field = CG_ParseFloatFinish((char *)field, &delay);
+    if (!field)
+        return 0;
+
+    if (CG_MatchLineStartingWith(field, "ent.v[ \"soundalias\" ] = "))
+    {
+        field = CG_SkipText((char *)field, "ent.v[ \"soundalias\" ] = ");
+        if (!field)
+            return 0;
+        field = CG_ParseStringFinish((char *)field, fxDefName, sizeof(fxDefName));
+        if (!field)
+            return 0;
+    }
+    if (!CG_MatchLineStartingWith(field, "}"))
+    {
+        I_strncpyz(errorText, (char *)field, sizeof(errorText));
+        Com_PrintError(CON_CHANNEL_ERROR, "Unexpected data after parsing client loop effect entry '%s'\n", errorText);
+        return 0;
+    }
+    return CG_SkipLineStartingWith((char *)field, "}");
 }
 
 const char *__cdecl CG_ParseSound(int32_t localClientNum, char *line)
@@ -454,11 +532,48 @@ void __cdecl CG_ParseClientEffectMapping(const char *buffer)
     char filename[64]; // [esp+0h] [ebp-88h] BYREF
     char name[64]; // [esp+40h] [ebp-48h] BYREF
     const char *line; // [esp+84h] [ebp-4h]
+    struct MappingBranch
+    {
+        bool inElse;
+    } branches[32]{};
+    int branchDepth = 0;
 
     g_effectDefMapEntries = 0;
     line = CG_SkipWhiteSpace(buffer);
     while (line && *line)
     {
+        if (CG_MatchLineStartingWith(line, "if") && (line[2] == '(' || isspace(line[2])))
+        {
+            // Mapping extraction is declarative: scripts evaluate these conditions
+            // later, after campaign state and its dvars are initialized. Register
+            // effects from every branch here so CG_Init never executes GSC logic.
+            if (branchDepth >= sizeof(branches) / sizeof(branches[0]))
+            {
+                Com_PrintError(CON_CHANNEL_ERROR, "Over-nested conditional in client effect mapping: '%s'\n", line);
+                return;
+            }
+            branches[branchDepth++] = {};
+            line = CG_SkipRestOfLine(line);
+            continue;
+        }
+        if (CG_MatchLineStartingWith(line, "else") && (line[4] == '\0' || isspace(line[4]) || line[4] == '{'))
+        {
+            if (!branchDepth)
+            {
+                Com_PrintError(CON_CHANNEL_ERROR, "Unmatched else in client effect mapping: '%s'\n", line);
+                return;
+            }
+            branches[branchDepth - 1].inElse = true;
+            line = CG_SkipRestOfLine(line);
+            continue;
+        }
+        if (*line == '}' && branchDepth)
+        {
+            --branchDepth;
+            line = CG_SkipRestOfLine(line);
+            continue;
+        }
+
         if (CG_MatchLineStartingWith(line, "level._effect["))
         {
             line = CG_SkipText((char *)line, "level._effect[");
@@ -522,7 +637,7 @@ void __cdecl CG_AddPairToMap(char *name, char *filename)
             return;
         }
     }
-    if (g_effectDefMapEntries == 32)
+    if (g_effectDefMapEntries >= MAX_CLIENT_EFFECT_DEFS)
     {
         Com_PrintError(CON_CHANNEL_ERROR, "Failed to added mapping from '%s' to '%s'.  Increase MAX_CLIENT_EFFECT_DEFS.\n", name, filename);
     }

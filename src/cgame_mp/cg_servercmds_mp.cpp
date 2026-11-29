@@ -5,6 +5,7 @@
 #include <universal/q_shared.h>
 #include "cg_local_mp.h"
 #include "cg_public_mp.h"
+#include <game_mp/iw3_campaign_coop.h>
 
 #include <client_mp/client_mp.h>
 #include <database/database.h>
@@ -15,9 +16,11 @@
 #include <EffectsCore/fx_system.h>
 #include <DynEntity/DynEntity_client.h>
 #include <gfx_d3d/r_bsp.h>
+#include <gfx_d3d/r_rendercmds.h>
 #include <stringed/stringed_hooks.h>
 #include <win32/win_storage.h>
 #include <qcommon/cmd.h>
+#include <physics/phys_local.h>
 #include <gfx_d3d/r_model.h>
 #include <gfx_d3d/r_primarylights.h>
 #include <qcommon/com_bsp.h>
@@ -154,13 +157,13 @@ void __cdecl CG_SetConfigValues(int32_t localClientNum)
     ConfigString = CL_GetConfigString(localClientNum, CS_SCORES1);
     cgameGlob->teamScores[TEAM_AXIS] = atoi(ConfigString);
     cgameGlob->teamScores[TEAM_ALLIES] = atoi(CL_GetConfigString(localClientNum, CS_SCORES2));
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
             1071,
             0,
             "%s\n\t(localClientNum) = %i",
-            "(localClientNum == 0)",
+            "localClientNum indexes supported CGame storage",
             localClientNum);
     R_SwitchFog(0, cgameGlob->time, 0);
     for (i = CS_SCRIPT_MENUS; i <= CS_SCRIPT_MENUS_LAST; ++i)
@@ -241,10 +244,19 @@ void __cdecl CG_MapRestart(int32_t localClientNum, int32_t savepersist)
     cgameGlob->cursorHintFade = 0;
     cgameGlob->lastHealthLerpDelay = 1;
     CG_InitLocalEntities(localClientNum);
-    FX_KillAllEffects(localClientNum);
-    FX_ShutdownSystem(localClientNum);
+    // FX storage and visibility buffers are shared by the local views. Only
+    // P1 owns the map-restart reset, and it must wait until queued scene/effect
+    // generation has stopped before those shared buffers are cleared.
+    if (localClientNum == 0)
+    {
+        R_SyncRenderThread();
+        FX_KillAllEffects(0);
+        FX_ShutdownSystem(0);
+    }
     DynEntCl_Shutdown(localClientNum);
-    if (CG_ShouldPlaySoundOnLocalClient())
+    // Physics is one shared campaign world; the secondary CGame view must not
+    // tear down and recreate the same ODE world for its own map-restart event.
+    if (localClientNum == 0 && CG_ShouldPlaySoundOnLocalClient())
     {
         Phys_Shutdown();
         Phys_Init();
@@ -252,7 +264,8 @@ void __cdecl CG_MapRestart(int32_t localClientNum, int32_t savepersist)
     DynEntCl_InitEntities(localClientNum);
     R_InitPrimaryLights(cgameGlob->refdef.primaryLights);
     R_ClearShadowedPrimaryLightHistory(localClientNum);
-    FX_InitSystem(localClientNum);
+    if (localClientNum == 0)
+        FX_InitSystem(0);
     CG_ClearEntityFxHandles(localClientNum);
     CG_VisionSetConfigString_Naked(localClientNum);
     CG_VisionSetConfigString_Night(localClientNum);
@@ -475,6 +488,34 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
 
     cmd = Cmd_Argv(0);
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) && !I_stricmp(cmd, "phys_grav"))
+    {
+        if (Cmd_Argc() == 4)
+        {
+            float down[3] = {
+                static_cast<float>(atof(Cmd_Argv(1))),
+                static_cast<float>(atof(Cmd_Argv(2))),
+                static_cast<float>(atof(Cmd_Argv(3)))
+            };
+            const float length = sqrtf(down[0] * down[0] + down[1] * down[1] + down[2] * down[2]);
+            if (length <= 0.0f)
+            {
+                down[0] = 0.0f;
+                down[1] = 0.0f;
+                down[2] = -1.0f;
+            }
+            else
+            {
+                for (float &component : down)
+                    component /= length;
+            }
+            Phys_SetGravityDir(down);
+            DynEntCl_WakeUpAroundPlayer(localClientNum);
+        }
+        else
+            Com_PrintError(CON_CHANNEL_CLIENT, "phys_grav called with %i arguments, should be 3\n", Cmd_Argc() - 1);
+        return;
+    }
     if (DB_IsT4CoopSession() && !I_stricmp(cmd, "t4viewmodel"))
     {
         extern bool g_t4ViewModelHidden;
@@ -1365,13 +1406,13 @@ void __cdecl CG_SetChannelVolCmd(int32_t localClientNum)
         
         v3 = Cmd_Argv(3);
         fadetime = atof(v3);
-        if (localClientNum)
+        if (localClientNum < 0 || localClientNum >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                 1083,
                 0,
                 "%s\n\t(localClientNum) = %i",
-                "(localClientNum == 0)",
+                "localClientNum indexes supported CGame storage",
                 localClientNum);
         if (SnapFloatToInt(fadetime * 1000.0f) > 0)
             fademsec = SnapFloatToInt(fadetime * 1000.0f);

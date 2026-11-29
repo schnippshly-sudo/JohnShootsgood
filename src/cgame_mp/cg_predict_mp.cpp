@@ -12,14 +12,14 @@
 #include <universal/profile.h>
 #include <database/db_t4_oat_adapter.h>
 
-static pmove_t cg_pmove[1];
+static pmove_t cg_pmove[MAX_LOCAL_CLIENTS];
 static centity_s* cg_itemEntities[512];
 static int32_t cg_itemEntityCount;
 static int32_t cg_itemLocalClientNum;
 
 void __cdecl TRACK_cg_predict()
 {
-    track_static_alloc_internal(cg_pmove, 272, "cg_pmove", 9);
+    track_static_alloc_internal(cg_pmove, sizeof(cg_pmove), "cg_pmove", 9);
     track_static_alloc_internal(cg_itemEntities, 2048, "cg_itemEntities", 9);
 }
 
@@ -106,8 +106,11 @@ void __cdecl CG_PredictPlayerState(int32_t localClientNum)
         &cgameGlob->predictedPlayerEntity.currentState,
         &cgameGlob->predictedPlayerEntity.nextState.lerp,
         sizeof(cgameGlob->predictedPlayerEntity.currentState));
-    CL_SetUserCmdOrigin(localClientNum, ps->origin, ps->velocity, ps->viewangles, ps->bobCycle, ps->movementDir);
-    CL_SendCmd(localClientNum);
+    if (!CL_IsCampaignBotViewActive(localClientNum))
+    {
+        CL_SetUserCmdOrigin(localClientNum, ps->origin, ps->velocity, ps->viewangles, ps->bobCycle, ps->movementDir);
+        CL_SendCmd(localClientNum);
+    }
 }
 
 void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum)
@@ -151,6 +154,15 @@ void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum)
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
+    // The campaign companion's native Bot Warfare usercmds remain the only
+    // input authority for Player 2. Use the observer's actual server snapshot
+    // interpolation instead of inventing a local prediction stream.
+    if (CL_IsCampaignBotViewActive(localClientNum))
+    {
+        CG_InterpolatePlayerState(localClientNum, 0);
+        return;
+    }
+
     iassert(cgameGlob->nextSnap);
 
     ps = &cgameGlob->nextSnap->ps;
@@ -167,11 +179,16 @@ void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum)
         cg_pmove[localClientNum].ps = &cgameGlob->predictedPlayerState;
         cg_pmove[localClientNum].handler = 0;
         if (cg_pmove[localClientNum].ps->pm_type < PM_DEAD)
+        {
             cg_pmove[localClientNum].tracemask = MASK_PLAYERSOLID;
-            if (DB_IsT4CoopSession())
+            if (DB_IsT4CoopSession()
+                || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
                 cg_pmove[localClientNum].tracemask |= CONTENTS_ACTOR;
+        }
         else
+        {
             cg_pmove[localClientNum].tracemask = MASK_DEADSOLID;
+        }
         if (ps->pm_type == PM_SPECTATOR)
             cg_pmove[localClientNum].tracemask &= ~(CONTENTS_PLAYER | CONTENTS_PLAYERCLIP);
         cg_pmove[localClientNum].viewChange = 0.0;
@@ -273,6 +290,26 @@ void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum)
                         }
                         {
                             PROF_SCOPED("CG_Pmove");
+                            const dvar_s *campaignCGameProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+                            if (campaignCGameProbe && campaignCGameProbe->type == DVAR_TYPE_BOOL
+                                && campaignCGameProbe->current.enabled)
+                            {
+                                static int nextCGamePredictionDiagnosticTime[MAX_LOCAL_CLIENTS] = {};
+                                if (localClientNum < MAX_LOCAL_CLIENTS
+                                    && Sys_Milliseconds() >= nextCGamePredictionDiagnosticTime[localClientNum])
+                                {
+                                    nextCGamePredictionDiagnosticTime[localClientNum] = Sys_Milliseconds() + 1000;
+                                    Com_Printf(CON_CHANNEL_CLIENT,
+                                        "IW3 splitscreen prediction: localClient=%d clientNum=%d predictedClient=%d pmove=%p pmovePs=%p snapTime=%d commandTime=%d secondaryState=%d secondaryCGame=%d.\n",
+                                        localClientNum, cgameGlob->clientNum,
+                                        cgameGlob->predictedPlayerState.clientNum,
+                                        &cg_pmove[localClientNum], cg_pmove[localClientNum].ps,
+                                        cgameGlob->nextSnap->serverTime,
+                                        cgameGlob->predictedPlayerState.commandTime,
+                                        clientUIActives[1].connectionState,
+                                        clientUIActives[1].cgameInitialized);
+                                }
+                            }
                             Pmove(&cg_pmove[localClientNum]);
                         }
                         CG_TouchItemPrediction(localClientNum);

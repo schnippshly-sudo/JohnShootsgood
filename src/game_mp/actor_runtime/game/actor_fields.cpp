@@ -12,6 +12,7 @@
 #include "../game_mp/g_spawn_mp.h"
 #include <bgame/bg_local.h>
 #include <xanim/xanim.h>
+#include <database/db_t4_oat_adapter.h>
 
 void __cdecl AIFIELD_NULLSUB(actor_s *pSelf, const actor_fields_s *pField)
 {
@@ -66,6 +67,26 @@ void __cdecl ActorScr_SetMaxHealth(actor_s *pSelf, const actor_fields_s *)
     pSelf->ent->maxHealth = Scr_GetInt(0, SCRIPTINSTANCE_SERVER);
 }
 
+void __cdecl ActorScr_SetHealth(actor_s *pSelf, const actor_fields_s *)
+{
+    if (!pSelf || !pSelf->ent)
+    {
+        Scr_Error("actor health field requires a live actor entity", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    pSelf->ent->health = Scr_GetInt(0, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetHealth(actor_s *pSelf, const actor_fields_s *)
+{
+    if (!pSelf || !pSelf->ent)
+    {
+        Scr_Error("actor health field requires a live actor entity", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    Scr_AddInt(pSelf->ent->health, SCRIPTINSTANCE_SERVER);
+}
+
 void __cdecl ActorScr_GetMaxHealth(actor_s *pSelf, const actor_fields_s *)
 {
     if (!pSelf || !pSelf->ent)
@@ -76,7 +97,84 @@ void __cdecl ActorScr_GetMaxHealth(actor_s *pSelf, const actor_fields_s *)
     Scr_AddInt(pSelf->ent->maxHealth);
 }
 
-const actor_fields_s aifields[81] =
+static void __cdecl ActorScr_SetProperName(actor_s *self, const actor_fields_s *)
+{
+    uint16_t &name = T4Actor_GetScriptExtension(self)->properName;
+    Scr_SetGenericField(reinterpret_cast<uint8_t *>(&name), F_STRING, 0);
+}
+
+static void __cdecl ActorScr_GetProperName(actor_s *self, const actor_fields_s *)
+{
+    uint16_t &name = T4Actor_GetScriptExtension(self)->properName;
+    Scr_GetGenericField(reinterpret_cast<uint8_t *>(&name), F_STRING, 0);
+}
+
+void __cdecl ActorScr_SetKeepNodeDuringScriptedAnim(actor_s *pSelf, const actor_fields_s *)
+{
+    if (!pSelf || !pSelf->inuse)
+    {
+        Scr_Error("keepnodeduringscriptedanim requires a live actor", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    T4Actor_GetScriptExtension(pSelf)->keepNodeDuringScriptedAnim = Scr_GetInt(0, SCRIPTINSTANCE_SERVER) != 0;
+}
+
+void __cdecl ActorScr_GetKeepNodeDuringScriptedAnim(actor_s *pSelf, const actor_fields_s *)
+{
+    if (!pSelf || !pSelf->inuse)
+    {
+        Scr_Error("keepnodeduringscriptedanim requires a live actor", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    Scr_AddInt(T4Actor_GetScriptExtension(pSelf)->keepNodeDuringScriptedAnim ? 1 : 0);
+}
+
+void __cdecl ActorScr_SetFollowMin(actor_s *self, const actor_fields_s *)
+{
+    IW3Campaign_SetFollowMin(self, Scr_GetInt(0, SCRIPTINSTANCE_SERVER));
+}
+
+void __cdecl ActorScr_GetFollowMin(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddInt(T4Actor_GetScriptExtension(self)->followMin);
+}
+
+void __cdecl ActorScr_SetFollowMax(actor_s *self, const actor_fields_s *)
+{
+    IW3Campaign_SetFollowMax(self, Scr_GetInt(0, SCRIPTINSTANCE_SERVER));
+}
+
+void __cdecl ActorScr_GetFollowMax(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddInt(T4Actor_GetScriptExtension(self)->followMax);
+}
+
+void __cdecl ActorScr_SetChainFallback(actor_s *self, const actor_fields_s *)
+{
+    IW3Campaign_SetChainFallback(self, Scr_GetInt(0, SCRIPTINSTANCE_SERVER));
+}
+
+void __cdecl ActorScr_GetChainFallback(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddInt(T4Actor_GetScriptExtension(self)->chainFallback);
+}
+
+void __cdecl ActorScr_GetChainNode(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddPathnode(IW3Campaign_GetDesiredChainPos(self));
+}
+
+void __cdecl ActorScr_SetUseable(actor_s *self, const actor_fields_s *)
+{
+    IW3Campaign_SetActorUseable(self, Scr_GetInt(0, SCRIPTINSTANCE_SERVER) != 0);
+}
+
+void __cdecl ActorScr_GetUseable(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddInt(IW3Campaign_IsActorUseable(self) ? 1 : 0);
+}
+
+const actor_fields_s aifields[90] =
 {
   { "type", ACTOR_FIELD_OFFSET(species), { 4 }, AF_INT, ActorScr_SetSpecies, ActorScr_GetSpecies },
   { "isdog", ACTOR_FIELD_OFFSET(species), { 4 }, AF_INT, ActorScr_ReadOnly, ActorScr_GetIsDog },
@@ -104,6 +202,7 @@ const actor_fields_s aifields[81] =
   { "suppressionduration", ACTOR_FIELD_OFFSET(suppressionDuration), { 4 }, AF_INT, NULL, NULL },
   { "suppressionstarttime", ACTOR_FIELD_OFFSET(suppressionStartTime), { 4 }, AF_INT, ActorScr_ReadOnly, NULL },
   { "suppressionmeter", ACTOR_FIELD_OFFSET(suppressionMeter), { 4 }, AF_FLOAT, ActorScr_ReadOnly, NULL },
+  { "name", 0, { 2 }, AF_STRING, ActorScr_SetProperName, ActorScr_GetProperName },
   { "aiweapon", ACTOR_FIELD_OFFSET(weaponName), { 2 }, AF_STRING, NULL, NULL },
   { "dontavoidplayer", ACTOR_FIELD_OFFSET(bDontAvoidPlayer), { 4 }, AF_INT, NULL, NULL },
   { "grenadeawareness", ACTOR_FIELD_OFFSET(grenadeAwareness), { 4 }, AF_FLOAT, ActorScr_Clamp_0_1, NULL },
@@ -183,6 +282,13 @@ const actor_fields_s aifields[81] =
   { "safetochangescript", ACTOR_FIELD_OFFSET(safeToChangeScript), { 1 }, AF_BYTE, NULL, NULL },
   { "keepclaimednode", ACTOR_FIELD_OFFSET(keepClaimedNode), { 1 }, AF_BYTE, NULL, NULL },
   { "keepclaimednodeingoal", ACTOR_FIELD_OFFSET(keepClaimedNodeInGoal), { 1 }, AF_BYTE, NULL, NULL },
+  { "keepnodeduringscriptedanim", 0, { 1 }, AF_BYTE,
+    ActorScr_SetKeepNodeDuringScriptedAnim, ActorScr_GetKeepNodeDuringScriptedAnim },
+  { "followmin", 0, { 4 }, AF_INT, ActorScr_SetFollowMin, ActorScr_GetFollowMin },
+  { "followmax", 0, { 4 }, AF_INT, ActorScr_SetFollowMax, ActorScr_GetFollowMax },
+  { "chainfallback", 0, { 4 }, AF_INT, ActorScr_SetChainFallback, ActorScr_GetChainFallback },
+  { "chainnode", 0, { 4 }, AF_PATHNODE, ActorScr_ReadOnly, ActorScr_GetChainNode },
+  { "useable", 0, { 1 }, AF_BYTE, ActorScr_SetUseable, ActorScr_GetUseable },
   { "nododgemove", ACTOR_FIELD_OFFSET(noDodgeMove), { 1 }, AF_BYTE, NULL, NULL },
   { "leanamount", ACTOR_FIELD_OFFSET(leanAmount), { 4 }, AF_FLOAT, NULL, NULL },
   { "isfacingmotion", ACTOR_FIELD_OFFSET(isFacingMotion), { 1 }, AF_BYTE, ActorScr_ReadOnly, NULL },
@@ -199,6 +305,7 @@ const actor_fields_s aifields[81] =
   { "goalangle", ACTOR_FIELD_OFFSET(scriptGoal.ang), { 12 }, AF_VECTOR, ActorScr_ReadOnly, NULL },
   { "ikpriority", ACTOR_FIELD_OFFSET(ikPriority), { 4 }, AF_INT, AIFIELD_NULLSUB, NULL },
   { "animtranslationscale", ACTOR_FIELD_OFFSET(fAnimTranslationScale), { 4 }, AF_FLOAT, NULL, NULL },
+  { "health", 0, { 4 }, AF_INT, ActorScr_SetHealth, ActorScr_GetHealth },
   { "maxhealth", 0, { 4 }, AF_INT, ActorScr_SetMaxHealth, ActorScr_GetMaxHealth },
   { NULL, 0, { 0 }, AF_INT, NULL, NULL }
 };
@@ -1492,6 +1599,9 @@ void __cdecl GScr_AddFieldsForActor()
 
     for ( f = aifields; f->name; ++f )
     {
+        if (!DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
+            && (!strcmp(f->name, "useable") || !strcmp(f->name, "name")))
+            continue;
         if ( ((f - aifields) & 0xC000) != 0
             && !Assert_MyHandler(
                         "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_fields.cpp",
@@ -1542,6 +1652,16 @@ void __cdecl GScr_AddFieldsForActor()
     }
 }
 
+void GScr_ReAddActorMaxHealthField()
+{
+    const actor_fields_s *field = FindFieldForName(aifields, "maxhealth");
+    if (!field)
+        return;
+
+    const uint16_t offset = static_cast<uint16_t>(field - aifields) | 0x8000;
+    Scr_AddClassField(0, const_cast<char *>("maxhealth"), offset, SCRIPTINSTANCE_SERVER);
+}
+
 void __cdecl Scr_SetActorField(actor_s *actor, unsigned int offset)
 {
     const actor_fields_s *f; // [esp+0h] [ebp-4h]
@@ -1586,5 +1706,52 @@ void __cdecl Scr_GetActorField(actor_s *actor, unsigned int offset)
         f->getter(actor, f);
     else
         ActorFields_GetGenericField((unsigned __int8 *)actor, f->type, f->ofs);
+}
+
+int __cdecl Scr_SetActorEntityFieldFallback(gentity_s *ent, unsigned int offset)
+{
+    if (!ent || offset >= ARRAY_COUNT(aifields) - 1)
+        return 0;
+
+    const char *name = aifields[offset].name;
+    if (I_stricmp(name, "health") && I_stricmp(name, "maxhealth"))
+        return 0;
+
+    // Actor maxhealth is re-registered after the MP client field table so
+    // campaign actors see their native actor value. Players still need the
+    // MP client setter to keep session and playerstate health limits aligned.
+    if (!I_stricmp(name, "maxhealth") && ent->client)
+    {
+        Scr_SetClientField(ent->client, 3);
+        return 1;
+    }
+
+    const actor_fields_s *field = FindFieldForName(entfields, name);
+    if (!field || field->setter)
+        return 0;
+    ActorFields_SetGenericField(reinterpret_cast<uint8_t *>(ent), field->type, field->ofs);
+    return 1;
+}
+
+int __cdecl Scr_GetActorEntityFieldFallback(gentity_s *ent, unsigned int offset)
+{
+    if (!ent || offset >= ARRAY_COUNT(aifields) - 1)
+        return 0;
+
+    const char *name = aifields[offset].name;
+    if (I_stricmp(name, "health") && I_stricmp(name, "maxhealth"))
+        return 0;
+
+    if (!I_stricmp(name, "maxhealth") && ent->client)
+    {
+        Scr_GetClientField(ent->client, 3);
+        return 1;
+    }
+
+    const actor_fields_s *field = FindFieldForName(entfields, name);
+    if (!field || field->setter)
+        return 0;
+    ActorFields_GetGenericField(reinterpret_cast<uint8_t *>(ent), field->type, field->ofs);
+    return 1;
 }
 

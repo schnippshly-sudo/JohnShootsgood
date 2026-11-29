@@ -29,6 +29,7 @@
 
 int sv_serverId_value;
 
+
 // Jesus christ these are ugly, koutsie go fix this
 const char ERRMSG_PLURAL[85] =
 {
@@ -474,6 +475,10 @@ void __cdecl SV_MapRestart(int fast_restart)
     int ia; // [esp+Ch] [ebp-4Ch]
     signed int ib; // [esp+Ch] [ebp-4Ch]
     char mapname[68]; // [esp+10h] [ebp-48h] BYREF
+
+    Com_Printf(CON_CHANNEL_SYSTEM, "SV_MapRestart: request map=%s fast=%d\n",
+        Dvar_GetString("mapname"), fast_restart);
+    Com_FlushLogFile(true);
 
     Com_SyncThreads();
     track_hunk_ClearToStart();

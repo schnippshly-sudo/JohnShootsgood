@@ -100,6 +100,82 @@ const humanAnimScripts = humanBlock ? [...humanBlock[1].matchAll(/"([^"\n]+)"/g)
 for (const name of humanAnimScripts) roots.add(name);
 roots.add('animscripts/scripted'); // required init label loaded separately by T4Actor_LoadAnimScripts
 
+function initializerRows(source, symbol) {
+  const start = source.indexOf(symbol);
+  if (start < 0) return [];
+  const assignment = source.indexOf('=', start);
+  const open = source.indexOf('{', assignment);
+  if (assignment < 0 || open < 0) return [];
+  const rows = [];
+  let depth = 1;
+  let rowStart = open + 1;
+  for (let i = open + 1; i < source.length; ++i) {
+    const c = source[i];
+    if (c === '{') ++depth;
+    else if (c === '}') {
+      if (depth === 1) {
+        const row = source.slice(rowStart, i).replace(/\/\*[\s\S]*?\*\//g, '').trim();
+        if (row) rows.push(row);
+        return rows;
+      }
+      --depth;
+    } else if (c === ',' && depth === 1) {
+      const row = source.slice(rowStart, i).replace(/\/\*[\s\S]*?\*\//g, '').trim();
+      if (row) rows.push(row);
+      rowStart = i + 1;
+    }
+  }
+  return [];
+}
+function actorStateEnum(source) {
+  const block = source.match(/enum\s+ai_state_t\s*:[^{]+\{([\s\S]*?)\};/);
+  const states = new Map();
+  if (!block) return states;
+  const seenValues = new Set();
+  for (const match of block[1].matchAll(/\b(AIS_[A-Z0-9_]+)\s*=\s*(0x[0-9a-f]+|\d+)/gi)) {
+    const name = match[1];
+    const value = Number(match[2]);
+    if (name === 'AIS_COUNT' || seenValues.has(value)) continue;
+    seenValues.add(value);
+    states.set(name, value);
+  }
+  return states;
+}
+const mpActorHeader = read(path.join(sourceRoot, 'game_mp', 'actor_runtime', 'game', 'actor.h'));
+const spActorHeader = read(path.join(sourceRoot, 'game', 'actor.h'));
+const mpActorStates = actorStateEnum(mpActorHeader);
+const spActorStates = actorStateEnum(spActorHeader);
+const mpActorStateSource = read(path.join(sourceRoot, 'game_mp', 'actor_runtime', 'game', 'actor_function_table.cpp'));
+const spActorStateSource = read(path.join(sourceRoot, 'game', 'actor_function_table.cpp'));
+const mpHumanStateRows = initializerRows(mpActorStateSource, 's_humanFuncs[AIS_COUNT]');
+const spHumanStateRows = initializerRows(spActorStateSource, 'AIHumanFuncTable[11]');
+const isNullActorStateRow = row => !row || /\bAI_NULL_ROW\b|^\{\s*(?:(?:NULL|nullptr)\s*,\s*){6}(?:NULL|nullptr)\s*\}$/.test(row);
+const allActorStateNames = [...new Set([...spActorStates.keys(), ...mpActorStates.keys()])].sort((a, b) => {
+  const av = spActorStates.get(a) ?? mpActorStates.get(a);
+  const bv = spActorStates.get(b) ?? mpActorStates.get(b);
+  return av - bv || a.localeCompare(b);
+});
+const actorStateCoverage = {
+  states: allActorStateNames.map(name => {
+    const mpValue = mpActorStates.get(name);
+    const spValue = spActorStates.get(name);
+    const mpRow = mpValue === undefined ? '' : (mpHumanStateRows[mpValue] || '');
+    const spRow = spValue === undefined ? '' : (spHumanStateRows[spValue] || '');
+    return {
+      name,
+      spValue: spValue ?? null,
+      mpValue: mpValue ?? null,
+      spHasHandlers: !isNullActorStateRow(spRow),
+      mpHasHandlers: !isNullActorStateRow(mpRow),
+      spRow: spRow.replace(/\s+/g, ' ').slice(0, 220),
+      mpRow: mpRow.replace(/\s+/g, ' ').slice(0, 220),
+    };
+  }),
+  parseComplete: spActorStates.size > 0 && mpActorStates.size > 0 && spHumanStateRows.length === 11 && mpHumanStateRows.length === mpActorStates.size,
+  spOnlyStates: [...spActorStates.keys()].filter(name => !mpActorStates.has(name)),
+  mpOnlyStates: [...mpActorStates.keys()].filter(name => !spActorStates.has(name)),
+};
+
 const gscFiles = new Map();
 const missingScriptFiles = new Set();
 const missingRequiredScriptFiles = new Set();
@@ -147,9 +223,9 @@ function addCall(map, name, location, context = null) {
   if (!map.has(key)) map.set(key, { name, sites: [], receiverExpressions: [], totalSites: 0 });
   const row = map.get(key);
   row.totalSites++;
-  if (row.sites.length < 6) row.sites.push(location);
-  if (context?.receiverExpression && row.receiverExpressions.length < 16
-    && !row.receiverExpressions.includes(context.receiverExpression)) row.receiverExpressions.push(context.receiverExpression);
+  row.sites.push(location);
+  if (context?.receiverExpression && !row.receiverExpressions.includes(context.receiverExpression))
+    row.receiverExpressions.push(context.receiverExpression);
 }
 const defRx = /^\s*([A-Za-z_$][\w$]*)\s*\([^;\n]*\)\s*(?:\n\s*)?\{/gm;
 for (const [file, source] of gscFiles) {
@@ -581,6 +657,103 @@ function collectProviderEntries(specs) {
 }
 const spEntryRows = collectProviderEntries(spProviderSpecs);
 const mpEntryRows = collectProviderEntries(mpProviderSpecs);
+
+// Registration parity is only useful when we also expose obvious incomplete
+// provider bodies. This deliberately reports review candidates rather than
+// deciding semantic equivalence: phrase matches and trivial returns need a
+// human check against the CoD4 SP implementation and the actual Cargo caller.
+function scanHandlerBodies(handlerRows) {
+  const wanted = new Set(handlerRows.map(row => row.handler).filter(name => name && !['NULL', 'nullptr'].includes(name)));
+  const found = new Map([...wanted].map(name => [name, []]));
+  const stack = [sourceRoot];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const ent of entries) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) { stack.push(full); continue; }
+      if (!ent.isFile() || !/\.(?:c|cc|cpp|cxx|h|hpp)$/i.test(ent.name)) continue;
+      const original = read(full);
+      if (!original) continue;
+      const code = stripCommentsKeepLines(original);
+      const nameRx = /\b[A-Za-z_$][\w$]*\s*\(/g;
+      for (const match of code.matchAll(nameRx)) {
+        const name = match[0].replace(/\s*\($/, '');
+        if (!wanted.has(name)) continue;
+        const open = code.indexOf('(', match.index + match[0].length - 1);
+        let depth = 0, quote = '', escaped = false, close = -1;
+        for (let i = open; i < code.length; i++) {
+          const c = code[i];
+          if (quote) {
+            if (escaped) escaped = false;
+            else if (c === '\\') escaped = true;
+            else if (c === quote) quote = '';
+            continue;
+          }
+          if (c === '"' || c === "'") { quote = c; continue; }
+          if (c === '(') depth++;
+          else if (c === ')' && --depth === 0) { close = i; break; }
+        }
+        if (close < 0) continue;
+        let cursor = close + 1;
+        while (cursor < code.length && /\s/.test(code[cursor])) cursor++;
+        for (;;) {
+          const qualifier = code.slice(cursor).match(/^(?:const|noexcept|override|final)\b\s*/);
+          if (qualifier) { cursor += qualifier[0].length; continue; }
+          if (code.startsWith('&&', cursor)) { cursor += 2; continue; }
+          if (code[cursor] === '&') { cursor++; continue; }
+          break;
+        }
+        if (code[cursor] === ':') {
+          while (cursor < code.length && code[cursor] !== '{' && code[cursor] !== ';') cursor++;
+        }
+        if (code[cursor] !== '{') continue; // calls and declarations are not definitions
+        let braceDepth = 0, bodyQuote = '', inEscape = false, end = -1;
+        for (let i = cursor; i < code.length; i++) {
+          const c = code[i];
+          if (bodyQuote) {
+            if (inEscape) inEscape = false;
+            else if (c === '\\') inEscape = true;
+            else if (c === bodyQuote) bodyQuote = '';
+            continue;
+          }
+          if (c === '"' || c === "'") { bodyQuote = c; continue; }
+          if (c === '{') braceDepth++;
+          else if (c === '}' && --braceDepth === 0) { end = i; break; }
+        }
+        if (end < 0) continue;
+        // `code` has comments removed. Slice it instead of `original`: the
+        // line-comment pass intentionally shrinks text, so original offsets
+        // after a `//` comment would point at the wrong handler body.
+        const body = code.slice(cursor + 1, end);
+        const bodyCode = stripStrings(body).trim();
+        const markers = [];
+        if (/\b(?:not implemented|unsupported|not supported|unfinished|placeholder)\b/i.test(body)) markers.push('explicit unsupported/incomplete wording');
+        if (/\b(?:KISAK_NULLSUB|NULLSUB)\s*\(/.test(bodyCode)) markers.push('null-sub marker');
+        if (!bodyCode) markers.push('empty body');
+        if (/^\s*(?:return\s*(?:false|0|nullptr|NULL)?\s*;\s*)+$/.test(bodyCode)) markers.push('trivial return only');
+        const status = markers.includes('empty body') ? 'empty body'
+          : markers.includes('explicit unsupported/incomplete wording') ? 'explicit incomplete wording'
+          : markers.includes('trivial return only') ? 'trivial return only'
+          : markers.includes('null-sub marker') ? 'contains null-sub marker'
+          : 'body found; semantic review required';
+        const row = {
+          source: path.relative(repo, full).replaceAll('\\', '/'),
+          line: code.slice(0, match.index).split('\n').length,
+          bodyBytes: Buffer.byteLength(body), status, markers,
+        };
+        const list = found.get(name);
+        if (!list.some(item => item.source === row.source && item.line === row.line)) list.push(row);
+      }
+    }
+  }
+  return found;
+}
+const handlerBodyAudit = scanHandlerBodies([...spEntryRows, ...mpEntryRows]);
+for (const row of [...spEntryRows, ...mpEntryRows]) {
+  row.implementationBodies = row.handler ? (handlerBodyAudit.get(row.handler) || []) : [];
+}
 function ensureProviderNameCoverage(rows, specs) {
   for (const [category, relative, table, provider] of specs) {
     const text = read(path.join(sourceRoot, relative));
@@ -607,8 +780,23 @@ function buildCompatibilityInventory() {
   const mpRows = mpRowsByKey.get(key) || [];
   const name = spRows[0].name;
   const mpStatus = resolveCall(name, category);
-  const mappedMpRows = mpRows.map(row => ({ ...row, sourceIncludedByModeLists: sourceUnits.has(normalizeSource(row.source)), listedInSpRuntime: listedForMode(row.source, 'sp'), listedInMpRuntime: listedForMode(row.source, 'mp') }));
+  const selectedCampaignHandlers = new Set(mpStatus.handlers || []);
+  const mappedMpRows = mpRows.map(row => ({
+    ...row,
+    sourceIncludedByModeLists: sourceUnits.has(normalizeSource(row.source)),
+    listedInSpRuntime: listedForMode(row.source, 'sp'),
+    listedInMpRuntime: listedForMode(row.source, 'mp'),
+    selectedByCampaignResolver: selectedCampaignHandlers.size ? selectedCampaignHandlers.has(row.handler) : null,
+  }));
   const mappedSpRows = spRows.map(row => ({ ...row, sourceIncludedByModeLists: sourceUnits.has(normalizeSource(row.source)), listedInSpRuntime: listedForMode(row.source, 'sp'), listedInMpRuntime: listedForMode(row.source, 'mp') }));
+  const campaignHandlerNames = selectedCampaignHandlers.size
+    ? [...selectedCampaignHandlers]
+    : [...new Set(mappedMpRows.filter(row => row.handler).map(row => row.handler))];
+  const campaignHandlerBodyAudit = campaignHandlerNames.map(handler => ({
+    handler,
+    selectedByResolver: selectedCampaignHandlers.size ? true : null,
+    definitions: handlerBodyAudit.get(handler) || [],
+  }));
   let classification = 7, rationale = 'Needs handler and receiver-specific investigation.';
   if (mpStatus.mp === 'MP generic' || mpStatus.mp === 'MP provider') {
     classification = 1; rationale = 'A generic MP provider resolves this spelling; behavioral equivalence is not established by registration alone.';
@@ -630,7 +818,7 @@ function buildCompatibilityInventory() {
     mp: { providers: mappedMpRows.map(row => row.provider), implementations: mappedMpRows.map(row => row.handler), translationUnits: [...new Set(mappedMpRows.map(row => row.source))], sourceIncludedByModeLists: mappedMpRows.length ? mappedMpRows.every(row => row.sourceIncludedByModeLists) : false, campaignResolverStatus: mpStatus.mp, campaignHandlers: mpStatus.handlers },
     registrationEvidence: { sp: mappedSpRows, mp: mappedMpRows },
     compilation: { spImplementationTranslationUnitListed: mappedSpRows.every(row => row.listedInSpRuntime), spImplementationTranslationUnitAlsoListedInMp: mappedSpRows.every(row => row.listedInMpRuntime), mpProviderTranslationUnitListed: mappedMpRows.length ? mappedMpRows.every(row => row.listedInMpRuntime) : false, providerCompileGuards: mappedSpRows.map(row => ({ provider: row.provider, guards: row.providerCompileGuards || [] })), handlerCompileGuards: mappedSpRows.map(row => ({ handler: row.handler, guards: row.handlerCompileGuards || [] })), individualHandlerLinkStatus: 'not proven without object/link map; source inclusion and preprocessor guards only' },
-    behavior: { completeness: 'unknown', spOnlyLayoutDependency: 'requires handler audit', mpEquivalentUnderAnotherName: 'not automatically inferred from same-name registry comparison' },
+    behavior: { completeness: 'unknown', spOnlyLayoutDependency: 'requires handler audit', mpEquivalentUnderAnotherName: 'not automatically inferred from same-name registry comparison', campaignHandlerBodyAudit },
     warPig: { callsites: (category === 'global' ? globalCalls : methodCalls).get(lowerName)?.sites || [], callsiteCount: (category === 'global' ? globalCalls : methodCalls).get(lowerName)?.totalSites || 0, receiverExpressions: (category === 'global' ? [] : (methodCalls.get(lowerName)?.receiverExpressions || [])), requiredness: 'static closure candidate; control-flow reachability and receiver class are not proven' },
     usefulBeyondCampaign: 'unknown', classification, classificationRationale: rationale,
   };
@@ -822,6 +1010,27 @@ const staticUnresolvedCandidates = compatibilityInventory.filter(row => {
   return unavailable && row.warPig.callsites.length > 0 && !definitions.has(row.name.toLowerCase())
     && !historyObservedKeys.has(`${kind}:${row.name.toLowerCase()}`);
 }).map(row => ({ name: row.name, category: row.category, receiverType: row.receiverType, mpStatus: row.mp.campaignResolverStatus, spProviders: row.sp.providers, callsites: row.warPig.callsites }));
+const scriptNativeCallInventory = [];
+for (const [kind, calls] of [['global', globalCalls], ['method', methodCalls]]) {
+  for (const [key, row] of calls) {
+    if (kind === 'global' && definitions.has(key)) continue;
+    const status = resolveCall(row.name, kind);
+    if (!status.spProviders.length) continue;
+    scriptNativeCallInventory.push({
+      name: row.name,
+      category: kind,
+      receiverExpressions: row.receiverExpressions,
+      totalCallSites: row.totalSites,
+      callSites: row.sites,
+      spProviders: status.spProviders,
+      mpProviders: status.mpProviders,
+      campaignResolverStatus: status.mp,
+      handlers: status.handlers,
+      behaviorCompleteness: 'requires source/consumer audit; registration does not prove behavior',
+    });
+  }
+}
+scriptNativeCallInventory.sort((a, b) => a.category.localeCompare(b.category) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 const reviewSymbols = new Map(observedSymbols);
 for (const [kind, calls] of [['global', globalCalls], ['method', methodCalls]]) {
   for (const [key, row] of calls) {
@@ -843,8 +1052,14 @@ function dependencySites(row) {
 }
 function proposedSolution(row, status) {
   const key = row.name.toLowerCase();
+  if (key === 'savegame' || key === 'savegamenocommit')
+    return 'Implement and connect CoD4-compatible MP world-state capture and restore; the current campaign handler refuses the request.';
+  if (key === 'commitsave')
+    return 'Implement the staged-save commit lifecycle on top of the campaign world-state archive; the current handler errors.';
+  if (key === 'issavesuccessful' || key === 'issaverecentlyloaded')
+    return 'Back this query with the campaign save/restore transaction state; the current campaign runtime has no restore backend.';
   if (key === 'playerlinktoabsolute')
-    return 'Implement a real MP absolute-link adapter with camera/rotation semantics; the SP handler cannot be copied because MP lacks its link-angle state.';
+    return 'Verify the existing campaign adapter\'s parent-link, angle-clamp, and unlink lifecycle against the authored fast-rope and escape sequences.';
   if (status.mp === 'script-defined')
     return 'Keep the loaded GSC function binding and verify the receiver and arguments at its retail callsite.';
   if (status.mp === 'campaign stub/unsupported' || status.mp === 'T4-only stub/unsupported')
@@ -903,9 +1118,12 @@ reports.push('## Actor, sentient, animation, and turret coverage');
 reports.push('');
 reports.push('- Actor: CoD4 campaign has a scoped Actor_GetMethod fallback into the MP actor runtime; actor methods are checked separately from generic entity methods.');
 reports.push('- Sentient: MP has no Sentient_GetMethod or Sentient_GetFunction fallback. Threat-bias and sentience globals use explicit campaign adapters; any other SP sentient-only method needs its own MP-safe adapter.');
-reports.push('- Vehicle: MP keeps its existing Helicopter_GetMethod table for ordinary multiplayer and now has a campaign-only engine-sound adapter backed by MP sound-blend entities. Path-graph and some player-control methods still need MP vehicle-path and client-state integration.');
+reports.push('- Vehicle: MP keeps its Helicopter_GetMethod table for ordinary multiplayer and adds a campaign-only vehicle adapter backed by MP scr_vehicle state. Cargo vehicle paths use G_InitVehiclePaths/G_SetupVehiclePaths plus campaign attachpath/startpath methods; SP ScriptVehicle_GetMethod entries are not inherited automatically, so the Cargo callsite inventory remains the source for any uncovered dependency.');
 reports.push('- Animation: campaign methods from the shared XAnim adapter table are routed only on CoD4 campaign maps. Scripted actor animation methods have separate handlers; animrelative remains a T4-only unsupported route.');
 reports.push('- Turret/cover campaign methods currently registered: ' + [...mpMethodRoutes.keys()].filter(name => /turret|firing|fireweapon|covernode|isingoal/.test(name) && mpMethodRoutes.get(name).gates.has('campaign')).sort().join(', ') + '.');
+reports.push('- Human actor state table coverage (SP handler row → MP handler row): ' + (actorStateCoverage.parseComplete
+  ? actorStateCoverage.states.map(state => `${state.name}: SP ${state.spHasHandlers ? 'implemented' : 'empty'}, MP ${state.mpHasHandlers ? 'implemented' : 'empty'}`).join('; ')
+  : 'parse incomplete; inspect actor_function_table.cpp manually.') + '.');
 reports.push('');
 reports.push('Provider counts below are collected from the tables and direct lookup branches named in those chains. A registry hit means only that name lookup resolves; it does not establish equivalent runtime behavior.');
 reports.push('');
@@ -921,6 +1139,12 @@ const campaignResolvedCount = compatibilityInventory.filter(row => ['MP generic'
 const campaignUnavailableCount = compatibilityInventory.filter(row => ['missing', 'T4-only route', 'T4-only stub/unsupported', 'campaign stub/unsupported'].includes(row.mp.campaignResolverStatus)).length;
 const scriptDefinedCount = compatibilityInventory.filter(row => row.mp.campaignResolverStatus === 'script-defined').length;
 reports.push(`- Current campaign resolver: ${campaignResolvedCount} SP names resolve by name, ${campaignUnavailableCount} are missing or mode-gated, and ${scriptDefinedCount} overlap script-defined names. Resolver hits do not prove behavior.`);
+const bodyReviewCandidates = compatibilityInventory.flatMap(row => row.warPig.callsiteCount > 0
+  ? row.behavior.campaignHandlerBodyAudit.flatMap(handler => handler.definitions
+    .filter(definition => definition.status !== 'body found; semantic review required')
+    .map(definition => ({ name: row.name, handler: handler.handler, status: definition.status, source: definition.source, line: definition.line, selected: handler.selectedByResolver })))
+  : []);
+reports.push(`- MP handler-body scan found ${bodyReviewCandidates.length} called-handler candidates with empty/trivial bodies, explicit unsupported wording, or a null-sub marker. These are source-review leads, not automatic failures; the JSON distinguishes handlers selected by the campaign resolver from other registered routes.`);
 reports.push(`- War Pig closure candidates: ${compatibilityInventory.filter(row => row.warPig.callsiteCount > 0).length} interfaces occur in the static call scan; ${staticUnresolvedCandidates.length} additional unavailable candidates have not appeared in the extracted compiler-error symbols. These are candidates, not confirmed blockers.`);
 reports.push(`- Current history scan: ${observed.scannedConsoleLogCount} session console logs inspected, ${observed.matchedLogPaths.length} campaign-marked logs, ${new Set(observed.errorLogPaths.map(file => path.relative(historyRoot, file).split(path.sep)[0])).size} sessions with compiler errors, and ${observed.size} distinct exact expressions. This filesystem does not reproduce the referenced 102-session/63-expression totals.`);
 reports.push('- Vehicle provider caution: all 50 `ScriptVehicle_GetMethod` table entries are inside a `KISAK_SP` preprocessor region. The shared CMake source file alone does not make that provider or its handlers available in MP; the JSON records provider and handler guards separately.');
@@ -963,7 +1187,7 @@ reports.push('## Scope and limits');
 reports.push('');
 reports.push('- The audit uses the retail raw GSC tree plus the actual MP loader roots and human animscript list found in source. It expands static includes and namespace calls; it cannot resolve script-generated names or every function pointer stored in arrays/structs.');
 reports.push('- The symbol-to-registry comparison reads the SP and MP native table declarations and direct lookup branches. It does not run the engine compiler and does not establish handler semantics, asset availability, actor initialization, or mission behavior.');
-reports.push('- `playerlinktoabsolute` is an MP incompatibility, not a safe alias: CoD4 SP depends on per-client angle-lock fields that the MP `gclient_s` lacks. It requires a deliberate MP implementation or remains a blocking method; the attempted direct copy was removed after the isolated build rejected those fields.');
+reports.push('- `playerlinktoabsolute` uses a campaign-scoped MP adapter: it validates the player/parent, links through the MP entity transform, stores the angle-lock state on `gclient_s`, applies linked view rotation during server link updates, and clears that state on unlink. The original SP sequence is represented, but Cargo runtime execution is still required to validate the later escape scene.');
 reports.push('- Use the unresolved inventory to plan coherent batches, then run one compiler/preflight pass. Gameplay validation remains separate and is required before claiming a playable mission.');
 
 const markdown = reports.join('\n') + '\n';
@@ -1012,11 +1236,14 @@ if (jsonOutputPath) {
         'The CoD4 campaign MP branch does not call SP GScr_LoadScriptsForEntities or GScr_LoadScriptsForPathNodes; include and namespace closure captures script dependencies reachable from the actual roots.',
       ],
       staticGlobalCallNameCount: globalCalls.size, staticMethodCallNameCount: methodCalls.size,
+      scriptNativeCallNameCount: scriptNativeCallInventory.length,
+      scriptNativeCallInventory,
       namespacedCallSiteCount: namespacedCallSites.length,
       namespacedCallsResolvedToTargetDefinitions: namespacedCallSites.filter(row => row.functionDefinedInTarget).length,
       namespacedCallSites,
       parserLimitations: ['regex-based call extraction can misclassify nested expressions and receiver categories', 'call locations are capped at six per name', 'control-flow reachability and computed loader names are not resolved'],
     },
+    actorStateCoverage,
     history: {
       uniqueUnresolvedExpressions: observed.size,
       relevantConsoleLogs: observed.matchedLogPaths.length,
@@ -1036,6 +1263,8 @@ if (jsonOutputPath) {
       unavailableOrT4Only: compatibilityInventory.filter(row => ['missing', 'T4-only route', 'T4-only stub/unsupported', 'campaign stub/unsupported'].includes(row.mp.campaignResolverStatus)).length,
       potentiallyUsedByWarPig: compatibilityInventory.filter(row => row.warPig.callsites.length).length,
       staticallyCandidateUnresolved: compatibilityInventory.filter(row => row.warPig.callsites.length && ['missing', 'T4-only route', 'T4-only stub/unsupported', 'campaign stub/unsupported'].includes(row.mp.campaignResolverStatus)).length,
+      scriptNativeCallsMissingOrModeGated: scriptNativeCallInventory.filter(row => ['missing', 'T4-only route', 'T4-only stub/unsupported', 'campaign stub/unsupported'].includes(row.campaignResolverStatus)).length,
+      mpHumanStatesMissingSpHandlers: actorStateCoverage.states.filter(state => state.spHasHandlers && !state.mpHasHandlers).map(state => state.name),
       newlyPredictedCandidateCount: staticUnresolvedCandidates.length,
       newlyPredictedCandidates: 'See predictedBlockerCandidates; these are static candidates, not compiler-confirmed blockers.',
       classificationCounts: compatibilityInventory.reduce((counts, row) => { counts[row.classification] = (counts[row.classification] || 0) + 1; return counts; }, {}),

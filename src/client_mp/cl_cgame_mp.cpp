@@ -12,6 +12,7 @@
 #include <qcommon/mem_track.h>
 
 #include <gfx_d3d/r_rendercmds.h>
+#include <game_mp/iw3_campaign_coop.h>
 
 #include <xanim/xanim.h>
 #include <xanim/dobj.h>
@@ -279,6 +280,16 @@ int32_t __cdecl CL_CGameNeedsServerCommand(int32_t localClientNum, int32_t serve
         case 'd':
             Cmd_EndTokenizedString();
             Cmd_TokenizeStringWithLimit(s, 3);
+            if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
+                && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+                && atoi(Cmd_Argv(1)) == CS_SYSTEMINFO)
+            {
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 campaign received systeminfo command: reliable=%d valueLen=%u serverId='%s'\n",
+                    CL_GetLocalClientConnection(localClientNum)->serverCommandSequence,
+                    (unsigned)strlen(Cmd_Argv(2)), Info_ValueForKey(Cmd_Argv(2), "sv_serverid"));
+                Com_FlushLogFile(true);
+            }
             CL_ConfigstringModified(localClientNum);
             return 1;
         case 'w':
@@ -358,6 +369,16 @@ void __cdecl CL_ConfigstringModified(int32_t localClientNum)
     s = Cmd_Argv(2);
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
     old = &LocalClientGlobals->gameState.stringData[LocalClientGlobals->gameState.stringOffsets[index]];
+    if (index == CS_SYSTEMINFO && Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 campaign systeminfo apply: reliable=%d oldLen=%u newLen=%u oldId='%s' newId='%s'\n",
+            CL_GetLocalClientConnection(localClientNum)->serverCommandSequence,
+            (unsigned)strlen(old), (unsigned)strlen(s),
+            Info_ValueForKey(old, "sv_serverid"), Info_ValueForKey(s, "sv_serverid"));
+        Com_FlushLogFile(true);
+    }
     if (strcmp(old, s))
     {
         memcpy(oldGs, (uint8_t *)&LocalClientGlobals->gameState, sizeof(gameState_t));
@@ -468,7 +489,15 @@ void __cdecl CL_SubtitlePrint(int32_t localClientNum, const char *text, int32_t 
     {
         translation = text;
     LABEL_8:
-        CL_ConsolePrint(localClientNum, CON_CHANNEL_SUBTITLE, translation, duration, lineWidth, 0);
+        if (DB_IsIW3CampaignSession()
+            && Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
+        {
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 dialogue subtitle presented: reference='%s' text='%s' duration=%d width=%d.\n",
+                text, translation, duration, lineWidth);
+            Com_FlushLogFile(true);
+        }
+        CL_ConsolePrint(localClientNum, CON_CHANNEL_SUBTITLE, translation, duration, lineWidth, 32);
         return;
     }
     if (loc_warningsAsErrors->current.enabled)
@@ -476,7 +505,15 @@ void __cdecl CL_SubtitlePrint(int32_t localClientNum, const char *text, int32_t 
     else
         Com_PrintWarning(CON_CHANNEL_CLIENT, "WARNING: Could not translate subtitle text: \"%s\"\n", text);
     translationa = va("^1UNLOCALIZED(^7%s^1)^7", text);
-    CL_ConsolePrint(localClientNum, CON_CHANNEL_SUBTITLE, translationa, duration, lineWidth, 0);
+    if (DB_IsIW3CampaignSession()
+        && Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
+    {
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 dialogue subtitle localization missing: reference='%s' duration=%d width=%d.\n",
+            text, duration, lineWidth);
+        Com_FlushLogFile(true);
+    }
+    CL_ConsolePrint(localClientNum, CON_CHANNEL_SUBTITLE, translationa, duration, lineWidth, 32);
 }
 
 const char *__cdecl CL_GetConfigString(int32_t localClientNum, uint32_t configStringIndex)
@@ -728,7 +765,8 @@ void __cdecl CL_InitCGame(int32_t localClientNum)
     char mapname[68]; // [esp+38h] [ebp-48h] BYREF
 
     t1 = Sys_Milliseconds();
-    SND_ErrorCleanup();
+    if (localClientNum == 0)
+        SND_ErrorCleanup();
     Con_Close(localClientNum);
     cl = CL_GetLocalClientGlobals(localClientNum);
     clUI = CL_GetLocalClientUIGlobals(localClientNum);
@@ -752,14 +790,14 @@ void __cdecl CL_InitCGame(int32_t localClientNum)
             CL_SetExpectedHunkUsage(cl->mapname);
         }
     }
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\client_mp\\client_mp.h",
             1120,
             0,
             "client doesn't index STATIC_MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            CLIENT_OBSERVER_CONTEXT_COUNT);
     clientUIActives[localClientNum].connectionState = CA_LOADING;
     Com_Printf(CON_CHANNEL_CLIENT, "Setting state to CA_LOADING in CL_InitCGame\n");
     clUI->cgameInitCalled = 1;
@@ -768,23 +806,26 @@ void __cdecl CL_InitCGame(int32_t localClientNum)
     CG_Init(localClientNum, clc->serverMessageSequence, clc->lastExecutedServerCommand, clc->clientNum);
     clUI->cgameInitialized = 1;
     R_BeginRemoteScreenUpdate();
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\client_mp\\client_mp.h",
             1120,
             0,
             "client doesn't index STATIC_MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            CLIENT_OBSERVER_CONTEXT_COUNT);
     clientUIActives[localClientNum].connectionState = CA_PRIMED;
     t2 = Sys_Milliseconds();
     Com_Printf(CON_CHANNEL_CLIENT, "CL_InitCGame: %5.2f seconds\n", (double)(t2 - t1) / 1000.0);
     R_EndRegistration();
     Com_TouchMemory();
     Con_ClearNotify(localClientNum);
-    Con_InitMessageBuffer();
-    Con_InitGameMsgChannels();
-    if (!IsFastFileLoad())
+    if (localClientNum == 0)
+    {
+        Con_InitMessageBuffer();
+        Con_InitGameMsgChannels();
+    }
+    if (!IsFastFileLoad() && localClientNum == 0)
     {
         Cmd_ExecuteSingleCommand(localClientNum, CL_ControllerIndexFromClientNum(localClientNum), (char*)"updatehunkusage");
     }
@@ -801,16 +842,17 @@ void __cdecl CL_FirstSnapshot(int32_t localClientNum)
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
     if ((LocalClientGlobals->snap.snapFlags & 2) == 0)
     {
-        CG_RegisterSounds();
+        if (localClientNum == 0)
+            CG_RegisterSounds();
         clc = CL_GetLocalClientConnection(localClientNum);
-        if (localClientNum)
+        if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\client_mp\\client_mp.h",
                 1120,
                 0,
                 "client doesn't index STATIC_MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 localClientNum,
-                1);
+                CLIENT_OBSERVER_CONTEXT_COUNT);
         clientUIActives[localClientNum].connectionState = CA_ACTIVE;
         if (DB_IsT4WorldWithIW3Gameplay())
         {

@@ -203,6 +203,7 @@ void __cdecl GScr_LoadConsts()
 	// These names share the same VM lifetime as the regular game constants.
 	actor_scr_const._custom = GScr_AllocString("<custom>");
 	actor_scr_const.angle_deltas = GScr_AllocString("angle deltas");
+	actor_scr_const.begin_custom_anim = GScr_AllocString("begin_custom_anim");
 	actor_scr_const.bulletwhizby = GScr_AllocString("bulletwhizby");
 	actor_scr_const.human = GScr_AllocString("human");
 	actor_scr_const.dog = GScr_AllocString("dog");
@@ -221,11 +222,18 @@ void __cdecl GScr_LoadConsts()
 	actor_scr_const.face_motion = GScr_AllocString("face motion");
 	actor_scr_const.face_point = GScr_AllocString("face point");
 	actor_scr_const.gravity = GScr_AllocString("gravity");
+	actor_scr_const.grenade_return_hand_tag = GScr_AllocString("tag_inhand");
+	actor_scr_const.infinite_energy = GScr_AllocString("infinite energy");
+	actor_scr_const.max_time = GScr_AllocString("max time");
+	actor_scr_const.min_energy = GScr_AllocString("min energy");
+	actor_scr_const.min_time = GScr_AllocString("min time");
 	actor_scr_const.groundEntChanged = GScr_AllocString("groundEntChanged");
 	actor_scr_const.gunshot = GScr_AllocString("gunshot");
 	actor_scr_const.movemode = GScr_AllocString("movemode");
 	actor_scr_const.noclip = GScr_AllocString("noclip");
 	actor_scr_const.node_relinquished = GScr_AllocString("node_relinquished");
+	actor_scr_const.node_taken = GScr_AllocString("node_taken");
+	actor_scr_const.node_not_safe = GScr_AllocString("node_not_safe");
 	actor_scr_const.nogravity = GScr_AllocString("nogravity");
 	actor_scr_const.nophysics = GScr_AllocString("nophysics");
 	actor_scr_const.obstacle = GScr_AllocString("obstacle");
@@ -238,6 +246,7 @@ void __cdecl GScr_LoadConsts()
 	actor_scr_const.silenced_shot = GScr_AllocString("silenced_shot");
 	actor_scr_const.spawn = GScr_AllocString("spawn");
 	actor_scr_const.spawned = GScr_AllocString("spawned");
+	actor_scr_const.start_move = GScr_AllocString("start_move");
 	actor_scr_const.stop = GScr_AllocString("stop");
 	actor_scr_const.stop_soon = GScr_AllocString("stop_soon");
 	actor_scr_const.tag_eye = GScr_AllocString("tag_eye");

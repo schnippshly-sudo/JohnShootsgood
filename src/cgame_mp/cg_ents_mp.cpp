@@ -34,11 +34,20 @@
 
 float g_entMoveTolVec[3] = { 16.0f, 16.0f, 16.0f };
 
+static bool CG_IsCrewExpendableTraceEntity(unsigned entityNum)
+{
+    return entityNum == 2021 || entityNum == 2022 || entityNum == 2023
+        || entityNum == 2024 || entityNum == 2025 || entityNum == 2026 || entityNum == 2027
+        || entityNum == 2029 || entityNum == 2030 || entityNum == 2031 || entityNum == 2814;
+}
+
 // The listen-server actor tree is authoritative, but the client DObj must
 // advance between snapshots at render-frame time. Track the last server
 // snapshot copied so we do not replace the client tree on every render.
 static int s_t4ActorAnimSyncServerTime[MAX_GENTITIES];
 static bool s_t4ActorAnimSyncValid[MAX_GENTITIES];
+static int s_campaignScriptModelAnimSyncServerTime[MAX_GENTITIES];
+static bool s_campaignScriptModelAnimSyncValid[MAX_GENTITIES];
 
 void __cdecl CG_Player_PreControllers(DObj_s *obj, centity_s *cent)
 {
@@ -656,10 +665,10 @@ void __cdecl CG_AddPacketEntity(int32_t localClientNum, int32_t entnum)
                 v5 = 0;
         }
         entMoved = v5;
-        Vec3Sub(cg_entityOriginArray[localClientNum][entnum], cent->pose.origin, diff);
+        Vec3Sub(cg_entityOriginStorage[localClientNum][entnum], cent->pose.origin, diff);
         if (Vec3LengthSq(diff) > 256.0)
         {
-            v8 = cg_entityOriginArray[localClientNum][entnum];
+            v8 = cg_entityOriginStorage[localClientNum][entnum];
             v9 = cent->pose.origin;
             *v8 = cent->pose.origin[0];
             v8[1] = v9[1];
@@ -689,6 +698,23 @@ void __cdecl CG_AddPacketEntity(int32_t localClientNum, int32_t entnum)
             CG_LinkEntity(localClientNum, entnum);
         }
         CG_UpdateClientDobjPartBits(cent, entnum, localClientNum);
+        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
+            && CG_IsCrewExpendableTraceEntity(entnum))
+        {
+            static bool loggedEntity[MAX_GENTITIES]{};
+            if (!loggedEntity[entnum])
+            {
+                loggedEntity[entnum] = true;
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "Crew Expendable client entity: time %d entity %d type %u model %u hidden %u solid 0x%x trajectory %u origin [%.1f %.1f %.1f] angles [%.1f %.1f %.1f] DObj %s.\n",
+                    CG_GetLocalClientGlobals(localClientNum)->time, entnum, eType,
+                    cent->nextState.index.xmodel, (cent->nextState.lerp.eFlags & 0x20) != 0,
+                    cent->nextState.solid, cent->nextState.lerp.pos.trType,
+                    cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2],
+                    cent->pose.angles[0], cent->pose.angles[1], cent->pose.angles[2],
+                    Com_GetClientDObj(entnum, localClientNum) ? "present" : "missing");
+            }
+        }
         CG_ProcessEntity(localClientNum, cent);
     }
 }
@@ -797,8 +823,8 @@ int32_t __cdecl CG_DObjGetWorldBoneMatrix(
 
     ConvertQuatToMat(mat, tagMat);
 
-    iassert(pose->localClientNum == 0);
-    Vec3Add(mat->trans, CG_GetLocalClientGlobals(0)->refdef.viewOffset, origin);
+    iassert(pose->localClientNum >= 0 && pose->localClientNum < 2);
+    Vec3Add(mat->trans, CG_GetLocalClientGlobals(pose->localClientNum)->refdef.viewOffset, origin);
     return 1;
 }
 
@@ -836,8 +862,8 @@ int32_t __cdecl CG_DObjGetWorldTagMatrix(
 
     ConvertQuatToMat(mat, tagMat);
 
-    iassert(pose->localClientNum == 0);
-    Vec3Add(mat->trans, CG_GetLocalClientGlobals(0)->refdef.viewOffset, origin);
+    iassert(pose->localClientNum >= 0 && pose->localClientNum < 2);
+    Vec3Add(mat->trans, CG_GetLocalClientGlobals(pose->localClientNum)->refdef.viewOffset, origin);
     return 1;
 }
 
@@ -1284,7 +1310,7 @@ DObj_s *__cdecl CG_PreProcess_GetDObj(int32_t localClientNum, int32_t entIndex, 
         dobjModel.ignoreCollision = 1;
         obj = Com_ClientDObjCreate(&dobjModel, 1u, animTree, entIndex, localClientNum);
         CG_SetDObjInfo(localClientNum, entIndex, entType, model);
-        v6 = cg_entityOriginArray[localClientNum][cent->nextState.number];
+        v6 = cg_entityOriginStorage[localClientNum][cent->nextState.number];
         *v6 = 131072.0f;
         v6[1] = 131072.0f;
         v6[2] = 131072.0f;
@@ -1475,8 +1501,8 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
     {
         FX_MarkEntDetachAll(localClientNum, entnum);
         CG_SafeDObjFree(localClientNum, entnum);
-        obj = Com_DObjCloneToBuffer(entnum);
-        Com_DObjCloneFromBuffer(entnum);
+        obj = Com_DObjCloneToBuffer(entnum, localClientNum);
+        Com_DObjCloneFromBuffer(entnum, localClientNum);
         Com_ServerDObjClean(entnum);
         CG_SetDObjInfo(localClientNum, entnum, state.eType, model);
         if (serverTree)
@@ -1506,6 +1532,75 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
     }
     else
         s_t4ActorAnimSyncValid[entnum] = false;
+    return obj;
+}
+
+static DObj_s *CG_CampaignScriptModelDObj(int localClientNum, centity_s *cent, XModel *fallbackModel)
+{
+    const entityState_s &state = cent->nextState;
+    const unsigned int entnum = state.number;
+    cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    const int serverSnapshotTime = cgameGlob->nextSnap
+        ? cgameGlob->nextSnap->serverTime
+        : cgameGlob->time;
+    const DObj_s *serverObj = com_sv_running && com_sv_running->current.enabled
+        ? Com_GetServerDObj(entnum)
+        : nullptr;
+    if (!serverObj)
+    {
+        s_campaignScriptModelAnimSyncValid[entnum] = false;
+        return CG_PreProcess_GetDObj(localClientNum, entnum, state.eType, fallbackModel);
+    }
+
+    XModel *model = DObjGetModel(serverObj, 0);
+    if (!model)
+    {
+        s_campaignScriptModelAnimSyncValid[entnum] = false;
+        return nullptr;
+    }
+    XAnimTree_s *serverTree = DObjGetTree(serverObj);
+    DObj_s *obj = Com_GetClientDObj(entnum, localClientNum);
+    const bool rebuildClientDObj = !obj || Com_ServerDObjDirty(entnum)
+        || !CG_CheckDObjInfoMatches(localClientNum, entnum, state.eType, model);
+    if (rebuildClientDObj)
+    {
+        FX_MarkEntDetachAll(localClientNum, entnum);
+        CG_SafeDObjFree(localClientNum, entnum);
+        obj = Com_DObjCloneToBuffer(entnum, localClientNum);
+        Com_DObjCloneFromBuffer(entnum, localClientNum);
+        Com_ServerDObjClean(entnum);
+        CG_SetDObjInfo(localClientNum, entnum, state.eType, model);
+        if (serverTree)
+        {
+            cent->tree = XAnimCreateTree(serverTree->anims, (void *(__cdecl *)(int))CG_AllocAnimTree);
+            DObjSetTree(obj, cent->tree);
+        }
+    }
+
+    if (serverTree)
+    {
+        if (!cent->tree)
+        {
+            cent->tree = XAnimCreateTree(serverTree->anims, (void *(__cdecl *)(int))CG_AllocAnimTree);
+            DObjSetTree(obj, cent->tree);
+        }
+        if (rebuildClientDObj || !s_campaignScriptModelAnimSyncValid[entnum])
+        {
+            XAnimCloneClientAnimTree(serverTree, cent->tree);
+            CG_DObjUpdateInfo(cgameGlob, obj, false);
+            s_campaignScriptModelAnimSyncValid[entnum] = true;
+            s_campaignScriptModelAnimSyncServerTime[entnum] = serverSnapshotTime;
+        }
+    }
+    else
+        s_campaignScriptModelAnimSyncValid[entnum] = false;
+
+    if (serverTree && s_campaignScriptModelAnimSyncValid[entnum]
+        && s_campaignScriptModelAnimSyncServerTime[entnum] != serverSnapshotTime)
+    {
+        DObjTransfer(serverObj, obj, 0.0f);
+        s_campaignScriptModelAnimSyncServerTime[entnum] = serverSnapshotTime;
+    }
     return obj;
 }
 
@@ -1551,6 +1646,21 @@ static void CG_T4Actor(int localClientNum, centity_s *cent)
     if (cent->nextState.lerp.eFlags & 0x20)
         return;
     DObj_s *obj = CG_T4ActorDObj(localClientNum, cent);
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
+        && CG_IsCrewExpendableTraceEntity(cent->nextState.number))
+    {
+        static bool loggedActor[MAX_GENTITIES]{};
+        const unsigned entityNum = cent->nextState.number;
+        if (!loggedActor[entityNum])
+        {
+            loggedActor[entityNum] = true;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Crew Expendable client actor presentation: time %d entity %u model %u hidden %u pose [%.1f %.1f %.1f] client DObj %s.\n",
+                CG_GetLocalClientGlobals(localClientNum)->time, entityNum, cent->nextState.index.xmodel,
+                (cent->nextState.lerp.eFlags & 0x20) != 0,
+                cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2], obj ? "present" : "missing");
+        }
+    }
     if (!obj)
         return;
 
@@ -1639,11 +1749,14 @@ void __cdecl CG_General(int32_t localClientNum, centity_s *cent)
     {
         cgs = CG_GetLocalClientStaticGlobals(localClientNum);
 
-        obj = CG_PreProcess_GetDObj(
-            localClientNum,
-            cent->nextState.number,
-            cent->nextState.eType,
-            cgs->gameModels[cent->nextState.index.brushmodel]);
+        XModel *model = cgs->gameModels[cent->nextState.index.brushmodel];
+        obj = DB_IsIW3CampaignSession()
+            ? CG_CampaignScriptModelDObj(localClientNum, cent, model)
+            : CG_PreProcess_GetDObj(
+                localClientNum,
+                cent->nextState.number,
+                cent->nextState.eType,
+                model);
         if (obj)
         {
             CG_LockLightingOrigin(cent, lightingOrigin);
@@ -1803,13 +1916,13 @@ void __cdecl CG_Missile(int32_t localClientNum, centity_s *cent)
         {
             if (cent->nextState.weapon >= BG_GetNumWeapons())
                 cent->nextState.weapon = 0;
-            if (localClientNum)
+            if (localClientNum < 0 || localClientNum >= 2)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                     1095,
                     0,
                     "%s\n\t(localClientNum) = %i",
-                    "(localClientNum == 0)",
+                    "localClientNum indexes supported CGame storage",
                     localClientNum);
             weapDef = BG_GetWeaponDef(cent->nextState.weapon);
             if (weapDef->projectileSound)
@@ -1914,11 +2027,34 @@ void __cdecl CG_ScriptMover(int32_t localClientNum, centity_s *cent)
             }
             if (R_T4Preview_QueueDynamicModel(providerModelName, cent->pose.origin, cent->pose.angles))
                 return;
-            obj = CG_PreProcess_GetDObj(
-                localClientNum,
-                cent->nextState.number,
-                cent->nextState.eType,
-                cgs->gameModels[cent->nextState.index.brushmodel]);
+            XModel *model = cgs->gameModels[cent->nextState.index.brushmodel];
+            obj = DB_IsIW3CampaignSession()
+                ? CG_CampaignScriptModelDObj(localClientNum, cent, model)
+                : CG_PreProcess_GetDObj(
+                    localClientNum,
+                    cent->nextState.number,
+                    cent->nextState.eType,
+                    model);
+            if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
+                && CG_IsCrewExpendableTraceEntity(cent->nextState.number))
+            {
+                static bool loggedMover[MAX_GENTITIES]{};
+                const unsigned entityNum = cent->nextState.number;
+                if (!loggedMover[entityNum])
+                {
+                    loggedMover[entityNum] = true;
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "Crew Expendable script mover presentation: time %d entity %u model %u config '%s' modelPtr %p hidden %u pose [%.1f %.1f %.1f] serverTree %s clientTree %s clientDObj %s; submitted %u.\n",
+                        CG_GetLocalClientGlobals(localClientNum)->time, entityNum,
+                        cent->nextState.index.brushmodel, modelName,
+                        cgs->gameModels[cent->nextState.index.brushmodel],
+                        (cent->nextState.lerp.eFlags & 0x20) != 0,
+                        cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2],
+                        Com_GetServerDObj(entityNum) && DObjGetTree(Com_GetServerDObj(entityNum)) ? "present" : "missing",
+                        obj && DObjGetTree(obj) ? "present" : "missing",
+                        obj ? "present" : "missing", obj ? 1u : 0u);
+                }
+            }
             if (obj)
             {
                 CG_LockLightingOrigin(cent, lightingOrigin);
@@ -2009,6 +2145,19 @@ FxEffect *__cdecl CG_StartFx(int32_t localClientNum, centity_s *cent, int32_t st
     cgs = CG_GetLocalClientStaticGlobals(localClientNum);
     fxDef = cgs->fxs[fxId];
     iassert(fxDef);
+    if (cent->nextState.number == 1568 && fxId == 61 && !strcmp(fxDef->name, "weather/lightning_bolt"))
+    {
+        static bool loggedLightningFx = false;
+        if (!loggedLightningFx)
+        {
+            loggedLightningFx = true;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 FX client trace: entity %u fxId %d def %s snapshotOrigin %.9g %.9g %.9g submittedOrigin %.9g %.9g %.9g startAt %d\n",
+                cent->nextState.number, fxId, fxDef->name,
+                cent->nextState.lerp.pos.trBase[0], cent->nextState.lerp.pos.trBase[1], cent->nextState.lerp.pos.trBase[2],
+                cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2], startAtTime);
+        }
+    }
     return FX_SpawnOrientedEffect(localClientNum, fxDef, startAtTime, cent->pose.origin, axis, ENTITYNUM_NONE);
 }
 

@@ -38,7 +38,7 @@ void __cdecl Unified_Frontend_f();
 
 namespace
 {
-constexpr int kRuntimeApiVersion = 12;
+constexpr int kRuntimeApiVersion = 13;
 
 #ifdef KISAK_SP
 constexpr int kRuntimeMode = KISAK_UNIFIED_MODE_SP;
@@ -80,7 +80,12 @@ std::atomic<uint64_t> g_lastCompletedRemoteCommand{0};
 std::mutex g_frameCaptureMutex;
 uint64_t g_pendingFrameCapture = 0;
 uint64_t g_completedFrameCapture = 0;
+uint64_t g_frameCaptureReadbackId = 0;
+bool g_frameCaptureAwaitingPresent = false;
 bool g_frameCaptureSucceeded = false;
+bool g_frameCapturePresentSucceeded = false;
+bool g_frameCaptureFrontBufferCaptured = false;
+int32_t g_frameCapturePresentResult = 0;
 uint32_t g_frameCaptureWidth = 0;
 uint32_t g_frameCaptureHeight = 0;
 uint32_t g_frameCaptureNumber = 0;
@@ -88,17 +93,18 @@ std::vector<uint8_t> g_frameCapturePixels;
 
 BOOL __cdecl RequestFrameCapture(uint64_t requestId)
 {
-	if (!g_initialized || !g_backgroundAutomation || !requestId)
+	if (!g_initialized || !requestId)
 		return FALSE;
 	std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
-	if (g_pendingFrameCapture || g_completedFrameCapture)
+	if (g_pendingFrameCapture || g_frameCaptureAwaitingPresent || g_completedFrameCapture)
 		return FALSE;
 	g_pendingFrameCapture = requestId;
 	return TRUE;
 }
 
 BOOL __cdecl GetFrameCapture(uint64_t requestId, uint8_t *pixels, uint32_t pixelCapacity,
-	uint32_t *requiredBytes, uint32_t *width, uint32_t *height, uint32_t *frameNumber, BOOL *succeeded)
+	uint32_t *requiredBytes, uint32_t *width, uint32_t *height, uint32_t *frameNumber, BOOL *succeeded,
+	BOOL *presentSucceeded, BOOL *frontBufferCaptured, int32_t *presentResult)
 {
 	std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
 	if (!requestId || g_completedFrameCapture != requestId)
@@ -113,6 +119,12 @@ BOOL __cdecl GetFrameCapture(uint64_t requestId, uint8_t *pixels, uint32_t pixel
 		*frameNumber = g_frameCaptureNumber;
 	if (succeeded)
 		*succeeded = g_frameCaptureSucceeded ? TRUE : FALSE;
+	if (presentSucceeded)
+		*presentSucceeded = g_frameCapturePresentSucceeded ? TRUE : FALSE;
+	if (frontBufferCaptured)
+		*frontBufferCaptured = g_frameCaptureFrontBufferCaptured ? TRUE : FALSE;
+	if (presentResult)
+		*presentResult = g_frameCapturePresentResult;
 	if (!g_frameCaptureSucceeded)
 	{
 		if (!pixels)
@@ -148,8 +160,15 @@ bool IsRemoteCommandAllowed(const std::string &command)
 {
 	const size_t separator = command.find_first_of(" \t");
 	const std::string name = command.substr(0, separator);
-	static const char *blocked[] = {"exec", "quit", "exit", "writeconfig", "writeconsole", "connect",
-		"disconnect", "openurl", "start", "vid_restart", "killserver"};
+	// Game Control runs only when the host explicitly enables background
+	// automation. Permit the user-requested session transitions there while
+	// keeping quit/disconnect unavailable to ordinary remote command clients.
+	if (!_stricmp(name.c_str(), "quit") || !_stricmp(name.c_str(), "disconnect"))
+		return g_backgroundAutomation;
+	if (!_stricmp(name.c_str(), "vid_restart"))
+		return g_backgroundAutomation;
+	static const char *blocked[] = {"exec", "exit", "writeconfig", "writeconsole", "connect",
+		"openurl", "start", "killserver"};
 	for (const char *blockedName : blocked)
 		if (_stricmp(name.c_str(), blockedName) == 0)
 			return false;
@@ -537,7 +556,7 @@ void ExecuteServerMapCommand(bool devMap, const char *mapName)
 void QueueSinglePlayerMapCommand(const char *mapName, bool devMap)
 {
 	char command[96]{};
-	_snprintf_s(command, sizeof(command), _TRUNCATE, "coopmap %s\n", mapName);
+	_snprintf_s(command, sizeof(command), _TRUNCATE, "coopmap %s %d\n", mapName, devMap ? 1 : 0);
 	Cbuf_AddText(0, command);
 }
 
@@ -570,7 +589,7 @@ void RouteMap(const char *mapName, bool devMap)
 			QueueT4MapCommand(mapName);
 			return;
 		}
-		if (IsIW3CampaignMapName(mapName) || DB_IsIW3CampaignSession())
+		if (IsIW3CampaignMapName(mapName))
 		{
 			QueueSinglePlayerMapCommand(mapName, devMap);
 			return;
@@ -635,13 +654,14 @@ void __cdecl Unified_LoadGameUnavailable_f()
 
 void __cdecl Unified_CoopMap_f()
 {
-	if (Cmd_Argc() != 2)
+	if (Cmd_Argc() < 2 || Cmd_Argc() > 3)
 	{
-		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: coopmap <campaign-map> (experimental CoD4 campaign hosting)\n");
+		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: coopmap <campaign-map> [developer-map] (experimental CoD4 campaign hosting)\n");
 		return;
 	}
 
 	const char *mapName = Cmd_Argv(1);
+	const bool devMap = Cmd_Argc() == 3 && atoi(Cmd_Argv(2)) != 0;
 	const MapSessionDescriptor &currentSession = DB_GetMapSessionDescriptor();
 	const bool continuingCampaign = DB_IsIW3CampaignSession();
 	if (!IsIW3CampaignMapName(mapName))
@@ -666,7 +686,7 @@ void __cdecl Unified_CoopMap_f()
 		? currentSession.savedGameplayGametype : (Dvar_GetString("g_gametype") ? Dvar_GetString("g_gametype") : "war");
 	DB_SelectIW3GameplaySession(mapName, true, savedGametype);
 	Com_Printf(CON_CHANNEL_SYSTEM, "CoD4 campaign co-op: requesting %s through the native MP server.\n", mapName);
-	ExecuteServerMapCommand(false, mapName);
+	ExecuteServerMapCommand(devMap, mapName);
 }
 #endif
 
@@ -715,6 +735,11 @@ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
 	g_audioCoreInitialized = false;
 	g_windowVisible = false;
 	g_backgroundAutomation = backgroundAutomation != FALSE;
+	if (!Sys_BindUnifiedConsoleStreams())
+	{
+		UnifiedRuntime_ReportStartupStage("interactive console stream binding failed");
+		return FALSE;
+	}
 	UnifiedRuntime_ReportStartupStage("runtime initialize entered");
 	Win_SetUnifiedSharedWindow(sharedWindow);
 	UnifiedRuntime_ReportStartupStage("calling Win_InitializeUnifiedRuntime");
@@ -752,7 +777,6 @@ void __cdecl Frame()
 		Sleep(5);
 	DrainRemoteConsoleCommands();
 	Com_Frame();
-	RegisterUnifiedMapCommands();
 	NotifyHostOfSharedSettingsChange();
 }
 
@@ -765,6 +789,9 @@ void __cdecl SetVisible(BOOL visible)
 	{
 		if (visible)
 		{
+			LONG_PTR exStyle = GetWindowLongPtr(g_wv.hWnd, GWL_EXSTYLE);
+			if ((exStyle & WS_EX_NOACTIVATE) == 0)
+				SetWindowLongPtr(g_wv.hWnd, GWL_EXSTYLE, exStyle | WS_EX_NOACTIVATE);
 			ShowWindow(g_wv.hWnd, SW_SHOWNOACTIVATE);
 			SetWindowPos(g_wv.hWnd, HWND_BOTTOM, 0, 0, 0, 0,
 				SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
@@ -938,14 +965,14 @@ void UnifiedRuntime_ReportStartupStage(const char *stage)
 		g_hostCallback(KISAK_UNIFIED_REQUEST_STARTUP_STAGE, kRuntimeMode, stage, FALSE);
 }
 
-void UnifiedRuntime_CaptureFrameIfRequested()
+BOOL UnifiedRuntime_CaptureFrameIfRequested()
 {
 	uint64_t requestId = 0;
 	{
 		std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
 		requestId = g_pendingFrameCapture;
 		if (!requestId)
-			return;
+			return FALSE;
 		g_pendingFrameCapture = 0;
 	}
 
@@ -972,8 +999,58 @@ void UnifiedRuntime_CaptureFrameIfRequested()
 		g_frameCaptureHeight = succeeded ? static_cast<uint32_t>(height) : 0;
 		g_frameCaptureNumber = static_cast<uint32_t>(com_frameNumber);
 		g_frameCapturePixels = std::move(pixels);
-		g_completedFrameCapture = requestId;
+		g_frameCaptureReadbackId = requestId;
+		g_frameCaptureAwaitingPresent = true;
 	}
+	return TRUE;
+}
+
+void UnifiedRuntime_CompleteFrameCapture(int32_t presentResult)
+{
+	uint64_t requestId = 0;
+	uint32_t width = 0;
+	uint32_t height = 0;
+	bool backBufferSucceeded = false;
+	{
+		std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
+		if (!g_frameCaptureAwaitingPresent || !g_frameCaptureReadbackId)
+			return;
+		requestId = g_frameCaptureReadbackId;
+		width = g_frameCaptureWidth;
+		height = g_frameCaptureHeight;
+		backBufferSucceeded = g_frameCaptureSucceeded;
+	}
+
+	const bool presentSucceeded = presentResult >= 0;
+	bool frontBufferCaptured = false;
+	std::vector<uint8_t> presentedPixels;
+	if (presentSucceeded && backBufferSucceeded && !g_backgroundAutomation && g_sharedWindow &&
+		GetForegroundWindow() == g_sharedWindow)
+	{
+		presentedPixels.resize(static_cast<size_t>(width) * static_cast<size_t>(height) * 4);
+		frontBufferCaptured = R_GetFrontBufferData(0, 0, static_cast<int>(width), static_cast<int>(height), 4,
+			presentedPixels.data()) != 0;
+	}
+
+	{
+		std::lock_guard<std::mutex> lock(g_frameCaptureMutex);
+		if (g_frameCaptureAwaitingPresent && g_frameCaptureReadbackId == requestId)
+		{
+			if (frontBufferCaptured)
+				g_frameCapturePixels = std::move(presentedPixels);
+			g_frameCapturePresentSucceeded = presentSucceeded;
+			g_frameCaptureFrontBufferCaptured = frontBufferCaptured;
+			g_frameCapturePresentResult = presentResult;
+			g_frameCaptureAwaitingPresent = false;
+			g_frameCaptureReadbackId = 0;
+			g_completedFrameCapture = requestId;
+		}
+	}
+
+	const std::string captureSource = frontBufferCaptured ? "post-present frontbuffer" : "pre-present backbuffer";
+	Com_Printf(CON_CHANNEL_SYSTEM, "Game Control capture %llu: source=%s presentResult=0x%08x presentSucceeded=%d\n",
+		static_cast<unsigned long long>(requestId), captureSource.c_str(), static_cast<unsigned int>(presentResult),
+		presentSucceeded ? 1 : 0);
 }
 
 void UnifiedRuntime_RecordAudioDriverInitialization(BOOL initialized)

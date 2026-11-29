@@ -91,6 +91,7 @@ struct CustomSearchInfo_CouldAttack // sizeof=0x8
 
 
 float Path_GetPathDir(float *delta, const float *vFrom, const float *vTo);
+void IW3Campaign_WritePathDiagnostic(const char *message);
 pathnode_t *__fastcall Path_GetNegotiationNode(const path_t *pPath);
 void __fastcall Path_IncrementNodeUserCount(path_t *pPath);
 void __fastcall Path_AddTrimmedAmount(path_t *pPath, const float *vStartPos);
@@ -164,6 +165,28 @@ int __fastcall Path_FindPathFromToNotCrossPlanes(
                 int iPlaneCount,
                 int bAllowNegotiationLinks,
                 int bIgnoreBadplaces);
+bool __fastcall Path_FindPathAway(
+                path_t *pPath,
+                team_t eTeam,
+                const float *vStartPos,
+                const float *vAwayFromPos,
+                float minSafeDist,
+                bool bAllowNegotiationLinks);
+bool __fastcall Path_FindPathAwayNotCrossPlanes(
+                path_t *pPath,
+                team_t eTeam,
+                const float *vStartPos,
+                const float *vAwayFromPos,
+                float minSafeDist,
+                float (*vNormal)[2],
+                float *fDist,
+                int iPlaneCount,
+                bool bAllowNegotiationLinks);
+bool __fastcall Path_EncroachesPoint2D(
+                const path_t *pPath,
+                const float *vStart,
+                const float *vPoint,
+                float minDistSqrd);
 
 int __fastcall Path_GeneratePath(
                 path_t *pPath,

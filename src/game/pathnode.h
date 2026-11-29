@@ -82,6 +82,7 @@ struct NodeTypeToName
     nodeType type;
     const char *name;
 };
+#endif
 
 struct pathnodeRange_t
 {
@@ -89,7 +90,6 @@ struct pathnodeRange_t
     float fAngleMin;
     float fAngleMax;
 };
-#endif
 
 // Path query results are consumed by both the SP path implementation and the
 // MP actor/pathnode port. Keep the shared result layout available in both
@@ -191,6 +191,9 @@ struct pathnode_t // sizeof=0x80 (SP/MP Same)
     pathnode_transient_t transient;
 };
 
+// Available to both the SP runtime and unified MP campaign actor runtime.
+void __cdecl TurretNode_GetAngles(const pathnode_t *node, float *angleMin, float *angleMax);
+
 
 struct pathbasenode_t // sizeof=0x10
 {
@@ -248,7 +251,6 @@ struct actor_s;
 
 void __cdecl TRACK_pathnode();
 int __cdecl NodeTypeCanHavePriority(nodeType type);
-void __cdecl TurretNode_GetAngles(const pathnode_t *node, float *angleMin, float *angleMax);
 bool __cdecl TurretNode_HasTurret(const pathnode_t *node);
 void __cdecl Path_ReadOnly(int offset);
 void __cdecl Path_NonNegativeFloat(pathnode_t *node, int offset);

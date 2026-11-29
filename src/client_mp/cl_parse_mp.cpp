@@ -13,9 +13,13 @@
 #include <qcommon/dl_main.h>
 #include <universal/com_constantconfigstrings.h>
 #include <database/database.h>
+#include <database/db_t4_oat_adapter.h>
 #include <qcommon/files.h>
 #include <client/client.h>
 #include <server_mp/server_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
+#include <climits>
+#include <cstdlib>
 
 const char* svc_strings[256] = {
     "svc_nop",
@@ -195,7 +199,31 @@ void __cdecl CL_SystemInfoChanged(int localClientNum)
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
     systemInfo = &LocalClientGlobals->gameState.stringData[LocalClientGlobals->gameState.stringOffsets[1]];
     v1 = Info_ValueForKey(systemInfo, "sv_serverid");
-    LocalClientGlobals->serverId = atoi(v1);
+    const int oldServerId = LocalClientGlobals->serverId;
+    const int connectionState = CL_GetLocalClientConnectionState(localClientNum);
+    char *serverIdEnd = nullptr;
+    const long parsedServerId = v1[0] ? strtol(v1, &serverIdEnd, 10) : 0;
+    const bool validServerId = v1[0] && serverIdEnd != v1 && !*serverIdEnd
+        && parsedServerId >= 0 && parsedServerId <= INT_MAX;
+    const bool preserveActiveServerId = !validServerId && connectionState >= CA_ACTIVE;
+    if (validServerId)
+        LocalClientGlobals->serverId = (int)parsedServerId;
+    else if (!preserveActiveServerId)
+        LocalClientGlobals->serverId = 0;
+    if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        if (preserveActiveServerId)
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 campaign rejected invalid active systeminfo server ID '%s'; preserving last valid ID %d\n",
+                v1, oldServerId);
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 campaign client systeminfo: old=%d parsed=%d serverDvar=%d connstate=%d serverMsg=%d reliable=%d infoValue='%s'\n",
+            oldServerId, LocalClientGlobals->serverId, Dvar_GetInt("sv_serverid"), connectionState,
+            CL_GetLocalClientConnection(localClientNum)->serverMessageSequence,
+            CL_GetLocalClientConnection(localClientNum)->serverCommandSequence, v1);
+        Com_FlushLogFile(true);
+    }
     if (CL_GetLocalClientConnection(localClientNum)->demoplaying)
     {
         //LargeLocal::~LargeLocal(&value_large_local);
@@ -584,7 +612,7 @@ void __cdecl CL_ParseSnapshot(int localClientNum, msg_t *msg)
             MSG_Discard(msg);
             return;
         }
-        if (LocalClientGlobals->parseEntitiesNum - LocalClientGlobals->snapshots[newSnap.deltaNum & 0x1F].parseEntitiesNum > 1920)
+        if (LocalClientGlobals->parseEntitiesNum - LocalClientGlobals->snapshots[newSnap.deltaNum & 0x1F].parseEntitiesNum > MAX_PARSE_ENTITIES - 128)
         {
             Com_DPrintf(CON_CHANNEL_CLIENT, "Delta parseEntitiesNum too old.\n");
             MSG_Discard(msg);
@@ -659,6 +687,37 @@ void __cdecl CL_ParseSnapshot(int localClientNum, msg_t *msg)
                 LocalClientGlobals->snap.deltaNum,
                 LocalClientGlobals->snap.ping);
         LocalClientGlobals->newSnapshots = 1;
+
+        if (localClientNum == 1 && clientUIActives[localClientNum].cgameInitialized
+            && CL_GetLocalClientConnectionState(localClientNum) == CA_PRIMED)
+            CL_FirstSnapshot(localClientNum);
+
+        if (localClientNum == 1)
+        {
+            const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
+            if (campaignObserverProbe && campaignObserverProbe->type == DVAR_TYPE_BOOL
+                && campaignObserverProbe->current.enabled)
+            {
+                static int lastObserverMessage = -1;
+                static int nextObserverSnapshotLogTime = 0;
+                if (LocalClientGlobals->snap.messageNum != lastObserverMessage
+                    && Sys_Milliseconds() >= nextObserverSnapshotLogTime)
+                {
+                    lastObserverMessage = LocalClientGlobals->snap.messageNum;
+                    nextObserverSnapshotLogTime = Sys_Milliseconds() + 1000;
+                    const playerState_s &primaryPs = clients[0].snap.ps;
+                    const playerState_s &observerPs = LocalClientGlobals->snap.ps;
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "IW3 campaign observer snapshot: serverClient=%d psClient=%d message=%d serverTime=%d weapon=%d entities=%d origin=[%.1f %.1f %.1f]; primaryPsClient=%d primaryWeapon=%d primaryOrigin=[%.1f %.1f %.1f]\n",
+                        CL_GetLocalClientConnection(localClientNum)->clientNum, observerPs.clientNum,
+                        LocalClientGlobals->snap.messageNum, LocalClientGlobals->snap.serverTime,
+                        observerPs.weapon, LocalClientGlobals->snap.numEntities,
+                        observerPs.origin[0], observerPs.origin[1], observerPs.origin[2],
+                        primaryPs.clientNum, primaryPs.weapon,
+                        primaryPs.origin[0], primaryPs.origin[1], primaryPs.origin[2]);
+                }
+            }
+        }
     }
 }
 
@@ -821,6 +880,24 @@ void __cdecl CL_DeltaEntity(
 {
     if (!MSG_ReadDeltaEntity(msg, time, old, &cl->parseEntities[cl->parseEntitiesNum & (MAX_PARSE_ENTITIES - 1)], newnum))
     {
+        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
+            && (newnum == 2021 || newnum == 2022 || newnum == 2023
+            || newnum == 2024 || newnum == 2025 || newnum == 2026 || newnum == 2027
+            || newnum == 2029 || newnum == 2030 || newnum == 2031 || newnum == 2814))
+        {
+            static bool loggedEntities[MAX_GENTITIES]{};
+            if (!loggedEntities[newnum])
+            {
+                loggedEntities[newnum] = true;
+                const entityState_s &decoded = cl->parseEntities[cl->parseEntitiesNum & (MAX_PARSE_ENTITIES - 1)];
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "Crew Expendable client decode: time %d entity %u type %u model %u flags 0x%x solid 0x%x origin [%.1f %.1f %.1f] posType %u ground %u other %u.\n",
+                    time, decoded.number, decoded.eType, decoded.index.xmodel, decoded.lerp.eFlags,
+                    decoded.solid, decoded.lerp.pos.trBase[0], decoded.lerp.pos.trBase[1],
+                    decoded.lerp.pos.trBase[2], decoded.lerp.pos.trType, decoded.groundEntityNum,
+                    decoded.otherEntityNum);
+            }
+        }
         ++cl->parseEntitiesNum;
         ++frame->numEntities;
     }
@@ -1023,6 +1100,17 @@ void __cdecl CL_ParseGamestate(int localClientNum, msg_t *msg)
     Con_Close(localClientNum);
 
     clientConnection_t *clc = CL_GetLocalClientConnection(localClientNum);
+    if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 campaign client gamestate parse: connstate=%d serverId=%d serverMsg=%d reliable=%d messageBytes=%d\n",
+            CL_GetLocalClientConnectionState(localClientNum),
+            CL_GetLocalClientGlobals(localClientNum)->serverId,
+            clc->serverMessageSequence, clc->serverCommandSequence,
+            msg->cursize);
+        Com_FlushLogFile(true);
+    }
     clc->connectPacketCount = 0;
     CL_ClearState(localClientNum);
     MSG_ClearLastReferencedEntity(msg);
@@ -1158,8 +1246,36 @@ END_LOOP:
     if (net_lanauthorize->current.enabled || !Sys_IsLANAddress(clc->serverAddress))
         CL_RequestAuthorization(localClientNum);
 
-    CL_InitDownloads(localClientNum);
-    Dvar_SetInt(cl_paused, 0);
+    const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
+    const bool observerProbeEnabled = campaignObserverProbe
+        && campaignObserverProbe->type == DVAR_TYPE_BOOL && campaignObserverProbe->current.enabled;
+    const bool campaignObserverActive = localClientNum == 1
+        && (observerProbeEnabled || CL_IsCampaignSplitScreenEnabled());
+    if (campaignObserverActive)
+    {
+        const dvar_s *cgameProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+        if (CL_IsCampaignSplitScreenEnabled()
+            || (cgameProbe && cgameProbe->type == DVAR_TYPE_BOOL && cgameProbe->current.enabled))
+        {
+            CL_InitCGame(localClientNum);
+            clientUIActives[localClientNum].active = 1;
+            clientUIActives[localClientNum].isRunning = 1;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 campaign observer CGame initialized for server client %d; render dispatch remains off.\n",
+                clc->clientNum);
+        }
+        else
+        {
+            // Keep the observer snapshot-only unless CGame initialization is
+            // deliberately enabled before its bot stream begins.
+            clientUIActives[localClientNum].connectionState = CA_PRIMED;
+        }
+    }
+    else
+    {
+        CL_InitDownloads(localClientNum);
+        Dvar_SetInt(cl_paused, 0);
+    }
 }
 
 void __cdecl CL_ParseCommandString(int localClientNum, msg_t *msg)

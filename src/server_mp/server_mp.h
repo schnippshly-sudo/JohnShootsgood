@@ -73,9 +73,10 @@ const NetField hudElemFields[40] =
 
 #define NETF(x) NETF_BASE(entityState_s, x)
 
-const NetField vehicleEntityStateFields[59] =
+const NetField vehicleEntityStateFields[60] =
 {
   { NETF(eType), 8, 1u },
+  { NETF(lerp.u.vehicle.teamAndOwnerIndex), 8, 0u },
   { NETF(lerp.pos.trTime), -97, 0u },
   { NETF(lerp.pos.trBase[0]), -92, 0u },
   { NETF(lerp.pos.trBase[1]), -91, 0u },
@@ -356,7 +357,7 @@ const NetField clientStateFields[24] = // LWSS: edit SV_GetAnalyzeEntityFields()
 }; // idb
 
 #define NETF_PL(x) NETF_BASE(playerState_s, x)
-const NetField playerStateFields[141] = // LWSS: edit SV_GetAnalyzeEntityFields() if you change this
+const NetField playerStateFields[149] = // LWSS: edit SV_GetAnalyzeEntityFields() if you change this
 {
   { NETF_PL(commandTime), -97, 0u },
   { NETF_PL(viewangles[1]), -87, 0u },
@@ -374,7 +375,10 @@ const NetField playerStateFields[141] = // LWSS: edit SV_GetAnalyzeEntityFields(
   { NETF_PL(weaponTime), -16, 0u },
   { NETF_PL(aimSpreadScale), -88, 0u },
   { NETF_PL(torsoTimer), 16, 0u },
-  { NETF_PL(pm_flags), 21, 0u },
+  // Unified CoD4 campaign movement permissions and linked-angle state occupy
+  // high pm_flags bits. The same client/server runtime must serialize the
+  // complete 32-bit field instead of truncating those authored SP flags.
+  { NETF_PL(pm_flags), 32, 0u },
   { NETF_PL(weapAnim), 10, 0u },
   { NETF_PL(weaponstate), 5, 0u },
   { NETF_PL(velocity[2]), -88, 3u },
@@ -399,7 +403,7 @@ const NetField playerStateFields[141] = // LWSS: edit SV_GetAnalyzeEntityFields(
   { NETF_PL(weaponDelay), -16, 0u },
   { NETF_PL(sprintState.sprintStartMaxLength), 14, 0u },
   { NETF_PL(weapFlags), 9, 0u },
-  { NETF_PL(groundEntityNum), 10, 0u },
+  { NETF_PL(groundEntityNum), 12, 0u },
   { NETF_PL(damageTimer), 10, 0u },
   { NETF_PL(weapons[0]), 32, 0u },
   { NETF_PL(weapons[1]), 32, 0u },
@@ -410,8 +414,8 @@ const NetField playerStateFields[141] = // LWSS: edit SV_GetAnalyzeEntityFields(
   { NETF_PL(otherFlags), 5, 0u },
   { NETF_PL(moveSpeedScaleMultiplier), 0, 0u },
   { NETF_PL(perks), 32, 0u },
-  { NETF_PL(killCamEntity), 10, 0u },
-  { NETF_PL(throwBackGrenadeOwner), 10, 0u },
+  { NETF_PL(killCamEntity), 12, 0u },
+  { NETF_PL(throwBackGrenadeOwner), 12, 0u },
   { NETF_PL(actionSlotType[2]), 2, 0u },
   { NETF_PL(delta_angles[0]), -100, 0u },
   { NETF_PL(speed), 16, 0u },
@@ -432,7 +436,7 @@ const NetField playerStateFields[141] = // LWSS: edit SV_GetAnalyzeEntityFields(
   { NETF_PL(viewHeightLerpDown), 1, 2u },
   { NETF_PL(cursorHint), 8, 0u },
   { NETF_PL(cursorHintString), -8, 0u },
-  { NETF_PL(cursorHintEntIndex), 10, 0u },
+  { NETF_PL(cursorHintEntIndex), 12, 0u },
   { NETF_PL(viewHeightLerpTime), 32, 0u },
   { NETF_PL(offhandSecondary), 1, 2u },
   { NETF_PL(radarEnabled), 1, 2u },
@@ -498,7 +502,15 @@ const NetField playerStateFields[141] = // LWSS: edit SV_GetAnalyzeEntityFields(
   { NETF_PL(weaponrechamber[2]), 32, 0u },
   { NETF_PL(weaponrechamber[3]), 32, 0u },
   { NETF_PL(leanf), 0, 0u },
-  { NETF_PL(adsDelayTime), 32, 1u }
+  { NETF_PL(adsDelayTime), 32, 1u },
+  { NETF_PL(groundTiltAngles[0]), 0, 0u },
+  { NETF_PL(groundTiltAngles[1]), 0, 0u },
+  { NETF_PL(groundTiltAngles[2]), 0, 0u },
+  { NETF_PL(forcedViewAnimWeaponIdx), 7, 0u },
+  { NETF_PL(forcedViewAnimWeaponState), 5, 0u },
+  { NETF_PL(forcedViewAnimOriginalWeaponIdx), 7, 0u },
+  { NETF_PL(weapLockFlags), 6, 0u },
+  { NETF_PL(weapLockedEntnum), 12, 0u }
 };
 
 #define NETF_ARC(x) NETF_BASE(archivedEntity_s, s.x)
@@ -914,6 +926,7 @@ extern const dvar_t *sv_mapname;
 extern const dvar_t *sv_cheats;
 extern const dvar_t *sv_maxRate;
 extern const dvar_t *sv_showCommands;
+extern const dvar_t *sv_iw3CampaignProtocolVerbose;
 extern const dvar_t *sv_packet_info;
 extern const dvar_t *sv_mapRotationCurrent;
 extern const dvar_t *sv_connectTimeout;

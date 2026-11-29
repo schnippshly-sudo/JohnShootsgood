@@ -30,13 +30,13 @@ struct CenterPrint // sizeof=0x408
 };
 
 menuDef_t * menuScoreboard;
-CenterPrint s_centerPrint[1];
-OverheadFade overheadFade[64];
+CenterPrint s_centerPrint[2];
+OverheadFade overheadFade[2][64];
 
 void __cdecl TRACK_cg_draw()
 {
-    track_static_alloc_internal(s_centerPrint, 1032, "s_centerPrint", 9);
-    track_static_alloc_internal(overheadFade, 768, "overheadFade", 10);
+    track_static_alloc_internal(s_centerPrint, sizeof(s_centerPrint), "s_centerPrint", 9);
+    track_static_alloc_internal(overheadFade, sizeof(overheadFade), "overheadFade", 10);
 }
 
 void __cdecl CG_PriorityCenterPrint(int32_t localClientNum, const char* str, int32_t priority)
@@ -53,7 +53,7 @@ void __cdecl CG_PriorityCenterPrint(int32_t localClientNum, const char* str, int
         I_strncpyz(centerPrint->text, hudElemString, 256);
         centerPrint->priority = priority;
 
-        cgameGlob = CG_GetLocalClientGlobals(0);
+        cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
         centerPrint->time = cgameGlob->time;
     }
@@ -78,7 +78,7 @@ void __cdecl CG_DrawCenterString(
 
     const cg_s *cgameGlob;
 
-    cgameGlob = CG_GetLocalClientGlobals(0);
+    cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
     time = cgameGlob->time;
     centerPrint = &s_centerPrint[localClientNum];
@@ -112,9 +112,10 @@ void __cdecl CG_DrawCenterString(
     }
 }
 
-void __cdecl CG_ClearOverheadFade()
+void __cdecl CG_ClearOverheadFade(int32_t localClientNum)
 {
-    memset((uint8_t *)overheadFade, 0, sizeof(overheadFade));
+    iassert(localClientNum >= 0 && localClientNum < 2);
+    memset(overheadFade[localClientNum], 0, sizeof(overheadFade[localClientNum]));
 }
 
 void __cdecl CG_Draw2D(int32_t localClientNum)
@@ -126,7 +127,7 @@ void __cdecl CG_Draw2D(int32_t localClientNum)
 
     const cg_s *cgameGlob;
 
-    cgameGlob = CG_GetLocalClientGlobals(0);
+    cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
     static bool loggedHybridHudState = false;
     if (!loggedHybridHudState && cgameGlob->nextSnap
@@ -143,7 +144,8 @@ void __cdecl CG_Draw2D(int32_t localClientNum)
         loggedHybridHudState = true;
     }
 
-    if (cgameGlob->cubemapShot == CUBEMAPSHOT_NONE && cg_draw2D->current.enabled)
+    if (cgameGlob->cubemapShot == CUBEMAPSHOT_NONE && cg_draw2D->current.enabled
+        && hud_drawhud->current.enabled)
     {
         if (debugOverlay->current.integer == 1)
         {
@@ -345,6 +347,8 @@ void __cdecl CG_DrawChatMessages(int32_t localClientNum)
 
 void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
 {
+    static int s_lastActorTraceTime[2]{};
+    static int s_lastActorTraceEntity[2] = { -1, -1 };
     centity_s *target;
     float diff[3];
     float checkDistance;
@@ -420,6 +424,27 @@ void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
                 const int actorTeam = target->nextState.lerp.u.actor.team;
                 if (actorTeam == TEAM_AXIS || actorTeam == TEAM_ALLIES)
                     targetTeam = static_cast<team_t>(actorTeam);
+                if (Dvar_GetBool("cg_debugCrosshairColorDiagnostics")
+                    && (s_lastActorTraceEntity[localClientNum] != hitEntId
+                        || cgameGlob->time - s_lastActorTraceTime[localClientNum] >= 1000))
+                {
+                    s_lastActorTraceEntity[localClientNum] = hitEntId;
+                    s_lastActorTraceTime[localClientNum] = cgameGlob->time;
+                    const unsigned int actorNum = target->nextState.lerp.u.actor.actorNum;
+                    const char *actorName = actorNum < CS_T4_ACTOR_NAME_SLOTS
+                        ? CL_GetConfigString(localClientNum, CS_T4_ACTOR_NAMES_BASE + actorNum) : "<invalid actor index>";
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "Crosshair actor trace: entity=%u actor=%u team=%d localTeam=%d nextValid=%d fraction=%.3f visibility pending name='%s'.\n",
+                        hitEntId, actorNum, actorTeam, localTeam, target->nextValid, trace.fraction,
+                        actorName ? actorName : "<null>");
+                    Com_FlushLogFile(true);
+                }
+            }
+            else if (target->nextState.eType == ET_VEHICLE)
+            {
+                const int vehicleTeam = target->nextState.lerp.u.vehicle.teamAndOwnerIndex & 3;
+                if (vehicleTeam == TEAM_AXIS || vehicleTeam == TEAM_ALLIES)
+                    targetTeam = static_cast<team_t>(vehicleTeam);
             }
             else
             {
@@ -433,6 +458,9 @@ void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
                             || ((localTeam == TEAM_AXIS || localTeam == TEAM_ALLIES)
                                 && (targetTeam == TEAM_AXIS || targetTeam == TEAM_ALLIES))))
                     || (target->nextState.eType == ET_T4_ACTOR
+                        && (localTeam == TEAM_AXIS || localTeam == TEAM_ALLIES)
+                        && (targetTeam == TEAM_AXIS || targetTeam == TEAM_ALLIES))
+                    || (target->nextState.eType == ET_VEHICLE
                         && (localTeam == TEAM_AXIS || localTeam == TEAM_ALLIES)
                         && (targetTeam == TEAM_AXIS || targetTeam == TEAM_ALLIES))))
             {
@@ -1073,22 +1101,22 @@ void __cdecl CG_DrawFriendlyNames(int32_t localClientNum)
                 {
                     if (!flashed && CG_CanSeeFriendlyHead(localClientNum, cent))
                     {
-                        if (!overheadFade[cent->nextState.clientNum].visible)
+                        if (!overheadFade[localClientNum][cent->nextState.clientNum].visible)
                         {
-                            overheadFade[cent->nextState.clientNum].visible = 1;
-                            overheadFade[cent->nextState.clientNum].startTime = cgameGlob->time;
+                            overheadFade[localClientNum][cent->nextState.clientNum].visible = 1;
+                            overheadFade[localClientNum][cent->nextState.clientNum].startTime = cgameGlob->time;
                         }
                     }
                     else
                     {
-                        overheadFade[cent->nextState.clientNum].visible = 0;
+                        overheadFade[localClientNum][cent->nextState.clientNum].visible = 0;
                     }
-                    if (overheadFade[cent->nextState.clientNum].visible)
-                        overheadFade[cent->nextState.clientNum].lastTime = cgameGlob->time;
+                    if (overheadFade[localClientNum][cent->nextState.clientNum].visible)
+                        overheadFade[localClientNum][cent->nextState.clientNum].lastTime = cgameGlob->time;
                     alpha = CG_FadeCrosshairNameAlpha(
                         cgameGlob->time,
-                        overheadFade[cent->nextState.clientNum].startTime,
-                        overheadFade[cent->nextState.clientNum].lastTime,
+                        overheadFade[localClientNum][cent->nextState.clientNum].startTime,
+                        overheadFade[localClientNum][cent->nextState.clientNum].lastTime,
                         cg_friendlyNameFadeIn->current.integer,
                         cg_friendlyNameFadeOut->current.integer);
                     CG_DrawOverheadNames(localClientNum, cent, alpha);
@@ -1337,8 +1365,9 @@ bool __cdecl CG_CanSeeFriendlyHead(int32_t localClientNum, const centity_s *cent
 
 char __cdecl CG_CalcNamePosition(int32_t localClientNum, float *origin, float *xOut, float *yOut);
 
-static void CG_DrawActorCrosshairName(int32_t localClientNum, const centity_s *cent, const char *name, float alpha)
+static void CG_DrawFriendlyTargetCrosshairName(int32_t localClientNum, const centity_s *cent, const char *name, float alpha)
 {
+    static int s_lastNameProjectionTraceTime[2]{};
     float origin[3];
     float x;
     float y;
@@ -1353,22 +1382,44 @@ static void CG_DrawActorCrosshairName(int32_t localClientNum, const centity_s *c
         return;
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
-    displayName = SEH_LocalizeTextMessage(name, "Friendly Actor Name", LOCMSG_SAFE);
+    displayName = SEH_LocalizeTextMessage(name, "Friendly Target Name", LOCMSG_SAFE);
     Vec3Copy(cent->pose.origin, origin);
     origin[2] += 82.0f;
     if (!CG_CalcNamePosition(localClientNum, origin, &x, &y))
+    {
+        if (Dvar_GetBool("cg_debugCrosshairColorDiagnostics")
+            && cgameGlob->time - s_lastNameProjectionTraceTime[localClientNum] >= 1000)
+        {
+            s_lastNameProjectionTraceTime[localClientNum] = cgameGlob->time;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Crosshair actor name projection rejected: entity=%u origin=(%.1f %.1f %.1f) name='%s'.\n",
+                cent->nextState.number, origin[0], origin[1], origin[2],
+                displayName ? displayName : "<null>");
+            Com_FlushLogFile(true);
+        }
         return;
+    }
+
+    if (Dvar_GetBool("cg_debugCrosshairColorDiagnostics")
+        && cgameGlob->time - s_lastNameProjectionTraceTime[localClientNum] >= 1000)
+    {
+        s_lastNameProjectionTraceTime[localClientNum] = cgameGlob->time;
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "Crosshair actor name projection accepted: entity=%u screen=(%.1f %.1f) name='%s'.\n",
+            cent->nextState.number, x, y, displayName ? displayName : "<null>");
+        Com_FlushLogFile(true);
+    }
 
     font = UI_GetFontHandle(0, cg_overheadNamesFont->current.integer, 1.0f);
     scale = R_NormalizedTextScale(font, cg_overheadNamesSize->current.value);
-    x -= R_TextWidth(displayName, CS_T4_ACTOR_NAME_LENGTH, font) * scale * 0.5f;
+    x -= R_TextWidth(displayName, 1024, font) * scale * 0.5f;
     x = floorf(x + 0.5f);
     y = floorf(y + 0.5f);
     Dvar_GetUnpackedColor(cg_overheadNamesGlow, glow);
     glow[3] *= alpha;
     CL_DrawTextPhysicalWithEffects(
         (char *)displayName,
-        CS_T4_ACTOR_NAME_LENGTH,
+        1024,
         font,
         x,
         y,
@@ -1387,6 +1438,7 @@ static void CG_DrawActorCrosshairName(int32_t localClientNum, const centity_s *c
 
 void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
 {
+    static int s_lastActorDrawTraceTime[2]{};
     int32_t entityIndex; // [esp+4h] [ebp-1Ch]
     team_t myTeam; // [esp+Ch] [ebp-14h]
     snapshot_s* nextSnap; // [esp+10h] [ebp-10h]
@@ -1397,6 +1449,9 @@ void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
     if (cg_drawCrosshairNames->current.enabled)
     {
         cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+        myTeam = DB_IsIW3CampaignSession()
+            ? TEAM_ALLIES
+            : cgameGlob->bgs.clientinfo[cgameGlob->nextSnap->ps.clientNum].team;
 
         if (!cgameGlob->renderingThirdPerson
             && (cgameGlob->predictedPlayerState.weapFlags & 8u) != 0
@@ -1406,22 +1461,54 @@ void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
             for (entityIndex = 0; entityIndex < cgameGlob->nextSnap->numEntities; ++entityIndex)
             {
                 cent = CG_GetEntity(localClientNum, cgameGlob->nextSnap->entities[entityIndex].number);
-                if (cent->nextState.number != cgameGlob->crosshairClientNum
-                    || cent->nextState.eType != ET_T4_ACTOR
-                    || (cent->nextState.lerp.eFlags & EF_DEAD))
+                if (cent->nextState.number != cgameGlob->crosshairClientNum)
                     continue;
 
-                const unsigned int actorNum = cent->nextState.lerp.u.actor.actorNum;
-                if (actorNum < CS_T4_ACTOR_NAME_SLOTS)
+                if (cent->nextState.eType == ET_T4_ACTOR
+                    && !(cent->nextState.lerp.eFlags & EF_DEAD)
+                    && (!DB_IsIW3CampaignSession()
+                        || (myTeam == TEAM_ALLIES && cent->nextState.lerp.u.actor.team == myTeam)))
                 {
-                    const char *name = CL_GetConfigString(localClientNum, CS_T4_ACTOR_NAMES_BASE + actorNum);
-                    alpha = CG_FadeCrosshairNameAlpha(
-                        cgameGlob->time,
-                        cgameGlob->crosshairClientStartTime,
-                        cgameGlob->crosshairClientLastTime,
-                        cg_friendlyNameFadeIn->current.integer,
-                        cg_friendlyNameFadeOut->current.integer);
-                    CG_DrawActorCrosshairName(localClientNum, cent, name, alpha);
+                    const unsigned int actorNum = cent->nextState.lerp.u.actor.actorNum;
+                    if (actorNum < CS_T4_ACTOR_NAME_SLOTS)
+                    {
+                        const char *name = CL_GetConfigString(localClientNum, CS_T4_ACTOR_NAMES_BASE + actorNum);
+                        alpha = CG_FadeCrosshairNameAlpha(
+                            cgameGlob->time,
+                            cgameGlob->crosshairClientStartTime,
+                            cgameGlob->crosshairClientLastTime,
+                            cg_friendlyNameFadeIn->current.integer,
+                            cg_friendlyNameFadeOut->current.integer);
+                        if (Dvar_GetBool("cg_debugCrosshairColorDiagnostics")
+                            && cgameGlob->time - s_lastActorDrawTraceTime[localClientNum] >= 1000)
+                        {
+                            s_lastActorDrawTraceTime[localClientNum] = cgameGlob->time;
+                            Com_Printf(CON_CHANNEL_CLIENT,
+                                "Crosshair actor name draw: entity=%u actor=%u localTeam=%d actorTeam=%d alpha=%.2f name='%s'.\n",
+                                cent->nextState.number, actorNum, myTeam,
+                                cent->nextState.lerp.u.actor.team, alpha,
+                                name ? name : "<null>");
+                            Com_FlushLogFile(true);
+                        }
+                        CG_DrawFriendlyTargetCrosshairName(localClientNum, cent, name, alpha);
+                    }
+                    return;
+                }
+
+                if (cent->nextState.eType == ET_VEHICLE
+                    && (cgameGlob->predictedPlayerState.weapFlags & 8u) != 0)
+                {
+                    const char *name = CL_GetConfigString(localClientNum, CS_IW3_FRIEND_OVERLAY);
+                    if (name && *name && I_stricmp(name, "none"))
+                    {
+                        alpha = CG_FadeCrosshairNameAlpha(
+                            cgameGlob->time,
+                            cgameGlob->crosshairClientStartTime,
+                            cgameGlob->crosshairClientLastTime,
+                            cg_friendlyNameFadeIn->current.integer,
+                            cg_friendlyNameFadeOut->current.integer);
+                        CG_DrawFriendlyTargetCrosshairName(localClientNum, cent, name, alpha);
+                    }
                 }
                 return;
             }
@@ -1443,7 +1530,9 @@ void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
                         cent = CG_GetEntity(localClientNum, nextSnap->entities[entityIndex].number);
                         if (cent->nextState.eType == ET_PLAYER && cent->nextState.clientNum == cgameGlob->crosshairClientNum)
                         {
-                            myTeam = cgameGlob->bgs.clientinfo[cgameGlob->nextSnap->ps.clientNum].team;
+                            myTeam = DB_IsIW3CampaignSession()
+                                ? TEAM_ALLIES
+                                : cgameGlob->bgs.clientinfo[cgameGlob->nextSnap->ps.clientNum].team;
                             if (myTeam == TEAM_SPECTATOR
                                 || myTeam && myTeam == cgameGlob->bgs.clientinfo[cgameGlob->crosshairClientNum].team)
                             {
@@ -1502,15 +1591,15 @@ void __cdecl DrawViewmodelInfo(int32_t localClientNum)
     font = UI_GetFontHandle(scrPlace, 6, 0.25);
     if (weaponIndex > 0)
     {
-        if (localClientNum)
+        if (localClientNum < 0 || localClientNum >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                 1095,
                 0,
                 "%s\n\t(localClientNum) = %i",
-                "(localClientNum == 0)",
+                "localClientNum indexes supported CGame storage",
                 localClientNum);
-        weapInfo = &cg_weaponsArray[0][weaponIndex];
+        weapInfo = &cg_weaponsStorage[localClientNum][weaponIndex];
         weapDef = BG_GetWeaponDef(weaponIndex);
         weaponMdl = weapDef->gunXModel[cgameGlob->predictedPlayerState.weaponmodels[weaponIndex]];
         if (weaponMdl)

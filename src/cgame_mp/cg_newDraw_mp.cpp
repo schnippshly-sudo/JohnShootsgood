@@ -822,15 +822,15 @@ void __cdecl CG_DrawPlayerWeaponName(
             weapIndex = GetWeaponIndex(cgameGlob);
             if (weapIndex)
             {
-                if (localClientNum)
+                if (localClientNum < 0 || localClientNum >= 2)
                     MyAssertHandler(
                         "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                         1095,
                         0,
                         "%s\n\t(localClientNum) = %i",
-                        "(localClientNum == 0)",
+                        "localClientNum indexes supported CGame storage",
                         localClientNum);
-                weapInfo = &cg_weaponsArray[0][weapIndex];
+                weapInfo = &cg_weaponsStorage[localClientNum][weapIndex];
                 weapDef = BG_GetWeaponDef(weapIndex);
                 if (*weapDef->szModeName)
                     string = va("%s / %s", weapInfo->translatedDisplayName, weapInfo->translatedModename);
@@ -882,15 +882,15 @@ void __cdecl CG_DrawPlayerWeaponNameBack(
         weapIndex = GetWeaponIndex(cgameGlob);
         if (weapIndex)
         {
-            if (localClientNum)
+            if (localClientNum < 0 || localClientNum >= 2)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                     1095,
                     0,
                     "%s\n\t(localClientNum) = %i",
-                    "(localClientNum == 0)",
+                    "localClientNum indexes supported CGame storage",
                     localClientNum);
-            weapInfo = &cg_weaponsArray[0][weapIndex];
+            weapInfo = &cg_weaponsStorage[localClientNum][weapIndex];
             weapDef = BG_GetWeaponDef(weapIndex);
             if (*weapDef->szModeName)
                 string = va("%s / %s", weapInfo->translatedDisplayName, weapInfo->translatedModename);
@@ -1918,13 +1918,13 @@ void __cdecl CG_DrawCursorhint(
                         {
                             if (cgameGlob->cursorHintString >= 0)
                                 displayString = CG_GetUseString(localClientNum);
-                            if (localClientNum)
+                            if (localClientNum < 0 || localClientNum >= 2)
                                 MyAssertHandler(
                                     "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                                     1095,
                                     0,
                                     "%s\n\t(localClientNum) = %i",
-                                    "(localClientNum == 0)",
+                                    "localClientNum indexes supported CGame storage",
                                     localClientNum);
                             secondaryString = cg_weaponsArray[0][weaponIndex].translatedDisplayName;
                         }
@@ -2041,15 +2041,15 @@ char *__cdecl CG_GetWeaponUseString(int32_t localClientNum, const char **seconda
     weaponIndex = cgameGlob->cursorHintIcon - WEAPON_HINT_OFFSET;
     ps = &cgameGlob->predictedPlayerState;
     weapDef = BG_GetWeaponDef(weaponIndex);
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
             1095,
             0,
             "%s\n\t(localClientNum) = %i",
-            "(localClientNum == 0)",
+            "localClientNum indexes supported CGame storage",
             localClientNum);
-    weapInfo = &cg_weaponsArray[0][weaponIndex];
+    weapInfo = &cg_weaponsStorage[localClientNum][weaponIndex];
     if (weapDef->inventoryType)
     {
         if (weapDef->offhandClass == OFFHAND_CLASS_FRAG_GRENADE)

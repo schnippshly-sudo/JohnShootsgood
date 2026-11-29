@@ -270,6 +270,7 @@ void __cdecl R_SetEndTime(int endTime);
 void __cdecl R_WaitEndTime();
 void __cdecl R_InitScene();
 void __cdecl R_ClearScene(uint32_t localClientNum);
+void __cdecl R_SetSceneLocalClientNum(uint32_t localClientNum);
 uint32_t __cdecl R_GetLocalClientNum();
 void __cdecl R_SetLodOrigin(const refdef_s *refdef);
 void R_UpdateFrameFog();

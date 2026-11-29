@@ -42,7 +42,7 @@ static bool ActorCmd_TraceBogBActor(const actor_s *self)
         && ai_debugEntIndex->current.integer == self->ent->s.number;
 }
 
-static bool __cdecl ActorCmd_CheckGrenadeThrowToss(
+bool __cdecl ActorCmd_CheckGrenadeThrowToss(
     actor_s *self, const float *start, const float *target, const char *method, float *velocity)
 {
     const float gravity = g_gravity ? g_gravity->current.value : 0.0f;
@@ -811,6 +811,10 @@ void __cdecl ActorCmd_Melee(scr_entref_t entref)
     float direction[3]; // [esp+8h] [ebp-Ch] BYREF
 
     self = Actor_Get(entref);
+    const dvar_s *meleeDiagnostics = Dvar_FindVar("iw3_campaignMeleeDiagnostics");
+    gentity_s *target = meleeDiagnostics && meleeDiagnostics->current.enabled
+        ? Actor_GetTargetEntity(self) : nullptr;
+    const int targetHealthBefore = target ? target->health : -1;
     if ( Scr_GetNumParam(SCRIPTINSTANCE_SERVER) )
     {
         Scr_GetVector(0, direction, SCRIPTINSTANCE_SERVER);
@@ -819,6 +823,17 @@ void __cdecl ActorCmd_Melee(scr_entref_t entref)
     else
     {
         hitEnt = Actor_Melee(self, 0);
+    }
+    if (meleeDiagnostics && meleeDiagnostics->current.enabled && self && self->ent)
+    {
+        const int targetHealthAfter = target ? target->health : -1;
+        char message[768];
+        Com_sprintf(message, sizeof(message),
+            "IW3 campaign native melee callback: actor %d target %d result %d targetHealthBefore %d targetHealthAfter %d origin [%.1f %.1f %.1f].",
+            self->ent->s.number, target ? target->s.number : -1,
+            hitEnt ? hitEnt->s.number : -1, targetHealthBefore, targetHealthAfter,
+            self->ent->r.currentOrigin[0], self->ent->r.currentOrigin[1], self->ent->r.currentOrigin[2]);
+        IW3Campaign_WriteMeleeDiagnostic(message);
     }
     if ( hitEnt )
         Scr_AddEntity(hitEnt, SCRIPTINSTANCE_SERVER);

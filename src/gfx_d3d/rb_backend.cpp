@@ -32,6 +32,7 @@
 #include "rb_tess.h"
 #include "r_cinematic.h"
 #include "r_model_lighting.h"
+#include "r_scene.h"
 #include "r_draw_bsp.h"
 #include "r_dobj_skin.h"
 #include "r_draw_xmodel.h"
@@ -2656,7 +2657,10 @@ void __cdecl RB_BeginFrame(const GfxBackEndData *data)
 
 void __cdecl RB_EndFrame(char drawType)
 {
-    if ((drawType & 2) != 0)
+    // Split-screen frame 1 uses drawType 7: it executes the complete backend
+    // command path but leaves the composed back buffer unpresented for frame 2.
+    // Legacy callers (including their 0xFFFFFFFF flags) retain normal behavior.
+    if ((drawType & 2) != 0 && drawType != 7)
     {
         if (r_logFile->current.integer)
             RB_LogPrint("***************** RB_SwapBuffers *****************\n\n\n");
@@ -2688,13 +2692,18 @@ GfxIndexBufferState *RB_SwapBuffers()
     // Capture the fully composed game backbuffer on the render thread. The
     // legacy screenshot command reads the desktop frontbuffer and is unsuitable
     // for background automation.
-    UnifiedRuntime_CaptureFrameIfRequested();
+    const BOOL captureFrameAfterPresent = UnifiedRuntime_CaptureFrameIfRequested();
 #endif
 
     {
         PROF_SCOPED("Present");
         hr = dx.windows[dx.targetWindowIndex].swapChain->Present(0, 0, 0, 0, 0);
     }
+
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (captureFrameAfterPresent)
+        UnifiedRuntime_CompleteFrameCapture(hr);
+#endif
 
 #ifdef KISAK_RADIANT
     // One-shot-per-window present proof (multi-window layout debug): confirms each editor
@@ -2780,12 +2789,25 @@ void __cdecl RB_ExecuteRenderCommandsLoop(const void *cmds)
 void __cdecl RB_Draw3D()
 {
     const GfxBackEndData *data; // [esp+30h] [ebp-8h]
+    uint32_t viewInfoIndex;
+    uint32_t drawOffset;
 
     data = backEndData;
     if (backEndData->viewInfoCount)
     {
         PROF_SCOPED("ExecuteRenderCmds");
-        RB_Draw3DInternal(&data->viewInfo[data->viewInfoIndex]);
+        iassert(data->viewInfoCount <= GFX_MAX_CLIENT_VIEWS);
+        for (drawOffset = 0; drawOffset < data->viewInfoCount; ++drawOffset)
+        {
+            // R_RenderScene collects every local camera before the backend
+            // starts. viewInfoIndex therefore points at the final submission,
+            // not at a command-local view. Draw each collected camera once so
+            // the first viewport is not left with only its clear color.
+            viewInfoIndex = drawOffset;
+            backEndData->viewInfoIndex = viewInfoIndex;
+            R_SetSceneLocalClientNum(static_cast<uint32_t>(data->viewInfo[viewInfoIndex].localClientNum));
+            RB_Draw3DInternal(&data->viewInfo[viewInfoIndex]);
+        }
     }
 }
 

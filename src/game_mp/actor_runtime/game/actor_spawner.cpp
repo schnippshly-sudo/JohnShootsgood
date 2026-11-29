@@ -104,6 +104,16 @@ gentity_s *__cdecl SpawnActor(gentity_s *ent, unsigned int targetname, enumForce
         Com_DPrintf(18, "Attempted spawn prevented by ai_disableSpawn.\n");
         return 0;
     }
+    if ( !ent->count )
+    {
+        const char *spawnName;
+        if ( ent->targetname )
+            spawnName = SL_ConvertToString(ent->targetname, SCRIPTINSTANCE_SERVER);
+        else
+            spawnName = "<unnamed>";
+        Com_DPrintf(18, "^3Warning: SpawnActor( %s ) failed due to 0 count.\n", spawnName);
+        return 0;
+    }
     if ( forceSpawn == CHECK_SPAWN )
     {
         if ( SpotWouldTelefrag(ent) )
@@ -121,6 +131,12 @@ gentity_s *__cdecl SpawnActor(gentity_s *ent, unsigned int targetname, enumForce
                 ent->r.currentOrigin[2]);
             return 0;
         }
+        // SP permits authored actors to spawn during initial level loading
+        // even when the player can see their origin. The campaign main is
+        // deferred until ClientBegin in this MP runtime, so carry the same
+        // loading state across that first script pass.
+        if (level.campaignLoading == IW3_CAMPAIGN_LOADING_LEVEL)
+            goto spawn;
         for ( clientNum = 0; clientNum < g_maxclients->current.integer; ++clientNum )
         {
             player = G_GetPlayer(clientNum);
@@ -150,6 +166,7 @@ gentity_s *__cdecl SpawnActor(gentity_s *ent, unsigned int targetname, enumForce
             }
         }
     }
+spawn:
     spawn = G_Spawn();
     G_DuplicateEntityFields(spawn, ent);
     G_DuplicateScriptFields(spawn, ent);
@@ -264,6 +281,24 @@ int __cdecl SP_actor_spawner(gentity_s *pEnt, SpawnVar *spawnVar)
                     "spawnVar.spawnVarsValid") )
     {
         __debugbreak();
+    }
+    // SP defaults an omitted actor-spawner count to one, while preserving an
+    // explicitly authored count of zero. The MP parser zero-initializes
+    // gentity_s::count, so reconstruct that distinction from the active spawn
+    // vars before the spawn point is used.
+    if ( !pEnt->count )
+    {
+        bool countWasAuthored = false;
+        for ( int i = 0; i < spawnVar->numSpawnVars; ++i )
+        {
+            if ( spawnVar->spawnVars[i][0] && !I_stricmp(spawnVar->spawnVars[i][0], "count") )
+            {
+                countWasAuthored = true;
+                break;
+            }
+        }
+        if ( !countWasAuthored )
+            pEnt->count = 1;
     }
     pEnt->clipmask = 0;
     pEnt->r.contents = 0;

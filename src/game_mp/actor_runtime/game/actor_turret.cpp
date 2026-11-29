@@ -2,12 +2,12 @@
 #include "actor.h"
 #include "actor_turret.h"
 #include "actor_events.h"
-#include <game/turret.h>
 #include <game/game_public.h>
 #include <game_mp/g_main_mp.h>
 #include <game_mp/g_public_mp.h>
 #include <script/scr_vm.h>
 #include <script/scr_const.h>
+#include <universal/com_math.h>
 #include "actor_threat.h"
 #include "actor_state.h"
 #include "actor_orientation.h"
@@ -15,12 +15,13 @@
 #include "actor_animapi.h"
 #include "actor_navigation.h"
 #include "actor_generic.h"
+#include "actor_grenade_mp.h"
 #include "actor_turret_compat.h"
 #include "../game_mp/actor_mp.h"
-#include "../game_mp/g_utils_mp.h"
+#include <game_mp/g_utils_mp.h>
 #include "../game_mp/g_combat_mp.h"
 
-void __cdecl Actor_Turret_Touch(actor_s *self, gentity_s *pOther)
+void __fastcall Actor_Turret_Touch(actor_s *self, gentity_s *pOther)
 {
     sentient_s *sentient; // r4
 
@@ -51,12 +52,13 @@ int __cdecl Actor_UseTurret(actor_s *self, gentity_s *pTurret)
 {
     int result; // r3
 
-    result = turret_canuse(self, pTurret);
+    result = IW3Campaign_CanActorUseTurret(self, pTurret);
     if (result)
     {
         self->pTurret = pTurret;
         result = 1;
-        pTurret->flags |= FL_ACTOR_TURRET;
+        pTurret->flags = static_cast<gentityFlags_t>(
+            static_cast<uint32_t>(pTurret->flags) | 0x04000000u);
     }
     else
     {
@@ -65,7 +67,7 @@ int __cdecl Actor_UseTurret(actor_s *self, gentity_s *pTurret)
     return result;
 }
 
-bool __cdecl Actor_Turret_Start(actor_s *self, ai_state_t ePrevState)
+bool __fastcall Actor_Turret_Start(actor_s *self, ai_state_t ePrevState)
 {
     gentity_s *pTurret; // r28
     TurretInfo *pTurretInfo; // r29
@@ -132,7 +134,7 @@ bool __cdecl Actor_Turret_Start(actor_s *self, ai_state_t ePrevState)
     if (ePrevState != AIS_PAIN)
     {
         pTurretInfo->flags &= ~TURRET_TAKEN_PAIN;
-        pTurretInfo->detachSentient.setSentient(NULL);
+        pTurretInfo->detachSentient.setEnt(NULL);
     }
     Actor_ClearKeepClaimedNode(self);
     Sentient_ClaimNode(self->sentient, 0);
@@ -180,7 +182,7 @@ void __cdecl Actor_DetachTurret(actor_s *self)
     pTurretInfo->flags &= ~TURRET_PITCH_CAP;
 }
 
-void __cdecl Actor_Turret_Finish(actor_s *self, ai_state_t eNextState)
+void __fastcall Actor_Turret_Finish(actor_s *self, ai_state_t eNextState)
 {
     gentity_s *pTurret; // r11
     gentity_s *v5; // r3
@@ -205,7 +207,7 @@ void __cdecl Actor_Turret_Finish(actor_s *self, ai_state_t eNextState)
     }
 }
 
-void __cdecl Actor_Turret_Suspend(actor_s *self, ai_state_t eNextState)
+void __fastcall Actor_Turret_Suspend(actor_s *self, ai_state_t eNextState)
 {
     if (Actor_IsUsingTurret(self))
         Actor_DetachTurret(self);
@@ -236,7 +238,7 @@ actor_think_result_t __cdecl Actor_Turret_PostThink(actor_s *self)
 {
     iassert(self);
 
-    const gentity_s *pTurret = self->pTurret;
+    gentity_s *pTurret = self->pTurret;
     iassert(pTurret);
     iassert(pTurret->r.inuse);
 
@@ -268,7 +270,7 @@ actor_think_result_t __cdecl Actor_Turret_PostThink(actor_s *self)
 
     // Current turret yaw, and the gun height the AI needs to reach.
     mat3x3 tagWeaponAxis;
-    LocalConvertQuatToMat(tagWeaponMtx, tagWeaponAxis);
+    ConvertQuatToMat(tagWeaponMtx, tagWeaponAxis);
     float fTurretYaw = vectosignedyaw(tagWeaponAxis[0]);
 
     iassert(ent->tagInfo);
@@ -502,7 +504,7 @@ actor_think_result_t __cdecl Actor_Turret_PostThink(actor_s *self)
     if ((pTurretInfo->flags & TURRET_ERROR_INITED) == 0)
     {
         pTurretInfo->flags |= TURRET_ERROR_INITED;
-        if (level.loading == LOADING_LEVEL)
+        if (level.campaignLoading == IW3_CAMPAIGN_LOADING_LEVEL)
         {
             Vec3Copy(ent->r.currentOrigin, newOrigin);
             Vec3Copy(ent->r.currentAngles, newAngles);
@@ -637,7 +639,7 @@ actor_think_result_t __cdecl Actor_Turret_PostThink(actor_s *self)
     return ACTOR_THINK_REPEAT;
 }
 
-actor_think_result_t __cdecl Actor_Turret_Think(actor_s *self)
+actor_think_result_t __fastcall Actor_Turret_Think(actor_s *self)
 {
     gentity_s *v3; // r3
     char isUsingTurret; // r11
@@ -674,7 +676,7 @@ actor_think_result_t __cdecl Actor_Turret_Think(actor_s *self)
             self->useEnemyGoal = 0;
         if (!Actor_KeepClaimedNode(self))
         {
-            Actor_UpdateDesiredChainPos(self);
+            IW3Campaign_UpdateDesiredChainPos(self);
             Actor_UpdateGoalPos(self);
         }
         if (((pTurretInfo->flags & 0x2000) != 0 || Actor_PointNearGoal(pTurret->r.currentOrigin, &self->codeGoal, 92.0))
@@ -716,7 +718,7 @@ actor_think_result_t __cdecl Actor_Turret_Think(actor_s *self)
                         }
                     LABEL_45:
                         weapon = self->pTurret->s.weapon;
-                        v13 = (scr_animscript_t *)((char *)g_scr_data.anim.weapons + __ROL4__(weapon, 3));
+                        v13 = &g_animScriptTable[self->species]->weapons[weapon];
                         if (!v13->func)
                         {
                             WeaponDef = BG_GetWeaponDef(weapon);
@@ -729,7 +731,7 @@ actor_think_result_t __cdecl Actor_Turret_Think(actor_s *self)
                             if (Path_CanClaimNode(v15, self->sentient))
                                 Path_ForceClaimNode(v16, self->sentient);
                         }
-                        Actor_SetAnimScript(self, v13, AI_MOVE_STOP, AI_ANIM_MOVE_CODE);
+                        Actor_SetAnimScript(self, v13, AI_MOVE_STOP, AI_ANIM_MOVE_CODE, AI_ANIM_FUNCTION_STOP);
                         if ((unsigned __int8)Actor_IsUsingTurret(self))
                         {
                             self->bUseGoalWeight = 0;
@@ -776,7 +778,7 @@ LABEL_53:
 #undef v90
 #undef v91
 
-void __cdecl Actor_Turret_Pain(
+void __fastcall Actor_Turret_Pain(
     actor_s *self,
     gentity_s *pAttacker,
     int iDamage,
@@ -803,7 +805,7 @@ void __cdecl Actor_Turret_Pain(
         else
         {
             pTurretInfo->flags = flags | TURRET_TAKEN_PAIN;
-            pTurretInfo->detachSentient.setSentient(pAttacker->sentient);
+            pTurretInfo->detachSentient.setEnt(pAttacker->sentient ? pAttacker->sentient->ent : NULL);
         }
     }
 }

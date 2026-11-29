@@ -108,7 +108,7 @@ static void Actor_Zombie_DecideExposedSubState(actor_s *self)
 }
 
 // BO1's shared Actor_AnimCombat path selects the species' combat animscript.
-// T4Actor_LoadAnimScripts supplies the WaW zombie combat entry.
+// JSGActor_LoadAnimScripts binds the T4 WaW zombie combat entry here.
 static void Actor_Zombie_AnimCombat(actor_s *self)
 {
     Actor_CheckCollisions(self);

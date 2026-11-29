@@ -7,11 +7,13 @@
 #include "cg_public_mp.h"
 #include <aim_assist/aim_assist.h>
 #include <script/scr_main.h>
+#include <script/scr_animtree.h>
 #include <script/scr_memorytree.h>
 
-void __cdecl CGScr_LoadAnimTrees()
+void __cdecl CGScr_LoadAnimTrees(int localClientNum)
 {
-    Scr_BeginLoadAnimTrees(0);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
+    Scr_BeginLoadAnimTrees(localClientNum == 0 ? SCR_XANIM_CLIENT_0 : SCR_XANIM_CLIENT_1);
 }
 
 void __cdecl CG_FreeClientDObjInfo(int32_t localClientNum)

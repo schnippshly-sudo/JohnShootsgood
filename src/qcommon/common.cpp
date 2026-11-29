@@ -1,6 +1,10 @@
 #include <universal/q_shared.h>
 #include "qcommon.h"
 
+#ifdef KISAK_MP
+#include <game_mp/iw3_campaign_coop.h>
+#endif
+
 #include "cmd.h"
 #include "threads.h"
 #include "../win32/win_local.h"
@@ -36,6 +40,10 @@
 #include <devgui/devgui.h>
 #include <server/sv_game.h>
 #include <gfx_d3d/r_workercmds.h>
+
+// Set by Unified_Frontend_f for a bounded trace window so a stalled switch can
+// be located inside the main frame without flooding normal gameplay logs.
+volatile LONG g_unifiedFrontendTraceFrames = 0;
 #include <universal/com_convexhull.h>
 #include <gfx_d3d/r_dvars.h>
 #include "mem_track.h"
@@ -218,6 +226,57 @@ static void(QDECL* rd_flush)(char*) = NULL;
 static uint32_t rd_buffersize = 0;
 
 char com_errorMessage[4096];
+#ifdef KISAK_UNIFIED_RUNTIME
+static char s_campaignMapLoadErrorSummary[4096];
+static char s_campaignMapLoadErrorMap[64];
+static bool s_campaignMapLoadErrorSummaryPending;
+
+static void Com_RememberCampaignMapLoadErrorSummary()
+{
+    const char *mapName = Dvar_GetString("mapname");
+    const char *uiMessage = Dvar_GetString("com_errorMessage");
+
+    s_campaignMapLoadErrorSummaryPending = false;
+    s_campaignMapLoadErrorSummary[0] = '\0';
+    s_campaignMapLoadErrorMap[0] = '\0';
+    if (!DB_IsIW3CampaignSession() || !mapName || !*mapName || !uiMessage || !*uiMessage)
+        return;
+
+    I_strncpyz(s_campaignMapLoadErrorMap, mapName, sizeof(s_campaignMapLoadErrorMap));
+    I_strncpyz(s_campaignMapLoadErrorSummary, uiMessage, sizeof(s_campaignMapLoadErrorSummary));
+    s_campaignMapLoadErrorSummaryPending = true;
+}
+
+static void Com_ClearCampaignMapLoadErrorForFrontendRestore()
+{
+    if (!s_campaignMapLoadErrorSummaryPending)
+        return;
+
+    const char *uiMessage = Dvar_GetString("com_errorMessage");
+    if (uiMessage && !strcmp(uiMessage, s_campaignMapLoadErrorSummary))
+    {
+        // This exact message was installed by ERR_MAPLOADERRORSUMMARY for the
+        // campaign session being torn down. Clear only its UI-owned state so
+        // the next frontend does not reopen that completed session's dialog.
+        Dvar_SetStringByName("com_errorMessage", "");
+        Dvar_SetStringByName("com_errorTitle", "");
+        Dvar_SetBoolByName("com_isNotice", false);
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Unified campaign disconnect: cleared the map-load summary owned by '%s'.\n",
+            s_campaignMapLoadErrorMap);
+    }
+    else
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Unified campaign disconnect: preserved a newer or dismissed frontend error; prior summary belonged to '%s'.\n",
+            s_campaignMapLoadErrorMap);
+    }
+
+    s_campaignMapLoadErrorSummaryPending = false;
+    s_campaignMapLoadErrorSummary[0] = '\0';
+    s_campaignMapLoadErrorMap[0] = '\0';
+}
+#endif
 
 int com_lastFrameIndex;
 #ifdef KISAK_MP
@@ -263,17 +322,85 @@ const char *noticeErrors[10] =
   ""
 }; // idb
 
+#ifdef KISAK_MP
+static const dvar_t *iw3_campaign_save_verbose;
+static const dvar_t *iw3_campaign_save_failure_count;
+static char s_iw3CampaignSaveFailureMap[64];
+static int s_iw3CampaignSaveFailureReported;
+
+static bool Com_FilterKnownIW3CampaignAutosaveFailure(const char **message)
+{
+    if (!message || !*message || !iw3_campaign_save_verbose)
+        return false;
+
+    const char *mapName = Dvar_GetString("mapname");
+    if (!IsIW3CampaignMapName(mapName))
+    {
+        if (s_iw3CampaignSaveFailureMap[0])
+        {
+            s_iw3CampaignSaveFailureMap[0] = '\0';
+            s_iw3CampaignSaveFailureReported = 0;
+        }
+        return false;
+    }
+
+    const char *line = *message;
+    size_t length = strlen(line);
+    while (length && (line[length - 1] == '\n' || line[length - 1] == '\r'))
+        --length;
+    static const char knownFailure[] = "autosave failed: save call was unsuccessful";
+    if (length != sizeof(knownFailure) - 1 || memcmp(line, knownFailure, length) != 0)
+        return false;
+
+    if (strcmp(s_iw3CampaignSaveFailureMap, mapName) != 0)
+    {
+        I_strncpyz(s_iw3CampaignSaveFailureMap, mapName, sizeof(s_iw3CampaignSaveFailureMap));
+        s_iw3CampaignSaveFailureReported = 0;
+    }
+
+    if (iw3_campaign_save_failure_count)
+    {
+        const int observedCount = iw3_campaign_save_failure_count->current.integer;
+        Dvar_SetInt(iw3_campaign_save_failure_count, observedCount < INT_MAX ? observedCount + 1 : INT_MAX);
+    }
+
+    if (iw3_campaign_save_verbose->current.enabled)
+        return false;
+
+    if (!s_iw3CampaignSaveFailureReported)
+    {
+        *message = "Campaign autosave failed: the unified MP runtime has no campaign checkpoint backend; repeated identical failures are suppressed. Set iw3_campaign_save_verbose 1 to restore verbose logging.\n";
+        s_iw3CampaignSaveFailureReported = 1;
+    }
+    else
+    {
+        *message = "";
+    }
+    return true;
+}
+#endif
+
 void QDECL Com_PrintMessage(int channel, const char* msg, int error)
 {
+#ifdef KISAK_MP
+    Com_FilterKnownIW3CampaignAutosaveFailure(&msg);
+#endif
+	if (!msg || !*msg)
+		return;
 	Com_RemoteLogAppend(msg);
+	if (channel != CON_CHANNEL_CONSOLEONLY && com_logfile && com_logfile->current.integer)
+		Com_LogPrintMessage(channel, msg);
 	// LWSS: Punkbuster stuff
 	//PbCaptureConsoleOutput(msg, 4096);
 
-    // always print to stdout console
-    fprintf(stderr, "%s", msg);
-
 	if (rd_buffer)
 	{
+		// Redirected output still has to reach the live host console. In the
+		// ordinary path Sys_Print below is the single console writer; writing
+		// stderr unconditionally here duplicates every line because stdout and
+		// stderr are both bound to CONOUT$ by the unified host.
+		fputs(msg, stderr);
+		fflush(stderr);
 		if (channel != CON_CHANNEL_LOGFILEONLY)
 		{
 #ifdef KISAK_MP
@@ -307,8 +434,6 @@ void QDECL Com_PrintMessage(int channel, const char* msg, int error)
 		{
 			Sys_Print(msg);
 		}
-		if (channel != CON_CHANNEL_CONSOLEONLY && com_logfile && com_logfile->current.integer)
-			Com_LogPrintMessage(channel, msg);
 	}
 
 }
@@ -534,6 +659,23 @@ void __cdecl Com_LogPrintMessage(int channel, const char* msg)
     Sys_LeaveCriticalSection(CRITSECT_CONSOLE);
 }
 
+void __cdecl Com_FlushLogFile(bool durable)
+{
+    if (!FS_Initialized())
+        return;
+    if (!logfile)
+        Com_OpenLogFile();
+    if (!logfile)
+        return;
+
+    Sys_EnterCriticalSection(CRITSECT_CONSOLE);
+    if (durable)
+        FS_FlushDurable(logfile);
+    else
+        FS_Flush(logfile);
+    Sys_LeaveCriticalSection(CRITSECT_CONSOLE);
+}
+
 void Com_OpenLogFile()
 {
     const char* BuildNumber; // eax
@@ -678,6 +820,10 @@ void __cdecl Com_ShutdownInternal(const char* finalmsg)
 {
     int localClientNum; // [esp+0h] [ebp-4h]
 
+    Com_Printf(CON_CHANNEL_SYSTEM, "Com_ShutdownInternal: reason=%s\n",
+        finalmsg && *finalmsg ? finalmsg : "<unspecified>");
+    Com_FlushLogFile(true);
+
     for (localClientNum = 0; localClientNum < 1; ++localClientNum)
         CL_Disconnect(localClientNum);
 //    KISAK_NULLSUB();
@@ -716,6 +862,9 @@ void __cdecl Com_SetErrorMessage(char* errorMessage)
 
     iassert( errorMessage );
     iassert( errorMessage[0] );
+#ifdef KISAK_UNIFIED_RUNTIME
+    s_campaignMapLoadErrorSummaryPending = false;
+#endif
     if (errorcode == ERR_SERVERDISCONNECT || Com_ErrorIsNotice(errorMessage))
         title = "MENU_NOTICE";
     else
@@ -767,6 +916,8 @@ void Com_Error(errorParm_t code, const char* fmt, ...)
     _vsnprintf(com_errorMessage, 0x1000u, fmt, va);
     com_errorMessage[4095] = 0;
     iassert( com_errorMessage[0] );
+    Com_Printf(CON_CHANNEL_ERROR, "Com_Error: code=%d message=%s\n", code, com_errorMessage);
+    Com_FlushLogFile(true);
     if (code == ERR_SCRIPT || code == ERR_LOCALIZATION)
     {
         if (!com_fixedConsolePosition)
@@ -811,6 +962,9 @@ void Com_Error(errorParm_t code, const char* fmt, ...)
     if (cls.uiStarted && Sys_IsMainThread())
     {
         Com_SetErrorMessage(com_errorMessage);
+#ifdef KISAK_UNIFIED_RUNTIME
+        Com_RememberCampaignMapLoadErrorSummary();
+#endif
         UI_SetActiveMenu(0, UIMENU_PREGAME);
         com_errorEntered = 0;
         Sys_LeaveCriticalSection(CRITSECT_COM_ERROR);
@@ -836,6 +990,7 @@ void __cdecl  Com_Quit_f()
     int localClientNum; // [esp+0h] [ebp-4h]
 
     Com_Printf(CON_CHANNEL_DONT_FILTER, "quitting...\n");
+    Com_FlushLogFile(true);
     R_PopRemoteScreenUpdate();
     Com_SyncThreads();
     Scr_Cleanup();
@@ -1009,6 +1164,41 @@ void __cdecl Com_ClientPacketEvent()
 
     MSG_Init(&netmsg, clientCommonMsgBuf, sizeof(clientCommonMsgBuf));
     Com_PacketEventLoop(NS_CLIENT1, &netmsg);
+
+    const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
+    const bool observerProbeEnabled = campaignObserverProbe
+        && campaignObserverProbe->type == DVAR_TYPE_BOOL && campaignObserverProbe->current.enabled;
+    if (observerProbeEnabled || CL_IsCampaignSplitScreenEnabled())
+    {
+        static uint32_t observerPacketCount = 0;
+        static int nextObserverNetchanLogTime = 0;
+        while (NET_GetLoopPacket_Real(NS_PACKET, &adr, &netmsg))
+        {
+            ++observerPacketCount;
+            const uint32_t sequence = netmsg.cursize >= 4 ? *(uint32_t *)netmsg.data : 0;
+            const bool isNetchanPacket = sequence != 0xFFFFFFFFu;
+            if (isNetchanPacket)
+                CL_CampaignObserverProcessPacket(adr, &netmsg);
+            if (observerPacketCount == 1 || (isNetchanPacket && Sys_Milliseconds() >= nextObserverNetchanLogTime)
+                || (observerPacketCount % 120) == 0)
+            {
+                if (isNetchanPacket)
+                    nextObserverNetchanLogTime = Sys_Milliseconds() + 1000;
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 campaign split-screen transport probe: bot downlink packet=%u bytes=%d sequence=0x%08x type=%s source=%s\n",
+                    observerPacketCount, netmsg.cursize, sequence,
+                    isNetchanPacket ? "netchan" : "oob", NET_AdrToString(adr));
+            }
+        }
+    }
+    else
+    {
+        CL_CampaignObserverReset();
+        while (NET_GetLoopPacket_Real(NS_PACKET, &adr, &netmsg))
+        {
+            // Discard stale bot packets while the observer is disabled.
+        }
+    }
 
     if (!com_sv_running->current.enabled)
     {
@@ -1363,6 +1553,19 @@ void Com_ErrorCleanup()
             Com_Printf(CON_CHANNEL_SYSTEM, "********************\nDisconnecting: %s\n********************\n", com_errorMessage);
         }
         Com_ShutdownInternal(finalmsg);
+#ifdef KISAK_UNIFIED_RUNTIME
+        // ERR_DISCONNECT tears down the local campaign server with a Com_Restart.
+        // Queue frontend restoration only after that restart has finished; a
+        // command queued by CL_DisconnectLocalClient is discarded with the old
+        // session's command processing during this cleanup path.
+        if (errorcode == ERR_DISCONNECT && CL_ConsumeCampaignFrontendRestoreRequest())
+        {
+            Com_ClearCampaignMapLoadErrorForFrontendRestore();
+            Com_Printf(CON_CHANNEL_SYSTEM,
+                "Unified campaign disconnect: restoring the CoD4 single-player frontend after shutdown.\n");
+            Cbuf_AddText(0, "kisak_frontend sp\n");
+        }
+#endif
         if (errorcode == ERR_DROP && QuitOnError())
             Com_Quit_f();
     }
@@ -1699,6 +1902,23 @@ const char *s_lockThreadNames[4] = { "none", "minimal", "all" };
 void Com_InitDvars()
 {
 #ifdef KISAK_MP
+    Dvar_RegisterBool(
+        "kisak_t4_bot_warfare",
+        0,
+        DVAR_NOFLAG,
+        "Load the optional T4SP Bot Warfare scripts for T4 co-op maps");
+    iw3_campaign_save_verbose = Dvar_RegisterBool(
+        "iw3_campaign_save_verbose",
+        0,
+        DVAR_ARCHIVE,
+        "Log every repeated known IW3 campaign autosave failure instead of suppressing duplicates");
+    iw3_campaign_save_failure_count = Dvar_RegisterInt(
+        "iw3_campaign_save_failure_count",
+        0,
+        0,
+        INT_MAX,
+        DVAR_ROM,
+        "Number of known IW3 campaign autosave failures observed this process");
     #if !defined(DEDICATED) && !defined(KISAK_DEDICATED)
         com_dedicated = Dvar_RegisterEnum("dedicated", g_dedicatedEnumNames, 0, DVAR_LATCH, "True if this is a dedicated server");
     #else
@@ -1747,13 +1967,18 @@ void Com_InitDvars()
     com_developer = Dvar_RegisterInt("developer", 0, 0, 2, DVAR_NOFLAG, "Enable development options");
     com_developer_script = Dvar_RegisterBool("developer_script", 0, DVAR_NOFLAG, "Enable developer script comments");
     com_developer_script_abort_on_error = Dvar_RegisterBool("developer_script_abort_on_error", 0, DVAR_NOFLAG, "Halt Execution when an error is found in the scripts (Retail does not do this)"); // LWSS ADD
+#ifdef KISAK_UNIFIED_RUNTIME
+    constexpr int defaultLogfileMode = 2;
+#else
+    constexpr int defaultLogfileMode = 1;
+#endif
     com_logfile = Dvar_RegisterInt(
         "logfile",
-        1,
+        defaultLogfileMode,
         0,
         2,
         DVAR_NOFLAG,
-        "Write to log file - 0 = disabled, 1 = async file write, 2 = Sync every write");
+        "Write to log file - 0 = disabled, 1 = buffered file write, 2 = flush after every message");
     com_statmon = Dvar_RegisterBool("com_statmon", 0, 0, "Draw stats monitor");
 #ifdef KISAK_MP
     com_timescale = Dvar_RegisterFloat("com_timescale", 1.0, 0.001f, 1000.0f, DVAR_SYSTEMINFO | DVAR_ROM | DVAR_CHEAT | DVAR_TEMP | DVAR_SAVED, "Scale time of each frame");
@@ -2015,6 +2240,16 @@ void __cdecl Com_Frame_Try_Block_Function()
     int msec; // [esp+6Ch] [ebp-10h]
     int minMsec; // [esp+74h] [ebp-8h]
     int maxFPS; // [esp+78h] [ebp-4h] BYREF
+	const bool traceFrontendFrame = InterlockedCompareExchange(&g_unifiedFrontendTraceFrames, 0, 0) > 0;
+	if (traceFrontendFrame)
+		InterlockedDecrement(&g_unifiedFrontendTraceFrames);
+	auto tracePhase = [traceFrontendFrame](const char *phase)
+	{
+		if (traceFrontendFrame)
+			Com_Printf(CON_CHANNEL_SYSTEM, "Unified frame trace: frame=%d phase=%s thread=%lu\n",
+				com_frameNumber, phase, GetCurrentThreadId());
+	};
+	tracePhase("begin");
 
     iassert(cmd_args.nesting == -1);
 
@@ -2092,10 +2327,12 @@ void __cdecl Com_Frame_Try_Block_Function()
     }
 
     Cbuf_Execute(0, CL_ControllerIndexFromClientNum(0));
+	tracePhase("command-buffer-complete");
     iassert(msec > 0);
     msec = Com_ModifyMsec(msec);
     iassert(msec > 0);
     msec = SV_Frame(msec);
+	tracePhase("server-frame-complete");
 
 #ifdef KISAK_MP
     Com_DedicatedModified();
@@ -2108,6 +2345,7 @@ void __cdecl Com_Frame_Try_Block_Function()
         {
             PROF_SCOPED("pre frame");
             CL_RunOncePerClientFrame(0, msec);
+			tracePhase("client-once-per-frame-complete");
             Com_EventLoop();
 #ifdef KISAK_MP
             for (int localClientNum = 0; localClientNum < 1; ++localClientNum)
@@ -2130,6 +2368,7 @@ void __cdecl Com_Frame_Try_Block_Function()
             //}
 #endif
         }
+		tracePhase("pre-client-frame-complete");
 
         {
             PROF_SCOPED("CL_Frame");
@@ -2140,13 +2379,17 @@ void __cdecl Com_Frame_Try_Block_Function()
             CL_Frame(0, msec);
 #endif
         }
+		tracePhase("client-frame-complete");
 
 #ifdef KISAK_MP
         dvar_modifiedFlags &= ~2u;
         Com_UpdateMenu();
+		tracePhase("menu-update-complete");
 #endif
         SCR_UpdateScreen();
+		tracePhase("screen-update-complete");
         Ragdoll_Update(msec);
+		tracePhase("ragdoll-update-complete");
         iassert(Sys_IsMainThread());
 #ifdef KISAK_SP
         //SCR_UpdateRumble(); // KISAKTODO
@@ -2155,6 +2398,7 @@ void __cdecl Com_Frame_Try_Block_Function()
         DevGui_Update(0, deltaTime);
         Com_Statmon();
         R_WaitEndTime();
+		tracePhase("frame-end-wait-complete");
     }
 
 #ifdef KISAK_SP
@@ -2290,6 +2534,21 @@ void __cdecl Com_AssetLoadUI()
 
     if (IsFastFileLoad())
     {
+#ifdef KISAK_UNIFIED_RUNTIME
+        zoneInfo.name = "ui_mp";
+        zoneInfo.allocFlags = DB_ZONE_UNIFIED_FRONTEND;
+        zoneInfo.freeFlags = 0;
+
+        // The MP bootstrap normally assigns ui_mp to DB_ZONE_GAME. Campaign
+        // map replacement then unloads it, and Com_Restart tries to load it a
+        // second time while the unified frontend zone is still resident.
+        // Retire only transient game/load/developer zones, reuse the existing
+        // frontend zone, and keep the normal MP menu as the restart baseline.
+        DB_UnloadXAssetsByFlags(DB_ZONE_GAME | DB_ZONE_LOAD | DB_ZONE_DEV);
+        if (DB_IsXAssetDefault(ASSET_TYPE_MENULIST, "ui_mp/menus.txt"))
+            DB_LoadXAssets(&zoneInfo, 1u, 0);
+        DB_SelectUnifiedFrontendMenuZone(zoneInfo.name);
+#else
 #ifdef KISAK_MP
         zoneInfo.name = "ui_mp";
 #elif KISAK_SP
@@ -2298,6 +2557,7 @@ void __cdecl Com_AssetLoadUI()
         zoneInfo.allocFlags = DB_ZONE_GAME;
         zoneInfo.freeFlags = DB_ZONE_GAME | DB_ZONE_LOAD | DB_ZONE_DEV;
         DB_LoadXAssets(&zoneInfo, 1u, 0);
+#endif
     }
 #ifdef KISAK_MP
     UI_SetMap((char*)"", (char*)"");

@@ -48,6 +48,8 @@ extern FxMarksSystem fx_marksSystemPool[1];
 
 inline FxMarksSystem *FX_GetMarksSystem(int clientIndex)
 {
-    iassert(clientIndex == 0); // line 139
-    return &fx_marksSystemPool[clientIndex];
+    // Impact marks belong to the single shared FX world. The local-client
+    // argument selects the caller's view, not another marks-pool row.
+    (void)clientIndex;
+    return fx_marksSystemPool;
 }

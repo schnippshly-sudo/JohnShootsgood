@@ -9,6 +9,10 @@
 #include <win32/win_storage.h>
 #include <win32/win_local.h>
 #include <win32/win_localize.h>
+#ifdef KISAK_MP
+#include <fstream>
+#include <string>
+#endif
 
 const dvar_t *ui_playerProfileAlreadyChosen;
 const dvar_t *com_playerProfile;
@@ -18,6 +22,143 @@ const dvar_t *sys_sysMB;
 const dvar_t *sys_gpu;
 const dvar_t *sys_configSum;
 const dvar_t *sys_SSE;
+
+#ifdef KISAK_MP
+namespace
+{
+cmd_function_s comUpdateCampaignProfileCommand;
+
+bool BuildCampaignProfileConfigPath(char *relativePath, size_t relativePathSize, char *osPath, size_t osPathSize)
+{
+    if (!Com_HasPlayerProfile() || !fs_homepath || !fs_homepath->current.string[0])
+        return false;
+    char profilePath[128];
+    if (Com_BuildPlayerProfilePath(profilePath, sizeof(profilePath), "config.cfg") >= sizeof(profilePath))
+        return false;
+    I_strncpyz(relativePath, profilePath, static_cast<int>(relativePathSize));
+    FS_BuildOSPath(fs_homepath->current.string, (char *)"players", profilePath, osPath);
+    return strlen(osPath) < osPathSize;
+}
+
+bool IsCampaignProgressLine(const std::string &line)
+{
+    const size_t first = line.find_first_not_of(" \t");
+    if (first == std::string::npos)
+        return false;
+    const std::string trimmed = line.substr(first);
+    return trimmed.rfind("seta mis_01 ", 0) == 0 || trimmed.rfind("set mis_01 ", 0) == 0
+        || trimmed.rfind("seta mis_difficulty ", 0) == 0 || trimmed.rfind("set mis_difficulty ", 0) == 0;
+}
+
+void __cdecl Com_UpdateCampaignProfile_f()
+{
+    Com_SaveCampaignProfileDvars();
+}
+}
+
+void Com_RegisterCampaignProfileDvars()
+{
+    DvarLimits missionLimits{};
+    missionLimits.integer.min = 0;
+    missionLimits.integer.max = 50;
+    Dvar_RegisterInt("mis_01", 0, missionLimits, 0, "CoD4 campaign progression watermark");
+    Dvar_RegisterString("mis_difficulty",
+        (char *)"00000000000000000000000000000000000000000000000000", 0,
+        "CoD4 campaign per-mission difficulty progression");
+    Dvar_RegisterBool("mis_cheat", 0, 0, "CoD4 campaign unlock cheat (kept disabled in the unified runtime)");
+}
+
+void Com_LoadCampaignProfileDvars()
+{
+    char relativePath[128]{};
+    char osPath[260]{};
+    if (!BuildCampaignProfileConfigPath(relativePath, sizeof(relativePath), osPath, sizeof(osPath))
+        || GetFileAttributesA(osPath) == INVALID_FILE_ATTRIBUTES)
+        return; // Read only the JSG home overlay; never fall through to the retail profile.
+
+    std::ifstream input(osPath, std::ios::binary);
+    std::string line;
+    while (std::getline(input, line))
+    {
+        char name[64]{};
+        char value[128]{};
+        const int parsed = sscanf_s(line.c_str(), "seta %63s \"%127[^\"]\"", name,
+            (unsigned)_countof(name), value, (unsigned)_countof(value));
+        const int parsedSet = parsed == 2 ? parsed : sscanf_s(line.c_str(), "set %63s \"%127[^\"]\"", name,
+            (unsigned)_countof(name), value, (unsigned)_countof(value));
+        if (parsedSet != 2)
+            continue;
+        if (!strcmp(name, "mis_01"))
+        {
+            char *end = nullptr;
+            const long progress = strtol(value, &end, 10);
+            if (end != value && !*end && progress >= 0 && progress <= 50)
+                Dvar_SetIntByName("mis_01", (int)progress);
+        }
+        else if (!strcmp(name, "mis_difficulty"))
+        {
+            bool valid = strlen(value) <= 50;
+            for (const char *cursor = value; *cursor; ++cursor)
+                valid = valid && *cursor >= '0' && *cursor <= '4';
+            if (valid)
+                Dvar_SetStringByName("mis_difficulty", value);
+        }
+    }
+}
+
+void Com_SaveCampaignProfileDvars()
+{
+    if (!Com_HasPlayerProfile())
+        return;
+    char relativePath[128]{};
+    char osPath[260]{};
+    if (!BuildCampaignProfileConfigPath(relativePath, sizeof(relativePath), osPath, sizeof(osPath)))
+    {
+        Com_PrintError(CON_CHANNEL_ERROR, "Cannot save CoD4 campaign progression without an active profile.\n");
+        return;
+    }
+
+    std::string preserved;
+    std::ifstream input(osPath, std::ios::binary);
+    std::string line;
+    while (std::getline(input, line))
+    {
+        if (!IsCampaignProgressLine(line))
+            preserved += line + "\n";
+    }
+
+    char tempPath[280]{};
+    if (snprintf(tempPath, sizeof(tempPath), "%s.tmp", osPath) < 0)
+    {
+        Com_PrintError(CON_CHANNEL_ERROR, "Cannot build CoD4 campaign profile temporary path.\n");
+        return;
+    }
+    std::ofstream output(tempPath, std::ios::binary | std::ios::trunc);
+    if (!output)
+    {
+        Com_PrintError(CON_CHANNEL_ERROR, "Cannot create CoD4 campaign profile file: %s\n", tempPath);
+        return;
+    }
+    output << preserved << "seta mis_01 \"" << Dvar_GetInt("mis_01") << "\"\n"
+        << "seta mis_difficulty \"" << Dvar_GetString("mis_difficulty") << "\"\n";
+    output.flush();
+    if (!output)
+    {
+        output.close();
+        DeleteFileA(tempPath);
+        Com_PrintError(CON_CHANNEL_ERROR, "Failed writing CoD4 campaign profile file: %s\n", tempPath);
+        return;
+    }
+    output.close();
+    if (!MoveFileExA(tempPath, osPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    {
+        DeleteFileA(tempPath);
+        Com_PrintError(CON_CHANNEL_ERROR, "Failed replacing CoD4 campaign profile file: %s\n", osPath);
+        return;
+    }
+    Com_Printf(CON_CHANNEL_SYSTEM, "Saved CoD4 campaign progression to %s.\n", relativePath);
+}
+#endif
 
 
 int __cdecl Com_BuildPlayerProfilePath_Internal(
@@ -138,6 +279,9 @@ void __cdecl Com_SetPlayerProfile(int localClientNum, char *profileName)
     if (!name || !*name)
         Dvar_SetStringByName("name", profileName);
     LiveStorage_NewUser();
+#ifdef KISAK_MP
+    Com_LoadCampaignProfileDvars();
+#endif
 }
 
 char __cdecl Com_SetInitialPlayerProfile(int localClientNum)
@@ -177,6 +321,11 @@ char __cdecl Com_DeletePlayerProfile(const char *profileName)
 void __cdecl Com_InitPlayerProfiles(int localClientNum)
 {
     DvarValue v1; // [esp-10h] [ebp-24h]
+
+#ifdef KISAK_MP
+    Com_RegisterCampaignProfileDvars();
+    Cmd_AddCommandInternal("updategamerprofile", Com_UpdateCampaignProfile_f, &comUpdateCampaignProfileCommand);
+#endif
 
     ui_playerProfileAlreadyChosen = Dvar_RegisterInt(
         "ui_playerProfileAlreadyChosen",

@@ -20,7 +20,7 @@
 //float const *const vec3_origin        82000d80     aim_assist.obj
 //float const *const vec4_origin        82000d8c     aim_assist.obj
 
-AimAssistGlobals aaGlobArray[1] = { 0 };
+AimAssistGlobals aaGlobArray[MAX_LOCAL_CLIENTS] = { 0 };
 GraphFloat aaInputGraph[4] = { 0 };
 
 const dvar_t* aim_input_graph_enabled = nullptr;
@@ -71,6 +71,7 @@ void __cdecl AimAssist_Init(int32_t localClientNum)
     char graphName[128] = { 0 }; // [esp+4h] [ebp-88h] BYREF
     int graphIndex = 0; // [esp+88h] [ebp-4h]
 
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
     memset((uint8_t*)&aaGlobArray[localClientNum], 0, sizeof(AimAssistGlobals));
     AimAssist_RegisterDvars();
     for (graphIndex = 0; graphIndex < 4; ++graphIndex)

@@ -1,0 +1,8 @@
+CMAKE_GENERATOR: Visual Studio 17 2022
+CMAKE_GENERATOR_PLATFORM: Win32 (x86)
+CMAKE_CONFIGURATION: Release
+KISAK_ENABLE_EXPERIMENTAL_ACTOR_RUNTIME: ON
+UNIFIED_OUTPUT_DIR: C:/CODmashup/Build/JohnShootsgood/unified/mp-only-20261122/app
+KISAK_CAMPAIGN_SUPPORT_ZONE_DIR: C:/CODmashup/Build/JohnShootsgood/unified/war-pig/app/zone/english
+Normal unified build invokes add_kisak_unified_runtime(MP) only.
+Build result after ClipMap correction and campaign-zone staging: successful.

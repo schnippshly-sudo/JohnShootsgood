@@ -12,6 +12,10 @@
 #include <game_mp/g_public_mp.h>
 #include <server_mp/server_mp.h>
 #include <game_mp/g_utils_mp.h>
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+#include <game_mp/iw3_campaign_coop.h>
+#include <game_mp/actor_runtime/game/actor_events.h>
+#endif
 #elif KISAK_SP
 #include "g_local.h"
 #include "g_main.h"
@@ -415,6 +419,45 @@ bool __cdecl Bullet_IgnoreHitEntity(const BulletFireParams *bp, const BulletTrac
 #endif
 }
 
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+static void Bullet_NotifyIW3CampaignActors(
+    const BulletFireParams *bp,
+    const BulletTraceResults *br,
+    gentity_s *attacker,
+    const float *start,
+    const float *end,
+    const WeaponDef *weapDef)
+{
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || !attacker->sentient)
+        return;
+
+    const team_t enemyTeam = Sentient_EnemyTeam(attacker->sentient->eTeam);
+    if (bp->damageMultiplier == 1.0f)
+    {
+        float eventOrigin[3] = { start[0], start[1], start[2] };
+        Actor_BroadcastPointEvent(attacker,
+            weapDef->silenced ? AI_EV_SILENCED_SHOT : AI_EV_GUNSHOT,
+            1 << enemyTeam, eventOrigin, 0.0f);
+    }
+
+    const float delta[3] = { start[0] - end[0], start[1] - end[1], start[2] - end[2] };
+    const float length = sqrtf(delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]);
+    const float inverseLength = length > 0.0f ? 1.0f / length : 0.0f;
+    const float lineStart[3] = {
+        start[0] + delta[0] * inverseLength * 200.0f,
+        start[1] + delta[1] * inverseLength * 200.0f,
+        start[2] + delta[2] * inverseLength * 200.0f
+    };
+    const dvar_t *friendlySuppression = Dvar_FindVar("ai_friendlySuppression");
+    const int teamFlags = friendlySuppression && friendlySuppression->current.enabled
+        ? 14
+        : (attacker->client ? ((1 << attacker->sentient->eTeam) | (1 << enemyTeam)) : (1 << enemyTeam));
+
+    Actor_BroadcastLineEvent(attacker, br->hitEnt, AI_EV_BULLET, teamFlags,
+        lineStart, end, 0.0f);
+}
+#endif
+
 #ifdef KISAK_SP
 static void Bullet_NofifyActor(
     const BulletFireParams *bp,
@@ -509,6 +552,8 @@ void __cdecl Bullet_Process(
 #ifdef KISAK_SP
     if (attacker->sentient)
         Bullet_NofifyActor(bp, attacker, bp->start, br->hitPos, weapDef);
+#elif defined(KISAK_T4_ACTOR_RUNTIME)
+    Bullet_NotifyIW3CampaignActors(bp, br, attacker, bp->start, br->hitPos, weapDef);
 #endif
     damage = Bullet_GetDamage(bp, br, weapDef, attacker);
     G_CheckHitTriggerDamage(attacker, (float*)bp->start, br->hitPos, damage, bp->methodOfDeath);

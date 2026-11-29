@@ -1,0 +1,8 @@
+Final MP-only candidate validation; fresh isolated homes, required order:
+1. mp_crash — PID 14204, clientActive=true, serverRunning=true, mapName=mp_crash.
+2. mp_castle — PID 28200, clientActive=true, serverRunning=true, mapName=mp_castle.
+3. nazi_zombie_prototype — PID 25616, clientActive=true, serverRunning=true, mapName=nazi_zombie_prototype; repeated script expression parse errors remain in the console log.
+4. bog_b — PID 11284, started with --coopmap bog_b, clientActive=true, serverRunning=true, mapName=bog_b; D3D backbuffer capture showed Bog B world, player weapon, and HUD.
+All four used C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release and the rebuilt MP DLL. The three campaign support fastfiles were present in app\zone\english.
+The same-process Crash -> Castle -> Nacht path reached active clients. Its subsequent `map bog_b` transition lost the control pipe/process before command completion. Fresh direct Bog B startup passes; transition continuity remains unverified/failing.
+Movement, full class/team selection, Zombies round/combat behavior, campaign progression, and SP frontend are not certified.

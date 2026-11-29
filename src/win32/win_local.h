@@ -245,8 +245,9 @@ enum CriticalSection : int
 	CRITSECT_CINEMATIC_TARGET_CHANGE = 0x13,
 	CRITSECT_FX_ALLOC = 0x14,
 	CRITSECT_CBUF = 0x15,
+	CRITSECT_XANIM_ALLOC = 0x16,
 
-	CRITSECT_COUNT = 0x16,
+	CRITSECT_COUNT = 0x17,
 };
 #elif KISAK_SP
 enum CriticalSection : __int32
@@ -328,6 +329,7 @@ void __cdecl Sys_NormalExit();
 void __cdecl Sys_OpenURL(const char *url, int doexit);
 void __cdecl  Sys_Quit();
 void __cdecl Sys_Print(const char *msg);
+BOOL __cdecl Sys_BindUnifiedConsoleStreams();
 char *__cdecl Sys_GetClipboardData();
 int __cdecl Sys_SetClipboardData(const char *text);
 void __cdecl Sys_QueEvent(uint32_t time, sysEventType_t type, int value, int value2, int ptrLength, void *ptr);

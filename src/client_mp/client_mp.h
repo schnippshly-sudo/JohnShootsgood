@@ -14,8 +14,9 @@
 
 struct GfxConfiguration;
 
-#define MAX_PARSE_ENTITIES 4096
+#define MAX_PARSE_ENTITIES 16384
 #define MAX_PARSE_CLIENTS 2048
+#define CLIENT_OBSERVER_CONTEXT_COUNT 2
 static_assert(((MAX_PARSE_ENTITIES) & (MAX_PARSE_ENTITIES - 1)) == 0, "MAX_PARSE_ENTITIES must be power of 2");
 static_assert(((MAX_PARSE_CLIENTS) & (MAX_PARSE_CLIENTS - 1)) == 0, "MAX_PARSE_CLIENTS must be power of 2");
 
@@ -158,7 +159,7 @@ struct clientSession_t // sizeof=0x110
 };
 
 // KISAKTODO this + above should probably be in client_mp?
-struct gclient_s // sizeof=0x3184
+struct gclient_s
 {                                       // ...
     playerState_s ps;
     clientSession_t sess;
@@ -217,6 +218,19 @@ struct gclient_s // sizeof=0x3184
     int32_t hasRadar;
     int32_t lastStand;
     int32_t lastStandTime;
+    // CoD4 campaign playerlinktoabsolute locks the view to an animated tag.
+    // Kept on the server client while playerState_s carries its view angles.
+    bool campaignLinkAnglesLocked;
+    bool campaignLinkRotationMovesEyePos;
+    bool campaignLinkUseTagAnglesForViewAngles;
+    bool campaignPrevLinkAnglesSet;
+    bool campaignLinkDoCollision;
+    float campaignLinkAnglesFrac;
+    float campaignLinkAnglesMinClamp[2];
+    float campaignLinkAnglesMaxClamp[2];
+    float campaignLinkAngles[3];
+    float campaignPrevLinkedInvQuat[4];
+    int32_t groundTiltEntNum;
 };
 
 #define MAX_BASELINES MAX_GENTITIES // Maximum baseline index used by the MP client.
@@ -545,6 +559,9 @@ void __cdecl CL_RequestAuthorization(int localClientNum);
 void __cdecl CL_ForwardToServer_f();
 void __cdecl CL_Setenv_f();
 void __cdecl CL_DisconnectLocalClient(int32_t localClientNum);
+#ifdef KISAK_UNIFIED_RUNTIME
+bool __cdecl CL_ConsumeCampaignFrontendRestoreRequest();
+#endif
 void __cdecl CL_Reconnect_f();
 void __cdecl CL_Vid_Restart_f();
 void __cdecl CL_Snd_Restart_f();
@@ -760,12 +777,12 @@ extern const dvar_t *name;
 extern ping_t cl_pinglist[16];
 
 extern BOOL g_waitingForServer;
-extern bool cl_waitingOnServerToLoadMap[1];
+extern bool cl_waitingOnServerToLoadMap[CLIENT_OBSERVER_CONTEXT_COUNT];
 extern BOOL cl_serverLoadingMap;
 
-extern clientConnection_t clientConnections[STATIC_MAX_LOCAL_CLIENTS];
-extern clientUIActive_t clientUIActives[STATIC_MAX_LOCAL_CLIENTS];
-extern clientActive_t clients[STATIC_MAX_LOCAL_CLIENTS];
+extern clientConnection_t clientConnections[CLIENT_OBSERVER_CONTEXT_COUNT];
+extern clientUIActive_t clientUIActives[CLIENT_OBSERVER_CONTEXT_COUNT];
+extern clientActive_t clients[CLIENT_OBSERVER_CONTEXT_COUNT];
 
 extern clientStatic_t cls;
 
@@ -784,20 +801,20 @@ extern int32_t cl_connectedToPureServer;
 inline clientActive_t *__cdecl CL_GetLocalClientGlobals(int32_t localClientNum)
 {
     iassert(clients);
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT);
 
     return &clients[localClientNum];
 }
 
 inline clientUIActive_t *CL_GetLocalClientUIGlobals(int localClientNum) // line: 1063
 {
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT);
     return &clientUIActives[localClientNum];
 }
 
 inline connstate_t __cdecl CL_GetLocalClientConnectionState(int localClientNum) // line: 1112
 {
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT);
     return clientUIActives[localClientNum].connectionState;
 }
 
@@ -941,7 +958,11 @@ void __cdecl CL_Netchan_PrintProfileStats(int32_t localClientNum, int32_t bPrint
 void __cdecl CL_Netchan_UpdateProfileStats(int32_t localClientNum);
 void __cdecl CL_ProfDraw(int32_t y, char *pszString);
 void __cdecl CL_Netchan_Encode(uint8_t *data, int32_t size);
-void __cdecl CL_Netchan_Decode(uint8_t *data, int32_t size);
+void __cdecl CL_Netchan_Decode(int32_t localClientNum, uint8_t *data, int32_t size);
+bool __cdecl CL_CampaignObserverProcessPacket(netadr_t from, msg_t *msg);
+void __cdecl CL_CampaignObserverReset();
+bool __cdecl CL_IsCampaignSplitScreenEnabled();
+bool __cdecl CL_IsCampaignBotViewActive(int localClientNum);
 
 
 

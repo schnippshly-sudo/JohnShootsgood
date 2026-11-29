@@ -828,6 +828,19 @@ void __cdecl G_Damage(
 #endif
                 if (g_debugDamage->current.enabled)
                     Com_Printf(CON_CHANNEL_SERVER, "target:%i health:%i damage:%i\n", targ->s.number, targ->health, damage);
+                const dvar_s *campaignBotDebug = Dvar_FindVar("iw3_campaign_bot_warfare_debug");
+                const int attackerNum = attacker->s.number;
+                if (actor && attacker->client && attackerNum >= 0 && attackerNum < MAX_CLIENTS
+                    && svs.clients[attackerNum].bIsTestClient
+                    && svs.clients[attackerNum].header.netchan.remoteAddress.type == NA_BOT
+                    && DB_IsIW3CampaignSession() && campaignBotDebug
+                    && campaignBotDebug->type == DVAR_TYPE_BOOL && campaignBotDebug->current.enabled)
+                {
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "IW3 campaign bot damage: attacker=%d target=%d team=%d damage=%d healthBefore=%d healthAfter=%d weapon=%u mod=%d lethal=%d\n",
+                        attackerNum, targ->s.number, targ->sentient ? targ->sentient->eTeam : TEAM_FREE,
+                        damage, targ->health, targ->health - damage, weapon, mod, targ->health - damage <= 0);
+                }
                 targ->health -= damage;
                 G_T4Barrels_OnDamage(targ, attacker, damage, mod);
                 DamageNotify(scr_const.damage, targ, attacker, dir, point, damage, mod, dFlags, modelIndex, partName);
@@ -934,6 +947,339 @@ void __cdecl DamageNotify(
     Scr_AddInt(damage);
     Scr_Notify(targ, notify, DB_IsT4CoopSession() ? 8u : 9u);
 }
+
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+int __cdecl G_CanRadiusDamageFromPos(
+    gentity_s *targ,
+    const float *targetPos,
+    gentity_s *inflictor,
+    const float *centerPos,
+    float radius,
+    float coneAngleCos,
+    const float *coneDirection,
+    float maxHeight,
+    bool useEyeOffset,
+    int contentMask)
+{
+    float halfWidth; // fp27
+    int inflictorNum; // r21
+    sentient_s *sentient; // r3
+    float heightScale; // fp0
+    float halfHeight; // fp13
+    char inCone; // r11
+    const DObj_s *obj; // r3
+    float absMaxs[3];
+    float absMins[3];
+    const float *color; // r29
+    float dest[5][3];
+    float eyeOrigin[3]; // [sp+A0h] [-F0h] BYREF
+
+    halfWidth = 15.0;
+    if ((targ->r.contents & 0x405C0008) == 0)
+    {
+        float pt2D[2];
+        pt2D[0] = (centerPos[2] - targetPos[2]);
+        pt2D[1] = (centerPos[1] - targetPos[1]); // v18
+        if (((pt2D[1] * pt2D[1]) + (((*centerPos - *targetPos) * (*centerPos - *targetPos)) + (pt2D[0] * pt2D[0]))) >= (radius * radius))
+            return 0;
+    }
+
+    if (inflictor)
+        inflictorNum = inflictor->s.number;
+    else
+        inflictorNum = ENTITYNUM_NONE;
+
+    sentient = targ->sentient;
+    if (sentient)
+    {
+        if (targ->client)
+            halfWidth = 8.0;
+
+        //float dx = centerPos[0] - targetPos[0];
+        //float dy = centerPos[1] - targetPos[1];
+        //float dist2D = sqrtf(dx * dx + dy * dy);
+
+        float forward[3];
+        forward[0] = centerPos[0] - targetPos[0];
+        forward[1] = centerPos[1] - targetPos[1];
+        forward[2] = 0.0f;
+
+        Vec3Normalize(forward);
+
+
+        if (maxHeight == 0.0)
+        {
+            Sentient_GetEyePosition(sentient, eyeOrigin);
+            heightScale = 0.5;
+            halfHeight = ((eyeOrigin[2] - targ->r.currentOrigin[2]) * 0.5f);
+        }
+        else
+        {
+            iassert(!useEyeOffset);
+            heightScale = 0.5;
+            halfHeight = (float)((float)maxHeight * (float)0.5);
+        }
+
+        dest[0][0] = targetPos[0];
+        if (useEyeOffset)
+        {
+            dest[0][0] = ((targetPos[0] + eyeOrigin[0]) * heightScale);
+            dest[0][1] = ((targetPos[1] + eyeOrigin[1]) * heightScale); //v32
+            dest[0][2] = ((targetPos[2] + eyeOrigin[2]) * heightScale); //v33
+        }
+        else
+        {
+            dest[0][1] = targetPos[1];
+            dest[0][2] = (targetPos[2] + halfHeight);
+        }
+
+        dest[1][0] = halfWidth * (-forward[1]) + dest[0][0];
+        dest[1][1] = halfWidth * forward[0] + dest[0][1];
+        dest[1][2] = halfWidth * forward[2] + dest[0][2];
+        dest[1][2] += halfHeight;
+
+        dest[2][0] = dest[1][0];
+        dest[2][1] = dest[1][1];
+        dest[2][2] = (halfWidth * forward[2]) + dest[0][2];
+        dest[2][2] -= halfHeight;
+
+        dest[3][0] = -halfWidth * -forward[1];
+        dest[3][1] = -halfWidth * forward[0] + dest[0][1];
+        dest[3][2] = -halfWidth * forward[2] + dest[0][2];
+        dest[3][2] += halfHeight;
+
+        dest[4][0] = dest[3][0];
+        dest[4][1] = dest[3][1];
+        dest[4][2] = -halfWidth * forward[2] + dest[0][2];
+        dest[4][2] -= halfHeight;
+
+        if (radius_damage_debug->current.enabled)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                bool success = true;
+                const float *color = colorWhite;
+
+                float dir[3];
+
+                if (coneAngleCos != -1.0f && coneDirection)
+                {
+                    dir[0] = dest[i][0] - centerPos[0];
+                    dir[1] = dest[i][1] - centerPos[1];
+                    dir[2] = dest[i][2] - centerPos[2];
+
+                    Vec3Normalize(dir);
+                    float dist = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+                    if (dist > 0.0001f)
+                    {
+                        float dot = (dir[0] * coneDirection[0] + dir[1] * coneDirection[1] + dir[2] * coneDirection[2]) / dist;
+                        if (dot < coneAngleCos)
+                        {
+                            success = false;
+                            color = colorOrange;
+                        }
+                    }
+                }
+
+                if (success && !G_LocationalTracePassed(const_cast<float *>(centerPos), dest[i], targ->s.number, inflictorNum, contentMask, 0))
+                {
+                    color = colorRed;
+                }
+
+                G_DebugLineWithDuration(centerPos, dest[i], color, 1, 200);
+            }
+        }
+
+        int hits = 0;
+        for (int i = 0; i < 5; ++i)
+        {
+            bool withinCone = true;
+
+            if (coneAngleCos != -1.0f && coneDirection)
+            {
+                float dx = dest[i][0] - centerPos[0];
+                float dy = dest[i][1] - centerPos[1];
+                float dz = dest[i][2] - centerPos[2];
+
+                float len = sqrtf(dx * dx + dy * dy + dz * dz);
+
+                if (len > 0.0001f)
+                {
+                    float invLen = 1.0f / len;
+
+                    float dot =
+                        coneDirection[0] * dx * invLen +
+                        coneDirection[1] * dy * invLen +
+                        coneDirection[2] * dz * invLen;
+
+                    if (dot < coneAngleCos)
+                        withinCone = false;
+                }
+                else
+                {
+                    withinCone = false;
+                }
+            }
+
+            if (withinCone && G_LocationalTracePassed(const_cast<float *>(centerPos), dest[i], targ->s.number, inflictorNum, contentMask, 0)) {
+                hits = 1;
+                break;
+            }
+        }
+
+        if (!hits)
+            return 0;
+    }
+    else
+    {
+        if (targ->classname == scr_const.script_model && targ->model)
+        {
+            obj = Com_GetServerDObj(targ->s.number);
+            DObjPhysicsGetBounds(obj, absMins, absMaxs);
+            //G_EntityCentroidWithBounds(targ, v116, v108, &v93);
+            G_EntityCentroidWithBounds(targ, absMins, absMaxs, dest[0]);
+            absMaxs[0] += targ->r.currentOrigin[0];
+            absMaxs[1] += targ->r.currentOrigin[1];
+            absMaxs[2] += targ->r.currentOrigin[2];
+        }
+        else
+        {
+            //G_EntityCentroid(targ, &v93);
+            G_EntityCentroid(targ, dest[0]);
+            absMaxs[0] = targ->r.absmax[0];
+            absMaxs[1] = targ->r.absmax[1];
+            absMaxs[2] = targ->r.absmax[2];
+        }
+
+
+        float v0[3];
+        float v1[3];
+
+        v0[0] = centerPos[0] - dest[0][0];
+        v0[1] = centerPos[1] - dest[0][1];
+        v0[2] = centerPos[2] - dest[0][2];
+
+        Vec3Normalize(v0);
+
+        if (((v0[0] * v0[0]) + (v0[1] * v0[1])) < 0.001f)
+        {
+            v0[0] = 1.0f;
+            v0[1] = 0.0f;
+            v0[2] = 0.0f;
+        }
+
+        v1[0] = -v0[1];
+        v1[1] = v0[0];
+        v1[2] = 0.0f;
+
+        float up[3];
+
+        Vec3Normalize(v1);
+        Vec3Cross(v0, v1, up);
+
+        float centerToCorner[3];
+
+        centerToCorner[0] = absMaxs[0] - dest[0][0];
+        centerToCorner[1] = absMaxs[1] - dest[0][1];
+        centerToCorner[2] = absMaxs[2] - dest[0][2];
+
+        float radiusRight = (-(v1[1] * (absMaxs[1] - dest[0][1]))) + (-(v1[0] * (absMaxs[0] - dest[0][0])));
+        float radiusUp = ((-(up[0] * (float)(absMaxs[0] - dest[0][0])))
+            + (-(up[1] * (float)(absMaxs[1] - dest[0][1]))))
+            + (-(up[2] * (float)(absMaxs[2] - dest[0][2])));
+
+
+        v1[0] = radiusRight * v1[0];
+        v1[1] = radiusRight * v1[1];
+        v1[2] = radiusRight * v1[2];
+        up[0] = radiusUp * up[0];
+        up[1] = radiusUp * up[1];
+        up[2] = radiusUp * up[2];
+        dest[1][0] = (float)(dest[0][0] + v1[0]) + up[0];
+        dest[1][1] = (float)(dest[0][1] + v1[1]) + up[1];
+        dest[1][2] = (float)(dest[0][2] + v1[2]) + up[2];
+        dest[2][0] = (float)(-1.0 * v1[0]) + dest[0][0];
+        dest[2][1] = (float)(-1.0 * v1[1]) + dest[0][1];
+        dest[2][2] = (float)(-1.0 * v1[2]) + dest[0][2];
+        dest[2][0] = dest[2][0] + up[0];
+        dest[2][1] = dest[2][1] + up[1];
+        dest[2][2] = dest[2][2] + up[2];
+        dest[3][0] = (float)(-1.0 * up[0]) + (float)(dest[0][0] + v1[0]);
+        dest[3][1] = (float)(-1.0 * up[1]) + (float)(dest[0][1] + v1[1]);
+        dest[3][2] = (float)(-1.0 * up[2]) + (float)(dest[0][2] + v1[2]);
+        dest[4][0] = (float)(-1.0 * v1[0]) + dest[0][0];
+        dest[4][1] = (float)(-1.0 * v1[1]) + dest[0][1];
+        dest[4][2] = (float)(-1.0 * v1[2]) + dest[0][2];
+        dest[4][0] = (float)(-1.0 * up[0]) + dest[4][0];
+        dest[4][1] = (float)(-1.0 * up[1]) + dest[4][1];
+        dest[4][2] = (float)(-1.0 * up[2]) + dest[4][2];
+
+        if (radius_damage_debug->current.enabled)
+        {
+            for (int i = 0; i < 5; i++)
+            {
+                bool success = true;
+                color = colorWhite;
+
+                if (coneAngleCos != -1.0)
+                {
+                    if (coneDirection)
+                    {
+                        float pt[3];
+                        pt[0] = dest[i][0] - *centerPos;
+                        pt[1] = dest[i][1] - centerPos[1];
+                        pt[2] = dest[i][2] - centerPos[2];
+                        Vec3Normalize(pt);
+                        if (coneAngleCos > (((pt[0] * coneDirection[0]) + (pt[1] * coneDirection[1])) + (pt[2] * coneDirection[2])))
+                        {
+                            success = false;
+                            color = colorOrange;
+                        }
+                    }
+                }
+
+                if (success && !G_LocationalTracePassed(const_cast<float *>(centerPos), dest[i], targ->s.number, inflictorNum, contentMask, 0))
+                    color = colorRed;
+
+                G_DebugLineWithDuration(centerPos, dest[i], color, 1, 200);
+            }
+        }
+
+        for (int i = 0; i < 5; i++)
+        {
+            if (coneAngleCos == -1.0 || !coneDirection)
+            {
+                if (G_LocationalTracePassed(const_cast<float *>(centerPos), dest[i], targ->s.number, inflictorNum, contentMask, 0))
+                    return 1;
+            }
+            else
+            {
+                float dx = dest[i][0] - centerPos[0];
+                float dy = dest[i][1] - centerPos[1];
+                float dz = dest[i][2] - centerPos[2];
+
+                float len = sqrtf(dx * dx + dy * dy + dz * dz);
+                float invLen = (len > 0.0001f) ? (1.0f / len) : 0.0f;
+
+                float dot = coneDirection[0] * (dx * invLen) +
+                            coneDirection[1] * (dy * invLen) +
+                            coneDirection[2] * (dz * invLen);
+
+                if (dot >= coneAngleCos)
+                {
+                    if (G_LocationalTracePassed(const_cast<float *>(centerPos), dest[i], targ->s.number, inflictorNum, contentMask, 0))
+                        return 1;
+                }
+            }
+        }
+
+        return 0; // i > 5
+    }
+
+    return 1;
+}
+
+#endif
 
 double __cdecl CanDamage(
     gentity_s *targ,

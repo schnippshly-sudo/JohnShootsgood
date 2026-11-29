@@ -1,0 +1,15 @@
+{
+  "destination_family": "iw3_sp_actor",
+  "target_skeleton_export": "../../../../../Research/CharacterCompatibilityIW3/deployed-sp-actor-zone/iw3_campaign_sp_actor_models/model_export/body_complete_sp_usmc_zach_lod0.xmodel_export",
+  "canonical_bone_names_export": "D:/SteamLibrary/steamapps/common/Call of Duty 4/model_export/base_character/base_character.XMODEL_EXPORT",
+  "gdt_type": "animated",
+  "allow_parent_fallback": true,
+  "lod_distances": [300, 500, 1200, 1000000],
+  "collision_lod": "None",
+  "hit_box_model": "base_character\\multiPlayer_HitBoxModelChar.XMODEL_EXPORT",
+  "bone_controllers": [],
+  "bone_stabilizers": [],
+  "physics_preset": "",
+  "material_path_prefix_map": {"mc/": ""},
+  "zone_name": "iw3_xmodel_compatibility"
+}

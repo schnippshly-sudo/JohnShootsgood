@@ -89,5 +89,8 @@ void __cdecl Cmd_AI_Name(
                 char *szName,
                 int bInvertSelection);
 void __cdecl GScr_AddFieldsForActor();
+void GScr_ReAddActorMaxHealthField();
 void __cdecl Scr_SetActorField(actor_s *actor, unsigned int offset);
 void __cdecl Scr_GetActorField(actor_s *actor, unsigned int offset);
+int __cdecl Scr_SetActorEntityFieldFallback(gentity_s *ent, unsigned int offset);
+int __cdecl Scr_GetActorEntityFieldFallback(gentity_s *ent, unsigned int offset);

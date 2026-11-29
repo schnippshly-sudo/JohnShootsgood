@@ -499,9 +499,9 @@ uint32_t  GetNewVariableIndexInternal2(uint32_t parentId, uint32_t name, uint32_
 uint32_t  GetNewVariableIndexReverseInternal2(uint32_t parentId, uint32_t name, uint32_t index);
 uint32_t  GetNewVariableIndexInternal(uint32_t parentId, uint32_t name);
 uint32_t  GetNewVariableIndexReverseInternal(uint32_t parentId, uint32_t name);
-void  MakeVariableExternal(uint32_t index, VariableValueInternal* parentValue);
+uint32_t MakeVariableExternal(uint32_t index, VariableValueInternal* parentValue);
 void  FreeChildValue(uint32_t parentId, uint32_t id);
-void  ClearObjectInternal(uint32_t parentId);
+void  ClearObjectInternal(uint32_t parentId, const char *context);
 uint32_t  GetNewArrayVariableIndex(uint32_t parentId, uint32_t unsignedValue);
 void  RemoveArrayVariable(uint32_t parentId, uint32_t unsignedValue);
 void  CopyArray(uint32_t parentId, uint32_t newParentId);

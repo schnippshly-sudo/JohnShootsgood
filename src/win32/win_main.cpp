@@ -365,6 +365,11 @@ void Sys_Error(const char *error, ...)
 	tagMSG Msg; // [esp+4h] [ebp-1024h] BYREF
 	char string[4100]; // [esp+20h] [ebp-1008h] BYREF
 	va_list va; // [esp+1034h] [ebp+Ch] BYREF
+#ifdef KISAK_UNIFIED_RUNTIME
+	constexpr int fatalExitCode = 1;
+#else
+	constexpr int fatalExitCode = 0;
+#endif
 
 	va_start(va, error);
 	Sys_EnterCriticalSection(CRITSECT_COM_ERROR);
@@ -372,6 +377,8 @@ void Sys_Error(const char *error, ...)
 	com_errorEntered = 1;
 	Sys_SuspendOtherThreads();
 	vsnprintf_s(string, 0x1000u, error, va);
+	Com_PrintError(CON_CHANNEL_SYSTEM, "FATAL ERROR: %s\n", string);
+	Com_FlushLogFile(true);
 	
 	// random gamma crap we don't care about
 	// FixWindowsDesktop();
@@ -394,12 +401,12 @@ void Sys_Error(const char *error, ...)
 				TranslateMessage(&Msg);
 				DispatchMessageA(&Msg);
 			}
-			exit(0);
+			exit(fatalExitCode);
 		}
 	}
 
 	Sys_SetErrorText(string);
-	exit(0);
+	exit(fatalExitCode);
 }
 
 void __cdecl Sys_OpenURL(const char *url, int doexit)
@@ -471,6 +478,38 @@ void __cdecl  Sys_Quit()
 void __cdecl Sys_Print(const char *msg)
 {
 	Conbuf_AppendTextInMainThread(msg);
+#ifdef KISAK_UNIFIED_RUNTIME
+	// The selectable unified host console is the live engine console for both
+	// interactive and background sessions. Keep it independent of renderer work.
+	if (msg && *msg)
+	{
+		fwrite(msg, 1, strlen(msg), stdout);
+		fflush(stdout);
+	}
+#endif
+}
+
+BOOL __cdecl Sys_BindUnifiedConsoleStreams()
+{
+	if (!GetConsoleWindow())
+		return FALSE;
+
+	FILE *consoleInput = nullptr;
+	FILE *consoleOutput = nullptr;
+	FILE *consoleError = nullptr;
+	if (freopen_s(&consoleInput, "CONIN$", "r", stdin) != 0 || !consoleInput)
+		return FALSE;
+	if (freopen_s(&consoleOutput, "CONOUT$", "w", stdout) != 0 || !consoleOutput)
+		return FALSE;
+	if (freopen_s(&consoleError, "CONOUT$", "w", stderr) != 0 || !consoleError)
+		return FALSE;
+
+	// This function runs inside the MP runtime DLL, whose dynamic CRT is not
+	// the host executable's static CRT. Rebind the DLL's streams after the host
+	// has allocated the console so Com_PrintMessage and diagnostics target it.
+	setvbuf(stderr, nullptr, _IONBF, 0);
+	return GetStdHandle(STD_OUTPUT_HANDLE) != INVALID_HANDLE_VALUE &&
+		GetStdHandle(STD_ERROR_HANDLE) != INVALID_HANDLE_VALUE;
 }
 
 char *__cdecl Sys_GetClipboardData()
@@ -723,7 +762,11 @@ void __cdecl Sys_ShowSplashWindow()
 {
 	if (g_splashWnd)
 	{
-		ShowWindow(g_splashWnd, 5);
+		// The splash is visible during early startup, before unified_host has
+		// parsed --background-automation. Showing it with SW_SHOW would activate
+		// the game and steal focus even though the eventual render window is
+		// correctly created as a non-activating background window.
+		ShowWindow(g_splashWnd, SW_SHOWNOACTIVATE);
 		UpdateWindow(g_splashWnd);
 	}
 }
@@ -779,7 +822,7 @@ int __cdecl Sys_SystemMemoryMB()
 			if (MessageBoxA(v2, v4, v6, 0x34u) != 6)
 			{
 				Sys_NormalExit();
-				exit(0);
+			exit(0);
 			}
 		}
 		v7 = (double)status.dwTotalPhys * 0.00000095367431640625;
@@ -830,12 +873,18 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 	AllocConsole();
 
 	SetConsoleTitleA("KisakCOD");
+	// Background mode avoids stealing activation; it must not hide the live log
+	// window. Show it without activating it so output remains inspectable.
+	if (HWND consoleWindow = GetConsoleWindow())
+		ShowWindow(consoleWindow, SW_SHOWNOACTIVATE);
 	DeleteMenu(GetSystemMenu(GetConsoleWindow(), FALSE), SC_CLOSE, MF_BYCOMMAND);
 
 	SetConsoleMode(GetStdHandle(STD_OUTPUT_HANDLE),
 		ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT |
 		ENABLE_VIRTUAL_TERMINAL_PROCESSING | DISABLE_NEWLINE_AUTO_RETURN |
 		ENABLE_LVB_GRID_WORLDWIDE);
+	SetConsoleMode(GetStdHandle(STD_INPUT_HANDLE),
+		ENABLE_PROCESSED_INPUT | ENABLE_EXTENDED_FLAGS | ENABLE_QUICK_EDIT_MODE);
 
 	SetConsoleCtrlHandler(nullptr, true);
 
@@ -898,7 +947,8 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 			//	Com_SetErrorMessage("MPUI_NOPUNKBUSTER");
 			//}
 
-			SetFocus(g_wv.hWnd);
+			if (!UnifiedRuntime_IsBackgroundAutomation())
+				SetFocus(g_wv.hWnd);
 
 			// main game loop
 			while (1) {

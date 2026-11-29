@@ -23,21 +23,23 @@ await builder.Build().RunAsync();
 [McpServerToolType]
 public static class GameControlTools
 {
-    [McpServerTool(Name = "game_launch", ReadOnly = false, Destructive = false), Description("Launch one MCP-owned background graphical test instance from the development build. It uses non-activating window mode and an isolated home folder; it never attaches ownership to a manually started game.")]
+    [McpServerTool(Name = "game_launch", ReadOnly = false, Destructive = false), Description("Launch one MCP-owned development game instance in a visible, interactive foreground window by default. Set background_automation=true only for automated testing that must not take focus. Uses an isolated home folder; never attaches ownership to a manually started game.")]
     public static Task<string> GameLaunch(
         [Description("Absolute path to the development KisakCOD-Unified.exe under Build\\JohnShootsgood; actor-release is rejected.")] string executable_path,
         [Description("Initial engine map, such as nazi_zombie_prototype or mp_crash.")] string map,
         [Description("Absolute CoD4 retail content root.")] string cod4_root,
         [Description("Absolute World at War retail content root.")] string waw_root,
         [Description("Expected active gameplay runtime DLL name. Unified builds use KisakCOD-MpRuntime.dll only.")] string expected_runtime_dll = "KisakCOD-MpRuntime.dll",
-        [Description("Optional windowed render mode such as 1280x720; it must exist on the active display adapter.")] string? resolution = null)
-        => GameProcessManager.LaunchAsync(executable_path, map, cod4_root, waw_root, expected_runtime_dll, resolution);
+        [Description("Optional windowed render mode such as 1280x720; it must exist on the active display adapter.")] string? resolution = null,
+        [Description("Opt in to visible but unfocused, non-interactive background automation. False by default so the game opens ready to play.")] bool background_automation = false,
+        [Description("Optional existing persistent home path. Omit to use the default isolated MCP session home.")] string? home_path = null)
+        => GameProcessManager.LaunchAsync(executable_path, map, cod4_root, waw_root, expected_runtime_dll, resolution, background_automation, home_path);
 
     [McpServerTool(Name = "game_shutdown", ReadOnly = false, Destructive = true), Description("Gracefully stop only an MCP-owned background game session identified by its unguessable session ID. If it does not exit, terminate only that verified owned process after a bounded wait.")]
     public static Task<string> GameShutdown([Description("Session ID returned by game_launch.")] string session_id)
         => GameProcessManager.ShutdownAsync(session_id);
 
-    [McpServerTool(Name = "game_crash_report", ReadOnly = true), Description("Inspect the exit state and bounded artifacts of an MCP-owned test session without targeting any other process.")]
+    [McpServerTool(Name = "game_crash_report", ReadOnly = true), Description("Inspect exit state, persistent native exception reports, minidumps, symbolized stacks, and crash-session logs for an MCP-owned test session.")]
     public static Task<string> GameCrashReport([Description("Session ID returned by game_launch.")] string session_id)
         => GameProcessManager.CrashReportAsync(session_id);
 
@@ -75,14 +77,14 @@ public static class GameControlTools
         return GameBridge.RequestAsync("command\t" + command, process_id);
     }
 
-    [McpServerTool(Name = "game_logs", ReadOnly = true), Description("Read a bounded slice of the active game's console log. The returned cursor can be passed back to read only newer output.")]
-    public static Task<string> GameLogs([Description("Byte cursor from a previous result; omit or use 0 to retrieve recent lines.")] long cursor = 0,
+    [McpServerTool(Name = "game_logs", ReadOnly = true), Description("Read a page from the persistent session console log when available; continue with the returned byte cursor until truncated is false. Falls back to the live in-memory log ring for non-owned processes.")]
+    public static Task<string> GameLogs([Description("Byte cursor from a previous result; use 0 to read from the beginning of the persisted session log.")] long cursor = 0,
         [Description("Maximum number of lines, from 1 to 200.")] int line_limit = 100,
         [Description("Optional PID when more than one game process is running.")] int? process_id = null)
     {
         if (cursor < 0 || line_limit is < 1 or > 200)
             return Task.FromResult("{\"error\":\"cursor must be nonnegative and line_limit must be between 1 and 200\"}");
-        return GameBridge.RequestAsync($"logs\t{cursor}\t{line_limit}", process_id);
+        return GameProcessManager.ReadLogsAsync(cursor, line_limit, process_id);
     }
 
     [McpServerTool(Name = "game_capture", ReadOnly = true), Description("Capture the current fully composed game backbuffer on the D3D9 render thread and return the current pixels as an inspectable PNG image. Requires an MCP-owned background session.")]
@@ -408,9 +410,12 @@ internal static class GameProcessManager
     private const string BuildRoot = @"C:\CODmashup\Build\JohnShootsgood";
     private const string SessionRoot = @"C:\CODmashup\Build\JohnShootsgood\mcp-sessions";
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, OwnedSession> Sessions = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, PersistedSession> PersistedSessions = new(StringComparer.OrdinalIgnoreCase);
+
+    static GameProcessManager() => RecoverOwnedSessions();
 
     public static async Task<string> LaunchAsync(string executablePath, string map, string cod4Root,
-        string wawRoot, string expectedRuntimeDll, string? resolution)
+        string wawRoot, string expectedRuntimeDll, string? resolution, bool backgroundAutomation, string? requestedHomePath)
     {
         try
         {
@@ -441,7 +446,12 @@ internal static class GameProcessManager
             var sessionId = Guid.NewGuid().ToString("D");
             var sessionToken = sessionId;
             var sessionDir = Path.Combine(SessionRoot, sessionId);
-            var home = Path.Combine(sessionDir, "home");
+            var isolatedHome = Path.Combine(sessionDir, "home");
+            var persistentHome = Path.GetFullPath(Path.Combine(BuildRoot, "unified", "mp-only-20261122", "home"));
+            var home = string.IsNullOrWhiteSpace(requestedHomePath) ? isolatedHome : Path.GetFullPath(requestedHomePath);
+            if (!string.Equals(home, isolatedHome, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(home, persistentHome, StringComparison.OrdinalIgnoreCase))
+                return JsonSerializer.Serialize(new { launched = false, error = "home_path may select only the current mp-only-20261122 persistent home; omit it to use an isolated session home." });
             var logs = Path.Combine(sessionDir, "logs");
             Directory.CreateDirectory(home);
             Directory.CreateDirectory(logs);
@@ -450,11 +460,19 @@ internal static class GameProcessManager
                 WorkingDirectory = cod4,
                 UseShellExecute = false,
                 CreateNoWindow = false,
-                WindowStyle = ProcessWindowStyle.Normal
+                // Background automation uses the runtime's SW_SHOWNOACTIVATE
+                // path to reveal the game and console. A normal startup show
+                // command can activate a top-level window before that path is
+                // initialized, despite the runtime's no-activate window style.
+                WindowStyle = backgroundAutomation ? ProcessWindowStyle.Hidden : ProcessWindowStyle.Normal
             };
-            start.ArgumentList.Add("--background-automation");
-            start.ArgumentList.Add("--mcp-session");
-            start.ArgumentList.Add(sessionToken);
+            start.Environment["KISAK_CRASH_DIRECTORY"] = logs;
+            if (backgroundAutomation)
+            {
+                start.ArgumentList.Add("--background-automation");
+                start.ArgumentList.Add("--mcp-session");
+                start.ArgumentList.Add(sessionToken);
+            }
             start.ArgumentList.Add("--basepath");
             start.ArgumentList.Add(cod4);
             start.ArgumentList.Add("--wawpath");
@@ -470,7 +488,7 @@ internal static class GameProcessManager
             var process = Process.Start(start);
             if (process is null)
                 return JsonSerializer.Serialize(new { launched = false, error = "Windows did not create the game process." });
-            var record = new OwnedSession(sessionId, sessionToken, process, Path.GetFullPath(exe), process.StartTime.ToUniversalTime(), sessionDir, expectedRuntimeDll, runtimeIdentity, map);
+            var record = new OwnedSession(sessionId, sessionToken, process, Path.GetFullPath(exe), process.StartTime.ToUniversalTime(), sessionDir, expectedRuntimeDll, runtimeIdentity, map, backgroundAutomation);
             Sessions[sessionId] = record;
             process.Exited += (_, _) => RecordProcessExit(record);
             process.EnableRaisingEvents = true;
@@ -529,6 +547,7 @@ internal static class GameProcessManager
                 homePath = home,
                 loggingDirectory = logs,
                 initialMap = map,
+                backgroundAutomation,
                 initialMapCommandId,
                 initialMapCommand,
                 initialMapCommandWait,
@@ -584,9 +603,19 @@ internal static class GameProcessManager
             if (!VerifyIdentity(session))
                 return JsonSerializer.Serialize(new { shutdown = false, graceful = false, processId = session.Process.Id, sessionId, error = "Owned process identity no longer matches; no shutdown signal or termination was sent." });
             session.ShutdownRequested = true;
-            var response = await GameBridge.RequestAsync("shutdown\t" + session.Token, session.Process.Id);
-            using var parsed = JsonDocument.Parse(response);
-            var accepted = parsed.RootElement.TryGetProperty("accepted", out var acceptedValue) && acceptedValue.GetBoolean();
+            string response;
+            bool accepted;
+            if (session.BackgroundAutomation)
+            {
+                response = await GameBridge.RequestAsync("shutdown\t" + session.Token, session.Process.Id);
+                using var parsed = JsonDocument.Parse(response);
+                accepted = parsed.RootElement.TryGetProperty("accepted", out var acceptedValue) && acceptedValue.GetBoolean();
+            }
+            else
+            {
+                accepted = session.Process.CloseMainWindow();
+                response = JsonSerializer.Serialize(new { accepted, method = "CloseMainWindow" });
+            }
             if (accepted)
             {
                 try { await session.Process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(10)); }
@@ -610,12 +639,24 @@ internal static class GameProcessManager
 
     public static Task<string> CrashReportAsync(string sessionId)
     {
-        if (string.IsNullOrWhiteSpace(sessionId) || !Sessions.TryGetValue(sessionId, out var session))
+        if (string.IsNullOrWhiteSpace(sessionId))
             return Task.FromResult("{\"available\":false,\"error\":\"session_id is not owned by this MCP helper.\"}");
-        RefreshExitState(session);
-        var runtimeLogPath = Path.Combine(session.SessionDirectory, "home", "unified_runtime.log");
-        var exitReportPath = Path.Combine(session.SessionDirectory, "exit_report.json");
-        var artifactDirectory = Path.Combine(session.SessionDirectory, "logs");
+        PersistedSession? reportSession = null;
+        if (Sessions.TryGetValue(sessionId, out var session))
+        {
+            RefreshExitState(session);
+            reportSession = ToPersistedSession(session);
+        }
+        else if (!PersistedSessions.TryGetValue(sessionId, out reportSession) &&
+                 !TryReadPersistedSession(sessionId, out reportSession))
+        {
+            return Task.FromResult("{\"available\":false,\"error\":\"session_id is not owned by this MCP helper.\"}");
+        }
+        var resolvedSession = reportSession!;
+        PersistedSessions[resolvedSession.Id] = resolvedSession;
+        var runtimeLogPath = Path.Combine(resolvedSession.SessionDirectory, "home", "unified_runtime.log");
+        var exitReportPath = Path.Combine(resolvedSession.SessionDirectory, "exit_report.json");
+        var artifactDirectory = Path.Combine(resolvedSession.SessionDirectory, "logs");
         var dumps = Directory.Exists(artifactDirectory)
             ? Directory.EnumerateFiles(artifactDirectory, "*.*", SearchOption.TopDirectoryOnly)
                 .Where(path => Path.GetExtension(path).Equals(".dmp", StringComparison.OrdinalIgnoreCase) ||
@@ -623,33 +664,155 @@ internal static class GameProcessManager
                 .Select(path => new { path, length = new FileInfo(path).Length, lastWriteTimeUtc = File.GetLastWriteTimeUtc(path) })
                 .ToArray()
             : Array.Empty<object>();
-        var logLines = File.Exists(runtimeLogPath) ? File.ReadLines(runtimeLogPath).TakeLast(100).ToArray() : Array.Empty<string>();
+        var crashReports = Directory.Exists(artifactDirectory)
+            ? Directory.EnumerateFiles(artifactDirectory, "crash-*.json", SearchOption.TopDirectoryOnly)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .Select(path => new { path, report = ReadJsonArtifact(path) })
+                .ToArray()
+            : Array.Empty<object>();
+        var consoleLogPath = FindPersistentConsoleLog(resolvedSession.SessionDirectory);
+        var logLines = ReadLastLinesShared(runtimeLogPath, 100);
         return Task.FromResult(JsonSerializer.Serialize(new
         {
             available = true,
-            sessionId,
-            processId = session.Process.Id,
-            executablePath = session.ExecutablePath,
-            processStartTimeUtc = session.StartTimeUtc,
-            initialMap = session.Map,
-            processExited = session.Process.HasExited,
-            exitCode = session.ExitCode,
-            exitedAtUtc = session.ExitedAtUtc,
-            exitClassification = session.Process.HasExited
-                ? session.ShutdownRequested ? "mcp_requested_shutdown" : session.ExitCode == 0 ? "unrequested_exit_zero_status" : "abnormal_nonzero_exit"
+            sessionId = resolvedSession.Id,
+            processId = resolvedSession.ProcessId,
+            executablePath = resolvedSession.ExecutablePath,
+            processStartTimeUtc = resolvedSession.StartTimeUtc,
+            initialMap = resolvedSession.Map,
+            processExited = resolvedSession.ProcessExited,
+            exitCode = resolvedSession.ExitCode,
+            exitedAtUtc = resolvedSession.ExitedAtUtc,
+            exitClassification = resolvedSession.ProcessExited
+                ? resolvedSession.ShutdownRequested ? "mcp_requested_shutdown" : resolvedSession.ExitCode == 0 ? "unrequested_exit_zero_status" : resolvedSession.ExitCode is null ? "unrequested_exit_details_unavailable" : "abnormal_nonzero_exit"
                 : "still_running",
-            lastKnownStatus = session.LastKnownStatus,
+            lastKnownStatus = resolvedSession.LastKnownStatus,
             runtimeLogPath,
             recentRuntimeLogLines = logLines,
             crashArtifactDirectory = artifactDirectory,
+            nativeCrashReports = crashReports,
             minidumps = dumps,
-            minidumpCollectionConfigured = false,
-            faultingModule = (string?)null,
-            exceptionCode = (string?)null,
-            faultAddress = (string?)null,
-            symbolizationStatus = "unavailable_without_a_matching_minidump",
+            minidumpCollectionConfigured = true,
+            completeConsoleLogAvailable = consoleLogPath is not null,
+            consoleLogPath,
+            consoleLogBytes = consoleLogPath is not null ? new FileInfo(consoleLogPath).Length : (long?)null,
+            symbolizationStatus = crashReports.Length > 0 ? "native_exception_stack_saved; source lines require matching Release PDBs" : "no_unhandled_native_exception_report",
             exitReportPath = File.Exists(exitReportPath) ? exitReportPath : null
         }));
+    }
+
+    public static async Task<string> ReadLogsAsync(long cursor, int lineLimit, int? processId)
+    {
+        var matchingSessions = Sessions.Values
+            .Where(session => processId is null || session.Process.Id == processId.Value)
+            .Where(session => !session.Process.HasExited || processId is not null)
+            .ToArray();
+        if (matchingSessions.Length == 1)
+        {
+            var consolePath = FindPersistentConsoleLog(matchingSessions[0].SessionDirectory);
+            if (consolePath is not null)
+                return await ReadPersistentLogChunkAsync(consolePath, cursor, lineLimit);
+        }
+        if (processId is not null)
+        {
+            var recovered = PersistedSessions.Values.Where(session => session.ProcessId == processId.Value).ToArray();
+            if (recovered.Length == 1)
+            {
+                var consolePath = FindPersistentConsoleLog(recovered[0].SessionDirectory);
+                if (consolePath is not null)
+                    return await ReadPersistentLogChunkAsync(consolePath, cursor, lineLimit);
+            }
+        }
+        return await GameBridge.RequestAsync($"logs\t{cursor}\t{lineLimit}", processId);
+    }
+
+    private static string? FindPersistentConsoleLog(string sessionDirectory)
+    {
+        var home = Path.Combine(sessionDirectory, "home");
+        if (!Directory.Exists(home))
+            return null;
+        try
+        {
+            return Directory.EnumerateFiles(home, "console_mp.log", SearchOption.AllDirectories)
+                .OrderByDescending(File.GetLastWriteTimeUtc)
+                .FirstOrDefault();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    private static string[] ReadLastLinesShared(string path, int lineLimit)
+    {
+        if (!File.Exists(path))
+            return Array.Empty<string>();
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.SequentialScan);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            var lines = new Queue<string>(lineLimit);
+            while (reader.ReadLine() is { } line)
+            {
+                if (lines.Count == lineLimit)
+                    lines.Dequeue();
+                lines.Enqueue(line);
+            }
+            return lines.ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    private static async Task<string> ReadPersistentLogChunkAsync(string path, long cursor, int lineLimit)
+    {
+        try
+        {
+            await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (cursor > stream.Length)
+                return JsonSerializer.Serialize(new { cursor = stream.Length, truncated = false, source = path, error = "cursor is past the current session log length" });
+            stream.Position = cursor;
+            using var bytes = new MemoryStream();
+            var lineCount = 0;
+            while (stream.Position < stream.Length && lineCount < lineLimit && bytes.Length < 65536)
+            {
+                var value = stream.ReadByte();
+                if (value < 0)
+                    break;
+                bytes.WriteByte((byte)value);
+                if (value == '\n') lineCount++;
+            }
+            var nextCursor = stream.Position;
+            return JsonSerializer.Serialize(new
+            {
+                cursor = nextCursor,
+                truncated = nextCursor < stream.Length,
+                source = path,
+                completeLogBytes = stream.Length,
+                text = Encoding.UTF8.GetString(bytes.ToArray())
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return JsonSerializer.Serialize(new { cursor, truncated = false, source = path, error = ex.Message });
+        }
+    }
+
+    private static JsonElement? ReadJsonArtifact(string path)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            return document.RootElement.Clone();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
     }
 
     public static void RecordStatus(int processId, string statusJson)
@@ -697,14 +860,23 @@ internal static class GameProcessManager
                 lastKnownStatus = session.LastKnownStatus,
                 runtimeLogPath = Path.Combine(session.SessionDirectory, "home", "unified_runtime.log"),
                 crashArtifactDirectory = Path.Combine(session.SessionDirectory, "logs"),
-                minidumpCollectionConfigured = false
+                minidumpCollectionConfigured = true
             });
-            File.WriteAllText(reportPath, report);
+            WriteDurableTextFile(reportPath, report);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)
         {
             // Keep the MCP helper alive if an exit report cannot be persisted.
         }
+    }
+
+    private static void WriteDurableTextFile(string path, string contents)
+    {
+        var bytes = Encoding.UTF8.GetBytes(contents);
+        using var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read,
+            4096, FileOptions.WriteThrough);
+        stream.Write(bytes, 0, bytes.Length);
+        stream.Flush(flushToDisk: true);
     }
 
     private static void PersistSessionManifest(OwnedSession session)
@@ -719,9 +891,169 @@ internal static class GameProcessManager
             runtimeDll = session.RuntimeDll,
             runtimeSha256 = session.RuntimeSha256,
             initialMap = session.Map,
+            sessionToken = session.Token,
+            backgroundAutomation = session.BackgroundAutomation,
             mcpOwned = true
         });
         File.WriteAllText(manifestPath, manifest);
+    }
+
+    private static PersistedSession ToPersistedSession(OwnedSession session)
+    {
+        var exited = true;
+        try { exited = session.Process.HasExited; }
+        catch (InvalidOperationException) { }
+        return new PersistedSession(session.Id, session.Process.Id, session.ExecutablePath, session.StartTimeUtc,
+            session.SessionDirectory, session.RuntimeDll, session.RuntimeSha256, session.Map, session.Token,
+            session.BackgroundAutomation, exited, session.ExitCode, session.ExitedAtUtc, session.ShutdownRequested,
+            session.LastKnownStatus);
+    }
+
+    private static bool TryReadPersistedSession(string sessionId, out PersistedSession? persisted)
+    {
+        persisted = null;
+        if (!Guid.TryParse(sessionId, out _))
+            return false;
+        var sessionDirectory = Path.GetFullPath(Path.Combine(SessionRoot, sessionId));
+        var sessionRoot = Path.GetFullPath(SessionRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        if (!sessionDirectory.StartsWith(sessionRoot, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(Path.GetFileName(sessionDirectory), sessionId, StringComparison.OrdinalIgnoreCase))
+            return false;
+        var manifestPath = Path.Combine(sessionDirectory, "session_manifest.json");
+        if (!File.Exists(manifestPath))
+            return false;
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(manifestPath));
+            var root = document.RootElement;
+            if (!root.TryGetProperty("mcpOwned", out var owned) || !owned.GetBoolean() ||
+                !string.Equals(root.GetProperty("sessionId").GetString(), sessionId, StringComparison.OrdinalIgnoreCase))
+                return false;
+            var processId = root.GetProperty("processId").GetInt32();
+            var executablePath = Path.GetFullPath(root.GetProperty("executablePath").GetString()!);
+            var buildRoot = Path.GetFullPath(BuildRoot).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            if (!executablePath.StartsWith(buildRoot, StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(Path.GetFileName(executablePath), "KisakCOD-Unified.exe", StringComparison.OrdinalIgnoreCase))
+                return false;
+            var startTimeUtc = root.GetProperty("processStartTimeUtc").GetDateTime().ToUniversalTime();
+            var runtimeDll = root.TryGetProperty("runtimeDll", out var runtime) ? runtime.GetString() ?? "KisakCOD-MpRuntime.dll" : "KisakCOD-MpRuntime.dll";
+            var runtimeSha256 = root.TryGetProperty("runtimeSha256", out var hash) ? hash.GetString() ?? "" : "";
+            var map = root.TryGetProperty("initialMap", out var initialMap) ? initialMap.GetString() ?? "" : "";
+            var token = root.TryGetProperty("sessionToken", out var tokenValue) ? tokenValue.GetString() ?? sessionId : sessionId;
+            var background = root.TryGetProperty("backgroundAutomation", out var bg) && bg.GetBoolean();
+
+            var sameProcessRunning = false;
+            int? observedExitCode = null;
+            using (var process = TryGetProcess(processId))
+            {
+                if (process is not null)
+                {
+                    try
+                    {
+                        var sameIdentity = process.StartTime.ToUniversalTime() == startTimeUtc &&
+                            string.Equals(Path.GetFullPath(process.MainModule?.FileName ?? ""), executablePath, StringComparison.OrdinalIgnoreCase);
+                        if (sameIdentity)
+                        {
+                            sameProcessRunning = !process.HasExited;
+                            if (!sameProcessRunning)
+                                observedExitCode = process.ExitCode;
+                        }
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or Win32Exception or NotSupportedException or ArgumentException)
+                    {
+                        // The process is not live with a verifiable identity.
+                    }
+                }
+            }
+
+            DateTimeOffset? exitedAtUtc = null;
+            bool shutdownRequested = false;
+            string? lastKnownStatus = null;
+            var exitCode = observedExitCode;
+            var exitReportPath = Path.Combine(sessionDirectory, "exit_report.json");
+            if (File.Exists(exitReportPath))
+            {
+                try
+                {
+                    using var exitDocument = JsonDocument.Parse(File.ReadAllText(exitReportPath));
+                    var exitRoot = exitDocument.RootElement;
+                    if (exitRoot.TryGetProperty("exitCode", out var exitCodeValue) && exitCodeValue.ValueKind == JsonValueKind.Number)
+                        exitCode = exitCodeValue.GetInt32();
+                    if (exitRoot.TryGetProperty("exitedAtUtc", out var exitedValue) && exitedValue.ValueKind == JsonValueKind.String)
+                        exitedAtUtc = exitedValue.GetDateTimeOffset();
+                    shutdownRequested = exitRoot.TryGetProperty("shutdownRequestedByMcp", out var shutdownValue) && shutdownValue.GetBoolean();
+                    if (exitRoot.TryGetProperty("lastKnownStatus", out var statusValue) && statusValue.ValueKind == JsonValueKind.String)
+                        lastKnownStatus = statusValue.GetString();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or FormatException)
+                {
+                    // A partial exit report does not invalidate the durable session manifest.
+                }
+            }
+
+            persisted = new PersistedSession(sessionId, processId, executablePath, startTimeUtc, sessionDirectory,
+                runtimeDll, runtimeSha256, map, token, background, !sameProcessRunning, exitCode, exitedAtUtc,
+                shutdownRequested, lastKnownStatus);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or Win32Exception or ArgumentException or KeyNotFoundException or FormatException)
+        {
+            return false;
+        }
+    }
+
+    private static Process? TryGetProcess(int processId)
+    {
+        try { return Process.GetProcessById(processId); }
+        catch (ArgumentException) { return null; }
+    }
+
+    private static void RecoverOwnedSessions()
+    {
+        try
+        {
+            if (!Directory.Exists(SessionRoot))
+                return;
+            foreach (var manifestPath in Directory.EnumerateFiles(SessionRoot, "session_manifest.json", SearchOption.AllDirectories))
+            {
+                try
+                {
+                    var sessionId = Path.GetFileName(Path.GetDirectoryName(manifestPath))!;
+                    if (!TryReadPersistedSession(sessionId, out var persisted) || persisted is null)
+                        continue;
+                    PersistedSessions[sessionId] = persisted;
+                    if (persisted.ProcessExited)
+                        continue;
+
+                    var process = Process.GetProcessById(persisted.ProcessId);
+                    var record = new OwnedSession(persisted.Id, persisted.Token, process, persisted.ExecutablePath,
+                        persisted.StartTimeUtc, persisted.SessionDirectory, persisted.RuntimeDll, persisted.RuntimeSha256,
+                        persisted.Map, persisted.BackgroundAutomation)
+                    {
+                        ExitCode = persisted.ExitCode,
+                        ExitedAtUtc = persisted.ExitedAtUtc,
+                        ShutdownRequested = persisted.ShutdownRequested,
+                        LastKnownStatus = persisted.LastKnownStatus
+                    };
+                    if (!Sessions.TryAdd(sessionId!, record))
+                    {
+                        process.Dispose();
+                        continue;
+                    }
+                    process.Exited += (_, _) => RecordProcessExit(record);
+                    process.EnableRaisingEvents = true;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or Win32Exception or ArgumentException or KeyNotFoundException or FormatException)
+                {
+                    // Ignore stale or malformed manifests; ownership requires a validated session manifest.
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Keep the MCP worker available if historical session metadata cannot be scanned.
+        }
     }
 
     public static bool TryGetOwnedSessionDirectory(int processId, out string sessionId, out string sessionDirectory)
@@ -751,8 +1083,14 @@ internal static class GameProcessManager
         }
     }
 
+    private sealed record PersistedSession(string Id, int ProcessId, string ExecutablePath, DateTime StartTimeUtc,
+        string SessionDirectory, string RuntimeDll, string RuntimeSha256, string Map, string Token,
+        bool BackgroundAutomation, bool ProcessExited, int? ExitCode, DateTimeOffset? ExitedAtUtc,
+        bool ShutdownRequested, string? LastKnownStatus);
+
     private sealed record OwnedSession(string Id, string Token, Process Process, string ExecutablePath,
-        DateTime StartTimeUtc, string SessionDirectory, string RuntimeDll, string RuntimeSha256, string Map)
+        DateTime StartTimeUtc, string SessionDirectory, string RuntimeDll, string RuntimeSha256, string Map,
+        bool BackgroundAutomation)
     {
         public string? LastKnownStatus { get; set; }
         public DateTimeOffset? ExitedAtUtc { get; set; }

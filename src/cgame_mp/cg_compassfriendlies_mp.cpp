@@ -10,19 +10,20 @@
 #include <client/client.h>
 #include <universal/profile.h>
 
-CompassActor s_compassActors[1][64];
-CompassVehicle s_compassVehicles[1][8];
+CompassActor s_compassActors[2][64];
+CompassVehicle s_compassVehicles[2][8];
 
 void __cdecl TRACK_cg_compassfriendlies()
 {
-    track_static_alloc_internal(s_compassActors, 3072, "s_compassActors", 9);
-    track_static_alloc_internal(s_compassVehicles, 224, "s_compassVehicles", 9);
+    track_static_alloc_internal(s_compassActors, sizeof(s_compassActors), "s_compassActors", 9);
+    track_static_alloc_internal(s_compassVehicles, sizeof(s_compassVehicles), "s_compassVehicles", 9);
 }
 
-void __cdecl CG_ClearCompassPingData()
+void __cdecl CG_ClearCompassPingData(int32_t localClientNum)
 {
-    memset((uint8_t *)s_compassActors, 0, sizeof(s_compassActors));
-    memset((uint8_t *)s_compassVehicles, 0, sizeof(s_compassVehicles));
+    iassert(localClientNum >= 0 && localClientNum < 2);
+    memset(s_compassActors[localClientNum], 0, sizeof(s_compassActors[localClientNum]));
+    memset(s_compassVehicles[localClientNum], 0, sizeof(s_compassVehicles[localClientNum]));
 }
 
 void __cdecl CG_CompassUpdateVehicleInfo(int32_t localClientNum, int32_t entityIndex)
@@ -100,7 +101,7 @@ void __cdecl CG_CompassRadarPingEnemyPlayers(int32_t localClientNum, float oldRa
         localClientInfo = &cgameGlob->bgs.clientinfo[cgameGlob->nextSnap->ps.clientNum];
         GetRadarLine(cgameGlob, oldRadarProgress, radarLine1);
         GetRadarLine(cgameGlob, newRadarProgress, radarLine2);
-        bcassert(localClientNum, STATIC_MAX_LOCAL_CLIENTS);
+        bcassert(localClientNum, MAX_LOCAL_CLIENTS);
         actor = s_compassActors[localClientNum];
         for (actorIndex = 0; (int)actorIndex < 64; ++actorIndex)
         {
@@ -394,7 +395,7 @@ void __cdecl CG_CompassUpdateActors(int32_t localClientNum)
                     if (cgameGlob->bgs.clientinfo[index].infoValid)
                     {
                         playerTeam = cgameGlob->bgs.clientinfo[index].team;
-                        bcassert(clientIndex, STATIC_MAX_LOCAL_CLIENTS);
+                        bcassert(clientIndex, MAX_LOCAL_CLIENTS);
                         bcassert(index, MAX_COMPASS_ACTORS);
                         actor = &s_compassActors[clientIndex][index];
                         v2 = localClientInfo->team == TEAM_FREE || playerTeam != localClientInfo->team;

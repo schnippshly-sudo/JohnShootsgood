@@ -1,0 +1,12 @@
+Build command: cmake --build C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122 --config Release --target KisakCOD-Unified --parallel 6
+Build result: exit code 0; CMake reconfigured after mp_files.cmake change.
+Source change: unified target now always includes the already-tested MP actor runtime; standalone MP targets stay on their existing source set.
+Compiled feature macro: KISAK_T4_ACTOR_RUNTIME=1 (Release compile command record).
+EXE SHA-256: B9C77DEE196028ED83D2F91A0CCEA1AF5E9CB71E3E1C5FCFAA56CF77ADB94C93
+MP DLL SHA-256: D27C566E73CC8FEF5745120C439720E574D5B31779273F2205229D4F6D92AC55
+Miles SHA-256: 54BDD8E2E633E1C751E2D88AFB2810BBAF60C85E385F4B1EFC00DC08F7F80486
+Miles product version: 7.2e
+SP runtime in candidate app: False
+SP runtime target in unified CMake: absent; unified target depends only on KisakCOD-MpRuntime.
+Binary hashes match final_rebuilt_candidate hashes in runtime_consolidation_20261122; therefore the prior ordered run remains the exact binary candidate after this CMake-only packaging correction.
+Existing ordered evidence: runtime_consolidation_20261122/evidence/final_ordered_test_observations.txt and final_rebuilt_ordered_* captures/logs.

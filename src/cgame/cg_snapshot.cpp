@@ -166,7 +166,7 @@ void __cdecl CG_ResetEntity(int localClientNum, centity_s *cent)
         goto LABEL_11;
     default:
     LABEL_11:
-        v10 = cg_entityOriginArray[localClientNum][cent->nextState.number];
+        v10 = cg_entityOriginStorage[localClientNum][cent->nextState.number];
         *v10 = 131072.0;
         v10[1] = 131072.0;
         v10[2] = 131072.0;
@@ -271,10 +271,10 @@ int __cdecl CG_DObjCloneToBuffer(int localClientNum, centity_s *cent, const XAni
     LABEL_9:
         XAnimCloneClientAnimTree(serverTree, SmallTree);
     LABEL_11:
-        v10 = Com_DObjCloneToBuffer(cent->nextState.number);
+        v10 = Com_DObjCloneToBuffer(cent->nextState.number, localClientNum);
         DObjSetTree(v10, SmallTree);
         result = 1;
-        v11 = cg_entityOriginArray[localClientNum][cent->nextState.number];
+        v11 = cg_entityOriginStorage[localClientNum][cent->nextState.number];
         *v11 = 131072.0;
         v11[1] = 131072.0;
         v11[2] = 131072.0;
@@ -500,7 +500,7 @@ void __cdecl CG_SetNextSnap(int localClientNum)
                                 Com_XAnimFreeSmallTree(Tree);
                         }
                     }
-                    Com_DObjCloneFromBuffer(v6);
+                    Com_DObjCloneFromBuffer(v6, localClientNum);
                     v13 = Com_GetClientDObj(v6, localClientNum);
                     FX_MarkEntUpdateEnd(
                         &v33,
@@ -548,7 +548,7 @@ void __cdecl CG_SetNextSnap(int localClientNum)
                         g_clientDirty[v17] = 0;
                         v31 = Com_GetClientDObj(v17, localClientNum);
                         FX_MarkEntUpdateBegin(&v33, v31, cent->nextState.solid == 0xFFFFFF, cent->nextState.index.brushmodel);
-                        Com_DObjCloneFromBuffer(v17);
+                        Com_DObjCloneFromBuffer(v17, localClientNum);
                         v32 = Com_GetClientDObj(v17, localClientNum);
                         FX_MarkEntUpdateEnd(
                             &v33,

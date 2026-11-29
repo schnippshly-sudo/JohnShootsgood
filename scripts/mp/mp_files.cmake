@@ -71,6 +71,8 @@ set(GAME_MP
     "${SRC_DIR}/game_mp/g_public_mp.h"
     "${SRC_DIR}/game_mp/g_scr_helicopter.cpp"
     "${SRC_DIR}/game_mp/g_scr_main_mp.cpp"
+    "${SRC_DIR}/game_mp/g_targets_mp.cpp"
+    "${SRC_DIR}/game_mp/g_targets_mp.h"
     "${SRC_DIR}/game_mp/g_spawn_mp.cpp"
     "${SRC_DIR}/game_mp/g_trigger_mp.cpp"
     "${SRC_DIR}/game_mp/g_utils_mp.cpp"
@@ -95,15 +97,20 @@ if(PROJECT_NAME STREQUAL "KisakCODUnified")
   )
   list(APPEND GAME_MP
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_dvars.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_chain_mp.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_aim.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_animapi.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_badplace.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_cover_campaign.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_grenade_campaign.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_corpse.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_death.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_event_listeners.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_events.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_exposed.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_fields.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_grenade_safety_mp.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_grenade_mp.h"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_function_table.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_generic.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_lookat.cpp"
@@ -118,6 +125,8 @@ if(PROJECT_NAME STREQUAL "KisakCODUnified")
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_state.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_team_move.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_threat.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_turret.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_turret_compat.h"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_zombie_exposed.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/g_actor_prone.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/pathnode_load_obj.cpp"
@@ -236,3 +245,5 @@ set(UI_MP
     "${SRC_DIR}/ui_mp/ui_main_mp.cpp"
     "${SRC_DIR}/ui_mp/ui_mp.h"
 )
+
+

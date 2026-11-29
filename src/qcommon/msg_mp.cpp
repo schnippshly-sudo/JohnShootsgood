@@ -1008,12 +1008,14 @@ void __cdecl MSG_ReadDeltaField(
         fromF = &zeroVal;
     else
         fromF = originalFromF;
-    if (entityNumberField)
+    if (entityNumberField || (DB_IsIW3CampaignSession() && !strcmp(field->name, "weapFlags")))
     {
         adjustedField = *field;
-        if (Com_CurrentEntityIndexBits() == 12)
+        if (!strcmp(field->name, "weapFlags"))
+            adjustedField.bits = 12; // Must match campaign server serialization.
+        else if (Com_CurrentEntityIndexBits() == 12)
             adjustedField.bits = 12;
-        else if (!noXor)
+        else if (entityNumberField && !noXor)
         {
             entityWireFrom = Com_EntityNumberToWire(*fromF);
             fromF = &entityWireFrom;
@@ -1310,6 +1312,14 @@ double __cdecl MSG_ReadOriginFloat(int bits, msg_t *msg, float oldValue)
     int roundedCenter; // [esp+8h] [ebp-14h]
     int index; // [esp+Ch] [ebp-10h]
 
+    if (DB_IsIW3CampaignSession() && MSG_ReadBit(msg))
+    {
+        const uint32_t valueBits = MSG_ReadBits(msg, 32u);
+        float value;
+        memcpy(&value, &valueBits, sizeof(value));
+        return value;
+    }
+
     if (MSG_ReadBit(msg))
     {
         if (bits == -92)
@@ -1333,6 +1343,14 @@ double __cdecl MSG_ReadOriginFloat(int bits, msg_t *msg, float oldValue)
 double __cdecl MSG_ReadOriginZFloat(msg_t *msg, float oldValue)
 {
     int roundedCenter; // [esp+8h] [ebp-10h]
+
+    if (DB_IsIW3CampaignSession() && MSG_ReadBit(msg))
+    {
+        const uint32_t valueBits = MSG_ReadBits(msg, 32u);
+        float value;
+        memcpy(&value, &valueBits, sizeof(value));
+        return value;
+    }
 
     if (MSG_ReadBit(msg))
     {
@@ -1448,7 +1466,13 @@ const int numLoopFxEntityStateFields = 59;
 const int numMissileEntityStateFields = 59;
 const int numArchivedEntityFields = 69;
 const int numClientStateFields = 24;
-const int numPlayerStateFields = 141;
+static int MSG_GetPlayerStateFieldCount()
+{
+    // Ordinary MP sends its original 141-field playerstate. IW3 campaign
+    // playerstates append six fields, including the scripted first-person
+    // animation request, and both sides must include them in the delta.
+    return DB_IsIW3CampaignSession() ? 147 : 141;
+}
 const int numObjectiveFields = 6;
 const int numHudElemFields = 40;
 
@@ -1691,8 +1715,9 @@ void __cdecl MSG_ReadDeltaPlayerstate(
     bool lc = MSG_ReadBit(msg) > 0;
 
     {
-        const uint32_t lastChangedField = MSG_ReadLastChangedField(msg, numPlayerStateFields);
-        if (lastChangedField > static_cast<uint32_t>(numPlayerStateFields))
+        const uint32_t playerStateFieldCount = MSG_GetPlayerStateFieldCount();
+        const uint32_t lastChangedField = MSG_ReadLastChangedField(msg, playerStateFieldCount);
+        if (lastChangedField > playerStateFieldCount)
         {
             msg->overflowed = 1;
             return;
@@ -1718,6 +1743,18 @@ void __cdecl MSG_ReadDeltaPlayerstate(
                 MSG_ReadDeltaField(msg, time, (const char *)from, (char *)to, field, print, 0);
 
             iassert(!msg->overflowed);
+        }
+        static bool campaignForcedAnimationSnapshotLogged = false;
+        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
+            && !campaignForcedAnimationSnapshotLogged
+            && (to->weapFlags & 0x400))
+        {
+            campaignForcedAnimationSnapshotLogged = true;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 intro snapshot reader: fields %u, last changed %u, client %d flags 0x%08x forced weapon %u/state %d/original %u; current %u/state %d.\n",
+                playerStateFieldCount, lastChangedField, to->clientNum, to->weapFlags,
+                to->forcedViewAnimWeaponIdx, to->forcedViewAnimWeaponState,
+                to->forcedViewAnimOriginalWeaponIdx, to->weapon, to->weaponstate);
         }
     }
 

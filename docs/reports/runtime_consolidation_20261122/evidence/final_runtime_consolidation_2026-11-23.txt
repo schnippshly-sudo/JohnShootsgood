@@ -1,0 +1,36 @@
+Final runtime consolidation verification — 2026-11-23
+
+Build
+-----
+Command:
+  cmake --build C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122 --config Release --target KisakCOD-Unified --parallel 12
+Result: exit code 0. The existing LOWORD/HIWORD/LOBYTE/HIBYTE macro redefinition warnings remain.
+
+Candidate:
+  C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+  KisakCOD-Unified.exe SHA-256: B9C77DEE196028ED83D2F91A0CCEA1AF5E9CB71E3E1C5FCFAA56CF77ADB94C93
+  KisakCOD-MpRuntime.dll SHA-256: 7DD261E7E9831DA88224045EBBE4658756F48BC668C74A71EDD40DF4075DB582
+  KisakCOD-SpRuntime.dll: absent
+  Runtime module snapshot: KisakCOD-MpRuntime.dll only.
+
+Ordered fresh starts using the same candidate, retail CoD4 base path and retail WaW asset path:
+  1. mp_crash — PID 22156; MP client/server active. Auto-Assign and Assault selected; capture image 110 shows first-person M16 and HUD.
+  2. mp_castle — PID 27148; MP client/server active. Auto-Assign and Assault selected; capture image 112 shows first-person M16 and HUD.
+  3. nazi_zombie_prototype — PID 22444; MP client/server active; capture image 113 shows first-person pistol and Zombies world. Script-expression parser errors continue; diagnostics reported no crash.
+  4. bog_b — PID 26272; launched with --coopmap bog_b; MP client/server active; capture image 114 shows the outdoor world, first-person weapon and HUD. Diagnostics reported no engine or script errors.
+
+Frontend and campaign routing on the same MP DLL:
+  - On mp_crash (PID 22156), kisak_frontend sp -> kisak_frontend mp -> kisak_frontend sp completed. The final capture displayed the CoD4 SP front page.
+  - On bog_b (PID 26272), kisak_frontend sp opened the CoD4 SP front page. Actual keyboard selection opened Mission Select and displayed Prologue, Act I, Act II, Act III and Dev. only.
+  - Returning to the MP front page from Mission Select completed and stayed in the same process. startSingleplayer returned to the SP front page.
+  - spmap bog_b from the SP front page completed after campaign replacement began freeing the resident frontend zones. It reached mapName=bog_b, mode=MP, clientActive=true, serverRunning=true; capture image 116 shows active Bog B gameplay. No engine or script errors were reported.
+  - A targeted earlier run exposed a 2,400-image pool overflow when opening MP menus over Bog B and a 14 MB allocation failure when spmap reloaded Bog B with both frontends resident. The unified image pool is now 4,096 entries with sizeof-based allocation tracking, and campaign zone replacement frees the unified frontend zones. Both targeted paths passed on the final candidate.
+
+Evidence home folders (isolated per run):
+  C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\final-audit-homes-20261123b\01-mp-crash
+  C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\final-audit-homes-20261123b\02-mp-castle
+  C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\final-audit-homes-20261123b\03-nazi-zombie-prototype
+  C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\final-audit-homes-20261123b\04-bog-b
+
+Limitations:
+  Mission Select rendering was verified, but selecting a mission from that page to start Bog B was not verified. spmap bog_b was verified as the campaign alias from the SP front page. spdevmap and save/load remain unverified or unfinished. The Nacht script-expression parse errors remain. Visible first-person character plus weapon is accepted as sufficient evidence of spawn; movement/look were not separately instrumented per user guidance.

@@ -1712,7 +1712,6 @@ void __cdecl DynEntCl_DestroyEvent(
 }
 
 
-#ifdef KISAK_SP
 void DynEntCl_WakeUpAroundPlayer(int localClientNum)
 {
     DynEntityDrawType drawType; // r29
@@ -1760,4 +1759,3 @@ void DynEntCl_WakeUpAroundPlayer(int localClientNum)
         } while ((uint32_t)drawType < DYNENT_DRAW_COUNT);
     }
 }
-#endif

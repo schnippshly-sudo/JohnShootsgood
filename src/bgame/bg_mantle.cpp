@@ -4,6 +4,7 @@
 #include "bg_local.h"
 #include <aim_assist/aim_assist.h>
 #include <xanim/xanim.h>
+#include <qcommon/qcommon.h>
 
 
 const dvar_t *mantle_enable = nullptr;
@@ -170,6 +171,22 @@ void __cdecl Mantle_Check(pmove_t *pm, pml_t *pml)
     trace_t trace; // [esp+14h] [ebp-68h] BYREF
     MantleResults mresults; // [esp+40h] [ebp-3Ch] BYREF
     playerState_s *ps; // [esp+78h] [ebp-4h]
+
+    const dvar_s *campaignCGameProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+    if (campaignCGameProbe && campaignCGameProbe->type == DVAR_TYPE_BOOL
+        && campaignCGameProbe->current.enabled)
+    {
+        static int nextDiagnosticTime = 0;
+        if (Sys_Milliseconds() >= nextDiagnosticTime)
+        {
+            const dvar_s *registeredMantleEnable = Dvar_FindVar("mantle_enable");
+            nextDiagnosticTime = Sys_Milliseconds() + 1000;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 splitscreen Mantle_Check entry: pm=%p ps=%p pml=%p mantleGlobal=%p mantleLookup=%p.\n",
+                pm, pm ? pm->ps : nullptr, pml, mantle_enable, registeredMantleEnable);
+            Com_FlushLogFile(true);
+        }
+    }
 
     Mantle_DebugPrint("====== Mantle Debug ======");
     pm->ps->mantleState.flags &= ~0x10u;

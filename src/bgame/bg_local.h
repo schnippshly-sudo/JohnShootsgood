@@ -864,7 +864,12 @@ enum pmflags_t : __int32 // (MP/SP same)
     // vehicle-attached flag retains its original meaning.
     PMF_SCRIPT_NO_STAND = 1 << 27,
     PMF_SCRIPT_NO_CROUCH = 1 << 28,
-    PMF_SCRIPT_NO_PRONE = 1 << 29
+    PMF_SCRIPT_NO_PRONE = 1 << 29,
+    // CoD4 SP's allowLean script permission uses this unused MP flag bit.
+    PMF_SCRIPT_NO_LEAN = 1 << 23,
+    // CoD4 SP allowMelee stores this permission in pm_flags bit 25. Consume it
+    // in shared predicted/server weapon movement for the unified campaign.
+    PMF_SCRIPT_NO_MELEE = 1 << 25
 #endif
 #elif KISAK_SP
     PMF_SCRIPT_NO_STAND = 1 << 20,
@@ -1021,8 +1026,18 @@ struct playerState_s // sizeof=0x2F64
     playerState_s_hud hud;
     // XREF: SV_Shutdown(char const *):loc_5D1039/o
     // TRACK_sv_main(void)+A/o ...
+    // IW3 campaign client view additions are appended to preserve every
+    // original MP playerState field offset.
+    float groundTiltAngles[3];
+    uint32_t forcedViewAnimWeaponIdx;
+    int32_t forcedViewAnimWeaponState;
+    uint32_t forcedViewAnimOriginalWeaponIdx;
+    // Appended campaign Javelin/Stinger lock state. These fields are also
+    // serialized by the unified MP snapshot's playerStateFields table.
+    int32_t weapLockFlags;
+    int32_t weapLockedEntnum;
 };
-static_assert(sizeof(playerState_s) == 0x2F64);
+static_assert(sizeof(playerState_s) == 0x2F84);
 
 #elif KISAK_SP
 enum pmtype_t : __int32
@@ -1337,8 +1352,24 @@ struct turretInfo_s // sizeof=0x48
     uint8_t fireSndPlayer;
     uint8_t stopSnd;
     uint8_t stopSndPlayer;
+    float aiSpread;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    // The unified CoD4 campaign actor turret thinker retains the SP turret
+    // state and its eased actor-pose error alongside the MP player-turret data.
+    // This is server-owned storage and is not part of entity/network layout.
+    int32_t state;
+    float initialYawmin;
+    float initialYawmax;
+    EntHandle detachSentient;
+    float originError[3];
+    float anglesError[3];
+#endif
 };
-static_assert(sizeof(turretInfo_s) == 0x48);
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+static_assert(sizeof(turretInfo_s) == 0x74);
+#else
+static_assert(sizeof(turretInfo_s) == 0x4C);
+#endif
 
 #ifdef KISAK_MP
 enum vehicleRideSlots_t : __int32
@@ -2378,7 +2409,7 @@ void __cdecl PM_Weapon_CheckForNightVision(pmove_t *pm);
 void __cdecl PM_Weapon_FinishNightVisionWear(playerState_s *ps);
 void __cdecl PM_Weapon_FinishNightVisionRemove(playerState_s *ps);
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
 bool __cdecl ViewModelOverride(playerState_s *ps, pml_t *pml);
 #endif
 

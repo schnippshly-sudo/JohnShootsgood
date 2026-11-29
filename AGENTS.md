@@ -13,6 +13,7 @@
 - Keep generated files outside the Git repository. Use `C:\CODmashup\Build\JohnShootsgood\unified` for the unified CMake build and `C:\CODmashup\Build\JohnShootsgood\legacy` for the legacy CMake build. Do not reuse historical build caches.
 - The unified host loads its SP or MP runtime DLL from the host executable's directory. Keep `KisakCOD-Unified.exe`, both runtime DLLs and required support files from one build together; report the build directory and hashes when identifying a tested runtime.
 - Preserve the unified SP/MP architecture. The active World at War Zombies route is `nazi_zombie_prototype` through the unified executable's MP runtime. Do not switch to a separate SP executable to solve Zombies presentation or HUD behavior.
+- Normal executable startup and MCP `game_launch` must produce a visible, foreground, input-active game window ready to play, including direct map launches. Background, minimized, unfocused, or noninteractive behavior is opt-in for automated testing only; MCP callers must explicitly set `background_automation=true` when they need it. Do not add recurring manual focus workarounds.
 - Default CoD4 content root: `D:\SteamLibrary\steamapps\common\Call of Duty 4`.
 - Default retail World at War runtime asset root: `D:\SteamLibrary\steamapps\common\Call of Duty World at War`.
 - World at War Mod Tools at `D:\SteamLibrary\steamapps\common\Call of Duty World at War MOD TOOLS` is a raw-file/development reference only. Never substitute it for the retail runtime asset root.

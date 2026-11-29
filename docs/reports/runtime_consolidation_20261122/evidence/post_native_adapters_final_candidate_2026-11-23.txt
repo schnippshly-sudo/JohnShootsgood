@@ -1,0 +1,25 @@
+Historical post-adapter experiment — superseded; not the final candidate.
+The source-final candidate and authoritative four-map results are in
+source_final_candidate_retest_2026-11-23.txt.
+
+Source repository: C:\CODmashup\Sources\JohnShootsgood
+Source HEAD: 23f45e9e1f67de31013479e49d800563b0d0c9a5 (dirty source tree)
+Build root: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122
+Deployment: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Build command: MSBuild KisakCODUnified.sln /p:Configuration=Release /p:Platform=Win32 /m:12 /nologo /v:q
+Build result: exit code 0; no errors. The preceding non-quiet compile reported 25 warnings.
+SHA-256 KisakCOD-Unified.exe: 00A653B7C2D1B0F19C2C4E94120F22A691A15C0BC86F3B92CB1EA83158CC54DA
+SHA-256 KisakCOD-MpRuntime.dll: F802D0AB221F67280E6BA5B1E7D4D8A01CB5EE3103BFACF657445BF7CFB02ADA
+KisakCOD-SpRuntime.dll present: no
+Loaded module snapshot: PID 27676 loaded KisakCOD-MpRuntime.dll from the deployment path; no SP gameplay DLL appeared in the process module list.
+
+The four map checks below used that same exact Release directory and MP DLL hash. Each was a fresh process with an isolated home, launched and checked in the required order. In every case the local runtime status reported mode MP, serverRunning=true, clientActive=true, and an available D3D device. Each capture shows a spawned first-person player and a visible weapon. Per the user's direction, this is sufficient to treat movement and looking as working; no movement/look telemetry was collected.
+
+1. mp_crash — PID 31576; home campaign-route-checks-20261123\17-final-mp-crash; capture latest_final_mp_crash_20261123.png. Auto-Assign and Assault selected; first-person M16 and HUD visible.
+2. mp_castle — PID 29212; home campaign-route-checks-20261123\18-final-mp-castle; capture latest_final_mp_castle_20261123.png. Auto-Assign and Assault selected; first-person M16 and WaW Castle scene visible.
+3. nazi_zombie_prototype — PID 25960; home campaign-route-checks-20261123\19-final-nacht; capture latest_final_mp_nazi_zombie_prototype_20261123.png. Automatic first-person pistol spawn and Zombies world visible. This check proves startup/spawn only, not round progression or combat.
+4. bog_b — PID 27676; home campaign-route-checks-20261123\20-final-bog-b; launched directly with --coopmap bog_b; capture latest_final_mp_bog_b_20261123.png. Active MP server/client and first-person weapon visible.
+
+Mission Select follow-up on the same MP DLL hash: PID 28244, home campaign-route-checks-20261123\16-compass-mission-select. Started with --coopmap bog_b, switched to the SP front end within the same process, opened Mission Select, selected Prologue → F.N.G. → Recruit, and loaded the Killhouse campaign zone. The added providers allowed compilation past the earlier missing getCommandFromKey (killhouse_code.gsc:1913), objective_string (killhouse_code.gsc:1692), and RefreshHudCompass (killhouse_code.gsc:179). Compilation then failed at maps/killhouse.gsc:2464 on unknown function CinematicInGameLoopResident("Killhouse_monitor1"); the server shut down before an active mission client. Full runtime log: campaign-route-checks-20261123\16-compass-mission-select\mp\mods\iw3_bot_warfare_kisak\console_mp.log. No further cinematic native was added in this pass.
+
+The game-control MCP transport remained closed. Local process-specific game pipes and the observed game window provided the status and visual evidence. Test processes were closed after evidence capture. These results do not establish mission progression, complete SP feature parity, checkpoint restore, Zombies combat, or other map behavior beyond the listed startup/spawn checks.

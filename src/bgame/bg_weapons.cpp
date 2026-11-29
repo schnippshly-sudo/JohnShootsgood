@@ -1598,7 +1598,7 @@ void __cdecl PM_Weapon_Idle(playerState_s *ps)
 #endif
 }
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
 bool __cdecl ViewModelOverride(playerState_s *ps, pml_t *pml)
 {
     WeaponDef *weapDef;
@@ -1648,6 +1648,14 @@ bool __cdecl ViewModelOverride(playerState_s *ps, pml_t *pml)
         PM_AddEvent(ps, EV_NIGHTVISION_REMOVE);
         break;
     default:
+        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+        {
+            Com_PrintWarning(CON_CHANNEL_ANIM,
+                "IW3 intro forced-viewmodel state trace: client %d pm_type %d flags 0x%08x current weapon %u/state %d/time %d; requested weapon %u/state %d original %u commandTime %d.\n",
+                ps->clientNum, ps->pm_type, ps->weapFlags, ps->weapon, ps->weaponstate, ps->weaponTime,
+                ps->forcedViewAnimWeaponIdx, ps->forcedViewAnimWeaponState,
+                ps->forcedViewAnimOriginalWeaponIdx, ps->commandTime);
+        }
         Com_PrintWarning(
             CON_CHANNEL_ANIM,
             "Trying to force viewmodel to play an animation not supported by code: %u.\n",
@@ -1684,7 +1692,7 @@ void __cdecl PM_Weapon(pmove_t *pm, pml_t *pml)
     if (ps->pm_type < PM_DEAD)
     {
         bool viewmodelOverridden = false;
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
         viewmodelOverridden = ViewModelOverride(ps, pml);
 #endif
 		
@@ -2952,6 +2960,29 @@ int32_t __cdecl PM_Weapon_ShouldBeFiring(pmove_t *pm, int32_t delayedAction)
 			shouldStartFiring = 0;
 		}
     }
+#elif defined(KISAK_MP)
+    // CoD4 campaign Javelin/Stinger scripts author lock state through the
+    // same player-state flags as SP. The unified MP snapshot carries these
+    // appended fields so firing obeys the retail lock, distance, and clearance
+    // checks in campaign sessions.
+    if (DB_IsIW3CampaignSession() && shouldStartFiring && weapDef->requireLockonToFire)
+    {
+        if ((ps->weapLockFlags & 2) == 0)
+        {
+            PM_AddEvent(ps, EV_LOCKON_REQUIRED_HINT);
+            shouldStartFiring = 0;
+        }
+        if (ps->weapLockFlags & 0x10)
+        {
+            PM_AddEvent(ps, EV_TARGET_TOO_CLOSE_HINT);
+            shouldStartFiring = 0;
+        }
+        if (ps->weapLockFlags & 0x20)
+        {
+            PM_AddEvent(ps, EV_TARGET_NOT_ENOUGH_CLEARANCE);
+            shouldStartFiring = 0;
+        }
+    }
 #endif
 
     v3 = delayedAction || BurstFirePending(ps);
@@ -3217,6 +3248,14 @@ void __cdecl PM_Weapon_CheckForMelee(pmove_t *pm, int32_t delayedAction)
 
     ps = pm->ps;
     iassert(ps);
+
+#ifdef KISAK_UNIFIED_RUNTIME
+    // The campaign allowMelee script method must gate the same predicted and
+    // authoritative input decision, so a blocked melee never starts its
+    // charge or attack animation on either side.
+    if ((ps->pm_flags & PMF_SCRIPT_NO_MELEE) != 0)
+        return;
+#endif
 
     weapDef = BG_GetWeaponDef(ps->weapon);
 

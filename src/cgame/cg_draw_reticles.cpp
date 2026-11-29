@@ -10,6 +10,7 @@
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
 #include <client_mp/client_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #elif KISAK_SP
 #include <cgame/cg_main.h>
 #endif
@@ -138,7 +139,24 @@ void __cdecl CG_DrawCrosshair(int32_t localClientNum)
     iassert(cg_crosshairDynamic);
 
 #ifdef KISAK_MP
-    if (!cgameGlob->renderingThirdPerson)
+    const bool campaignSession = DB_IsIW3CampaignSession();
+    const bool campaignThirdPersonCrosshair = campaignSession
+        && iw3_campaign_thirdPerson->current.enabled
+        && ps->pm_type < PM_DEAD;
+    const dvar_t *crosshairDiagnostic = Dvar_FindVar("cg_debugCrosshairColorDiagnostics");
+    if (crosshairDiagnostic && crosshairDiagnostic->current.enabled)
+    {
+        static int nextCampaignCrosshairDiagnosticTime = 0;
+        if (cgameGlob->time >= nextCampaignCrosshairDiagnosticTime)
+        {
+            nextCampaignCrosshairDiagnosticTime = cgameGlob->time + 1000;
+            Com_Printf(CON_CHANNEL_DONT_FILTER,
+                "Campaign crosshair entry: campaign=%d dvar=%d thirdPerson=%d pm=%d.\n",
+                campaignSession, iw3_campaign_thirdPerson->current.enabled,
+                cgameGlob->renderingThirdPerson, ps->pm_type);
+        }
+    }
+    if (!cgameGlob->renderingThirdPerson || campaignThirdPersonCrosshair)
 #endif
     {
 #ifdef KISAK_MP
@@ -165,17 +183,49 @@ void __cdecl CG_DrawCrosshair(int32_t localClientNum)
         else
         {
             weapIndex = BG_GetViewmodelWeaponIndex(&cgameGlob->predictedPlayerState);
+#ifdef KISAK_MP
+            if (campaignThirdPersonCrosshair && crosshairDiagnostic
+                && crosshairDiagnostic->current.enabled)
+            {
+                static int nextCampaignCrosshairDetailTime = 0;
+                if (cgameGlob->time >= nextCampaignCrosshairDetailTime)
+                {
+                    nextCampaignCrosshairDetailTime = cgameGlob->time + 1000;
+                    const WeaponDef *diagnosticWeapon = weapIndex ? BG_GetWeaponDef(weapIndex) : nullptr;
+                    Com_Printf(CON_CHANNEL_DONT_FILTER,
+                        "Campaign third-person crosshair: hud=%d display=%d cg=%d ui=%d weapon=%u state=%d ads=%.2f center=%s side=%s alpha=%.2f allowed=%d.\n",
+                        drawHud, CL_ShouldDisplayHud(localClientNum), cg_drawCrosshair->current.enabled,
+                        UI_ShouldDrawCrosshair(), weapIndex, ps->weaponstate, ps->fWeaponPosFrac,
+                        diagnosticWeapon && diagnosticWeapon->reticleCenter
+                            ? diagnosticWeapon->reticleCenter->info.name : "<none>",
+                        diagnosticWeapon && diagnosticWeapon->reticleSide
+                            ? diagnosticWeapon->reticleSide->info.name : "<none>",
+                        cg_crosshairAlpha->current.value,
+                        diagnosticWeapon ? AllowedToDrawCrosshair(localClientNum, ps) : 0);
+                }
+            }
+#endif
             if (weapIndex)
             {
                 weapDef = BG_GetWeaponDef(weapIndex);
                 reticleAlpha = CG_DrawWeapReticle(localClientNum);
+#ifdef KISAK_MP
+                // Keep the normal native reticle available as a provisional aiming aid
+                // in campaign third person, including during ADS transitions.
+                if (campaignThirdPersonCrosshair)
+                    reticleAlpha = 1.0f;
+#endif
                 if (!CG_Flashbanged(localClientNum) && drawHud)
                 {
                     iassert(localClientNum == 0);
 
                     CG_CalcCrosshairColor(localClientNum, reticleAlpha, color);
                     if (color[3] >= 0.009999999776482582
-                        && (posLerp != 1.0 || !cg_drawGun->current.enabled)
+                        && (posLerp != 1.0 || !cg_drawGun->current.enabled
+#ifdef KISAK_MP
+                            || campaignThirdPersonCrosshair
+#endif
+                            )
                         && AllowedToDrawCrosshair(localClientNum, &cgameGlob->predictedPlayerState))
                     {
                         CG_CalcCrosshairPosition(cgameGlob, &centerX, &centerY);
@@ -184,15 +234,59 @@ void __cdecl CG_DrawCrosshair(int32_t localClientNum)
                             CG_TransitionToAds(cgameGlob, weapDef, posLerp, &transScale, &transShift);
                             CG_DrawAdsAimIndicator(localClientNum, weapDef, color, centerX, centerY, transScale);
                         }
-                        if (posLerp != 1.0 || cg_drawGun->current.enabled)
+                        if (posLerp != 1.0 || cg_drawGun->current.enabled
+#ifdef KISAK_MP
+                            || campaignThirdPersonCrosshair
+#endif
+                            )
                         {
-                            if (!cg_crosshairDynamic->current.enabled)
+                            if (!cg_crosshairDynamic->current.enabled
+#ifdef KISAK_MP
+                                || campaignThirdPersonCrosshair
+#endif
+                                )
                             {
                                 centerX = 0.0;
                                 centerY = transShift;
+#ifdef KISAK_MP
+                                if (campaignThirdPersonCrosshair)
+                                    centerY = 0.0f;
+#endif
                             }
                             CG_DrawReticleCenter(localClientNum, weapDef, color, centerX, centerY, transScale);
                             CG_DrawReticleSides(localClientNum, weapDef, color, centerX, centerY, transScale);
+#ifdef KISAK_MP
+                            // CoD4 campaign weapon definitions can omit the
+                            // center reticle and the MP reticle material can be
+                            // absent from their active asset set. Use a small
+                            // fixed HUD cross only for this campaign view.
+                            if (campaignThirdPersonCrosshair && !weapDef->reticleCenter)
+                            {
+                                if (cgMedia.whiteMaterial)
+                                {
+                                    const float outlineColor[4] = { 0.0f, 0.0f, 0.0f, color[3] };
+                                    const auto drawBar = [&](float x, float y, float width, float height,
+                                                             const float *barColor)
+                                    {
+                                        CL_DrawStretchPic(
+                                            &scrPlaceView[localClientNum], x, y, width, height,
+                                            2, 2, 0.0f, 0.0f, 1.0f, 1.0f,
+                                            barColor, cgMedia.whiteMaterial);
+                                    };
+
+                                    // The outline keeps the cross visible on
+                                    // both pale sky and dark player models.
+                                    drawBar(centerX - 10.0f, centerY - 1.5f, 8.0f, 3.0f, outlineColor);
+                                    drawBar(centerX + 2.0f, centerY - 1.5f, 8.0f, 3.0f, outlineColor);
+                                    drawBar(centerX - 1.5f, centerY - 10.0f, 3.0f, 8.0f, outlineColor);
+                                    drawBar(centerX - 1.5f, centerY + 2.0f, 3.0f, 8.0f, outlineColor);
+                                    drawBar(centerX - 9.0f, centerY - 0.5f, 7.0f, 1.0f, color);
+                                    drawBar(centerX + 2.0f, centerY - 0.5f, 7.0f, 1.0f, color);
+                                    drawBar(centerX - 0.5f, centerY - 9.0f, 1.0f, 7.0f, color);
+                                    drawBar(centerX - 0.5f, centerY + 2.0f, 1.0f, 7.0f, color);
+                                }
+                            }
+#endif
                         }
                     }
                 }
@@ -550,8 +644,11 @@ void __cdecl CG_CalcCrosshairColor(int32_t localClientNum, float alpha, float *c
 LABEL_22:
     color[3] = alpha * cg_crosshairAlpha->current.value;
 #ifdef KISAK_MP
-    if (lastCrosshairColorDiagnosticTime < 0
+    const dvar_t *crosshairDiagnostic = Dvar_FindVar("cg_debugCrosshairColorDiagnostics");
+    if (crosshairDiagnostic && crosshairDiagnostic->current.enabled
+        && (lastCrosshairColorDiagnosticTime < 0
         || cgameGlob->time - lastCrosshairColorDiagnosticTime >= 1000)
+        )
     {
         Com_Printf(CON_CHANNEL_DONT_FILTER,
             "Crosshair color diag: weapon %u colorChange %d flags 0x%x target %u held %d fade %d/%d rgb %.2f %.2f %.2f.\n",

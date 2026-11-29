@@ -633,12 +633,17 @@ void __cdecl turret_shoot_internal(gentity_s *self, gentity_s *other)
         Fire_Lead(self, other);
         other->client->ps.viewlocked = PLAYERVIEWLOCK_WEAPONJITTER;
     }
+    else if (other == &g_entities[ENTITYNUM_NONE])
+    {
+        Fire_Lead(self, other);
+    }
 }
 
 void __cdecl Fire_Lead(gentity_s *ent, gentity_s *activator)
 {
     gentity_s *v2; // [esp+14h] [ebp-4Ch]
     weaponParms wp; // [esp+20h] [ebp-40h] BYREF
+    const bool aiFiring = activator == &g_entities[ENTITYNUM_NONE] || !activator->client;
 
 
     iassert(activator);
@@ -651,7 +656,7 @@ void __cdecl Fire_Lead(gentity_s *ent, gentity_s *activator)
     if (wp.weapDef->weapType != WEAPTYPE_BULLET)
         Weapon_RocketLauncher_Fire(ent, ent->s.weapon, 0.0, &wp, vec3_origin, 0, 0);
     else
-        Bullet_Fire(v2, ent->pTurretInfo->playerSpread, &wp, ent, level.time);
+        Bullet_Fire(v2, aiFiring ? ent->pTurretInfo->aiSpread : ent->pTurretInfo->playerSpread, &wp, ent, level.time);
     G_AddEvent(ent, EV_FIRE_WEAPON_MG42, v2->s.number);
 }
 
@@ -666,16 +671,26 @@ void __cdecl Turret_FillWeaponParms(gentity_s *ent, gentity_s *activator, weapon
     {
         Com_Error(ERR_DROP, "Couldn't find %s on turret (entity %d, classname %s )", "tag_flash", ent->s.number, SL_ConvertToString(ent->classname));
     }
-    if (!activator->client)
-        MyAssertHandler(".\\game_mp\\g_misc_mp.cpp", 137, 0, "%s", "activator->client");
-    G_GetPlayerViewOrigin(&activator->client->ps, playerPos);
-    BG_GetPlayerViewDirection(&activator->client->ps, wp->forward, wp->right, wp->up);
-    wp->gunForward[0] = wp->forward[0];
-    wp->gunForward[1] = wp->forward[1];
-    wp->gunForward[2] = wp->forward[2];
-    Vec3Sub(flashTag[3], playerPos, diff);
-    len = Vec3Normalize(diff);
-    Vec3Mad(playerPos, len, wp->forward, wp->muzzleTrace);
+    if (activator->client)
+    {
+        G_GetPlayerViewOrigin(&activator->client->ps, playerPos);
+        BG_GetPlayerViewDirection(&activator->client->ps, wp->forward, wp->right, wp->up);
+        Vec3Copy(wp->forward, wp->gunForward);
+        Vec3Sub(flashTag[3], playerPos, diff);
+        len = Vec3Normalize(diff);
+        Vec3Mad(playerPos, len, wp->forward, wp->muzzleTrace);
+    }
+    else
+    {
+        float gunAngles[3] = {
+            ent->r.currentAngles[0] + ent->s.lerp.u.turret.gunAngles[0],
+            ent->r.currentAngles[1] + ent->s.lerp.u.turret.gunAngles[1],
+            ent->r.currentAngles[2]
+        };
+        AngleVectors(gunAngles, wp->forward, wp->right, wp->up);
+        Vec3Copy(wp->forward, wp->gunForward);
+        Vec3Copy(flashTag[3], wp->muzzleTrace);
+    }
 }
 
 void __cdecl turret_UpdateSound(gentity_s *self)
@@ -992,6 +1007,12 @@ bool __cdecl G_IsTurretUsable(gentity_s *self, gentity_s *owner)
 {
     if (self->active || !self->pTurretInfo)
         return 0;
+    // CoD4 SP gates player interaction through the authored
+    // makeTurretUsable/makeTurretUnusable flag. The stock MP path never used
+    // that bit, so apply it only to the unified campaign profile.
+    if (DB_HasGameplayCapability(MAP_CAPABILITY_CAMPAIGN)
+        && (self->pTurretInfo->flags & 0x1000u) == 0)
+        return 0;
     if (!turret_behind(self, owner))
         return 0;
     if (owner->client->ps.grenadeTimeLeft)
@@ -1185,6 +1206,9 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
     memset((uint8_t *)pTurretInfo, 0, sizeof(turretInfo_s));
     self->pTurretInfo = pTurretInfo;
     pTurretInfo->inuse = 1;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    pTurretInfo->detachSentient.setEnt(nullptr);
+#endif
     self->s.weapon = G_GetWeaponIndexForName(weaponinfoname);
     self->s.weaponModel = 0;
     if (!self->s.weapon)
@@ -1242,6 +1266,10 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
         pTurretInfo->arcmax[0] = weapDef->bottomArc;
     if (pTurretInfo->arcmax[0] < 0.0)
         pTurretInfo->arcmax[0] = 0.0;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    pTurretInfo->initialYawmin = pTurretInfo->arcmin[1];
+    pTurretInfo->initialYawmax = pTurretInfo->arcmax[1];
+#endif
     pTurretInfo->dropPitch = -90.0;
     if (!self->health)
         self->health = 100;
@@ -1253,6 +1281,10 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
         pTurretInfo->playerSpread = weapDef->playerSpread;
     if (pTurretInfo->playerSpread < 0.0)
         pTurretInfo->playerSpread = 0.0;
+    if (!level.spawnVar.spawnVarsValid || !G_SpawnFloat("aiSpread", "1", &pTurretInfo->aiSpread))
+        pTurretInfo->aiSpread = weapDef->aiSpread;
+    if (pTurretInfo->aiSpread < 0.0f)
+        pTurretInfo->aiSpread = 0.0f;
     pTurretInfo->flags = TURRET_REQUIRES_AI | TURRET_AUTO;
     self->clipmask = MASK_SOLID;
     self->r.contents = CONTENTS_USE | CONTENTS_NONCOLLIDING;

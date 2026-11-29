@@ -197,13 +197,15 @@ static_assert(sizeof(scr_const_t) == 0x174);
 // separate record so the existing MP scr_const_t layout remains intact.
 struct actor_scr_const_t
 {
-    uint16_t _custom, angle_deltas, bulletwhizby;
+    uint16_t _custom, angle_deltas, begin_custom_anim, bulletwhizby;
     uint16_t human, dog, zombie, zombie_dog;
     uint16_t enemy, enemy_visible, exit;
     uint16_t face_angle, face_current, face_default, face_direction;
     uint16_t face_enemy, face_enemy_or_motion, face_goal, face_motion, face_point;
     uint16_t gravity, groundEntChanged, gunshot, movemode, noclip;
-    uint16_t node_relinquished, nogravity, nophysics, obstacle, orientdone, pain;
+    uint16_t grenade_return_hand_tag, infinite_energy, max_time, min_energy, min_time;
+    uint16_t node_relinquished, node_taken, node_not_safe;
+    uint16_t nogravity, nophysics, obstacle, orientdone, pain, start_move;
     uint16_t point_relative, pos_deltas, run, runto_arrived, silenced_shot;
     uint16_t spawn, spawned, stop, stop_soon, tag_eye, walk, world, zonly_physics;
 };

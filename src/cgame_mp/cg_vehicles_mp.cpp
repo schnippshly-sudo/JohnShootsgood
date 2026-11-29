@@ -299,7 +299,7 @@ double __cdecl Veh_GetTurretBarrelRoll(int32_t localClientNum, centity_s *cent)
 
 int32_t __cdecl CG_GetEntityIndex(int32_t localClientNum, const centity_s *cent)
 {
-    iassert(cent->nextState.number == (cent - &cg_entitiesArray[localClientNum][0]) % MAX_GENTITIES);
+    iassert(cent->nextState.number == (cent - &cg_entitiesStorage[localClientNum][0]) % MAX_GENTITIES);
     return cent->nextState.number;
 }
 
@@ -770,8 +770,9 @@ void __cdecl CG_VehSphereCoordsToPos(float sphereDistance, float sphereYaw, floa
     result[2] = sphereDistance * altitudeCos;
 }
 
-void __cdecl CG_Veh_Init()
+void __cdecl CG_Veh_Init(int32_t localClientNum)
 {
-    memset((uint8_t *)vehEffects, 0, sizeof(vehEffects));
+    iassert(localClientNum >= 0 && localClientNum < 2);
+    memset(vehEffects[localClientNum], 0, sizeof(vehEffects[localClientNum]));
 }
 

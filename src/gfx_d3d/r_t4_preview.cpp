@@ -7931,7 +7931,8 @@ bool R_T4Scene_EmitSurfaces(const GfxViewInfo *viewInfo)
                 ++addedSurfaces;
             }
             static std::array<bool, 512> reportedBrushModels{};
-            if (request.modelIndex < reportedBrushModels.size() && !reportedBrushModels[request.modelIndex])
+            if (developer && developer->current.integer != 0
+                && request.modelIndex < reportedBrushModels.size() && !reportedBrushModels[request.modelIndex])
             {
                 reportedBrushModels[request.modelIndex] = true;
                 Com_Printf(CON_CHANNEL_GFX,
@@ -7972,7 +7973,7 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         ++count;
     if (!count) return 1;
     static unsigned callbackTraceCount = 0;
-    if (callbackTraceCount < 24)
+    if (developer && developer->current.integer != 0 && callbackTraceCount < 24)
     {
         Com_Printf(CON_CHANNEL_GFX,
             "T4 BSP callback %u frame %u technique %u list %u/%u.\n",
@@ -8424,7 +8425,8 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
             ++genericFloatZDraws;
         }
         static bool loggedFloatZCoverage = false;
-        if (!loggedFloatZCoverage && nativeFloatZDraws + genericFloatZDraws)
+        if (developer && developer->current.integer != 0
+            && !loggedFloatZCoverage && nativeFloatZDraws + genericFloatZDraws)
         {
             Com_Printf(CON_CHANNEL_GFX,
                 "T4 float-Z provider coverage: %u material records, %u mapped passes, %u usable streams, %u bound code-constant sets, %u authored draws, %u generic fallback draws.\n",
@@ -8452,7 +8454,8 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
             if(instance.lightingValid)++valid;
         }
         if(recovered)RefreshT4ModelLightingVolume(*world);
-        Com_Printf(CON_CHANNEL_SYSTEM,"T4 static-model light visibility: %u additional placements resolved; %u/%zu have original samples.\n",recovered,valid,world->staticModelInstances.size());
+        if (developer && developer->current.integer != 0)
+            Com_Printf(CON_CHANNEL_SYSTEM,"T4 static-model light visibility: %u additional placements resolved; %u/%zu have original samples.\n",recovered,valid,world->staticModelInstances.size());
     }
     if (s_stateBlockDevice != device)
     {

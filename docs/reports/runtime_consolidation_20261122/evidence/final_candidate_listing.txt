@@ -1,0 +1,26 @@
+app\Release\binkw32.dll
+app\Release\KisakCOD-MpRuntime.dll
+app\Release\KisakCOD-MpRuntime.exp
+app\Release\KisakCOD-MpRuntime.lib
+app\Release\KisakCOD-Unified.exe
+app\Release\mss32.dll
+app\Release\steam_api.dll
+app\Release\unified-install-paths.ini
+app\Release\miles\milesEq.flt
+app\Release\miles\mssdolby.flt
+app\Release\miles\mssds3d.flt
+app\Release\miles\mssdsp.flt
+app\Release\miles\msseax.flt
+app\Release\miles\mssmp3.asi
+app\Release\miles\msssrs.flt
+app\Release\miles\mssvoice.asi
+app\zone\english\iw3_campaign_mp_models_shocks.ff
+app\zone\english\iw3_campaign_mp_models.ff
+app\zone\english\iw3_campaign_sp_actor_models.ff
+KisakCOD-SpRuntime.dll present in app\Release: False
+Additional scratch profile directories are present in app\Release from earlier isolated tests:
+  final-ordered-audit-20261123
+  final-ordered-audit-bogb-20261123
+  final-ordered-audit-castle-20261123
+  final-ordered-audit-zombies-20261123
+These are test-home data, not runtime/build outputs. The final acceptance runs used homes outside app\Release. Removal was rejected by automatic review, so the directories remain.

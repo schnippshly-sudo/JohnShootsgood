@@ -462,8 +462,8 @@ void __cdecl Phys_AddJitterRegion(
     float minDisplacement,
     float maxDisplacement);
 void __cdecl Phys_ObjSetContactCentroid(dxBody *id, const float *worldPos);
-#ifdef KISAK_SP
 void Phys_SetGravityDir(float *down);
+#ifdef KISAK_SP
 void Phys_ArchiveState(struct MemoryFile *memFile);
 #endif
 

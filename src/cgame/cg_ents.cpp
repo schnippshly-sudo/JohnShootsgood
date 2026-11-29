@@ -2184,7 +2184,7 @@ void __cdecl CG_AddPacketEntity(unsigned int localClientNum, unsigned int entnum
             v15 = 1;
         }
         v14 = v15;
-        v16 = cg_entityOriginArray[localClientNum][entnum];
+        v16 = cg_entityOriginStorage[localClientNum][entnum];
         v17 = (float)(v16[1] - origin[1]);
         v18 = (float)(v16[2] - origin[2]);
         if ((float)((float)((float)(*v16 - *origin) * (float)(*v16 - *origin))

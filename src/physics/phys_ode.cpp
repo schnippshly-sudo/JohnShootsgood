@@ -2743,7 +2743,6 @@ void __cdecl Phys_ObjSetContactCentroid(dxBody *id, const float *worldPos)
     userData->contactCentroid[2] = worldPos[2];
 }
 
-#ifdef KISAK_SP
 void Phys_SetGravityDir(float *down)
 {
     iassert(physInited);
@@ -2755,6 +2754,7 @@ void Phys_SetGravityDir(float *down)
     Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
 }
 
+#ifdef KISAK_SP
 void Phys_ArchiveState(MemoryFile *memFile)
 {
     if (MemFile_IsWriting(memFile))

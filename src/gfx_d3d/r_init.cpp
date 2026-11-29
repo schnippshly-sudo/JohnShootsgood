@@ -4140,6 +4140,22 @@ HRESULT __cdecl R_CreateDeviceInternal(HWND__ *hwnd, uint32_t behavior, _D3DPRES
             return R_CreateDeviceInternal(hwnd, behavior, d3dpp);
         }
     }
+    {
+        D3DDEVICE_CREATION_PARAMETERS creationParameters{};
+        D3DADAPTER_IDENTIFIER9 adapterIdentifier{};
+        const HRESULT creationParametersResult = dx.device->GetCreationParameters(&creationParameters);
+        const UINT actualAdapter = creationParametersResult >= 0 ? creationParameters.AdapterOrdinal : dx.adapterIndex;
+        const HRESULT adapterIdentifierResult = dx.d3d9->GetAdapterIdentifier(actualAdapter, 0, &adapterIdentifier);
+        if (adapterIdentifierResult >= 0)
+            Com_Printf(CON_CHANNEL_GFX,
+                "Actual D3D9 device adapter: ordinal=%u description='%s' device='%s' vendor=0x%04X deviceId=0x%04X.\n",
+                actualAdapter, adapterIdentifier.Description, adapterIdentifier.DeviceName,
+                adapterIdentifier.VendorId, adapterIdentifier.DeviceId);
+        else
+            Com_PrintWarning(CON_CHANNEL_GFX,
+                "Could not identify actual D3D9 adapter: creationParameters=0x%08X adapterIdentifier=0x%08X.\n",
+                static_cast<unsigned int>(creationParametersResult), static_cast<unsigned int>(adapterIdentifierResult));
+    }
     if (dx.d3d9->GetAdapterDisplayMode(dx.adapterIndex, &getModeResult) < 0)
     {
         dx.adapterFullscreenWidth = d3dpp->BackBufferWidth;

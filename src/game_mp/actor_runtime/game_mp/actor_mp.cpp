@@ -1,6 +1,7 @@
 #include "actor_mp.h"
 #include <universal/com_files.h>
 #include <game_mp/g_main_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <game_mp/g_utils_mp.h>
 #include "../game/actor_spawner.h"
 #include "../game/actor_orientation.h"
@@ -36,6 +37,7 @@
 #include "../game/actor_animapi.h"
 #include "../game/actor_dvars.h"
 #include "../game/actor_script_compat.h"
+#include "../game/actor_cover_mp.h"
 #include <database/db_t4_oat_adapter.h>
 #include <cstring>
 
@@ -74,6 +76,7 @@ struct T4WalkMeasurement
 static T4WalkMeasurement s_t4WalkMeasurements[MAX_GENTITIES]{};
 static char s_actorCrosshairNames[MAX_ACTORS][CS_T4_ACTOR_NAME_LENGTH]{};
 static int s_actorCrosshairNameCheckTime[MAX_ACTORS]{};
+static bool s_actorCrosshairNameDiagnosticsLogged[MAX_ACTORS]{};
 
 static void Actor_ReadOptionalScriptString(uint32_t entityObject, const char *fieldName, int bufferSize, char *buffer)
 {
@@ -118,21 +121,42 @@ static void Actor_UpdateCrosshairName(gentity_s *ent)
     char name[CS_T4_ACTOR_NAME_LENGTH]{};
     const uint32_t entityObject = Scr_GetEntityId(ent->s.number, CLASS_NUM_ENTITY);
     Actor_ReadOptionalScriptString(entityObject, "name", sizeof(name) - 1, name);
+    const char *nameSource = name[0] ? "script name" : "none";
+    if (!name[0] && DB_IsIW3CampaignSession())
+    {
+        // CoD4 campaign actors carry their authored friendly display name in
+        // script_friendname. It is stored in the campaign entity metadata
+        // table, so it is not visible through the ordinary VM field lookup.
+        const char *friendName = G_GetEntityCustomScriptFieldByName(ent->s.number, "script_friendname");
+        if (friendName)
+        {
+            I_strncpyz(name, friendName, sizeof(name));
+            nameSource = "script_friendname";
+        }
+    }
     name[sizeof(name) - 1] = '\0';
 
-    // Named map entities still provide useful display metadata when a script
-    // has not assigned a personal name.
-    if (!name[0] && ent->targetname)
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignNameTagDiagnostics")
+        && !s_actorCrosshairNameDiagnosticsLogged[actorNum])
     {
-        const char *targetname = SL_ConvertToString(ent->targetname, SCRIPTINSTANCE_SERVER);
-        if (targetname)
-            I_strncpyz(name, targetname, sizeof(name));
+        s_actorCrosshairNameDiagnosticsLogged[actorNum] = true;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "CoD4 campaign actor name metadata sample: actor=%u entity=%u source='%s' name='%s'.\n",
+            actorNum, ent->s.number, nameSource, name[0] ? name : "<empty>");
+        Com_FlushLogFile(true);
     }
 
     if (I_strcmp(name, s_actorCrosshairNames[actorNum]))
     {
         I_strncpyz(s_actorCrosshairNames[actorNum], name, sizeof(s_actorCrosshairNames[actorNum]));
         SV_SetConfigstring(CS_T4_ACTOR_NAMES_BASE + actorNum, s_actorCrosshairNames[actorNum]);
+        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignNameTagDiagnostics"))
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "CoD4 campaign actor name configstring: actor=%u entity=%u source='%s' name='%s'.\n",
+                actorNum, ent->s.number, nameSource, name[0] ? name : "<empty>");
+            Com_FlushLogFile(true);
+        }
     }
 }
 
@@ -293,7 +317,7 @@ int __cdecl SP_actor(gentity_s *ent, SpawnVar *spawnVar)
     int savedregs; // [esp+44h] [ebp+0h] BYREF
 
     const bool traceT4Spawn = DB_IsT4CoopSession() && ent;
-    if (traceT4Spawn)
+    if (traceT4Spawn && Dvar_GetInt("developer") != 0)
         Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor enter %u flags 0x%x origin [%.1f %.1f %.1f].\n",
             ent->s.number, ent->spawnflags, ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
     ent->model = 0;
@@ -307,10 +331,10 @@ LABEL_2:
     if ( (ent->spawnflags & 1) != 0 && spawnVar )
         return SP_actor_spawner(ent, spawnVar);
     Actor_droptofloor(ent);
-    if (traceT4Spawn)
+    if (traceT4Spawn && Dvar_GetInt("developer") != 0)
         Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor floor drop complete %u.\n", ent->s.number);
     actor = Actor_Alloc();
-    if (traceT4Spawn)
+    if (traceT4Spawn && Dvar_GetInt("developer") != 0)
         Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor allocation %u -> %p.\n", ent->s.number, actor);
     if ( !actor && (ent->spawnflags & 2) != 0 )
     {
@@ -427,21 +451,31 @@ LABEL_2:
         // This MP-hosted WaW session keeps Kisak's entity-owned tree lifetime,
         // but creates that tree from the captured WaW actor tree, never the
         // CoD4 MP dog animation tree. Scr_FindAnimTree is load-phase only.
-        XAnim_s *actorAnims = T4Actor_GetGenericHumanAnimTree();
+        XAnim_s *actorAnims = JSGActor_GetGenericHumanAnimTree();
         if (!actorAnims)
             Com_Error(ERR_DROP, "WaW actor animation tree '%s' was not captured during load", "generic_human");
         ent->pAnimTree = Com_XAnimCreateSmallTree(actorAnims);
         if (!ent->pAnimTree)
             Com_Error(ERR_DROP, "Could not allocate actor animation tree '%s'", "generic_human");
-        if (traceT4Spawn)
+        if (traceT4Spawn && Dvar_GetInt("developer") != 0)
             Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor animation tree allocated %u.\n", ent->s.number);
         G_DObjUpdate(ent);
-        if (traceT4Spawn)
+        if (traceT4Spawn && Dvar_GetInt("developer") != 0)
             Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor DObj updated %u.\n", ent->s.number);
         SV_LinkEntity(ent);
-        if (traceT4Spawn)
+        if (traceT4Spawn && Dvar_GetInt("developer") != 0)
             Com_Printf(CON_CHANNEL_SERVER, "T4 SP_actor linked %u.\n", ent->s.number);
         Sentient_NearestNode(sentient);
+        if (DB_IsIW3CampaignSession()
+            && !G_Find(0, offsetof(gentity_s, classname), scr_const.player))
+        {
+            // Direct map actors are allocated during entity parsing, but
+            // their CoD4 aitype main and animation init scripts wait for the
+            // local player at ClientBegin. Do not let Actor_Think treat this
+            // intentional model-less interval as a corrupt actor.
+            T4Actor_SetCampaignInitializationPending(actor, true);
+            ent->nextthink = 0;
+        }
         return 1;
     }
     else
@@ -835,6 +869,7 @@ void __cdecl G_InitActors()
     // change would compare equal and never republish its configstring.
     memset(s_actorCrosshairNames, 0, sizeof(s_actorCrosshairNames));
     memset(s_actorCrosshairNameCheckTime, 0, sizeof(s_actorCrosshairNameCheckTime));
+    memset(s_actorCrosshairNameDiagnosticsLogged, 0, sizeof(s_actorCrosshairNameDiagnosticsLogged));
     level.actors = actors;
     int i; // [esp+4h] [ebp-4h]
 
@@ -876,18 +911,125 @@ T4ActorScriptExtension *T4Actor_GetScriptExtension(actor_s *actor)
     return &s_t4ActorScriptExtensions[G_GetActorIndex(actor)];
 }
 
+void T4Actor_SetCampaignInitializationPending(actor_s *actor, const bool pending)
+{
+    T4Actor_GetScriptExtension(actor)->campaignInitializationPending = pending;
+}
+
+bool T4Actor_IsCampaignInitializationPending(const actor_s *actor)
+{
+    return T4Actor_GetScriptExtension(const_cast<actor_s *>(actor))->campaignInitializationPending;
+}
+
 void T4Actor_InitScriptExtension(actor_s *actor)
 {
     const unsigned int actorIndex = G_GetActorIndex(actor);
     memset(T4Actor_GetScriptExtension(actor), 0, sizeof(T4ActorScriptExtension));
+    // CoD4 SP actor defaults. The chain controller is only used by the
+    // human-actor campaign profile; T4 actors retain their existing behavior.
+    T4Actor_GetScriptExtension(actor)->followMin = -5;
+    T4Actor_GetScriptExtension(actor)->followMax = -1;
+    if (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        T4Actor_GetScriptExtension(actor)->useHintString = -1;
     if (actorIndex < MAX_ACTORS)
         s_t4ZombieRootDeltaLogged[actorIndex] = false;
         s_t4ZombieAnimTreeDumped[actorIndex] = false;
 }
 
+void IW3Campaign_SetActorUseable(actor_s *actor, bool value)
+{
+    if (!actor || !actor->inuse || !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        return;
+    T4Actor_GetScriptExtension(actor)->useable = value;
+}
+
+bool IW3Campaign_IsActorUseable(const actor_s *actor)
+{
+    if (!actor || !actor->inuse || !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        return false;
+    return T4Actor_GetScriptExtension(const_cast<actor_s *>(actor))->useable;
+}
+
+void IW3Campaign_SetActorUseHintString(actor_s *actor, int hintString)
+{
+    if (!actor || !actor->inuse || !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        return;
+    T4Actor_GetScriptExtension(actor)->useHintString = hintString;
+}
+
+int IW3Campaign_GetActorUseHintString(const actor_s *actor)
+{
+    if (!actor || !actor->inuse || !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+        return -1;
+    return T4Actor_GetScriptExtension(const_cast<actor_s *>(actor))->useHintString;
+}
+
 void T4Actor_FreeScriptExtension(actor_s *actor)
 {
-    memset(T4Actor_GetScriptExtension(actor), 0, sizeof(T4ActorScriptExtension));
+    T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(actor);
+    Scr_SetString(&extension->properName, 0, SCRIPTINSTANCE_SERVER);
+    memset(extension, 0, sizeof(*extension));
+}
+
+void Actor_DecaySuppressionLines(actor_s *actor)
+{
+    if (!actor || !actor->ent)
+        return;
+
+    const bool hadSuppression = actor->suppressionStartTime > 0;
+    bool suppressionActive = false;
+    const dvar_t *durationDvar = Dvar_FindVar("ai_friendlyFireBlockDuration");
+    const int friendlyDuration = durationDvar ? durationDvar->current.integer : 2000;
+    if (actor->ignoreSuppression)
+        actor->suppressionMeter = 0.0f;
+    else
+    {
+        actor->suppressionMeter -= 0.01f;
+        if (actor->suppressionMeter < 0.0f)
+            actor->suppressionMeter = 0.0f;
+    }
+
+    IW3SuppressionLine *lines = T4Actor_GetScriptExtension(actor)->suppressionLines;
+    for (int i = 0; i < 4; ++i)
+    {
+        IW3SuppressionLine &line = lines[i];
+        if (!line.time)
+            continue;
+        const int lineDuration = line.movementOnly
+            ? friendlyDuration : (actor->ignoreSuppression ? 0 : actor->suppressionDuration);
+        if (level.time - line.time < lineDuration)
+        {
+            if (!line.movementOnly)
+                suppressionActive = true;
+        }
+        else
+        {
+            line.time = 0;
+            line.suppressor = nullptr;
+            line.movementOnly = false;
+        }
+    }
+    if (hadSuppression && !suppressionActive)
+        Scr_Notify(actor->ent, scr_const.suppression_end, 0);
+    if (!suppressionActive)
+        actor->suppressionStartTime = 0;
+}
+
+static int Actor_GetCampaignSuppressionPlanes(actor_s *actor, float (*normals)[2], float *distances)
+{
+    int count = 0;
+    IW3SuppressionLine *lines = T4Actor_GetScriptExtension(actor)->suppressionLines;
+    for (int i = 0; i < 4; ++i)
+    {
+        const IW3SuppressionLine &line = lines[i];
+        if (!line.time)
+            continue;
+        normals[count][0] = line.clipPlane[0];
+        normals[count][1] = line.clipPlane[1];
+        distances[count] = line.clipPlane[2];
+        ++count;
+    }
+    return count;
 }
 
 XAnimTree_s *__cdecl G_GetActorAnimTree(actor_s *actor)
@@ -1073,7 +1215,7 @@ void __cdecl Actor_FinishSpawning(actor_s *self)
     {
         __debugbreak();
     }
-    mainHandle = T4Coop_GetAITypeMainHandle(classname);
+    mainHandle = G_GetActorTypeMainHandle(classname);
     if (mainHandle < 0)
     {
         typeScript = (AITypeScript *)Hunk_FindDataForFile(0, classname + 6);
@@ -1133,9 +1275,11 @@ void __cdecl Actor_InitAnimScript(actor_s *self)
         __debugbreak();
     }
     ent = self->ent;
-    Com_Printf(CON_CHANNEL_SERVER,
-        "T4 actor anim init enter: entity %u species %d state %d stateLevel %d.\n",
-        ent->s.number, self->species, self->eState[0], self->stateLevel);
+    const bool developerActorTrace = Dvar_GetInt("developer") != 0;
+    if (developerActorTrace)
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Actor anim init enter: entity %u species %d state %d stateLevel %d.\n",
+            ent->s.number, self->species, self->eState[0], self->stateLevel);
     // WaW's zombie aitype scripts expose the stock script species "human".
     // ActorScr_SetSpecies normally translates that value to the zombie
     // thinker, but some map-spawned actors reach finish-spawning before that
@@ -1151,7 +1295,7 @@ void __cdecl Actor_InitAnimScript(actor_s *self)
             ent->s.lerp.u.actor.species = AI_SPECIES_ZOMBIE;
         }
     }
-    if (!T4Actor_HasRequiredAnimScripts(static_cast<AISpecies>(self->species)))
+    if (!JSGActor_HasRequiredAnimScripts(static_cast<AISpecies>(self->species)))
     {
         const char *classname = ent->classname
             ? SL_ConvertToString(ent->classname, SCRIPTINSTANCE_SERVER)
@@ -1161,11 +1305,26 @@ void __cdecl Actor_InitAnimScript(actor_s *self)
             self->species, classname);
     }
     hThread = Scr_ExecEntThread(self->ent, g_animScriptTable[self->species]->init.func, 0);
-    Com_Printf(CON_CHANNEL_SERVER, "T4 actor anim init script returned: entity %u thread %u.\n", ent->s.number, hThread);
+    if (!I_stricmp(Dvar_GetString("mapname"), "cargoship")
+        && Dvar_GetBool("iw3_campaignIntroDiagnostics")
+        && ent->classname
+        && !I_strnicmp(SL_ConvertToString(ent->classname, SCRIPTINSTANCE_SERVER), "actor_ally", 10))
+    {
+        const uint32_t modelString = ent->model ? G_ModelName(ent->model) : 0;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Crew Expendable passenger initialized: entity %u class '%s' modelIndex %u stateModel %u model '%s' origin [%.1f %.1f %.1f] DObj %s.\n",
+            ent->s.number, SL_ConvertToString(ent->classname, SCRIPTINSTANCE_SERVER), ent->model,
+            ent->s.index.xmodel, modelString ? SL_ConvertToString(modelString) : "<none>",
+            ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+            Com_GetServerDObj(ent->s.number) ? "present" : "missing");
+    }
+    if (developerActorTrace)
+        Com_Printf(CON_CHANNEL_SERVER, "Actor anim init script returned: entity %u thread %u.\n", ent->s.number, hThread);
     Scr_FreeThread(hThread, SCRIPTINSTANCE_SERVER);
-    Com_Printf(CON_CHANNEL_SERVER,
-        "T4 actor anim init script freed: entity %u species %d state %d stateLevel %d.\n",
-        ent->s.number, self->species, self->eState[0], self->stateLevel);
+    if (developerActorTrace)
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Actor anim init script freed: entity %u species %d state %d stateLevel %d.\n",
+            ent->s.number, self->species, self->eState[0], self->stateLevel);
     if ( self->stateLevel
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp",
@@ -1200,6 +1359,7 @@ void __cdecl Actor_InitAnimScript(actor_s *self)
         __debugbreak();
     }
     AIFuncTable[self->species][self->eState[0]].pfnStart(self, AIS_INVALID);
+    T4Actor_SetCampaignInitializationPending(self, false);
     ent->nextthink = level.time;
     if ( !level.time )
         ent->nextthink = 50;
@@ -1232,6 +1392,25 @@ void __cdecl Actor_DissociateSentient(actor_s *self, sentient_s *other)
                     "self->sentient != other") )
     {
         __debugbreak();
+    }
+    IW3SuppressionLine *suppressionLines = T4Actor_GetScriptExtension(self)->suppressionLines;
+    bool suppressionRemains = false;
+    for (int i = 0; i < 4; ++i)
+    {
+        IW3SuppressionLine &line = suppressionLines[i];
+        if (line.suppressor == other)
+        {
+            line.time = 0;
+            line.suppressor = nullptr;
+            line.movementOnly = false;
+        }
+        if (line.time && !line.movementOnly)
+            suppressionRemains = true;
+    }
+    if (self->suppressionStartTime > 0 && !suppressionRemains)
+    {
+        self->suppressionStartTime = 0;
+        Scr_Notify(self->ent, scr_const.suppression_end, 0);
     }
     SentientInfo_Clear(&self->sentientInfo[other - level.sentients]);
     if ( other == Actor_GetTargetSentient(self) )
@@ -1608,6 +1787,12 @@ void __cdecl Actor_Think(gentity_s *self)
         iassert(actor);
         iassert(actor->inuse);
 
+        if (DB_IsIW3CampaignSession() && T4Actor_IsCampaignInitializationPending(actor))
+        {
+            self->nextthink = 0;
+            return;
+        }
+
         if ( Com_GetServerDObj(self->s.number) )
         {
             iassert(actor->ent);
@@ -1616,6 +1801,8 @@ void __cdecl Actor_Think(gentity_s *self)
             iassert(actor->sentient->ent == self);
             iassert(self->sentient == actor->sentient);
             iassert(self->client == NULL);
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            Actor_DecaySuppressionLines(actor);
         Actor_UpdateCrosshairName(self);
             bcassert(actor->stateLevel, ARRAY_COUNT(actor->eState));
             iassert(actor->eState[actor->stateLevel] > AIS_INVALID && actor->eState[actor->stateLevel] < AIS_COUNT);
@@ -2020,7 +2207,8 @@ void __fastcall Actor_CheckNotify(actor_s *self)
             {
                 s_t4ZombieGoalNotifyLogged[entnum] = true;
                 Vec3Copy(goal, s_t4ZombieLastGoalNotify[entnum]);
-                Com_Printf(CON_CHANNEL_AI,
+                if ((Dvar_GetInt("developer") != 0))
+                    Com_Printf(CON_CHANNEL_AI,
                     "T4 zombie goal reached: entity %u origin [%.1f %.1f %.1f] scriptGoal [%.1f %.1f %.1f] codeGoal [%.1f %.1f %.1f] pathNodes %d.\n",
                     entnum,
                     self->ent->r.currentOrigin[0], self->ent->r.currentOrigin[1], self->ent->r.currentOrigin[2],
@@ -2274,7 +2462,8 @@ void __cdecl Actor_Die(
     }
     if (DB_IsT4CoopSession() && actor->species == AI_SPECIES_ZOMBIE)
     {
-        Com_Printf(18,
+        if ((Dvar_GetInt("developer") != 0))
+            Com_Printf(18,
             "T4 zombie Actor_Die: entity %d health %d damage %d inflictor %d attacker %d means %d weapon %d origin [%.1f %.1f %.1f].\n",
             self->s.number, self->health, iDamage,
             pInflictor ? pInflictor->s.number : -1,
@@ -3750,6 +3939,18 @@ bool __fastcall Actor_PointAtGoal(const float *vPoint, const actor_goal_s *goal)
     return !volume || SV_EntityContact(vPoint, vPoint, volume);
 }
 
+bool __fastcall Actor_PointNearGoal(const float *vPoint, const actor_goal_s *goal, double buffer)
+{
+    // Preserve SP's vertical slab and expanded horizontal radius. Turret AI uses
+    // a positive buffer when deciding whether the actor has reached its gun.
+    const float deltaHeight = vPoint[2] - goal->pos[2];
+    if (deltaHeight * deltaHeight > goal->height * goal->height)
+        return false;
+
+    const float radius = goal->radius + static_cast<float>(buffer);
+    return Vec2DistanceSq(vPoint, goal->pos) <= radius * radius;
+}
+
 bool __fastcall Actor_PointNearPoint(const float *vPoint, const float *vGoalPos, float buffer)
 {
     float v4; // [esp+10h] [ebp-8h]
@@ -4075,12 +4276,482 @@ void __fastcall Actor_HandleInvalidPath(actor_s *self)
     }
 }
 
+static pathnode_t *IW3Campaign_FindClaimedCoverNode(actor_s *self)
+{
+    pathnode_t *claimed = self->sentient->pClaimedNode;
+    const bool claimedMatchesGoal = claimed && Actor_PointAtGoal(claimed->constant.vOrigin, &self->codeGoal);
+    if (claimedMatchesGoal && Actor_Cover_IsValidCover(self, claimed))
+        return claimed;
+
+    if (Actor_GetTargetEntity(self) || !self->codeGoal.node)
+    {
+        if (pathnode_t *cover = Actor_Cover_FindBestCover(self))
+            return cover;
+        return claimedMatchesGoal ? claimed : nullptr;
+    }
+
+    if (Actor_Cover_IsValidCover(self, self->codeGoal.node)
+        && Actor_PointAtGoal(self->codeGoal.node->constant.vOrigin, &self->codeGoal))
+        return self->codeGoal.node;
+    return nullptr;
+}
+
+static bool IW3Campaign_IsDoingCover(const actor_s *self)
+{
+    const scr_animscript_t *script = self->pAnimScriptFunc;
+    const AnimScriptList *table = g_animScriptTable[self->species];
+    return table && (script == &table->cover_left
+        || script == &table->cover_right
+        || script == &table->cover_stand
+        || script == &table->cover_crouch
+        || script == &table->cover_wide_left
+        || script == &table->cover_wide_right);
+}
+
+static bool IW3Campaign_IsReactingDuringReacquire(const actor_s *self)
+{
+    const unsigned int stateLevel = self->stateLevel;
+    return self->eState[stateLevel] == AIS_EXPOSED
+        && self->eSubState[stateLevel] == STATE_EXPOSED_COMBAT
+        && self->exposedDuration + self->exposedStartTime > level.time;
+}
+
+static bool IW3Campaign_IsSuppressedInAnyway(const actor_s *self)
+{
+    if (self->suppressionStartTime > 0)
+        return true;
+    const T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(const_cast<actor_s *>(self));
+    for (int i = 0; i < 4; ++i)
+    {
+        if (extension->suppressionLines[i].time)
+            return true;
+    }
+    return false;
+}
+
+static bool IW3Campaign_IsFixedNodeUseable(actor_s *self)
+{
+    pathnode_t *node = self->codeGoal.node;
+    if (!Actor_HasPath(self))
+    {
+        if (Actor_PointNear(self->codeGoal.pos, self->ent->r.currentOrigin))
+        {
+            self->commitToFixedNode = false;
+            return true;
+        }
+    }
+    else if (Actor_PointNear(self->codeGoal.pos, self->Path.vFinalGoal)
+        || (self->arrivalInfo.animscriptOverrideRunTo
+            && Actor_PointNear(self->arrivalInfo.animscriptOverrideRunToPos, self->Path.vFinalGoal)))
+    {
+        return true;
+    }
+
+    if (node && !Path_CanClaimNode(node, self->sentient))
+    {
+        if (PathNodeOwner(&node->dynamic).isDefined())
+        {
+            sentient_s *owner = PathNodeOwner(&node->dynamic).sentient();
+            Scr_AddEntity(owner->ent);
+            Scr_Notify(self->ent, actor_scr_const.node_taken, 1);
+        }
+        return false;
+    }
+
+    gentity_s *safeVolume = self->fixedNodeSafeVolume.isDefined()
+        ? self->fixedNodeSafeVolume.ent() : nullptr;
+    gentity_s *enemy = Actor_IsKnownEnemyInRegion(
+        self, safeVolume, self->codeGoal.pos, self->fixedNodeSafeRadius);
+    if (enemy)
+    {
+        Scr_AddEntity(enemy);
+        Scr_Notify(self->ent, actor_scr_const.node_not_safe, 1);
+        return false;
+    }
+    return true;
+}
+
+static bool IW3Campaign_InFixedNodeExposedCombat(actor_s *self)
+{
+    gentity_s *target = Actor_GetTargetEntity(self);
+    if (!target)
+        return false;
+    if (target->sentient
+        && level.time - self->sentientInfo[target->sentient - level.sentients].lastKnownPosTime > 10000)
+        return false;
+    if (!g_animScriptTable[self->species]
+        || self->pAnimScriptFunc != reinterpret_cast<scr_animscript_t *>(g_animScriptTable[self->species]))
+        return false;
+    const float buffer = self->codeGoal.radius <= 64.0f ? self->codeGoal.radius : 64.0f;
+    return Actor_PointNearPoint(self->ent->r.currentOrigin, self->codeGoal.pos, buffer);
+}
+
+static void IW3Campaign_TryPathToArrivalPos(actor_s *self)
+{
+    const path_t savedPath = self->Path;
+    if (!Actor_FindPath(self, self->arrivalInfo.animscriptOverrideRunToPos, 1, false))
+    {
+        Actor_ClearPath(self);
+        self->Path = savedPath;
+        self->arrivalInfo.animscriptOverrideRunTo = false;
+        self->arrivalInfo.arrivalNotifyRequested = false;
+    }
+}
+
+static void IW3Campaign_FindPathToFixedNode(actor_s *self)
+{
+    self->useEnemyGoal = false;
+    float previousGoal[3];
+    Vec3Copy(self->codeGoal.pos, previousGoal);
+    Actor_UpdateGoalPos(self);
+    self->goalPosChanged = !Vec3Compare(previousGoal, self->codeGoal.pos);
+    if (self->goalPosChanged)
+    {
+        Scr_Notify(self->ent, scr_const.goal_changed, 0);
+        self->commitToFixedNode = false;
+    }
+    if (IW3Campaign_InFixedNodeExposedCombat(self))
+        return;
+
+    if (!Actor_KeepClaimedNode(self))
+    {
+        if (IW3Campaign_IsDoingCover(self))
+            self->Path.flags |= 0x100u;
+        sentient_s *sentient = self->sentient;
+        pathnode_t *node = self->codeGoal.node;
+        pathnode_t *previousClaim = sentient->pClaimedNode;
+        if (IW3Campaign_IsFixedNodeUseable(self) || self->commitToFixedNode)
+        {
+            if (self->arrivalInfo.animscriptOverrideRunTo)
+                IW3Campaign_TryPathToArrivalPos(self);
+            else if (!node)
+            {
+                Actor_FindPathToGoalDirect(self);
+                if (Actor_HasPath(self) && !self->commitToFixedNode)
+                {
+                    self->commitToFixedNode = true;
+                    Scr_Notify(self->ent, actor_scr_const.start_move, 0);
+                }
+                node = nullptr;
+            }
+            else if (!Actor_FindPathToClaimNode(self, node))
+            {
+                Actor_TeamMoveBlocked(self);
+                node = nullptr;
+            }
+            else if (!self->commitToFixedNode && Actor_HasPath(self))
+            {
+                self->commitToFixedNode = true;
+                Scr_Notify(self->ent, actor_scr_const.start_move, 0);
+            }
+
+        }
+        else
+        {
+            if (Actor_HasPath(self))
+            {
+                Actor_ClearPath(self);
+                Actor_TeamMoveBlocked(self);
+            }
+            return;
+        }
+
+        // Preserve SP's claim transition after the path attempt: an existing
+        // path claims its destination node, including null when movement is
+        // going to an unrestricted point; a failed path with no route leaves
+        // the prior claim untouched.
+        if (node)
+        {
+            if (Path_CanClaimNode(node, sentient) || Actor_HasPath(self))
+                Sentient_ClaimNode(sentient, node);
+        }
+        else if (Actor_HasPath(self))
+        {
+            Sentient_ClaimNode(sentient, nullptr);
+        }
+
+        if (!Actor_HasPath(self) && !self->goalPosChanged)
+        {
+            const pathnode_t *claimed = sentient->pClaimedNode;
+            self->goalPosChanged = claimed && claimed != previousClaim;
+            if (self->goalPosChanged)
+            {
+                Scr_Notify(self->ent, scr_const.goal_changed, 0);
+                self->commitToFixedNode = false;
+            }
+        }
+        return;
+    }
+
+    if (Actor_HasPath(self))
+    {
+        Actor_ClearPath(self);
+        Actor_TeamMoveBlocked(self);
+    }
+}
+
+static bool IW3Campaign_DistanceFromPathSegment(const float *origin,
+    const float *pathPoint, float length, const float *direction, float requiredDistSq)
+{
+    const float along = direction[0] * (pathPoint[0] - origin[0])
+        + direction[1] * (pathPoint[1] - origin[1]);
+    if (along >= length)
+        return false;
+    if (along > 0.0f)
+    {
+        const float across = direction[1] * (pathPoint[0] - origin[0])
+            - direction[0] * (pathPoint[1] - origin[1]);
+        return across * across < requiredDistSq;
+    }
+    return Vec2DistanceSq(origin, pathPoint) < requiredDistSq;
+}
+
+static bool IW3Campaign_IsAlongPath(actor_s *self, const float *origin,
+    const float *pathPoint, bool hadPath)
+{
+    const path_t *path = &self->Path;
+    iassert(path->wPathLen > 0);
+    iassert(path->lookaheadNextNode >= 0 && path->lookaheadNextNode < path->wPathLen);
+    float lookahead = self->pathEnemyLookahead + (hadPath ? 0.0f : 256.0f);
+    const float reqDistSq = lookahead * lookahead;
+    if (Vec2DistanceSq(self->ent->r.currentOrigin, origin) < reqDistSq)
+        return true;
+    if (IW3Campaign_DistanceFromPathSegment(origin, pathPoint,
+        path->fLookaheadDist, path->lookaheadDir, reqDistSq))
+        return true;
+    const pathpoint_t *next = &path->pts[path->lookaheadNextNode];
+    if (IW3Campaign_DistanceFromPathSegment(origin, next->vOrigPoint,
+        path->fLookaheadDistToNextNode, next->fDir2D, reqDistSq))
+        return true;
+
+    float walked = path->fLookaheadDist + path->fLookaheadDistToNextNode;
+    int index = path->lookaheadNextNode;
+    while (walked < self->pathEnemyFightDist && --index >= 0)
+    {
+        const pathpoint_t *point = &path->pts[index];
+        if (IW3Campaign_DistanceFromPathSegment(origin, point->vOrigPoint,
+            point->fOrigLength, point->fDir2D, reqDistSq))
+            return true;
+        walked += point->fOrigLength;
+    }
+    return false;
+}
+
+static bool IW3Campaign_EnemyInPathFightDist(actor_s *self, sentient_s *enemy)
+{
+    const float *actorOrigin = self->ent->r.currentOrigin;
+    const float *enemyOrigin = enemy->ent->r.currentOrigin;
+    const float distance = self->pathEnemyFightDist;
+    return Vec2DistanceSq(actorOrigin, enemyOrigin) < distance * distance
+        && std::fabs(enemyOrigin[2] - actorOrigin[2]) <= self->codeGoal.height;
+}
+
+static bool IW3Campaign_CheckStop(actor_s *self, bool canUseEnemyGoal,
+    pathnode_t *node, bool hadPath)
+{
+    sentient_s *target = Actor_GetTargetSentient(self);
+    if (!target || !Actor_HasPath(self) || !IW3Campaign_EnemyInPathFightDist(self, target)
+        || (node && Actor_PointNearNode(self->ent->r.currentOrigin, node))
+        || (self->arrivalInfo.animscriptOverrideRunTo
+            && Actor_PointNear(self->ent->r.currentOrigin, self->arrivalInfo.animscriptOverrideRunToPos))
+        || !Actor_CanSeeEnemy(self))
+        return false;
+
+    float pathEnd[3];
+    pathEnd[0] = self->ent->r.currentOrigin[0] + self->Path.lookaheadDir[0] * self->Path.fLookaheadDist;
+    pathEnd[1] = self->ent->r.currentOrigin[1] + self->Path.lookaheadDir[1] * self->Path.fLookaheadDist;
+    pathEnd[2] = self->ent->r.currentOrigin[2];
+    const float toEnemyX = target->ent->r.currentOrigin[0] - pathEnd[0];
+    const float toEnemyY = target->ent->r.currentOrigin[1] - pathEnd[1];
+    if (self->Path.lookaheadDir[0] * toEnemyX + self->Path.lookaheadDir[1] * toEnemyY > 0.0f
+        && toEnemyX * toEnemyX + toEnemyY * toEnemyY < self->Path.fLookaheadDist * self->Path.fLookaheadDist)
+    {
+        if (canUseEnemyGoal && !self->useEnemyGoal)
+        {
+            self->useEnemyGoal = true;
+            Actor_UpdateGoalPos(self);
+        }
+        return true;
+    }
+
+    if (Actor_PointAtGoal(self->ent->r.currentOrigin, &self->codeGoal) && Actor_CanSeeEnemy(self))
+    {
+        if (!node || Path_DistanceGreaterThan(&self->Path,
+            Vec2Distance(target->ent->r.currentOrigin, node->constant.vOrigin)))
+            return true;
+    }
+
+    if (!canUseEnemyGoal || self->useEnemyGoal
+        || Actor_PointAtGoal(self->ent->r.currentOrigin, &self->codeGoal)
+        || !IW3Campaign_IsAlongPath(self, target->ent->r.currentOrigin, pathEnd, hadPath))
+        return false;
+
+    self->useEnemyGoal = true;
+    Actor_UpdateGoalPos(self);
+    pathnode_t *claimed = self->sentient->pClaimedNode;
+    if (claimed && Actor_PointAtGoal(claimed->constant.vOrigin, &self->codeGoal))
+        return claimed != node;
+    return !node || !Actor_PointAtGoal(node->constant.vOrigin, &self->codeGoal);
+}
+
+void __fastcall Actor_FindPathToGoal(actor_s *self)
+{
+    iassert(self);
+    if (!DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+    {
+        Actor_FindPathToGoalDirect(self);
+        return;
+    }
+    if (self->ent->tagInfo)
+    {
+        Actor_ClearPath(self);
+        return;
+    }
+
+    const bool hadPath = Path_Exists(&self->Path);
+    if (!hadPath && level.time < self->iTeamMoveWaitTime)
+        return;
+    IW3Campaign_UpdateDesiredChainPos(self);
+    if (self->fixedNode)
+    {
+        IW3Campaign_FindPathToFixedNode(self);
+        return;
+    }
+
+    const bool canUseEnemyGoal = Actor_KnowAboutEnemy(self, hadPath);
+    if (!canUseEnemyGoal)
+        self->useEnemyGoal = false;
+    float previousGoal[3];
+    Vec3Copy(self->codeGoal.pos, previousGoal);
+    Actor_UpdateGoalPos(self);
+    self->goalPosChanged = !Vec3Compare(previousGoal, self->codeGoal.pos);
+    if (self->goalPosChanged)
+        Scr_Notify(self->ent, scr_const.goal_changed, 0);
+
+    pathnode_t *claimedNode = nullptr;
+    const AISpecies species = self->species;
+    if (Actor_KeepClaimedNode(self))
+    {
+        if (species)
+            MyAssertHandler("actor_mp.cpp", __LINE__, 0, "%s", "CoD4 cover path is human-only");
+        if (Actor_HasPath(self))
+        {
+            Actor_ClearPath(self);
+            Actor_TeamMoveBlocked(self);
+        }
+        return;
+    }
+
+    if (!species)
+    {
+        if (IW3Campaign_IsReactingDuringReacquire(self) && !self->arrivalInfo.animscriptOverrideRunTo)
+            return;
+        if (IW3Campaign_IsDoingCover(self))
+            self->Path.flags |= 0x100u;
+        claimedNode = IW3Campaign_FindClaimedCoverNode(self);
+    }
+    sentient_s *sentient = self->sentient;
+    pathnode_t *previousClaim = sentient->pClaimedNode;
+    if (self->arrivalInfo.animscriptOverrideRunTo)
+    {
+        IW3Campaign_TryPathToArrivalPos(self);
+    }
+    else if (!claimedNode)
+    {
+        if (!self->useEnemyGoal)
+            Actor_FindPathToGoalDirect(self);
+        else
+        {
+            self->useEnemyGoal = false;
+            Actor_UpdateGoalPos(self);
+            if (Actor_HasPath(self))
+            {
+                Actor_ClearPath(self);
+                Actor_TeamMoveBlocked(self);
+            }
+        }
+    }
+    else if (!Actor_FindPathToClaimNode(self, claimedNode))
+    {
+        if (!IW3Campaign_IsSuppressedInAnyway(self))
+            Path_MarkNodeInvalid(claimedNode, sentient->eTeam);
+        Actor_TeamMoveBlocked(self);
+        claimedNode = nullptr;
+    }
+    else if (!Actor_HasPath(self) && self->useEnemyGoal)
+    {
+        if (!Actor_PointAtGoal(self->ent->r.currentOrigin, &self->codeGoal)
+            || !Actor_PointNearNode(self->ent->r.currentOrigin, claimedNode))
+        {
+            self->useEnemyGoal = false;
+            Actor_UpdateGoalPos(self);
+        }
+        Actor_TeamMoveBlocked(self);
+    }
+
+    if (IW3Campaign_CheckStop(self, canUseEnemyGoal, claimedNode, hadPath))
+    {
+        Actor_ClearPath(self);
+        Actor_TeamMoveBlocked(self);
+        return;
+    }
+    if (claimedNode || Actor_HasPath(self))
+        Sentient_ClaimNode(sentient, claimedNode);
+    if (!self->goalPosChanged)
+    {
+        const pathnode_t *newClaim = sentient->pClaimedNode;
+        self->goalPosChanged = newClaim && newClaim != previousClaim;
+        if (self->goalPosChanged)
+            Scr_Notify(self->ent, scr_const.goal_changed, 0);
+    }
+}
+
+void __fastcall Actor_FindPathAway(actor_s *self, const float *awayFrom,
+    float minSafeDist, int allowNegotiationLinks)
+{
+    iassert(self);
+    iassert(self->sentient);
+    iassert(awayFrom);
+    Actor_ClearPath(self);
+    Path_FindPathAway(&self->Path, self->sentient->eTeam,
+        self->ent->r.currentOrigin, awayFrom, minSafeDist, allowNegotiationLinks != 0);
+}
+
+void __fastcall Actor_FindPathAwayNotCrossPlanes(actor_s *self, const float *awayFrom,
+    float minSafeDist, float *normal, float dist, int useSuppressionPlanes,
+    int allowNegotiationLinks)
+{
+    iassert(self);
+    iassert(self->sentient);
+    iassert(awayFrom);
+
+    float normals[8][2]{};
+    float distances[8]{};
+    int planeCount = useSuppressionPlanes
+        ? Actor_GetCampaignSuppressionPlanes(self, normals, distances) : 0;
+    if (dist != 0.0f)
+    {
+        iassert(normal);
+        iassert(planeCount < 8);
+        normals[planeCount][0] = normal[0];
+        normals[planeCount][1] = normal[1];
+        distances[planeCount++] = dist;
+    }
+
+    Actor_ClearPath(self);
+    Path_FindPathAwayNotCrossPlanes(&self->Path, self->sentient->eTeam,
+        self->ent->r.currentOrigin, awayFrom, minSafeDist,
+        normals, distances, planeCount, allowNegotiationLinks != 0);
+}
+
 bool __fastcall Actor_FindPath(
                 actor_s *self,
                 const float *vGoalPos,
                 int bAllowNegotiationLinks,
                 bool ignoreSuppression)
 {
+    float distances[4];
+    float normals[4][2];
     pathnode_t *pNearestNode; // [esp+20h] [ebp-28h]
     int iPlaneCount; // [esp+24h] [ebp-24h]
 
@@ -4106,12 +4777,31 @@ bool __fastcall Actor_FindPath(
     {
         return 1;
     }
-    iPlaneCount = 0;
+    iPlaneCount = ignoreSuppression ? 0 : Actor_GetCampaignSuppressionPlanes(self, normals, distances);
     Sentient_InvalidateNearestNode(self->sentient);
-    pNearestNode = Sentient_NearestNode(self->sentient);
+    pNearestNode = iPlaneCount
+        ? Sentient_NearestNodeSuppressed(self->sentient, normals, distances, iPlaneCount)
+        : Sentient_NearestNode(self->sentient);
     if ( !pNearestNode )
+    {
+        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+        if (pathDiagnostics && pathDiagnostics->current.enabled)
+        {
+            char message[1024];
+            Com_sprintf(message, sizeof(message),
+                "IW3 campaign actor path rejected: no start node for actor %d at [%.1f %.1f %.1f], goal [%.1f %.1f %.1f], suppressionPlanes %d, suppressionStart %d duration %d.\n",
+                self->ent->s.number, self->ent->r.currentOrigin[0], self->ent->r.currentOrigin[1],
+                self->ent->r.currentOrigin[2], vGoalPos[0], vGoalPos[1], vGoalPos[2], iPlaneCount,
+                self->suppressionStartTime, self->suppressionDuration);
+            IW3Campaign_WritePathDiagnostic(message);
+        }
         return 0;
-    if ( self->badPlaceAwareness == 0.0 )
+    }
+    if (iPlaneCount)
+        Path_FindPathFromNotCrossPlanes(&self->Path, self->sentient->eTeam, pNearestNode,
+            self->ent->r.currentOrigin, vGoalPos, normals, distances, iPlaneCount,
+            bAllowNegotiationLinks, self->badPlaceAwareness != 0.0);
+    else if ( self->badPlaceAwareness == 0.0 )
         Path_FindPathFrom(
             &self->Path,
             self->sentient->eTeam,
@@ -4129,7 +4819,39 @@ bool __fastcall Actor_FindPath(
             vGoalPos,
             bAllowNegotiationLinks,
             0);
-    return Actor_HasPath(self);
+    const bool foundPath = Actor_HasPath(self);
+    if (!foundPath)
+    {
+        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+        if (pathDiagnostics && pathDiagnostics->current.enabled)
+        {
+            char message[1024];
+            Com_sprintf(message, sizeof(message),
+                "IW3 campaign actor path failed after search: time %d actor %d startNode %d at [%.1f %.1f %.1f], goal [%.1f %.1f %.1f], suppressionPlanes %d, suppressionStart %d duration %d ignoreSuppression %d, pathLen %d, pathFlags 0x%x.\n",
+                level.time, self->ent->s.number, Path_ConvertNodeToIndex(pNearestNode),
+                self->ent->r.currentOrigin[0], self->ent->r.currentOrigin[1], self->ent->r.currentOrigin[2],
+                vGoalPos[0], vGoalPos[1], vGoalPos[2], iPlaneCount,
+                self->suppressionStartTime, self->suppressionDuration, self->ignoreSuppression,
+                self->Path.wPathLen, self->Path.flags);
+            IW3Campaign_WritePathDiagnostic(message);
+
+            const IW3SuppressionLine *lines = T4Actor_GetScriptExtension(self)->suppressionLines;
+            for (int i = 0; i < 4; ++i)
+            {
+                const IW3SuppressionLine &line = lines[i];
+                if (!line.time)
+                    continue;
+                const int suppressor = line.suppressor && line.suppressor->ent
+                    ? line.suppressor->ent->s.number : -1;
+                Com_sprintf(message, sizeof(message),
+                    "IW3 campaign actor suppression line: actor %d slot %d age %d suppressor %d movementOnly %d plane [%.4f %.4f %.4f].\n",
+                    self->ent->s.number, i, level.time - line.time, suppressor, line.movementOnly,
+                    line.clipPlane[0], line.clipPlane[1], line.clipPlane[2]);
+                IW3Campaign_WritePathDiagnostic(message);
+            }
+        }
+    }
+    return foundPath;
 }
 
 void __fastcall Actor_RecalcPath(actor_s *self)
@@ -4203,8 +4925,10 @@ bool __fastcall Actor_FindPathToNode(actor_s *self, pathnode_t *pGoalNode, int b
         return 1;
     }
     Sentient_InvalidateNearestNode(self->sentient);
-    iPlaneCount = 0;
-    pNearestNode = Sentient_NearestNode(self->sentient);
+    iPlaneCount = bSuppressable ? Actor_GetCampaignSuppressionPlanes(self, vNormal, dist) : 0;
+    pNearestNode = iPlaneCount
+        ? Sentient_NearestNodeSuppressed(self->sentient, vNormal, dist, iPlaneCount)
+        : Sentient_NearestNode(self->sentient);
     if ( !pNearestNode )
         return 0;
     if ( (pGoalNode->constant.spawnflags & 1) != 0 )
@@ -4278,6 +5002,8 @@ bool __fastcall Actor_FindPathToNode(actor_s *self, pathnode_t *pGoalNode, int b
 
 bool __fastcall Actor_FindPathToSentient(actor_s *self, sentient_s *pGoalEnt, int bSuppressable)
 {
+    float distances[4];
+    float normals[4][2];
     float vGoalPos[3]; // [esp+Ch] [ebp-14h] BYREF
     pathnode_t *pNearestNode; // [esp+18h] [ebp-8h]
     pathnode_t *pGoalNode; // [esp+1Ch] [ebp-4h]
@@ -4297,13 +5023,22 @@ bool __fastcall Actor_FindPathToSentient(actor_s *self, sentient_s *pGoalEnt, in
         Actor_ClearPath(self);
     }
     Sentient_InvalidateNearestNode(self->sentient);
-    pNearestNode = Sentient_NearestNode(self->sentient);
+    const int planeCount = bSuppressable ? Actor_GetCampaignSuppressionPlanes(self, normals, distances) : 0;
+    pNearestNode = planeCount
+        ? Sentient_NearestNodeSuppressed(self->sentient, normals, distances, planeCount)
+        : Sentient_NearestNode(self->sentient);
     if ( !pNearestNode )
         return 0;
-    pGoalNode = Sentient_NearestNode(pGoalEnt);
+    pGoalNode = planeCount
+        ? Sentient_NearestNodeSuppressed(pGoalEnt, normals, distances, planeCount)
+        : Sentient_NearestNode(pGoalEnt);
     if ( !pGoalNode )
         return 0;
-    if ( self->badPlaceAwareness == 0.0 )
+    if (planeCount)
+        Path_FindPathFromToNotCrossPlanes(&self->Path, self->sentient->eTeam, pNearestNode,
+            self->ent->r.currentOrigin, pGoalNode, vGoalPos, normals, distances,
+            planeCount, 1, self->badPlaceAwareness != 0.0);
+    else if ( self->badPlaceAwareness == 0.0 )
         Path_FindPathFromTo(
             &self->Path,
             self->sentient->eTeam,
@@ -4417,12 +5152,14 @@ void __fastcall Actor_GetAnimDeltas(actor_s *self, float *rotation, float *trans
                 const char *animScriptName = self->pAnimScriptFunc
                     ? SL_ConvertToString(self->pAnimScriptFunc->name, SCRIPTINSTANCE_SERVER)
                     : "<none>";
-                Com_Printf(18,
+                if ((Dvar_GetInt("developer") != 0))
+                    Com_Printf(18,
                     "T4 zombie XAnim root delta: entity %d actor %u animscript '%s' mode %d delta [%.3f %.3f %.3f].\n",
                     self->ent->s.number, actorIndex,
                     animScriptName,
                     self->eAnimMode, translation[0], translation[1], translation[2]);
-                if (actorIndex < MAX_ACTORS && !s_t4ZombieAnimTreeDumped[actorIndex] && level.time >= 5000)
+                if ((Dvar_GetInt("developer") != 0) && actorIndex < MAX_ACTORS
+                    && !s_t4ZombieAnimTreeDumped[actorIndex] && level.time >= 5000)
                 {
                     char animBuffer[2052]{};
                     char header[96]{};
@@ -4694,7 +5431,8 @@ bool __fastcall Actor_SkipPathEndActions(actor_s *self)
             const int simulatedState = self->simulatedStateLevel >= 0
                 && self->simulatedStateLevel < 6
                 ? self->eSimulatedState[self->simulatedStateLevel] : AIS_INVALID;
-            Com_Printf(CON_CHANNEL_SERVER,
+            if ((Dvar_GetInt("developer") != 0))
+                Com_Printf(CON_CHANNEL_SERVER,
                 "T4 zombie negotiation gate: entity %u path %u neg %d lookahead %d indicesValid %d attempted %d complete %d obstacle %d flags 0x%x state %d level %d sim %d grounded %d groundEnt %u vel [%.1f %.1f %.1f] toNode [%.1f %.1f %.1f].\n",
                 entnum, self->Path.wPathLen, self->Path.wNegotiationStartNode,
                 self->Path.lookaheadNextNode, pathIndicesValid,
@@ -4740,7 +5478,8 @@ bool __fastcall Actor_SkipPathEndActions(actor_s *self)
                 if (level.time - lastNegotiationPushFailure[entnum] >= 1000)
                 {
                     lastNegotiationPushFailure[entnum] = level.time;
-                    Com_Printf(CON_CHANNEL_SERVER,
+                    if ((Dvar_GetInt("developer") != 0))
+                        Com_Printf(CON_CHANNEL_SERVER,
                         "T4 zombie negotiation push rejected: entity %u path %u neg %d state %d level %d sim %d delta [%.1f %.1f %.1f] velocity [%.1f %.1f %.1f].\n",
                         entnum, self->Path.wPathLen, self->Path.wNegotiationStartNode,
                         self->eState[self->stateLevel], self->stateLevel,
@@ -5331,6 +6070,7 @@ void __fastcall Actor_UpdateGoalPos(actor_s *self)
     float *vLastKnownPos; // [esp+34h] [ebp-24h]
     sentient_s *enemy; // [esp+3Ch] [ebp-1Ch]
     float prevGoalPos[3]; // [esp+4Ch] [ebp-Ch] BYREF
+    bool friendlyChainGoal = false;
 
     if ( !self && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp", 5677, 0, "%s", "self") )
         __debugbreak();
@@ -5380,13 +6120,34 @@ void __fastcall Actor_UpdateGoalPos(actor_s *self)
             }
             self->codeGoal.node = 0;
             self->codeGoal.volume = 0;
-            if ( self->scriptGoalEnt.ent()->sentient)
-                Sentient_EnemyTeam(self->sentient->eTeam);
             v1 = self->scriptGoalEnt.ent();
-            self->codeGoal.pos[0] = v1->r.currentOrigin[0];
-            self->codeGoal.pos[1] = v1->r.currentOrigin[1];
-            self->codeGoal.pos[2] = v1->r.currentOrigin[2];
-            self->codeGoalSrc = AI_GOAL_SRC_SCRIPT_ENTITY_GOAL;
+            const bool useFriendlyChain = DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
+                && v1->sentient
+                && v1->sentient->eTeam != Sentient_EnemyTeam(self->sentient->eTeam)
+                && T4Actor_GetScriptExtension(self)->followMin <= T4Actor_GetScriptExtension(self)->followMax;
+            if (useFriendlyChain)
+            {
+                friendlyChainGoal = true;
+                IW3Campaign_UpdateDesiredChainPos(self);
+                pathnode_t *chainPos = IW3Campaign_GetDesiredChainPos(self);
+                self->codeGoalSrc = AI_GOAL_SRC_FRIENDLY_CHAIN;
+                if (chainPos)
+                {
+                    Vec3Copy(chainPos->constant.vOrigin, self->codeGoal.pos);
+                    if (chainPos->constant.fRadius > 0.0f)
+                        Actor_SetGoalRadius(&self->codeGoal, chainPos->constant.fRadius);
+                    Actor_SetGoalHeight(&self->codeGoal, self->scriptGoal.height);
+                }
+                else
+                {
+                    Vec3Copy(self->ent->r.currentOrigin, self->codeGoal.pos);
+                }
+            }
+            else
+            {
+                Vec3Copy(v1->r.currentOrigin, self->codeGoal.pos);
+                self->codeGoalSrc = AI_GOAL_SRC_SCRIPT_ENTITY_GOAL;
+            }
         }
         else
         {
@@ -5397,8 +6158,11 @@ void __fastcall Actor_UpdateGoalPos(actor_s *self)
             self->codeGoal.node = self->scriptGoal.node;
             self->codeGoal.volume = self->scriptGoal.volume;
         }
-        Actor_SetGoalRadius(&self->codeGoal, self->scriptGoal.radius);
-        Actor_SetGoalHeight(&self->codeGoal, self->scriptGoal.height);
+        if (!friendlyChainGoal)
+        {
+            Actor_SetGoalRadius(&self->codeGoal, self->scriptGoal.radius);
+            Actor_SetGoalHeight(&self->codeGoal, self->scriptGoal.height);
+        }
         Actor_CheckOverridePos(self, prevGoalPos);
     }
 }

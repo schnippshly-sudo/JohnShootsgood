@@ -9,6 +9,7 @@
 #include <game/game_public.h>
 #include "g_debug.h"
 #include "actor_dvars.h"
+#include <algorithm>
 #include <cmath>
 
 
@@ -16,6 +17,23 @@ static const float PREDICTION_TRACE_MIN[3] = { -15.0f, -15.0f, 0.0f };
 static const float PREDICTION_TRACE_MAX[3] = { 15.0f, 15.0f, 72.0f };
 
 float g_pathAttemptGoalPos[3];
+
+void IW3Campaign_WritePathDiagnostic(const char *message)
+{
+    if (!message)
+        return;
+
+    char stampedMessage[1536];
+    Com_sprintf(stampedMessage, sizeof(stampedMessage), "time %d %s", level.time, message);
+    Com_Printf(CON_CHANNEL_AI, "%s\n", stampedMessage);
+    const int file = FS_FOpenFileAppend("jsg_campaign_path_diagnostics.log");
+    if (file)
+    {
+        FS_Write(stampedMessage, static_cast<uint32_t>(strlen(stampedMessage)), file);
+        FS_Write("\n", 1, file);
+        FS_FCloseFile(file);
+    }
+}
 
 float Path_GetPathDir(float *delta, const float *vFrom, const float *vTo)
 {
@@ -392,6 +410,11 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPath_(
     int i; // [esp+BCh] [ebp-Ch]
     float fCost; // [esp+C0h] [ebp-8h]
     pathnode_t *pSuccessor; // [esp+C4h] [ebp-4h]
+    int expandedNodeCount = 0;
+    int examinedLinkCount = 0;
+    int blockedBadPlaceLinkCount = 0;
+    int blockedDisabledNodeLinkCount = 0;
+    int blockedNegotiationLinkCount = 0;
 
     if (!vGoalPos
         && bIncludeGoalInPath
@@ -435,8 +458,25 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPath_(
     TopParent.transient.pNextOpen = pNodeFrom;
 LABEL_12:
     if (!TopParent.transient.pNextOpen)
+    {
+        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+        if (pathDiagnostics && pathDiagnostics->current.enabled)
+        {
+            char message[1024];
+            Com_sprintf(message, sizeof(message),
+                "IW3 campaign A* exhausted: team %d startNode %d flags 0x%x at [%.1f %.1f %.1f], goalNode %d flags 0x%x at [%.1f %.1f %.1f], expanded %d nodes, examined %d links, rejected badplace %d disabled-node %d occupied-negotiation %d (allowNegotiation %d ignoreBadplaces %d).\n",
+                eTeam, Path_ConvertNodeToIndex(pNodeFrom), pNodeFrom->constant.spawnflags,
+                vStartPos[0], vStartPos[1], vStartPos[2], Path_ConvertNodeToIndex(custom->m_pNodeTo),
+                custom->m_pNodeTo->constant.spawnflags, vGoalPos[0], vGoalPos[1], vGoalPos[2],
+                expandedNodeCount, examinedLinkCount, blockedBadPlaceLinkCount,
+                blockedDisabledNodeLinkCount, blockedNegotiationLinkCount,
+                bAllowNegotiationLinks, bIgnoreBadPlaces);
+            IW3Campaign_WritePathDiagnostic(message);
+        }
         return 0;
+    }
     pCurrent = TopParent.transient.pNextOpen;
+    ++expandedNodeCount;
     if (TopParent.transient.pNextOpen != custom->m_pNodeTo)
     {
         TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
@@ -449,6 +489,7 @@ LABEL_12:
                 pCurrent->transient.pPrevOpen = 0;
                 goto LABEL_12;
             }
+            ++examinedLinkCount;
             if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
             {
                 pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
@@ -462,10 +503,17 @@ LABEL_12:
                 {
                     __debugbreak();
                 }
-                if (IsNodeEnabled(pSuccessor)
-                    && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
-                        || pSuccessor->constant.type != NODE_NEGOTIATION_END
-                        || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
+                if (!IsNodeEnabled(pSuccessor))
+                {
+                    ++blockedDisabledNodeLinkCount;
+                }
+                else if (pCurrent->constant.type == NODE_NEGOTIATION_BEGIN
+                    && pSuccessor->constant.type == NODE_NEGOTIATION_END
+                    && (pCurrent->dynamic.wOverlapCount || pSuccessor->dynamic.wOverlapCount))
+                {
+                    ++blockedNegotiationLinkCount;
+                }
+                else
                 {
                     if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
                     {
@@ -514,6 +562,10 @@ LABEL_12:
                     if (pSuccessor->transient.pNextOpen)
                         pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
                 }
+            }
+            else
+            {
+                ++blockedBadPlaceLinkCount;
             }
         }
     }
@@ -758,6 +810,11 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPathNotCrossPlanes_(
     int i; // [esp+C4h] [ebp-Ch]
     float fCost; // [esp+C8h] [ebp-8h]
     pathnode_t *pSuccessor; // [esp+CCh] [ebp-4h]
+    int expandedNodeCount = 0;
+    int examinedLinkCount = 0;
+    int blockedBadPlaceLinkCount = 0;
+    int blockedSuppressionPlaneLinkCount = 0;
+    int blockedNegotiationLinkCount = 0;
 
     if (!vGoalPos
         && bIncludeGoalInPath
@@ -801,8 +858,28 @@ int Path_AStarAlgorithm_CustomSearchInfo_FindPathNotCrossPlanes_(
     TopParent.transient.pNextOpen = pNodeFrom;
 LABEL_12:
     if (!TopParent.transient.pNextOpen)
+    {
+        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+        static int lastCampaignPathDiagnosticTime = -1000;
+        if (pathDiagnostics && pathDiagnostics->current.enabled
+            && level.time - lastCampaignPathDiagnosticTime >= 1000)
+        {
+            lastCampaignPathDiagnosticTime = level.time;
+            char message[1024];
+            Com_sprintf(message, sizeof(message),
+                "IW3 campaign A* exhausted (suppression planes): team %d startNode %d flags 0x%x at [%.1f %.1f %.1f], goalNode %d flags 0x%x at [%.1f %.1f %.1f], planes %d, expanded %d nodes, examined %d links, rejected badplace %d suppression-plane %d occupied-negotiation %d (allowNegotiation %d ignoreBadplaces %d).\n",
+                eTeam, Path_ConvertNodeToIndex(pNodeFrom), pNodeFrom->constant.spawnflags,
+                vStartPos[0], vStartPos[1], vStartPos[2], Path_ConvertNodeToIndex(custom->m_pNodeTo),
+                custom->m_pNodeTo->constant.spawnflags, vGoalPos[0], vGoalPos[1], vGoalPos[2],
+                custom->m_iPlaneCount, expandedNodeCount, examinedLinkCount,
+                blockedBadPlaceLinkCount, blockedSuppressionPlaneLinkCount,
+                blockedNegotiationLinkCount, bAllowNegotiationLinks, bIgnoreBadPlaces);
+            IW3Campaign_WritePathDiagnostic(message);
+        }
         return 0;
+    }
     pCurrent = TopParent.transient.pNextOpen;
+    ++expandedNodeCount;
     if (TopParent.transient.pNextOpen != custom->m_pNodeTo)
     {
         TopParent.transient.pNextOpen = TopParent.transient.pNextOpen->transient.pNextOpen;
@@ -815,6 +892,7 @@ LABEL_12:
                 pCurrent->transient.pPrevOpen = 0;
                 goto LABEL_12;
             }
+            ++examinedLinkCount;
             if (bIgnoreBadPlaces || !pCurrent->constant.Links[i].ubBadPlaceCount[eTeam])
             {
                 pSuccessor = Path_ConvertIndexToNode(pCurrent->constant.Links[i].nodeNum);
@@ -829,10 +907,17 @@ LABEL_12:
                     __debugbreak();
                 }
                 //if (!CustomSearchInfo_FindPathNotCrossPlanes::IgnoreNode(custom, pSuccessor)
-                if (!custom->IgnoreNode(pSuccessor)
-                    && (pCurrent->constant.type != NODE_NEGOTIATION_BEGIN
-                        || pSuccessor->constant.type != NODE_NEGOTIATION_END
-                        || !pCurrent->dynamic.wOverlapCount && !pSuccessor->dynamic.wOverlapCount))
+                if (custom->IgnoreNode(pSuccessor))
+                {
+                    ++blockedSuppressionPlaneLinkCount;
+                }
+                else if (pCurrent->constant.type == NODE_NEGOTIATION_BEGIN
+                    && pSuccessor->constant.type == NODE_NEGOTIATION_END
+                    && (pCurrent->dynamic.wOverlapCount || pSuccessor->dynamic.wOverlapCount))
+                {
+                    ++blockedNegotiationLinkCount;
+                }
+                else
                 {
                     if (pSuccessor->transient.iSearchFrame == level.iSearchFrame)
                     {
@@ -881,6 +966,10 @@ LABEL_12:
                     if (pSuccessor->transient.pNextOpen)
                         pSuccessor->transient.pNextOpen->transient.pPrevOpen = pSuccessor;
                 }
+            }
+            else
+            {
+                ++blockedBadPlaceLinkCount;
             }
         }
     }
@@ -1579,7 +1668,16 @@ int __fastcall Path_FindPathFrom(
                          bAllowNegotiationLinks,
                          bIgnoreBadplaces);
     else
+    {
+        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+        if (pathDiagnostics && pathDiagnostics->current.enabled)
+            Com_Printf(CON_CHANNEL_AI,
+                "IW3 campaign path rejected before A*: no goal node within 192 units for startNode %d at [%.1f %.1f %.1f], goal [%.1f %.1f %.1f], team %d, ignoreBadplaces %d.\n",
+                pNodeFrom ? Path_ConvertNodeToIndex(pNodeFrom) : -1,
+                vStartPos[0], vStartPos[1], vStartPos[2], vGoalPos[0], vGoalPos[1], vGoalPos[2],
+                eTeam, bIgnoreBadplaces);
         return 0;
+    }
 }
 
 int __fastcall Path_FindPathFromTo(
@@ -1775,7 +1873,20 @@ int __fastcall Path_FindPathFromNotCrossPlanes(
                          bAllowNegotiationLinks,
                          bIgnoreBadplaces);
     else
+    {
+        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+        if (pathDiagnostics && pathDiagnostics->current.enabled)
+        {
+            char message[1024];
+            Com_sprintf(message, sizeof(message),
+                "IW3 campaign path rejected before A*: no goal node within 192 units outside suppression planes for startNode %d at [%.1f %.1f %.1f], goal [%.1f %.1f %.1f], planes %d, team %d, ignoreBadplaces %d.\n",
+                pNodeFrom ? Path_ConvertNodeToIndex(pNodeFrom) : -1,
+                vStartPos[0], vStartPos[1], vStartPos[2], vGoalPos[0], vGoalPos[1], vGoalPos[2],
+                iPlaneCount, eTeam, bIgnoreBadplaces);
+            IW3Campaign_WritePathDiagnostic(message);
+        }
         return 0;
+    }
 }
 
 int __fastcall Path_FindPathFromToNotCrossPlanes(
@@ -1832,8 +1943,48 @@ int __fastcall Path_FindPathFromToNotCrossPlanes(
     info.startPos[1] = vStartPos[1];
     info.startPos[2] = vStartPos[2];
     //if ( CustomSearchInfo_FindPathNotCrossPlanes::IgnoreNode(&info, pNodeFrom) || CustomSearchInfo_FindPathNotCrossPlanes::IgnoreNode(&info, pNodeTo) )
-    if ( info.IgnoreNode(pNodeFrom) || info.IgnoreNode(pNodeTo) )
+    const bool startNodeRejectedByPlane = info.IgnoreNode(pNodeFrom);
+    const bool goalNodeRejectedByPlane = info.IgnoreNode(pNodeTo);
+    if (startNodeRejectedByPlane || goalNodeRejectedByPlane)
     {
+        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+        if (pathDiagnostics && pathDiagnostics->current.enabled)
+        {
+            // This diagnostic-only search distinguishes a real graph failure
+            // from a request rejected solely because suppression excludes an
+            // endpoint. A null path asks A* only whether the goal is reachable;
+            // it does not generate or install an actor path.
+            static int lastSuppressionBypassProbeTime = -1000;
+            int graphConnectedWithoutSuppression = -1;
+            if (level.time - lastSuppressionBypassProbeTime >= 1000)
+            {
+                lastSuppressionBypassProbeTime = level.time;
+                graphConnectedWithoutSuppression = Path_FindPathFromTo(
+                    nullptr, eTeam, pNodeFrom, vStartPos, pNodeTo, vGoalPos,
+                    bAllowNegotiationLinks, bIgnoreBadplaces) != 0;
+            }
+            char message[1024];
+            Com_sprintf(message, sizeof(message),
+                "IW3 campaign path rejected before A*: suppression-plane endpoint startNode %d flags 0x%x at [%.1f %.1f %.1f] rejected %d, goalNode %d flags 0x%x at [%.1f %.1f %.1f] rejected %d, goal [%.1f %.1f %.1f], planes %d, team %d, graphConnectedWithoutSuppression %d.\n",
+                Path_ConvertNodeToIndex(pNodeFrom), pNodeFrom->constant.spawnflags,
+                pNodeFrom->constant.vOrigin[0], pNodeFrom->constant.vOrigin[1],
+                pNodeFrom->constant.vOrigin[2], startNodeRejectedByPlane,
+                Path_ConvertNodeToIndex(pNodeTo), pNodeTo->constant.spawnflags,
+                pNodeTo->constant.vOrigin[0], pNodeTo->constant.vOrigin[1],
+                pNodeTo->constant.vOrigin[2], goalNodeRejectedByPlane,
+                vGoalPos[0], vGoalPos[1], vGoalPos[2], iPlaneCount, eTeam,
+                graphConnectedWithoutSuppression);
+            IW3Campaign_WritePathDiagnostic(message);
+            for (int plane = 0; plane < iPlaneCount; ++plane)
+            {
+                const float goalPlaneValue = pNodeTo->constant.vOrigin[0] * vNormal[plane][0]
+                    + pNodeTo->constant.vOrigin[1] * vNormal[plane][1];
+                Com_sprintf(message, sizeof(message),
+                    "IW3 campaign suppression plane %d: normal [%.4f %.4f] distance %.4f goalNodeValue %.4f.\n",
+                    plane, vNormal[plane][0], vNormal[plane][1], fDist[plane], goalPlaneValue);
+                IW3Campaign_WritePathDiagnostic(message);
+            }
+        }
         return 0;
     }
     else
@@ -1862,6 +2013,232 @@ char __thiscall CustomSearchInfo_FindPathNotCrossPlanes::IgnoreNode(pathnode_t *
             return 1;
     }
     return 0;
+}
+
+// CoD4 SP campaign away-path behavior adapted to the shared MP path graph.
+struct T4CampaignAwaySearchInfo
+{
+    const float *awayFrom;
+    float minDistance;
+    float minDistanceSq;
+    float bestDistanceSq;
+    pathnode_t *bestNode;
+    float (*normals)[2];
+    float *planeDistances;
+    int planeCount;
+
+    bool IgnoreNode(const pathnode_t *node) const
+    {
+        for (int i = 0; i < planeCount; ++i)
+        {
+            if (node->constant.vOrigin[0] * normals[i][0]
+                    + node->constant.vOrigin[1] * normals[i][1] > planeDistances[i])
+                return true;
+        }
+        return false;
+    }
+
+    float EvaluateHeuristic(const pathnode_t *node) const
+    {
+        float delta[3];
+        Vec3Sub(node->constant.vOrigin, awayFrom, delta);
+        return minDistance - Vec3Length(delta);
+    }
+
+    bool IsGoal(pathnode_t *node)
+    {
+        const float distanceSq = Vec3DistanceSq(node->constant.vOrigin, awayFrom);
+        if (distanceSq < minDistanceSq)
+        {
+            if (distanceSq > bestDistanceSq)
+            {
+                bestDistanceSq = distanceSq;
+                bestNode = node;
+            }
+            return false;
+        }
+        return true;
+    }
+};
+
+static bool Path_FindCampaignAwayPath(
+    path_t *path,
+    team_t team,
+    const float *startPos,
+    const float *awayFrom,
+    float minDistance,
+    float (*normals)[2],
+    float *planeDistances,
+    int planeCount,
+    bool allowNegotiationLinks)
+{
+    pathsort_t nodes[64];
+    int nodeCount = 0;
+    pathnode_t *startNode = planeCount
+        ? Path_NearestNodeNotCrossPlanes(startPos, nodes, -2, 192.0f,
+              normals, planeDistances, planeCount, &nodeCount, 64, NEAREST_NODE_DO_HEIGHT_CHECK)
+        : Path_NearestNode(startPos, nodes, -2, 192.0f, &nodeCount, 64, NEAREST_NODE_DO_HEIGHT_CHECK);
+    if (!startNode)
+        return false;
+
+    T4CampaignAwaySearchInfo info{
+        awayFrom, minDistance, minDistance * minDistance, -1.0f,
+        nullptr, normals, planeDistances, planeCount
+    };
+    if (info.IgnoreNode(startNode))
+        return false;
+
+    pathnode_t topParent{};
+    startNode->transient.iSearchFrame = ++level.iSearchFrame;
+    startNode->transient.fCost = 0.0f;
+    startNode->transient.fHeuristic = info.EvaluateHeuristic(startNode);
+    startNode->transient.pParent = &topParent;
+    startNode->transient.pNextOpen = nullptr;
+    startNode->transient.pPrevOpen = &topParent;
+    topParent.transient.pNextOpen = startNode;
+
+    pathnode_t *destination = nullptr;
+    while (topParent.transient.pNextOpen)
+    {
+        pathnode_t *current = topParent.transient.pNextOpen;
+        if (info.IsGoal(current))
+        {
+            destination = current;
+            break;
+        }
+
+        topParent.transient.pNextOpen = current->transient.pNextOpen;
+        if (topParent.transient.pNextOpen)
+            topParent.transient.pNextOpen->transient.pPrevOpen = &topParent;
+
+        for (int linkIndex = 0; linkIndex < current->dynamic.wLinkCount; ++linkIndex)
+        {
+            const pathlink_s &link = current->constant.Links[linkIndex];
+            if (link.ubBadPlaceCount[team])
+                continue;
+            pathnode_t *successor = Path_ConvertIndexToNode(link.nodeNum);
+            if (!successor || successor == current || !IsNodeEnabled(successor)
+                || info.IgnoreNode(successor))
+                continue;
+            if (current->constant.type == NODE_NEGOTIATION_BEGIN
+                && successor->constant.type == NODE_NEGOTIATION_END
+                && (current->dynamic.wOverlapCount || successor->dynamic.wOverlapCount))
+                continue;
+
+            const float cost = current->transient.fCost + link.fDist;
+            if (successor->transient.iSearchFrame == level.iSearchFrame
+                && cost >= successor->transient.fCost)
+                continue;
+            if (successor->transient.pPrevOpen)
+            {
+                pathnode_t *previous = successor->transient.pPrevOpen;
+                previous->transient.pNextOpen = successor->transient.pNextOpen;
+                if (successor->transient.pNextOpen)
+                    successor->transient.pNextOpen->transient.pPrevOpen = previous;
+            }
+            else
+            {
+                successor->transient.iSearchFrame = level.iSearchFrame;
+                successor->transient.fHeuristic = info.EvaluateHeuristic(successor);
+            }
+
+            successor->transient.pParent = current;
+            successor->transient.fCost = cost;
+            const float totalCost = cost + successor->transient.fHeuristic;
+            pathnode_t *insertBefore = &topParent;
+            while (insertBefore->transient.pNextOpen
+                && insertBefore->transient.pNextOpen->transient.fCost
+                    + insertBefore->transient.pNextOpen->transient.fHeuristic < totalCost)
+                insertBefore = insertBefore->transient.pNextOpen;
+            successor->transient.pPrevOpen = insertBefore;
+            successor->transient.pNextOpen = insertBefore->transient.pNextOpen;
+            insertBefore->transient.pNextOpen = successor;
+            if (successor->transient.pNextOpen)
+                successor->transient.pNextOpen->transient.pPrevOpen = successor;
+        }
+        current->transient.pPrevOpen = nullptr;
+    }
+
+    const bool reachedSafeNode = destination != nullptr;
+    if (!destination)
+        destination = info.bestNode;
+    if (!destination || (destination == startNode && !reachedSafeNode))
+        return false;
+    if (!reachedSafeNode && planeCount && Path_NodesVisible(destination, startNode))
+        return false;
+    if (!path)
+        return true;
+    return Path_GeneratePath(path, team, startPos, nullptr, startNode,
+        destination, 0, allowNegotiationLinks) != 0;
+}
+
+bool __fastcall Path_FindPathAway(
+                path_t *path,
+                team_t team,
+                const float *startPos,
+                const float *awayFrom,
+                float minSafeDist,
+                bool allowNegotiationLinks)
+{
+    return Path_FindCampaignAwayPath(path, team, startPos, awayFrom, minSafeDist,
+        nullptr, nullptr, 0, allowNegotiationLinks);
+}
+
+bool __fastcall Path_FindPathAwayNotCrossPlanes(
+                path_t *path,
+                team_t team,
+                const float *startPos,
+                const float *awayFrom,
+                float minSafeDist,
+                float (*normals)[2],
+                float *planeDistances,
+                int planeCount,
+                bool allowNegotiationLinks)
+{
+    if (planeCount < 0 || planeCount > 8 || (planeCount && (!normals || !planeDistances)))
+        return false;
+    return Path_FindCampaignAwayPath(path, team, startPos, awayFrom, minSafeDist,
+        normals, planeDistances, planeCount, allowNegotiationLinks);
+}
+
+bool __fastcall Path_EncroachesPoint2D(
+                const path_t *path,
+                const float *start,
+                const float *point,
+                float minDistSqrd)
+{
+    if (!path || !start || !point || path->wPathLen <= 0
+        || path->lookaheadNextNode < 0 || path->lookaheadNextNode >= path->wPathLen
+        || minDistSqrd < 0.0f)
+        return false;
+
+    float segmentStart[2] = {
+        start[0] + path->lookaheadDir[0] * path->fLookaheadDist,
+        start[1] + path->lookaheadDir[1] * path->fLookaheadDist
+    };
+    const auto pointNearSegment = [point, minDistSqrd](const float *a, const float *b)
+    {
+        const float dx = b[0] - a[0];
+        const float dy = b[1] - a[1];
+        const float lengthSq = dx * dx + dy * dy;
+        const float t = lengthSq > 0.0f
+            ? std::clamp(((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / lengthSq, 0.0f, 1.0f)
+            : 0.0f;
+        const float offsetX = point[0] - (a[0] + t * dx);
+        const float offsetY = point[1] - (a[1] + t * dy);
+        return offsetX * offsetX + offsetY * offsetY < minDistSqrd;
+    };
+    if (pointNearSegment(start, segmentStart))
+        return true;
+    for (int i = path->lookaheadNextNode; i < path->wPathLen; ++i)
+    {
+        const float *end = path->pts[i].vOrigPoint;
+        if (pointNearSegment(segmentStart, end))
+            return true;
+        segmentStart[0] = end[0];
+        segmentStart[1] = end[1];
+    }
+    return false;
 }
 
 int __fastcall Path_GeneratePath(

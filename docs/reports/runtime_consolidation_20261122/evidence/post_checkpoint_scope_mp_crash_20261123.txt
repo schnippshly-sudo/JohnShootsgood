@@ -1,0 +1,21 @@
+Post-checkpoint-scope MP-only build check — 2026-11-23
+Map: mp_crash
+Launch: --basepath "D:\SteamLibrary\steamapps\common\Call of Duty 4" --wawpath "D:\SteamLibrary\steamapps\common\Call of Duty World at War" --homepath "
+C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\campaign-route-checks-20261123\24-post-checkpoint-dewire-mp-crash
+" --map mp_crash
+PID: 13672 (fresh process; shut down normally after capture)
+Observed: chose Auto-Assign and Assault; active Crash world, first-person player, M16 and HUD visible. User criterion accepts visible spawned player+weapon for movement/look; no telemetry collected.
+Runtime module snapshot: KisakCOD-MpRuntime.dll loaded; KisakCOD-SpRuntime.dll absent.
+SP runtime DLL present in deployment: no
+SHA-256 EXE: 
+00A653B7C2D1B0F19C2C4E94120F22A691A15C0BC86F3B92CB1EA83158CC54DA
+SHA-256 MP runtime: 
+5BF2BA807A17E1266BA2EE03FAA05C8E4B1371E9EA200F6D729A4CEE55B906B2
+SHA-256 Miles provider: 
+54BDD8E2E633E1C751E2D88AFB2810BBAF60C85E385F4B1EFC00DC08F7F80486
+Screenshot: post_checkpoint_scope_mp_crash_20261123.jpg
+Runtime log: post_checkpoint_scope_mp_crash_runtime_20261123.log
+Console log: post_checkpoint_scope_mp_crash_console_20261123.log
+This run used the rebuilt candidate after checkpoint probe/archive sources were removed from normal target and campaign save status was made explicitly unsupported.
+No fatal or script exception observed; broad grep only matched error-channel and cvar names.
+

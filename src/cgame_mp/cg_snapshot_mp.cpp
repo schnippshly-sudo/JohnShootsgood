@@ -15,6 +15,7 @@
 #include <EffectsCore/fx_system.h>
 #include <aim_assist/aim_assist.h>
 #include <universal/profile.h>
+#include <database/db_t4_oat_adapter.h>
 
 void __cdecl CG_ShutdownEntity(int localClientNum, centity_s *cent)
 {
@@ -71,15 +72,52 @@ void __cdecl CG_SetInitialSnapshot(int localClientNum, snapshot_s *snap)
     clientViewOrigin[2] = snap->ps.origin[2];
     clientViewOrigin[2] = clientViewOrigin[2] + snap->ps.viewHeightCurrent;
     AnglesToAxis(snap->ps.viewangles, clientViewAxis);
-    SND_SetListener(localClientNum, snap->ps.clientNum, clientViewOrigin, clientViewAxis);
+    if (localClientNum == 0 || !CL_IsCampaignSplitScreenEnabled())
+        SND_SetListener(localClientNum, snap->ps.clientNum, clientViewOrigin, clientViewAxis);
     for (i = 0; i < MAX_GENTITIES; ++i)
     {
         iassert(!CG_GetEntity(localClientNum, i)->nextValid);
     }
     SND_FadeAllSounds(1.0, 0);
     CG_Respawn(localClientNum);
-    CG_RestartSmokeGrenades(localClientNum);
+    // Smoke-grenade effects live in the shared single-client FX system. The
+    // primary CGame rebuilds them from the authoritative snapshot; replaying
+    // the same snapshot through the bot CGame rewinds that shared effect pool.
+    if (localClientNum == 0)
+        CG_RestartSmokeGrenades(localClientNum);
     CG_ClearEntityCollWorld(localClientNum);
+    // The initial viewmodel hands come from this player's gamestate. Register
+    // them before CG_InitView advances the first weapon animation; the second
+    // CGame may have registered weapon metadata before it knew its hand model.
+    XModel *handModel = nullptr;
+    if (snap->ps.viewmodelIndex > 0)
+    {
+        const char *viewmodelName = CL_GetConfigString(localClientNum, snap->ps.viewmodelIndex + CS_MODELS);
+        // During the first snapshot the server may still be sending the
+        // connecting client's transient playerstate, before ClientBegin has
+        // installed its authored viewmodel configstring. CG_SetNextSnap will
+        // apply the hand model once that configstring is present.
+        if (viewmodelName && *viewmodelName)
+            handModel = R_RegisterModel(viewmodelName);
+    }
+
+    // CoD4 campaign weapon definitions can omit handXModel: the player hands
+    // arrive through the server's viewmodel configstring instead. When the bot
+    // CGame receives its initial snapshot before that configstring is usable,
+    // reuse the already registered shared hands asset from Player 1, then build
+    // a distinct weapon DObj in this local client's weapon-info row.
+    if (!handModel && localClientNum == 1 && CL_IsCampaignSplitScreenEnabled())
+    {
+        for (int weaponIndex = 1; weaponIndex < BG_GetNumWeapons(); ++weaponIndex)
+        {
+            handModel = CG_GetLocalClientWeaponInfo(0, weaponIndex)->handModel;
+            if (handModel)
+                break;
+        }
+    }
+    if (handModel)
+        CG_UpdateHandViewmodels(localClientNum, handModel);
+    CG_UpdateWeaponViewmodels(localClientNum);
     CG_InitView(localClientNum);
     cgameGlob->nextSnap = 0;
 }
@@ -336,7 +374,19 @@ void __cdecl CG_SetNextSnap(int localClientNum, snapshot_s *snap)
         for (num = 0; num < snap->numEntities; ++num)
         {
             cent = CG_GetEntity(localClientNum, snap->entities[num].number);
-            CG_CheckEvents(localClientNum, cent);
+            if (CL_IsCampaignBotViewActive(localClientNum))
+            {
+                // Server entity events describe the shared world. Player 1's
+                // CGame already consumes and plays them; replaying the same
+                // events from the bot snapshot would allocate duplicate FX in
+                // the one shared effect system. Player 2's own playerstate
+                // transitions and viewmodel animations remain local below.
+                cent->previousEventSequence = cent->nextState.eventSequence;
+            }
+            else
+            {
+                CG_CheckEvents(localClientNum, cent);
+            }
         }
         if (cgameGlob->demoType
             || (cgameGlob->nextSnap->ps.otherFlags & 2) != 0
@@ -398,13 +448,13 @@ void __cdecl CG_ResetEntity(int localClientNum, centity_s *cent, int newEntity)
     qmemcpy(&cent->currentState, &cent->nextState.lerp, sizeof(cent->currentState));
     cent->bTrailMade = 0;
     cent->pose.cullIn = 0;
-    if (localClientNum)
+    if (localClientNum < 0 || localClientNum >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
             1071,
             0,
             "%s\n\t(localClientNum) = %i",
-            "(localClientNum == 0)",
+            "localClientNum indexes supported CGame storage",
             localClientNum);
     BG_EvaluateTrajectory(&cent->nextState.lerp.pos, cgameGlob->time, cent->pose.origin);
     BG_EvaluateTrajectory(&cent->nextState.lerp.apos, cgameGlob->time, cent->pose.angles);
@@ -475,7 +525,40 @@ void __cdecl CG_ResetEntity(int localClientNum, centity_s *cent, int newEntity)
         goto LABEL_43;
     case ET_SCRIPTMOVER:
     case ET_PLANE:
-        cent->previousEventSequence = cent->nextState.eventSequence;
+        if (newEntity && DB_IsIW3CampaignSession() && cent->nextState.eventSequence)
+        {
+            const uint8_t lastEventIndex = static_cast<uint8_t>((cent->nextState.eventSequence - 1) & 3);
+            const uint32_t lastEvent = cent->nextState.events[lastEventIndex];
+            const bool initialSoundEvent = lastEvent == EV_SOUND_ALIAS
+                || lastEvent == EV_SOUND_ALIAS_AS_MASTER
+                || lastEvent == EV_SOUND_ALIAS_NOTIFY
+                || lastEvent == EV_SOUND_ALIAS_NOTIFY_AS_MASTER
+                || lastEvent == EV_SOUND_ALIAS_ADD_NOTIFY;
+            if (initialSoundEvent)
+            {
+                // A playsound_on_tag helper spawns and plays on its script_origin
+                // before the first snapshot. The generic script-mover reset
+                // normally marks all initial events consumed, which drops that
+                // first campaign voice line before CG_EntityEvent can play it.
+                cent->previousEventSequence = cent->nextState.eventSequence - 1;
+                if (Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
+                {
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "IW3 dialogue initial emitter event preserved: entity=%u event=%u sequence=%u configIndex=%u.\n",
+                        cent->nextState.number, lastEvent, cent->nextState.eventSequence,
+                        cent->nextState.eventParms[lastEventIndex]);
+                    Com_FlushLogFile(true);
+                }
+            }
+            else
+            {
+                cent->previousEventSequence = cent->nextState.eventSequence;
+            }
+        }
+        else
+        {
+            cent->previousEventSequence = cent->nextState.eventSequence;
+        }
         if (cent->nextState.solid != 0xFFFFFF)
             goto LABEL_43;
         CG_UpdateBModelWorldBounds(localClientNum, cent, 1);
@@ -497,7 +580,7 @@ void __cdecl CG_ResetEntity(int localClientNum, centity_s *cent, int newEntity)
     default:
         cent->previousEventSequence = cent->nextState.eventSequence;
     LABEL_43:
-        v3 = cg_entityOriginArray[localClientNum][cent->nextState.number];
+        v3 = cg_entityOriginStorage[localClientNum][cent->nextState.number];
         *v3 = 131072.0;
         v3[1] = 131072.0;
         v3[2] = 131072.0;

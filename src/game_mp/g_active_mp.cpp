@@ -6,6 +6,7 @@
 #include "g_public_mp.h"
 
 #include <game_mp/g_utils_mp.h>
+#include "iw3_campaign_coop.h"
 
 #include <script/scr_const.h>
 #include <script/scr_vm.h>
@@ -142,22 +143,18 @@ void __cdecl G_SetClientSound(gentity_s *ent)
     ent->s.loopSound = 0;
 }
 
-void __cdecl ClientImpacts(gentity_s *ent, pmove_t *pm)
+void __cdecl G_TouchEnts(gentity_s *ent, int numtouch, int *touchents)
 {
-    int32_t j; // [esp+4h] [ebp-14h]
-    void(__cdecl * entTouch)(gentity_s *, gentity_s *, int); // [esp+8h] [ebp-10h]
-    gentity_s *other; // [esp+Ch] [ebp-Ch]
-    void(__cdecl * otherTouch)(gentity_s *, gentity_s *, int); // [esp+10h] [ebp-8h]
-    int32_t i; // [esp+14h] [ebp-4h]
+    void(__cdecl * entTouch)(gentity_s *, gentity_s *, int) = entityHandlers[ent->handler].touch;
 
-    entTouch = entityHandlers[ent->handler].touch;
-    for (i = 0; i < pm->numtouch; ++i)
+    for (int i = 0; i < numtouch; ++i)
     {
-        for (j = 0; j < i && pm->touchents[j] != pm->touchents[i]; ++j)
+        int j;
+        for (j = 0; j < i && touchents[j] != touchents[i]; ++j)
             ;
         if (j == i)
         {
-            other = &g_entities[pm->touchents[i]];
+            gentity_s *other = &g_entities[touchents[i]];
             if (Scr_IsSystemActive())
             {
                 Scr_AddEntity(other);
@@ -165,13 +162,18 @@ void __cdecl ClientImpacts(gentity_s *ent, pmove_t *pm)
                 Scr_AddEntity(ent);
                 Scr_Notify(other, scr_const.touch, 1u);
             }
-            otherTouch = entityHandlers[other->handler].touch;
+            void(__cdecl * otherTouch)(gentity_s *, gentity_s *, int) = entityHandlers[other->handler].touch;
             if (otherTouch)
                 otherTouch(other, ent, 1);
             if (entTouch)
                 entTouch(ent, other, 1);
         }
     }
+}
+
+void __cdecl ClientImpacts(gentity_s *ent, pmove_t *pm)
+{
+    G_TouchEnts(ent, pm->numtouch, pm->touchents);
 }
 
 const float range[3] = { 20.0f, 20.0f, 20.0f };
@@ -624,11 +626,16 @@ void __cdecl ClientThink_real(gentity_s *ent, usercmd_s *ucmd)
                 memcpy(&pm.cmd, ucmd, sizeof(pm.cmd));
                 memcpy(&pm.oldcmd, &client->sess.oldcmd, sizeof(pm.oldcmd));
                 if (client->ps.pm_type < PM_DEAD)
+                {
                     pm.tracemask = MASK_PLAYERSOLID;
-                    if (DB_IsT4CoopSession())
+                    if (DB_IsT4CoopSession()
+                        || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
                         pm.tracemask |= CONTENTS_ACTOR;
+                }
                 else
+                {
                     pm.tracemask = MASK_DEADSOLID;
+                }
                 pm.handler = 1;
                 oldOrigin = client->oldOrigin;
                 origin = client->ps.origin;
@@ -732,6 +739,28 @@ void __cdecl ClientThink_real(gentity_s *ent, usercmd_s *ucmd)
                     PROF_SCOPED("G_Pmove");
                     Pmove(&pm);
                 }
+#ifdef KISAK_UNIFIED_RUNTIME
+                if (ent->s.number >= 0 && ent->s.number < MAX_CLIENTS
+                    && svs.clients[ent->s.number].bIsTestClient
+                    && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+                {
+                    const dvar_s *debugDvar = Dvar_FindVar("iw3_campaign_bot_warfare_debug");
+                    static int nextCampaignBotPmoveDiagnosticTime[MAX_CLIENTS]{};
+                    if (debugDvar && debugDvar->type == DVAR_TYPE_BOOL && debugDvar->current.enabled
+                        && level.time >= nextCampaignBotPmoveDiagnosticTime[ent->s.number])
+                    {
+                        nextCampaignBotPmoveDiagnosticTime[ent->s.number] = level.time + 1000;
+                        const int clipIndex = BG_ClipForWeapon(client->ps.weapon);
+                        Com_Printf(CON_CHANNEL_SERVER,
+                            "IW3 campaign bot pmove: client=%d cmdButtons=0x%08x adsButton=%d attackButton=%d aiming=%d adsFrac=%.3f weapon=%u state=%d clip=%d\n",
+                            ent->s.number, ucmd->buttons, (ucmd->buttons & BUTTON_ADS) != 0,
+                            (ucmd->buttons & BUTTON_ATTACK) != 0,
+                            (client->ps.pm_flags & PMF_SIGHT_AIMING) != 0, client->ps.fWeaponPosFrac,
+                            client->ps.weapon, client->ps.weaponstate,
+                            clipIndex >= 0 ? client->ps.ammoclip[clipIndex] : -1);
+                    }
+                }
+#endif
                 if (pm.mantleStarted)
                 {
                     if ((client->ps.pm_flags & PMF_MANTLE) == 0)
@@ -1239,7 +1268,20 @@ void __cdecl ClientEndFrame(gentity_s *ent)
     client->ps.deltaTime = 0;
     client->ps.gravity = (int)g_gravity->current.value;
     client->ps.moveSpeedScaleMultiplier = ent->client->sess.moveSpeedScaleMultiplier;
-    if (client->bFrozen || T4Coop_IsBeingRevived(ent->s.number))
+    if (DB_IsIW3CampaignSession())
+    {
+        const int groundTiltEntNum = client->groundTiltEntNum;
+        if (groundTiltEntNum >= 0 && groundTiltEntNum < MAX_GENTITIES
+            && g_entities[groundTiltEntNum].r.inuse)
+            Vec3Copy(g_entities[groundTiltEntNum].r.currentAngles, client->ps.groundTiltAngles);
+        else
+        {
+            client->groundTiltEntNum = ENTITYNUM_NONE;
+            Vec3Clear(client->ps.groundTiltAngles);
+        }
+    }
+    if (client->bFrozen || T4Coop_IsBeingRevived(ent->s.number)
+        || (DB_IsIW3CampaignSession() && client->campaignLinkAnglesLocked))
         client->ps.pm_flags |= PMF_FROZEN;
     else
         client->ps.pm_flags &= ~PMF_FROZEN;
@@ -1301,6 +1343,8 @@ void __cdecl ClientEndFrame(gentity_s *ent)
                 PROF_SCOPED("Player_UpdateCursorHints");
                 Player_UpdateCursorHints(ent);
             }
+            if (DB_IsIW3CampaignSession())
+                Player_UpdateVehicleFriendlyOverlay(ent);
             P_DamageFeedback(ent);
             if (level.time - client->lastCmdTime <= 1000)
                 v2 = ent->s.lerp.eFlags & 0xFFFFFF7F;

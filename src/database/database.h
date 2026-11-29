@@ -125,6 +125,7 @@ int32_t __cdecl DB_GetAllXAssetOfType_FastFile(XAssetType type, XAssetHeader *as
 void __cdecl DB_UpdateDebugZone();
 void __cdecl DB_SyncXAssets();
 void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, uint32_t zoneCount, int32_t sync);
+void DB_UnloadXAssetsByFlags(int32_t zoneFreeFlags);
 void __cdecl DB_InitThread();
 void __cdecl DB_ReleaseXAssets();
 void __cdecl DB_ShutdownXAssets();

@@ -1,0 +1,661 @@
+Opened log file 'C:\CODmashup\Sources\JohnShootsgood\docs\reports\campaign_frontend_fng_20261126\evidence\campaign_wrong_home_live_stacks.txt'
+
+************* Preparing the environment for Debugger Extensions Gallery repositories **************
+   ExtensionRepository : Implicit
+   UseExperimentalFeatureForNugetShare : true
+   AllowNugetExeUpdate : true
+   NonInteractiveNuget : true
+   AllowNugetMSCredentialProviderInstall : true
+   AllowParallelInitializationOfLocalRepositories : true
+
+   -- Configuring repositories
+      ----> Repository : LocalInstalled, Enabled: true
+      ----> Repository : UserExtensions, Enabled: true
+
+>>>>>>>>>>>>> Preparing the environment for Debugger Extensions Gallery repositories completed, duration 0.000 seconds
+
+************* Waiting for Debugger Extensions Gallery to Initialize **************
+
+>>>>>>>>>>>>> Waiting for Debugger Extensions Gallery to Initialize completed, duration 0.016 seconds
+   ----> Repository : UserExtensions, Enabled: true, Packages count: 0
+   ----> Repository : LocalInstalled, Enabled: true, Packages count: 46
+
+Microsoft (R) Windows Debugger Version 10.0.29680.1004 AMD64
+Copyright (c) Microsoft Corporation. All rights reserved.
+
+*** wait with pending attach
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script successfully loaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+Deferred                                       srv*
+Symbol search path is: srv*
+Executable search path is: 
+ModLoad: 00000000`00700000 00000000`007ef000   C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+ModLoad: 00007ffe`a29b0000 00007ffe`a2c1d000   C:\WINDOWS\SYSTEM32\ntdll.dll
+ModLoad: 00000000`77750000 00000000`77914000   ntdll.dll
+ModLoad: 00007ffe`a11e0000 00007ffe`a1235000   C:\WINDOWS\System32\wow64.dll
+ModLoad: 00007ffe`a2960000 00007ffe`a296b000   C:\WINDOWS\System32\wow64base.dll
+ModLoad: 00007ffe`a0730000 00007ffe`a07bb000   C:\WINDOWS\System32\wow64win.dll
+ModLoad: 00007ffe`a1b00000 00007ffe`a1b19000   C:\WINDOWS\System32\wow64con.dll
+ModLoad: 00000000`77740000 00000000`7774a000   C:\WINDOWS\System32\wow64cpu.dll
+ModLoad: 00000000`760d0000 00000000`761c0000   KERNEL32.dll
+ModLoad: 00000000`76b40000 00000000`76e1d000   KERNELBASE.dll
+ModLoad: 00000000`76ec0000 00000000`77549000   SHELL32.dll
+ModLoad: 00000000`776b0000 00000000`77735000   msvcp_win.dll
+ModLoad: 00000000`761d0000 00000000`762e0000   ucrtbase.dll
+ModLoad: 00000000`759d0000 00000000`75bc7000   USER32.dll
+ModLoad: 00000000`759a0000 00000000`759bc000   win32u.dll
+ModLoad: 00000000`75f20000 00000000`75f42000   GDI32.dll
+ModLoad: 00000000`75fb0000 00000000`7609a000   gdi32full.dll
+ModLoad: 00000000`76e30000 00000000`76eb6000   ADVAPI32.dll
+ModLoad: 00000000`75be0000 00000000`75ca7000   msvcrt.dll
+ModLoad: 00000000`751e0000 00000000`75265000   SECHOST.dll
+ModLoad: 00000000`767b0000 00000000`7686c000   RPCRT4.dll
+ModLoad: 00000000`73ef0000 00000000`740d8000   dbghelp.dll
+ModLoad: 00000000`753f0000 00000000`75687000   combase.dll
+ModLoad: 00000000`768a0000 00000000`76940000   OLEAUT32.dll
+ModLoad: 00000000`737d0000 00000000`73800000   dbgcore.dll
+ModLoad: 00000000`760a0000 00000000`760c5000   IMM32.dll
+ModLoad: 00000000`75e40000 00000000`75f14000   SHCORE.dll
+ModLoad: 00000000`60330000 00000000`737c8000   KisakCOD-MpRuntime.dll
+ModLoad: 00000000`75380000 00000000`753e9000   WS2_32.dll
+ModLoad: 00000000`21100000 00000000`21198000   mss32.dll
+ModLoad: 00000000`60130000 00000000`6032f000   d3dx9_43.dll
+ModLoad: 00000000`77550000 00000000`776a5000   ole32.dll
+ModLoad: 00000000`600b0000 00000000`60126000   DSOUND.dll
+ModLoad: 00000000`5fe30000 00000000`5ffa9000   d3d9.dll
+ModLoad: 00000000`5ffb0000 00000000`6009c000   DDRAW.dll
+ModLoad: 00000000`74e40000 00000000`74e73000   WINMM.dll
+ModLoad: 00000000`18000000 00000000`1803b000   binkw32.dll
+ModLoad: 00000000`74e80000 00000000`74ed5000   POWRPROF.dll
+ModLoad: 00000000`5fd80000 00000000`5fe1e000   ResampleDmo.DLL
+ModLoad: 00000000`5fd30000 00000000`5fd76000   steam_api.dll
+ModLoad: 00000000`5fb40000 00000000`5fb61000   WINMMBASE.dll
+ModLoad: 00000000`5f8f0000 00000000`5f95d000   MSVCP140.dll
+ModLoad: 00000000`74a80000 00000000`74bfe000   gdiplus.dll
+ModLoad: 00000000`741d0000 00000000`741f6000   dwmapi.dll
+ModLoad: 00000000`5fb70000 00000000`5fd25000   MFPlat.DLL
+ModLoad: 00000000`5f960000 00000000`5fb32000   WMVCore.DLL
+ModLoad: 00000000`5f8d0000 00000000`5f8e5000   VCRUNTIME140.dll
+ModLoad: 00000000`74fd0000 00000000`74fd8000   VERSION.dll
+ModLoad: 00000000`5f7a0000 00000000`5f7a7000   DCIMAN32.dll
+ModLoad: 00000000`5f790000 00000000`5f799000   msdmo.dll
+ModLoad: 00000000`5f7b0000 00000000`5f8bd000   dxgi.dll
+ModLoad: 00000000`75110000 00000000`7514f000   CFGMGR32.dll
+ModLoad: 00000000`742e0000 00000000`742f4000   CRYPTSP.dll
+ModLoad: 00000000`5f740000 00000000`5f781000   WMASF.DLL
+ModLoad: 00000000`5f700000 00000000`5f73b000   dxcore.dll
+ModLoad: 00000000`76a10000 00000000`76b1f000   CRYPT32.dll
+ModLoad: 00000000`74300000 00000000`7430f000   UMPDC.dll
+ModLoad: 00000000`75300000 00000000`7537a000   bcryptPrimitives.dll
+ModLoad: 00000000`5f6c0000 00000000`5f6ef000   RTWorkQ.DLL
+ModLoad: 00000000`73cb0000 00000000`73cd9000   NTMARTA.dll
+ModLoad: 00000000`74210000 00000000`74290000   UxTheme.dll
+ModLoad: 00000000`74a60000 00000000`74a6e000   MSASN1.dll
+ModLoad: 00000000`5f5f0000 00000000`5f61b000   CRYPTNET.dll
+ModLoad: 00000000`74200000 00000000`7420a000   CRYPTBASE.dll
+ModLoad: 00000000`75770000 00000000`757d8000   WINTRUST.dll
+ModLoad: 00000000`76880000 00000000`7689b000   imagehlp.dll
+ModLoad: 00000000`742a0000 00000000`742d2000   RSAENH.dll
+ModLoad: 00000000`73da0000 00000000`73dbc000   bcrypt.dll
+ModLoad: 00000000`74320000 00000000`74a51000   Windows.Storage.dll
+ModLoad: 00000000`762f0000 00000000`76343000   SHLWAPI.dll
+ModLoad: 00000000`574d0000 00000000`5751f000   directxdatabasehelper.dll
+ModLoad: 00000000`74150000 00000000`74165000   AppCore.dll
+ModLoad: 00000000`76b30000 00000000`76b36000   PSAPI.DLL
+ModLoad: 00000000`75160000 00000000`751b4000   MSWSOCK.dll
+ModLoad: 00000000`5f6a0000 00000000`5f6b2000   NAPINSP.dll
+ModLoad: 00000000`5f4e0000 00000000`5f5e3000   DNSAPI.dll
+ModLoad: 00000000`5f690000 00000000`5f69a000   DSPARSE.dll
+ModLoad: 00000000`74fe0000 00000000`75006000   IPHLPAPI.DLL
+ModLoad: 00000000`751d0000 00000000`751d7000   NSI.dll 
+ModLoad: 00000000`5f670000 00000000`5f67e000   WINRNR.dll
+ModLoad: 00000000`5f640000 00000000`5f65e000   NamespaceServiceProvider.dll
+ModLoad: 00000000`5f620000 00000000`5f632000   wshbth.dll
+ModLoad: 00000000`5f470000 00000000`5f4d2000   fwpuclnt.dll
+ModLoad: 00000000`5f460000 00000000`5f468000   rasadhlp.dll
+ModLoad: 00000000`75270000 00000000`752f9000   CLBCatQ.DLL
+ModLoad: 00000000`5f3a0000 00000000`5f41f000   MMDevAPI.DLL
+ModLoad: 00000000`741a0000 00000000`741cb000   DEVOBJ.dll
+ModLoad: 00000000`5f220000 00000000`5f38f000   AudioSes.DLL
+ModLoad: 00000000`5f200000 00000000`5f210000   ResourcePolicyClient.dll
+ModLoad: 00000000`5f0e0000 00000000`5f1f1000   Windows.UI.dll
+ModLoad: 00000000`26f00000 00000000`26f21000   mssmp3.asi
+ModLoad: 00000000`26400000 00000000`2642a000   mssvoice.asi
+ModLoad: 00000000`5f430000 00000000`5f451000   milesEq.flt
+ModLoad: 00000000`23000000 00000000`23006000   mssdolby.flt
+ModLoad: 00000000`22300000 00000000`22307000   mssds3d.flt
+ModLoad: 00000000`24100000 00000000`24112000   mssdsp.flt
+ModLoad: 00000000`17510000 00000000`17521000   msseax.flt
+ModLoad: 00000000`17530000 00000000`17537000   msssrs.flt
+ModLoad: 00000000`5f0d0000 00000000`5f0d9000   AVRT.dll
+ModLoad: 00000000`5f030000 00000000`5f0cc000   nvldumd.dll
+ModLoad: 00000000`5efc0000 00000000`5f01f000   Wldp.dll
+ModLoad: 00000000`5ee90000 00000000`5efbb000   drvstore.dll
+ModLoad: 00000000`5ae10000 00000000`5ee8b000   nvgpucomp32.dll
+ModLoad: 00000000`5ad10000 00000000`5ae05000   NvMemMapStorage.dll
+ModLoad: 00000000`53730000 00000000`574c5000   NVD3DUM.dll
+ModLoad: 00000000`738d0000 00000000`739cb000   AudioDevProps2.dll
+ModLoad: 00000000`73810000 00000000`738bf000   apphelp.dll
+ModLoad: 00000000`5abf0000 00000000`5ad03000   nvspcap.dll
+ModLoad: 00000000`74170000 00000000`7418e000   profapi.dll
+ModLoad: 00000000`5abc0000 00000000`5abdf000   GPAPI.dll
+ModLoad: 00000000`5aa80000 00000000`5abc0000   nvppe.dll
+ModLoad: 00000000`5aa30000 00000000`5aa6d000   WDMAUD.dll
+ModLoad: 00000000`5aa00000 00000000`5aa1d000   WDMAUD2.dll
+ModLoad: 00000000`5a9f0000 00000000`5a9fb000   MSACM32.DRV
+ModLoad: 00000000`5a9d0000 00000000`5a9ea000   MSACM32.dll
+ModLoad: 00000000`5a9c0000 00000000`5a9c8000   MIDIMAP.dll
+ModLoad: 00000000`739d0000 00000000`73a25000   ProductInfo.dll
+ModLoad: 00000000`5a980000 00000000`5a9b8000   ASM.Plugin.AudioDevProps2.dll
+ModLoad: 00000000`75880000 00000000`75999000   MSCTF.dll
+(5258.70c8): Break instruction exception - code 80000003 (first chance)
+ntdll!DbgBreakPoint:
+00007ffe`a2ad6ae0 cc              int     3
+0:029> .sympath C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Symbol search path is: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Expanded Symbol search path is: c:\codmashup\build\johnshootsgood\unified\mp-only-20261122\app\release
+
+************* Path validation summary **************
+Response                         Time (ms)     Location
+OK                                             C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+0:029> .reload /f /n
+Reloading current modules
+.*** WARNING: Unable to verify checksum for C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+.*** WARNING: Unable to verify checksum for msseax.flt
+.*** WARNING: Unable to verify checksum for msssrs.flt
+..*** WARNING: Unable to verify checksum for mss32.dll
+.*** WARNING: Unable to verify checksum for mssds3d.flt
+.*** WARNING: Unable to verify checksum for mssdolby.flt
+.*** WARNING: Unable to verify checksum for mssdsp.flt
+.*** WARNING: Unable to verify checksum for mssvoice.asi
+.*** WARNING: Unable to verify checksum for mssmp3.asi
+......................*** WARNING: Unable to verify checksum for milesEq.flt
+...........................*** WARNING: Unable to verify checksum for KisakCOD-MpRuntime.dll
+.....
+.......................................................
+
+************* Symbol Loading Error Summary **************
+Module name            Error
+msseax                 The system cannot find the file specified
+msssrs                 The system cannot find the file specified
+binkw32                The system cannot find the file specified
+mss32                  The system cannot find the file specified
+mssds3d                The system cannot find the file specified
+mssdolby               The system cannot find the file specified
+mssdsp                 The system cannot find the file specified
+mssvoice               The system cannot find the file specified
+mssmp3                 The system cannot find the file specified
+NVD3DUM                The system cannot find the file specified
+directxdatabasehelper  The system cannot find the file specified
+ASM.Plugin.AudioDevPro The system cannot find the file specified
+MIDIMAP                The system cannot find the file specified
+MSACM32                The system cannot find the file specified
+MSACM32                The system cannot find the file specified
+WDMAUD2                The system cannot find the file specified
+WDMAUD                 The system cannot find the file specified
+nvppe                  The system cannot find the file specified
+GPAPI                  The system cannot find the file specified
+nvspcap                The system cannot find the file specified
+NvMemMapStorage        The system cannot find the file specified
+nvgpucomp32            The system cannot find the file specified
+drvstore               The system cannot find the file specified
+Wldp                   The system cannot find the file specified
+nvldumd                The system cannot find the file specified
+AVRT                   The system cannot find the file specified
+Windows.UI             The system cannot find the file specified
+ResourcePolicyClient   The system cannot find the file specified
+AudioSes               The system cannot find the file specified
+MMDevAPI               The system cannot find the file specified
+milesEq                The system cannot find the file specified
+rasadhlp               The system cannot find the file specified
+fwpuclnt               The system cannot find the file specified
+DNSAPI                 The system cannot find the file specified
+CRYPTNET               The system cannot find the file specified
+wshbth                 The system cannot find the file specified
+NamespaceServiceProvid The system cannot find the file specified
+WINRNR                 The system cannot find the file specified
+DSPARSE                The system cannot find the file specified
+NAPINSP                The system cannot find the file specified
+RTWorkQ                The system cannot find the file specified
+dxcore                 The system cannot find the file specified
+WMASF                  The system cannot find the file specified
+msdmo                  The system cannot find the file specified
+DCIMAN32               The system cannot find the file specified
+dxgi                   The system cannot find the file specified
+VCRUNTIME140           The system cannot find the file specified
+MSVCP140               The system cannot find the file specified
+WMVCore                The system cannot find the file specified
+WINMMBASE              The system cannot find the file specified
+MFPlat                 The system cannot find the file specified
+steam_api              The system cannot find the file specified
+ResampleDmo            The system cannot find the file specified
+d3d9                   The system cannot find the file specified
+DDRAW                  The system cannot find the file specified
+DSOUND                 The system cannot find the file specified
+d3dx9_43               The system cannot find the file specified
+dbgcore                The system cannot find the file specified
+apphelp                The system cannot find the file specified
+AudioDevProps2         The system cannot find the file specified
+ProductInfo            The system cannot find the file specified
+NTMARTA                The system cannot find the file specified
+bcrypt                 The system cannot find the file specified
+dbghelp                The system cannot find the file specified
+AppCore                The system cannot find the file specified
+profapi                The system cannot find the file specified
+DEVOBJ                 The system cannot find the file specified
+dwmapi                 The system cannot find the file specified
+CRYPTBASE              The system cannot find the file specified
+UxTheme                The system cannot find the file specified
+RSAENH                 The system cannot find the file specified
+CRYPTSP                The system cannot find the file specified
+UMPDC                  The system cannot find the file specified
+Windows.Storage        The system cannot find the file specified
+MSASN1                 The system cannot find the file specified
+gdiplus                The system cannot find the file specified
+WINMM                  The system cannot find the file specified
+POWRPROF               The system cannot find the file specified
+VERSION                The system cannot find the file specified
+IPHLPAPI               The system cannot find the file specified
+CFGMGR32               The system cannot find the file specified
+MSWSOCK                The system cannot find the file specified
+NSI                    The system cannot find the file specified
+SECHOST                The system cannot find the file specified
+CLBCatQ                The system cannot find the file specified
+bcryptPrimitives       The system cannot find the file specified
+WS2_32                 The system cannot find the file specified
+combase                The system cannot find the file specified
+WINTRUST               The system cannot find the file specified
+MSCTF                  The system cannot find the file specified
+win32u                 The system cannot find the file specified
+USER32                 The system cannot find the file specified
+msvcrt                 The system cannot find the file specified
+SHCORE                 The system cannot find the file specified
+GDI32                  The system cannot find the file specified
+gdi32full              The system cannot find the file specified
+IMM32                  The system cannot find the file specified
+KERNEL32               The system cannot find the file specified
+ucrtbase               The system cannot find the file specified
+SHLWAPI                The system cannot find the file specified
+RPCRT4                 The system cannot find the file specified
+imagehlp               The system cannot find the file specified
+OLEAUT32               The system cannot find the file specified
+CRYPT32                The system cannot find the file specified
+PSAPI                  The system cannot find the file specified
+KERNELBASE             The system cannot find the file specified
+ADVAPI32               The system cannot find the file specified
+SHELL32                The system cannot find the file specified
+ole32                  The system cannot find the file specified
+msvcp_win              The system cannot find the file specified
+wow64cpu               The system cannot find the file specified
+ntdll                  The system cannot find the file specified
+wow64win               The system cannot find the file specified
+wow64                  The system cannot find the file specified
+wow64con               The system cannot find the file specified
+wow64base              The system cannot find the file specified
+ntdll                  The system cannot find the file specified
+
+You can troubleshoot most symbol related issues by turning on symbol loading diagnostics (!sym noisy) and repeating the command that caused symbols to be loaded.
+You should also verify that your symbol search path (.sympath) is correct.
+0:029> ~* kv
+
+   0  Id: 5258.5a30 Suspend: 1 Teb: 00000000`0093a000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`00a3e918 00000000`77741e60     : 00000023`777c841c 00000000`00000023 00000000`00b3f390 00000000`00000ae0 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`00a3e920 00000000`77741789     : 00000000`00b3fba0 00007ffe`a11e7264 00000000`00b3fbb0 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x3f2
+00000000`00a3e9d0 00007ffe`a11f282d     : 00000000`00764679 00000000`00000000 00000000`00939000 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`00a3ea10 00007ffe`a11f1ff2     : 00007ffe`a121a1c0 00000000`00cab778 00000000`00000000 00000000`00cab778 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`00a3ea40 00007ffe`a2a3474e     : 00000000`00000010 00000000`00000001 00007ffe`a2b50978 00000000`00938000 : wow64!Wow64LdrpInitialize+0x122
+00000000`00a3ecf0 00007ffe`a2a32c28     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00938000 : ntdll!EtwEventWriteNoRegistration+0x252e
+00000000`00a3f130 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`0093a000 : ntdll!EtwEventWriteNoRegistration+0xa08
+00000000`00a3f1b0 00007ffe`a2a8ff6e     : 00000000`00a3f250 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`00a3f200 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   1  Id: 5258.fb0 Suspend: 1 Teb: 00000000`00952000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`02d4f078 00000000`77741de4     : 00000023`777c837c 00000000`00000023 00000000`00000202 00000000`0344f5c4 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`02d4f080 00000000`77741789     : 00000000`0344f5c4 00007ffe`a11e7264 00000000`0344f5d4 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`02d4f130 00007ffe`a11f282d     : 00000000`60332c20 00000000`00000000 00000000`00000006 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`02d4f170 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`02d4f1a0 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`02d4f450 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`00952000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`02d4f4d0 00007ffe`a2a8ff6e     : 00000000`02d4f570 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`02d4f520 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   2  Id: 5258.3118 Suspend: 1 Teb: 00000000`0095a000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`176ee378 00007ffe`a11e67f8     : 00000000`00000000 00000000`00000000 00000000`00000000 00007ffe`a11f5d09 : ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000000`176ee380 00007ffe`a11e8dcb     : 00000000`0095c000 00000000`0095c000 00000000`0095a000 00000000`0095a000 : wow64!Wow64AllocateTemp+0xc08
+00000000`176ee410 00000000`77741a79     : 00000000`777ca1cc 00000000`00000023 00000000`00d51878 00000000`02e8cd78 : wow64!Wow64SystemServiceEx+0x19b
+00000000`176eece0 00000000`77741789     : 00000000`177ef820 00007ffe`a11e7264 00000000`177ef830 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0xb
+00000000`176eed90 00007ffe`a11f282d     : 00000000`777a4e70 00000000`00000000 00000000`00d51878 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`176eedd0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`176eee00 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`176ef0b0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`0095a000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`176ef130 00007ffe`a2a8ff6e     : 00000000`176ef1d0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`176ef180 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   3  Id: 5258.63e0 Suspend: 1 Teb: 00000000`0096a000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`17aae388 00007ffe`a11e67f8     : 00000000`00000000 00007ffe`a11f43f1 00000000`00000000 00007ffe`00000000 : ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000000`17aae390 00007ffe`a11e8dcb     : 00000000`0096c000 00000000`0096c000 00000000`0096a000 00000000`00000017 : wow64!Wow64AllocateTemp+0xc08
+00000000`17aae420 00000000`77741a79     : 00000023`777c92fc 00000000`00000023 00000000`00d51878 00000000`15652db8 : wow64!Wow64SystemServiceEx+0x19b
+00000000`17aaecf0 00000000`77741789     : 00000000`17bafb2c 00007ffe`a11e7264 00000000`17bafb3c 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0xb
+00000000`17aaeda0 00007ffe`a11f282d     : 00000000`777a4e70 00000000`00000000 00000000`00d51878 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`17aaede0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`17aaee10 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`17aaf0c0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`0096a000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`17aaf140 00007ffe`a2a8ff6e     : 00000000`17aaf1e0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`17aaf190 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   4  Id: 5258.4e6c Suspend: 1 Teb: 00000000`00976000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`17bee4d8 00007ffe`a11e67f8     : 00000000`00000000 00000000`00000000 00000000`17bee578 00007ffe`a11e363b : ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000000`17bee4e0 00007ffe`a11e8dcb     : 00000000`02e8ca68 00000000`00978000 00000000`00976000 00000000`00000670 : wow64!Wow64AllocateTemp+0xc08
+00000000`17bee570 00000000`77741a79     : 00000023`777ca1cc 00000000`00000023 00000000`00e3da98 00000000`00d7c438 : wow64!Wow64SystemServiceEx+0x19b
+00000000`17beee40 00000000`77741789     : 00000000`17cef6ac 00007ffe`a11e7264 00000000`17cef6bc 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0xb
+00000000`17beeef0 00007ffe`a11f282d     : 00000000`777a4e70 00000000`00000000 00000000`00e3da98 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`17beef30 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`17beef60 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`17bef210 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`00976000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`17bef290 00007ffe`a2a8ff6e     : 00000000`17bef330 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`17bef2e0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   5  Id: 5258.39fc Suspend: 1 Teb: 00000000`0097a000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`175aef98 00000000`77741add     : 00000023`777c890c 00000000`00000023 00000000`00e4ec94 00000000`00e4eb38 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`175aefa0 00000000`77741789     : 00000000`176afa38 00007ffe`a11e7264 00000000`176afa48 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x6f
+00000000`175af050 00007ffe`a11f282d     : 00000000`600f2f60 00000000`00000000 00000000`02ce0800 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`175af090 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`175af0c0 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`175af370 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`0097a000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`175af3f0 00007ffe`a2a8ff6e     : 00000000`175af490 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`175af440 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   6  Id: 5258.166c Suspend: 1 Teb: 00000000`0097e000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`1782f068 00000000`77741add     : 00000023`777c890c 00000000`00000023 00000000`00000018 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`1782f070 00000000`77741789     : 00000000`1792fcc8 00007ffe`a11e7264 00000000`1792fcd8 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x6f
+00000000`1782f120 00007ffe`a11f282d     : 00000000`600f2f60 00000000`00000000 00000000`02ce062c 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`1782f160 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`1782f190 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`1782f440 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`0097e000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`1782f4c0 00007ffe`a2a8ff6e     : 00000000`1782f560 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`1782f510 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   7  Id: 5258.5b18 Suspend: 1 Teb: 00000000`00982000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`17d2f0c8 00000000`77741add     : 00000023`777c890c 00000000`00000023 00000000`00000216 00000000`17e2f9a0 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`17d2f0d0 00000000`77741789     : 00000000`17e2f938 00007ffe`a11e7264 00000000`17e2f948 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x6f
+00000000`17d2f180 00007ffe`a11f282d     : 00000000`6010cc20 00000000`00000000 00000000`157e7b1c 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`17d2f1c0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`17d2f1f0 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`17d2f4a0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`00982000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`17d2f520 00007ffe`a2a8ff6e     : 00000000`17d2f5c0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`17d2f570 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   8  Id: 5258.5a98 Suspend: 1 Teb: 00000000`00986000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`17e6eaf8 00000000`77741f42     : 00000023`777c890c 00000000`00000023 00000000`00000202 00000000`17f6fb58 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`17e6eb00 00000000`77741789     : 00000000`17f6fc64 00007ffe`a11e7264 00000000`17f6fc74 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x4d4
+00000000`17e6ebb0 00007ffe`a11f282d     : 00000000`21101590 00000000`00000000 00000000`00000000 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`17e6ebf0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`17e6ec20 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`17e6eed0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`00986000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`17e6ef50 00007ffe`a2a8ff6e     : 00000000`17e6eff0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`17e6efa0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+   9  Id: 5258.5f88 Suspend: 1 Teb: 00000000`0098a000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`1813f8e8 1869ad80`54bee69b     : 158e6380`1813f978 0000001c`1813f914 15973000`00000027 00000000`00000000 : NVD3DUM!SetDependencyInfo+0x81be0
+00000000`1813f8f0 158e6380`1813f978     : 0000001c`1813f914 15973000`00000027 00000000`00000000 00000000`00000000 : 0x1869ad80`54bee69b
+00000000`1813f8f8 0000001c`1813f914     : 15973000`00000027 00000000`00000000 00000000`00000000 1813f958`51c48d74 : 0x158e6380`1813f978
+00000000`1813f900 15973000`00000027     : 00000000`00000000 00000000`00000000 1813f958`51c48d74 15973000`54aba557 : 0x0000001c`1813f914
+00000000`1813f908 00000000`00000000     : 00000000`00000000 1813f958`51c48d74 15973000`54aba557 54aba2b0`1813f9a0 : 0x15973000`00000027
+
+  10  Id: 5258.6eec Suspend: 1 Teb: 00000000`0098e000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`17fef0d8 00000000`77741de4     : 00000023`777c873c 00000000`00000023 00000000`00000206 00000000`1823f8ac : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`17fef0e0 00000000`77741789     : 00000000`1823f710 00007ffe`a11e7264 00000000`1823f720 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`17fef190 00007ffe`a11f282d     : 00000000`60332c20 00000000`00000000 00000000`00000002 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`17fef1d0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`17fef200 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`17fef4b0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`0098e000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`17fef530 00007ffe`a2a8ff6e     : 00000000`17fef5d0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`17fef580 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  11  Id: 5258.f54 Suspend: 1 Teb: 00000000`00992000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`1827ef98 00000000`77741de4     : 00000023`777c873c 00000000`00000023 00000000`00000206 00000000`1837fcb8 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`1827efa0 00000000`77741789     : 00000000`1837fb1c 00007ffe`a11e7264 00000000`1837fb2c 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`1827f050 00007ffe`a11f282d     : 00000000`60332c20 00000000`00000000 00000000`00000003 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`1827f090 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`1827f0c0 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`1827f370 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`00992000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`1827f3f0 00007ffe`a2a8ff6e     : 00000000`1827f490 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`1827f440 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  12  Id: 5258.51d8 Suspend: 1 Teb: 00000000`0099a000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`1cdbe8f8 00000000`77741de4     : 00000023`759a37dc 00000000`00000023 00000000`1856f1f0 00000000`759a37d0 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`1cdbe900 00000000`77741789     : 00000000`1856fb4c 00007ffe`a11e7264 00000000`1856fb5c 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`1cdbe9b0 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`158bd758 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`1cdbe9f0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`1cdbea20 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`1cdbecd0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`0099a000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`1cdbed50 00007ffe`a2a8ff6e     : 00000000`1cdbedf0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`1cdbeda0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  13  Id: 5258.5880 Suspend: 1 Teb: 00000000`0099e000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`1cdfe088 00007ffe`a11e67f8     : 00000000`777a4e70 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000000`1cdfe090 00007ffe`a11e8dcb     : 00000000`009a0000 00000000`009a0000 00000000`0099e000 00000000`00000000 : wow64!Wow64AllocateTemp+0xc08
+00000000`1cdfe120 00000000`77741a79     : 00000023`777c834c 00000000`00000023 00000000`186faa78 00000000`00000000 : wow64!Wow64SystemServiceEx+0x19b
+00000000`1cdfe9f0 00000000`77741789     : 00000000`1ceffa88 00007ffe`a11e7264 00000000`1ceffa98 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0xb
+00000000`1cdfeaa0 00007ffe`a11f282d     : 00000000`777a4e70 00000000`00000000 00000000`186faa78 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`1cdfeae0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`1cdfeb10 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`1cdfedc0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`0099e000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`1cdfee40 00007ffe`a2a8ff6e     : 00000000`1cdfeee0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`1cdfee90 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  14  Id: 5258.523c Suspend: 1 Teb: 00000000`009a2000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`20d9f008 00000000`77741de4     : 00000023`777c837c 00000000`00000023 00000000`00000206 00000000`20e9fb74 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`20d9f010 00000000`77741789     : 00000000`20e9fb2c 00007ffe`a11e7264 00000000`20e9fb3c 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`20d9f0c0 00007ffe`a11f282d     : 00000000`60332c20 00000000`00000000 00000000`00000004 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`20d9f100 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`20d9f130 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`20d9f3e0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009a2000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`20d9f460 00007ffe`a2a8ff6e     : 00000000`20d9f500 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`20d9f4b0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  15  Id: 5258.3c18 Suspend: 1 Teb: 00000000`009a6000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`20edec98 00000000`77741de4     : 00000023`777c841c 00000000`00000023 00000000`28878fe8 00000000`28280000 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`20edeca0 00000000`77741789     : 00000000`20eefb30 00007ffe`a11e7264 00000000`20eefb40 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`20eded50 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`1870c670 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`20eded90 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`20ededc0 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`20edf070 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009a6000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`20edf0f0 00007ffe`a2a8ff6e     : 00000000`20edf190 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`20edf140 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  16  Id: 5258.14a0 Suspend: 1 Teb: 00000000`009aa000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`20f2eaf8 00000000`77741de4     : 00000023`777c873c 00000000`00000023 00000000`287d8fe8 00000000`28280000 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`20f2eb00 00000000`77741789     : 00000000`20f3f650 00007ffe`a11e7264 00000000`20f3f660 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`20f2ebb0 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`1870bc90 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`20f2ebf0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`20f2ec20 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`20f2eed0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009aa000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`20f2ef50 00007ffe`a2a8ff6e     : 00000000`20f2eff0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`20f2efa0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  17  Id: 5258.4f74 Suspend: 1 Teb: 00000000`009ae000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`20f7ea68 00000000`77741de4     : 00000023`777c873c 00000000`00000023 00000000`2c880fe8 00000000`2b980000 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`20f7ea70 00000000`77741789     : 00000000`20f8f64c 00007ffe`a11e7264 00000000`20f8f65c 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`20f7eb20 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`1870c290 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`20f7eb60 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`20f7eb90 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`20f7ee40 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009ae000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`20f7eec0 00007ffe`a2a8ff6e     : 00000000`20f7ef60 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`20f7ef10 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  18  Id: 5258.43f8 Suspend: 1 Teb: 00000000`009b2000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`20fcece8 00000000`77741de4     : 00000023`777c873c 00000000`00000023 00000000`28848fe8 00000000`28280000 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`20fcecf0 00000000`77741789     : 00000000`20fdfb94 00007ffe`a11e7264 00000000`20fdfba4 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`20fceda0 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`18742430 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`20fcede0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`20fcee10 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`20fcf0c0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009b2000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`20fcf140 00007ffe`a2a8ff6e     : 00000000`20fcf1e0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`20fcf190 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  19  Id: 5258.16d4 Suspend: 1 Teb: 00000000`009b6000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`2101ed48 00000000`77741de4     : 00000023`777c873c 00000000`00000023 00000000`2c8a0fe8 00000000`2b980000 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`2101ed50 00000000`77741789     : 00000000`2102f848 00007ffe`a11e7264 00000000`2102f858 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`2101ee00 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`18742790 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`2101ee40 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`2101ee70 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`2101f120 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009b6000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`2101f1a0 00007ffe`a2a8ff6e     : 00000000`2101f240 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`2101f1f0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  20  Id: 5258.4ca4 Suspend: 1 Teb: 00000000`009ba000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`2106ef18 00000000`77741de4     : 00000023`777c873c 00000000`00000023 00000000`28868fe8 00000000`28280000 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`2106ef20 00000000`77741789     : 00000000`2107fa0c 00007ffe`a11e7264 00000000`2107fa1c 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`2106efd0 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`188304b0 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`2106f010 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`2106f040 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`2106f2f0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009ba000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`2106f370 00007ffe`a2a8ff6e     : 00000000`2106f410 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`2106f3c0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  21  Id: 5258.5910 Suspend: 1 Teb: 00000000`009be000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`2407e9c8 00000000`77741bba     : 00000023`777c8f0c 00000000`00000023 00000000`238bba80 00000000`00000020 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`2407e9d0 00000000`77741789     : 00000000`2621f610 00007ffe`a11e7264 00000000`2621f620 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x14c
+00000000`2407ea80 00007ffe`a11f282d     : 00000000`0070a110 00000000`00000000 00000000`00000000 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`2407eac0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`2407eaf0 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`2407eda0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009be000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`2407ee20 00007ffe`a2a8ff6e     : 00000000`2407eec0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`2407ee70 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  22  Id: 5258.6698 Suspend: 1 Teb: 00000000`009c2000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`240bece8 00000000`77741add     : 00000023`777c837c 00000000`00000023 00000000`00004000 00000000`009c4f60 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`240becf0 00000000`77741789     : 00000000`2631f668 00007ffe`a11e7264 00000000`2631f678 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x6f
+00000000`240beda0 00007ffe`a11f282d     : 00000000`5aa37ae0 00000000`00000000 00000000`188184c8 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`240bede0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`240bee10 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`240bf0c0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009c2000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`240bf140 00007ffe`a2a8ff6e     : 00000000`240bf1e0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`240bf190 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  23  Id: 5258.3074 Suspend: 1 Teb: 00000000`009c6000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`26eff2b0 767d9eb0`18c46530     : 00000003`26eff328 02ef6e68`18836240 02e3b840`00e2cb50 02ef6e68`767e09e7 : RPCRT4!I_RpcGetBufferWithObject+0x94b
+00000000`26eff2b8 00000003`26eff328     : 02ef6e68`18836240 02e3b840`00e2cb50 02ef6e68`767e09e7 5fb410a0`15768f00 : 0x767d9eb0`18c46530
+00000000`26eff2c0 02ef6e68`18836240     : 02e3b840`00e2cb50 02ef6e68`767e09e7 5fb410a0`15768f00 00000000`00000000 : 0x00000003`26eff328
+00000000`26eff2c8 02e3b840`00e2cb50     : 02ef6e68`767e09e7 5fb410a0`15768f00 00000000`00000000 00000000`00000000 : 0x02ef6e68`18836240
+00000000`26eff2d0 02ef6e68`767e09e7     : 5fb410a0`15768f00 00000000`00000000 00000000`00000000 00000000`00000000 : 0x02e3b840`00e2cb50
+00000000`26eff2d8 5fb410a0`15768f00     : 00000000`00000000 00000000`00000000 00000000`00000000 18c46530`18836240 : 0x02ef6e68`767e09e7
+00000000`26eff2e0 00000000`00000000     : 00000000`00000000 00000000`00000000 18c46530`18836240 00000000`18836240 : 0x5fb410a0`15768f00
+
+  24  Id: 5258.c50 Suspend: 1 Teb: 00000000`009ca000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`26f6e8e8 00000000`77741de4     : 00000023`777c837c 00000000`00000023 00000000`ffffffff 00000000`2706f728 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`26f6e8f0 00000000`77741789     : 00000000`2706f6b8 00007ffe`a11e7264 00000000`2706f6c8 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`26f6e9a0 00007ffe`a11f282d     : 00000000`21110030 00000000`00000000 00000000`00000000 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`26f6e9e0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`26f6ea10 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`26f6ecc0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009ca000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`26f6ed40 00007ffe`a2a8ff6e     : 00000000`26f6ede0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`26f6ed90 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  25  Id: 5258.60a8 Suspend: 1 Teb: 00000000`009ce000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`2827edd8 00000000`77741add     : 00000000`777ca7c0 00000000`00000023 00000000`00000202 00000000`263ef890 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`2827ede0 00000000`77741789     : 00000000`263ef5b4 00007ffe`a11e7264 00000000`263ef5c4 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x6f
+00000000`2827ee90 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`23a26cc8 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`2827eed0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`2827ef00 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`2827f1b0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009ce000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`2827f230 00007ffe`a2a8ff6e     : 00000000`2827f2d0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`2827f280 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  26  Id: 5258.8d8 Suspend: 1 Teb: 00000000`009d2000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`2807ebf8 00000000`77741de4     : 00000023`777c841c 00000000`00000023 00000000`0000000c 00000000`759a2f20 : wow64cpu!TurboDispatchJumpAddressEnd+0x515
+00000000`2807ec00 00000000`77741789     : 00000000`263ff7c8 00007ffe`a11e7264 00000000`263ff7d8 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0x376
+00000000`2807ecb0 00007ffe`a11f282d     : 00000000`54dc95d8 00000000`00000000 00000000`23a26f28 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`2807ecf0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`2807ed20 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`2807efd0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009d2000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`2807f050 00007ffe`a2a8ff6e     : 00000000`2807f0f0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`2807f0a0 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  27  Id: 5258.6538 Suspend: 1 Teb: 00000000`009d6000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`02c9e348 00007ffe`a11e67f8     : 00000000`00000000 00000000`00000000 00000000`00000000 00007ffe`a11e363b : ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000000`02c9e350 00007ffe`a11e8dcb     : 00000000`00000000 00000000`009d8000 00000000`009d6000 00000000`009d8000 : wow64!Wow64AllocateTemp+0xc08
+00000000`02c9e3e0 00000000`77741a79     : 00000023`777c9e7c 00000000`00000023 00000000`02ecf278 00000000`2842e2a8 : wow64!Wow64SystemServiceEx+0x19b
+00000000`02c9ecb0 00000000`77741789     : 00000000`0334fcbc 00007ffe`a11e7264 00000000`0334fccc 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0xb
+00000000`02c9ed60 00007ffe`a11f282d     : 00000000`777a4e70 00000000`00000000 00000000`02ecf278 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`02c9eda0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`02c9edd0 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`02c9f080 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009d6000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`02c9f100 00007ffe`a2a8ff6e     : 00000000`02c9f1a0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`02c9f150 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+  28  Id: 5258.4d8c Suspend: 1 Teb: 00000000`009da000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`2dd0e368 00007ffe`a11e67f8     : 00000000`00000000 00000000`00000000 00000000`00000000 00007ffe`a11e363b : ntdll!NtWaitForWorkViaWorkerFactory+0x14
+00000000`2dd0e370 00007ffe`a11e8dcb     : 00000000`00000000 00000000`009dc000 00000000`009da000 00000000`009dc000 : wow64!Wow64AllocateTemp+0xc08
+00000000`2dd0e400 00000000`77741a79     : 00000023`777c9e7c 00000000`00000023 00000000`02ecf278 00000000`27f1bed0 : wow64!Wow64SystemServiceEx+0x19b
+00000000`2dd0ecd0 00000000`77741789     : 00000000`2de0f8b0 00007ffe`a11e7264 00000000`2de0f8c0 00000000`00000000 : wow64cpu!TurboDispatchJumpAddressEnd+0xb
+00000000`2dd0ed80 00007ffe`a11f282d     : 00000000`777a4e70 00000000`00000000 00000000`02ecf278 00000000`00000000 : wow64cpu!BTCpuSimulate+0x9
+00000000`2dd0edc0 00007ffe`a11f1ff2     : 00000000`00000000 00000000`00938000 00000000`00000000 00000000`00938000 : wow64!Wow64KiUserCallbackDispatcher+0x42d
+00000000`2dd0edf0 00007ffe`a2a32b58     : 00000000`00000000 00000000`00000000 00000000`00938000 00000000`00000000 : wow64!Wow64LdrpInitialize+0x122
+00000000`2dd0f0a0 00007ffe`a2a32a12     : 00000000`00000000 00007ffe`a29b0000 00000000`00938000 00000000`009da000 : ntdll!EtwEventWriteNoRegistration+0x938
+00000000`2dd0f120 00007ffe`a2a8ff6e     : 00000000`2dd0f1c0 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!EtwEventWriteNoRegistration+0x7f2
+00000000`2dd0f170 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!LdrInitializeThunk+0xe
+
+# 29  Id: 5258.70c8 Suspend: 1 Teb: 00000000`009de000 Unfrozen
+Child-SP          RetAddr               : Args to Child                                                           : Call Site
+00000000`00fbfa58 00007ffe`a2ae902e     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!DbgBreakPoint
+00000000`00fbfa60 00007ffe`a2a79c82     : 00000000`00000000 00000000`00000000 000004f0`fffffb30 000004d0`fffffb30 : ntdll!DbgUiRemoteBreakin+0x4e
+00000000`00fbfa90 00000000`00000000     : 00000000`00000000 00000000`00000000 00000000`00000000 00000000`00000000 : ntdll!RtlUserThreadStart+0x42
+0:029> !locks
+NTSDEXTS: Unable to resolve ntdll!RtlCriticalSectionList
+NTSDEXTS: Please check your symbols
+0:029> qd
+quit:
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\atlmfc.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\concurrency.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\cpp_rest.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\ObjectiveC.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\stl.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Data.Json.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Geolocation.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Devices.Sensors.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\Windows.Media.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\windows.natvis'
+NatVis script unloaded from 'C:\Program Files\WindowsApps\Microsoft.WinDbg_1.2611.4001.0_x64__8wekyb3d8bbwe\amd64\Visualizers\winrt.natvis'

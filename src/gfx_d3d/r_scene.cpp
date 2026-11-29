@@ -1189,6 +1189,12 @@ void __cdecl R_ClearScene(uint32_t localClientNum)
         R_ClearDpvsScene();
 }
 
+void __cdecl R_SetSceneLocalClientNum(uint32_t localClientNum)
+{
+    iassert(localClientNum < gfxCfg.maxClientViews);
+    scene.dpvs.localClientNum = localClientNum;
+}
+
 uint32_t __cdecl R_GetLocalClientNum()
 {
     return scene.dpvs.localClientNum;
@@ -1556,6 +1562,7 @@ void __cdecl R_RenderScene(const refdef_s *refdef)
     GfxViewParms *dpvs; // [esp+0h] [ebp-E8h]
     GfxSceneParms sceneParms; // [esp+40h] [ebp-A8h] BYREF
     GfxViewParms *viewParmsDraw; // [esp+E4h] [ebp-4h]
+    static unsigned int splitRenderDiagnosticCount[2] = {};
 
     iassert( refdef->tanHalfFovX > 0 );
     iassert( refdef->tanHalfFovY > 0 );
@@ -1589,6 +1596,24 @@ void __cdecl R_RenderScene(const refdef_s *refdef)
         R_CorrectLodScale(refdef);
         iassert( scene.def.time == refdef->time );
         iassert( rg.lodParms.valid );
+        const dvar_s *splitRenderProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+        const int splitRenderClient = static_cast<int>(refdef->localClientNum);
+        const bool logSplitRender = splitRenderProbe && splitRenderProbe->type == DVAR_TYPE_BOOL
+            && splitRenderProbe->current.enabled && CL_IsCampaignBotViewActive(1)
+            && splitRenderClient >= 0 && splitRenderClient < 2
+            && splitRenderDiagnosticCount[splitRenderClient] < 2;
+        const int splitRenderViewIndex = rg.viewInfoCount;
+        if (logSplitRender)
+        {
+            Com_Printf(CON_CHANNEL_GFX,
+                "IW3 split render submission: client=%u view=%d viewport=[%d,%d %dx%d] camera=[%.1f %.1f %.1f] forward=[%.3f %.3f %.3f] fovTan=[%.3f %.3f] world=%p T4=%d.\n",
+                refdef->localClientNum, splitRenderViewIndex,
+                sceneParms.displayViewport.x, sceneParms.displayViewport.y,
+                sceneParms.displayViewport.width, sceneParms.displayViewport.height,
+                refdef->vieworg[0], refdef->vieworg[1], refdef->vieworg[2],
+                refdef->viewaxis[0][0], refdef->viewaxis[0][1], refdef->viewaxis[0][2],
+                refdef->tanHalfFovX, refdef->tanHalfFovY, rgp.world, DB_IsT4WorldSession() ? 1 : 0);
+        }
         if (r_lockPvs->current.enabled)
             dpvs = &lockPvsViewParms;
         else
@@ -1597,6 +1622,20 @@ void __cdecl R_RenderScene(const refdef_s *refdef)
             R_GenerateProviderView(&sceneParms, dpvs, viewParmsDraw);
         else
             R_GenerateSortedDrawSurfs(&sceneParms, dpvs, viewParmsDraw);
+        if (logSplitRender && splitRenderViewIndex < frontEndDataOut->viewInfoCount)
+        {
+            const GfxViewInfo *viewInfo = &frontEndDataOut->viewInfo[splitRenderViewIndex];
+            Com_Printf(CON_CHANNEL_GFX,
+                "IW3 split render result: client=%u view=%d viewport=[%d,%d %dx%d] viewCamera=[%.1f %.1f %.1f] surfaces=%u/%u/%u DObjs=%u models=%u brushes=%u.\n",
+                viewInfo->localClientNum, splitRenderViewIndex,
+                viewInfo->displayViewport.x, viewInfo->displayViewport.y,
+                viewInfo->displayViewport.width, viewInfo->displayViewport.height,
+                viewInfo->viewParms.origin[0], viewInfo->viewParms.origin[1], viewInfo->viewParms.origin[2],
+                viewInfo->litInfo.drawSurfCount, viewInfo->decalInfo.drawSurfCount,
+                viewInfo->emissiveInfo.drawSurfCount, scene.sceneDObjCount,
+                scene.sceneModelCount, scene.sceneBrushCount);
+            ++splitRenderDiagnosticCount[splitRenderClient];
+        }
     }
 }
 

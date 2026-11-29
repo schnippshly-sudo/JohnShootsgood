@@ -8,17 +8,18 @@
 #include <EffectsCore/fx_system.h>
 #include <universal/profile.h>
 
-AimTargetGlob atGlobArray[1];
+AimTargetGlob atGlobArray[MAX_LOCAL_CLIENTS];
 
 const dvar_t *aim_target_sentient_radius;
 
 void __cdecl TRACK_aim_target()
 {
-    track_static_alloc_internal(atGlobArray, 5640, "atGlobArray", 10);
+    track_static_alloc_internal(atGlobArray, sizeof(atGlobArray), "atGlobArray", 10);
 }
 
 void __cdecl AimTarget_Init(int32_t localClientNum)
 {
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
     memset((uint8_t*)&atGlobArray[localClientNum], 0, sizeof(AimTargetGlob));
     AimTarget_RegisterDvars();
     Cbuf_InsertText(0, "exec devgui_aimassist\n");

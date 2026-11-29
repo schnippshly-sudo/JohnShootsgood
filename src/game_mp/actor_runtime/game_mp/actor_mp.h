@@ -28,7 +28,7 @@ struct AITypeScript // sizeof=0xC
 
 // BO1 SP keeps fields absent from the MP actor layout in a MAX_ACTORS-indexed
 // sidecar. Keep SP-derived WaW co-op actor script state out of the network ABI.
-struct T4ActorScriptedAnimState
+struct JSGActorScriptedAnimState
 {
     float axis[4][3];
     float originError[3];
@@ -47,17 +47,52 @@ struct T4ActorScriptedAnimState
     bool notetrackEnded;
 };
 
+// CoD4 SP's actor_s embeds these values in its private layout. The unified MP
+// actor runtime keeps its existing binary-compatible actor_s intact and stores
+// the campaign suppression state alongside the other per-actor extensions.
+struct IW3SuppressionLine
+{
+    int time;
+    sentient_s *suppressor;
+    float clipPlane[3];
+    bool movementOnly;
+};
+
 struct T4ActorScriptExtension
 {
     float engageMinDist;
     float engageMinFalloffDist;
     float engageMaxDist;
     float engageMaxFalloffDist;
+    uint16_t properName;
     bool bTanning;
     bool skipBloodImpacts;
     bool hasScriptGoalAngles;
-    T4ActorScriptedAnimState scriptedAnim;
+    bool keepNodeDuringScriptedAnim;
+    bool campaignInitializationPending;
+    // CoD4 SP friendly-chain fields kept outside the MP actor ABI.
+    int followMin;
+    int followMax;
+    int chainFallback;
+    pathnode_t *desiredChainPos;
+    bool useable;
+    int useHintString;
+    // SP grenade-response chooses a cover animation separately from its
+    // current movement animation; retain that selection outside actor_s.
+    scr_animscript_t *grenadeAttackScript;
+    IW3SuppressionLine suppressionLines[4];
+    JSGActorScriptedAnimState scriptedAnim;
 };
+
+void IW3Campaign_UpdateDesiredChainPos(actor_s *actor);
+pathnode_t *IW3Campaign_GetDesiredChainPos(const actor_s *actor);
+void IW3Campaign_SetFollowMin(actor_s *actor, int value);
+void IW3Campaign_SetFollowMax(actor_s *actor, int value);
+void IW3Campaign_SetChainFallback(actor_s *actor, int value);
+void IW3Campaign_SetActorUseable(actor_s *actor, bool value);
+bool IW3Campaign_IsActorUseable(const actor_s *actor);
+void IW3Campaign_SetActorUseHintString(actor_s *actor, int hintString);
+int IW3Campaign_GetActorUseHintString(const actor_s *actor);
 
 void __fastcall VisCache_Update(vis_cache_t *pCache, bool bVisible);
 void __fastcall SentientInfo_Clear(sentient_info_t *pInfo);
@@ -75,7 +110,10 @@ void __cdecl G_InitActors();
 int __cdecl G_GetActorIndex(actor_s *actor);
 T4ActorScriptExtension *T4Actor_GetScriptExtension(actor_s *actor);
 void T4Actor_InitScriptExtension(actor_s *actor);
+void T4Actor_SetCampaignInitializationPending(actor_s *actor, bool pending);
+bool T4Actor_IsCampaignInitializationPending(const actor_s *actor);
 void T4Actor_FreeScriptExtension(actor_s *actor);
+void Actor_DecaySuppressionLines(actor_s *actor);
 XAnimTree_s *__cdecl G_GetActorAnimTree(actor_s *actor);
 void __cdecl Actor_BeginPrediction(actor_s *actor);
 void __cdecl Actor_EndPrediction(actor_s *actor);
@@ -156,6 +194,7 @@ void __cdecl actor_controller(const gentity_s *self, int *partBits);
 bool __fastcall Actor_PointNear(const float *vPoint, const float *vGoalPos);
 bool __fastcall Actor_PointNearNode(const float *vPoint, const pathnode_t *node);
 bool __fastcall Actor_PointAtGoal(const float *vPoint, const actor_goal_s *goal);
+bool __fastcall Actor_PointNearGoal(const float *vPoint, const actor_goal_s *goal, double buffer);
 bool __fastcall Actor_PointNearPoint(const float *vPoint, const float *vGoalPos, float buffer);
 bool __fastcall Actor_PointAt(const float *vPoint, const float *vGoalPos);
 bool __fastcall Actor_IsAtGoal(actor_s *self);
@@ -167,6 +206,7 @@ gentity_s *__fastcall Actor_IsKnownEnemyInRegion(
                 const float *position,
                 float radius);
 void __fastcall Actor_FindPathToGoalDirect(actor_s *self);
+void __fastcall Actor_FindPathToGoal(actor_s *self);
 bool __fastcall Actor_FindPathToGoalDirectInternal(actor_s *self);
 void __fastcall Actor_HandleInvalidPath(actor_s *self);
 bool __fastcall Actor_FindPath(
@@ -177,6 +217,7 @@ bool __fastcall Actor_FindPath(
 void __fastcall Actor_RecalcPath(actor_s *self);
 bool __fastcall Actor_FindPathToNode(actor_s *self, pathnode_t *pGoalNode, int bSuppressable);
 bool __fastcall Actor_FindPathToNode(actor_s *self, pathnode_t *pGoalNode, int bSuppressable, int bIgnoreBadplaces);
+int __cdecl Actor_FindPathToClaimNode(actor_s *self, pathnode_t *node);
 bool __fastcall Actor_FindPathToSentient(actor_s *self, sentient_s *pGoalEnt, int bSuppressable);
 void __fastcall Actor_FindPathInGoalWithLOS(
                 actor_s *self,
@@ -187,6 +228,11 @@ void __cdecl Actor_BadPlacesChanged();
 bool __fastcall Actor_HasPath(actor_s *self);
 void __fastcall Actor_InitPath(actor_s *self);
 void __fastcall Actor_ClearPath(actor_s *self);
+void __fastcall Actor_FindPathAway(actor_s *self, const float *awayFrom, float minSafeDist,
+    int allowNegotiationLinks);
+void __fastcall Actor_FindPathAwayNotCrossPlanes(actor_s *self, const float *awayFrom,
+    float minSafeDist, float *normal, float dist, int useSuppressionPlanes,
+    int allowNegotiationLinks);
 void __fastcall Actor_GetAnimDeltas(actor_s *self, float *rotation, float *translation);
 void __fastcall Actor_UpdateAnglesAndDelta(actor_s *self);
 void __fastcall Actor_PathEndActions(actor_s *self);

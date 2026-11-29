@@ -1,0 +1,4 @@
+Protected established Release (not overwritten): C:\CODmashup\Build\JohnShootsgood\actor-release\app\Release
+KisakCOD-Unified.exe`tLastWriteTime 2026-11-17 20:01:10`tSHA-256 035E7A4C6968E4464FAE3584E1E5D0FB8CCF624839A71B3ACC4235F03DE0589F
+KisakCOD-MpRuntime.dll`tLastWriteTime 2026-11-18 14:01:07`tSHA-256 5D0CF7CE10F16CC37052D74F202CB3A2FA3089FAF15D15C1F64CB75165B2B23E
+Checked 2026-11-23; hashes match the pre-existing protected-release handoff record.

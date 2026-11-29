@@ -63,6 +63,7 @@ extern const dvar_t *enable_moving_paths;
 extern const dvar_t *ai_showNodes;
 extern const dvar_t *ai_showNodesDist;
 extern const dvar_t *ai_showNearestNode;
+extern const dvar_t *ai_showFriendlyChains;
 extern const dvar_t *ai_debugFindPath;
 extern const dvar_t *ai_debugFindPathDirect;
 extern const dvar_t *ai_debugFindPathLock;

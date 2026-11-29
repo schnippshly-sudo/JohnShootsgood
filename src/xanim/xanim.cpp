@@ -11,6 +11,7 @@
 #include <script/scr_vm.h>
 #include <universal/com_files.h>
 #include <win32/win_local.h>
+#include <tlhelp32.h>
 
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
@@ -23,6 +24,172 @@
 
 
 static int g_info_usage;
+static const dvar_t *xanim_info_integrity_verbose;
+static const dvar_t *xanim_freehead_watch;
+static XAnimInfo g_xAnimInfo[0x1000];
+
+struct XAnimFreeHeadWriteEvent
+{
+    uint32_t instruction;
+    uint32_t threadId;
+    uint16_t before;
+    uint16_t after;
+};
+
+static XAnimFreeHeadWriteEvent g_xAnimFreeHeadWriteEvents[64]{};
+static volatile LONG g_xAnimFreeHeadWriteEventCount;
+static volatile LONG g_xAnimFreeHeadLastValue;
+static volatile LONG g_xAnimFreeHeadWatchArmed;
+static PVOID g_xAnimFreeHeadVectoredHandler;
+
+static LONG CALLBACK XAnimFreeHeadWriteExceptionHandler(PEXCEPTION_POINTERS exception)
+{
+    if (!exception || exception->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP
+        || !(exception->ContextRecord->Dr6 & 1))
+        return EXCEPTION_CONTINUE_SEARCH;
+
+    const uint16_t after = g_xAnimInfo[0].next;
+    const uint16_t before = static_cast<uint16_t>(InterlockedExchange(&g_xAnimFreeHeadLastValue, after));
+    const LONG slot = InterlockedIncrement(&g_xAnimFreeHeadWriteEventCount) - 1;
+    XAnimFreeHeadWriteEvent &event = g_xAnimFreeHeadWriteEvents[static_cast<unsigned>(slot) % ARRAYSIZE(g_xAnimFreeHeadWriteEvents)];
+    event.instruction = exception->ContextRecord->Eip;
+    event.threadId = GetCurrentThreadId();
+    event.before = before;
+    event.after = after;
+    exception->ContextRecord->Dr6 &= ~1u;
+    return EXCEPTION_CONTINUE_EXECUTION;
+}
+
+struct XAnimArmFreeHeadWatchRequest
+{
+    DWORD threadId;
+    HANDLE completed;
+    DWORD error;
+};
+
+static DWORD WINAPI XAnimArmFreeHeadWatchThread(void *argument)
+{
+    auto *request = static_cast<XAnimArmFreeHeadWatchRequest *>(argument);
+    HANDLE target = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT | THREAD_SUSPEND_RESUME,
+        FALSE, request->threadId);
+    if (!target)
+        request->error = GetLastError();
+    else
+    {
+        if (SuspendThread(target) == static_cast<DWORD>(-1))
+            request->error = GetLastError();
+        else
+        {
+            CONTEXT context{};
+            context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+            if (!GetThreadContext(target, &context))
+                request->error = GetLastError();
+            else
+            {
+                context.Dr0 = reinterpret_cast<DWORD>(&g_xAnimInfo[0].next);
+                context.Dr7 &= ~((0xFu << 16) | 1u);
+                context.Dr7 |= 1u | (1u << 16) | (1u << 18); // local write watch, 2-byte field
+                if (!SetThreadContext(target, &context))
+                    request->error = GetLastError();
+            }
+            ResumeThread(target);
+        }
+        CloseHandle(target);
+    }
+    SetEvent(request->completed);
+    return 0;
+}
+
+static void XAnimEnsureFreeHeadWatch()
+{
+    if (!xanim_freehead_watch || !xanim_freehead_watch->current.enabled
+        || InterlockedCompareExchange(&g_xAnimFreeHeadWatchArmed, 1, 1))
+        return;
+
+    if (!g_xAnimFreeHeadVectoredHandler)
+        g_xAnimFreeHeadVectoredHandler = AddVectoredExceptionHandler(1, XAnimFreeHeadWriteExceptionHandler);
+    if (!g_xAnimFreeHeadVectoredHandler)
+        return;
+
+    InterlockedExchange(&g_xAnimFreeHeadLastValue, g_xAnimInfo[0].next);
+    HANDLE completed = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    if (!completed)
+        return;
+    XAnimArmFreeHeadWatchRequest request{ GetCurrentThreadId(), completed, ERROR_SUCCESS };
+    HANDLE worker = CreateThread(nullptr, 0, XAnimArmFreeHeadWatchThread, &request, 0, nullptr);
+    if (worker)
+    {
+        if (WaitForSingleObject(completed, 1000) == WAIT_OBJECT_0 && request.error == ERROR_SUCCESS)
+            InterlockedExchange(&g_xAnimFreeHeadWatchArmed, 1);
+        WaitForSingleObject(worker, 1000);
+        CloseHandle(worker);
+    }
+    CloseHandle(completed);
+}
+
+static void XAnimDumpFreeHeadWatch()
+{
+    if (!xanim_freehead_watch || !xanim_freehead_watch->current.enabled)
+        return;
+
+    const LONG total = InterlockedCompareExchange(&g_xAnimFreeHeadWriteEventCount, 0, 0);
+    const LONG count = total < static_cast<LONG>(ARRAYSIZE(g_xAnimFreeHeadWriteEvents))
+        ? total : static_cast<LONG>(ARRAYSIZE(g_xAnimFreeHeadWriteEvents));
+    Com_PrintError(CON_CHANNEL_ANIM,
+        "XAnim free-head write trace: events=%ld current=%u usage=%d\n",
+        total, g_xAnimInfo[0].next, g_info_usage);
+    for (LONG i = 0; i < count; ++i)
+    {
+        const LONG slot = (total - count + i) % static_cast<LONG>(ARRAYSIZE(g_xAnimFreeHeadWriteEvents));
+        const XAnimFreeHeadWriteEvent &event = g_xAnimFreeHeadWriteEvents[slot];
+        Com_PrintError(CON_CHANNEL_ANIM,
+            "XAnim free-head write[%ld]: %04x -> %04x at %p thread=%u\n",
+            i, event.before, event.after, reinterpret_cast<void *>(event.instruction), event.threadId);
+    }
+    Com_FlushLogFile(true);
+}
+
+static bool XAnimValidateInfoIndex(const char *operation, const XAnimTree_s *tree, uint32_t infoIndex, uint32_t parentInfoIndex)
+{
+    if (infoIndex && infoIndex < 4096)
+        return true;
+
+    if (xanim_info_integrity_verbose && xanim_info_integrity_verbose->current.enabled)
+    {
+        Com_PrintError(
+            CON_CHANNEL_ANIM,
+            "XAnim info index corruption: operation=%s tree=%p index=%u parent=%u usage=%d\n",
+            operation,
+            tree,
+            infoIndex,
+            parentInfoIndex,
+            g_info_usage);
+        Com_FlushLogFile(true);
+    }
+    Com_Error(ERR_FATAL, "XAnim invalid info index %u during %s (parent %u)", infoIndex, operation, parentInfoIndex);
+    return false;
+}
+
+static bool XAnimValidatePoolLink(const char *operation, const XAnimTree_s *tree, uint32_t linkIndex, uint32_t infoIndex)
+{
+    if (linkIndex < 4096)
+        return true;
+
+    if (xanim_info_integrity_verbose && xanim_info_integrity_verbose->current.enabled)
+    {
+        Com_PrintError(
+            CON_CHANNEL_ANIM,
+            "XAnim pool link corruption: operation=%s tree=%p index=%u link=%u usage=%d\n",
+            operation,
+            tree,
+            infoIndex,
+            linkIndex,
+            g_info_usage);
+        Com_FlushLogFile(true);
+    }
+    Com_Error(ERR_FATAL, "XAnim invalid pool link %u during %s (index %u)", linkIndex, operation, infoIndex);
+    return false;
+}
 static int g_info_high_usage;
 int g_notifyListSize;
 
@@ -31,8 +198,6 @@ static uint32_t g_endNotetrackName;
 static bool g_anim_developer;
 
 static XAnimNotify_s g_notifyList[0x80];
-static XAnimInfo g_xAnimInfo[0x1000];
-
 static bool XAnimRejectUnavailableT4Part(const XAnimParts *parts)
 {
 #ifdef KISAK_MP
@@ -77,6 +242,17 @@ XAnimInfo *XAnimAllocInfo(DObj_s *obj, uint32_t animIndex, int after)
 void __cdecl XAnimInit()
 {
     int i; // [esp+0h] [ebp-4h]
+
+    xanim_info_integrity_verbose = Dvar_RegisterBool(
+        "iw3_xanim_info_integrity_verbose",
+        false,
+        DVAR_NOFLAG,
+        "Include tree ownership and usage details when XAnim pool indices are corrupt");
+    xanim_freehead_watch = Dvar_RegisterBool(
+        "iw3_xanim_freehead_watch",
+        false,
+        DVAR_NOFLAG,
+        "Capture thread instruction pointers when the XAnim free-list head is written");
 
     for (i = 0; i < 4096; ++i)
     {
@@ -1096,6 +1272,8 @@ void __cdecl XAnimUpdateTimeAndNotetrack(const DObj_s* obj, uint32_t infoIndex, 
     float dtimeb; // [esp+28h] [ebp+10h]
 
     tree = obj->tree;
+    if (!XAnimValidateInfoIndex("update-time", tree, infoIndex, 0))
+        return;
     if (!obj->tree)
         MyAssertHandler(".\\xanim\\xanim.cpp", 1363, 0, "%s", "tree");
     if (dtime < 0.0)
@@ -1145,6 +1323,8 @@ void __cdecl XAnimUpdateTimeAndNotetrack(const DObj_s* obj, uint32_t infoIndex, 
             goto LABEL_18;
         for (infoIndexa = info->children; infoIndexa; infoIndexa = nextInfoIndex)
         {
+            if (!XAnimValidateInfoIndex("update-child", tree, infoIndexa, infoIndex))
+                return;
             nextInfoIndex = g_xAnimInfo[infoIndexa].next;
             XAnimUpdateTimeAndNotetrack(obj, infoIndexa, dtimeb, bNotify);
         }
@@ -1157,19 +1337,15 @@ void __cdecl XAnimCheckFreeInfo(XAnimTree_s* tree, uint32_t infoIndex, int hasWe
     XAnimInfo* info; // [esp+8h] [ebp-8h]
     uint32_t childInfoIndex; // [esp+Ch] [ebp-4h]
 
-    if (!infoIndex || infoIndex >= 0x1000)
-        MyAssertHandler(
-            ".\\xanim\\xanim.cpp",
-            821,
-            0,
-            "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
-            infoIndex);
+    if (!XAnimValidateInfoIndex("check-free", tree, infoIndex, 0))
+        return;
     info = &g_xAnimInfo[infoIndex];
     if (info->state.weight == 0.0)
         hasWeight = 0;
     for (childInfoIndex = info->children; childInfoIndex; childInfoIndex = nextInfoIndex)
     {
+        if (!XAnimValidateInfoIndex("check-free-child", tree, childInfoIndex, infoIndex))
+            return;
         nextInfoIndex = g_xAnimInfo[childInfoIndex].next;
         XAnimCheckFreeInfo(tree, childInfoIndex, hasWeight);
     }
@@ -1183,6 +1359,15 @@ void __cdecl XAnimFreeInfo(XAnimTree_s* tree, uint32_t infoIndex)
     uint32_t next; // [esp+4h] [ebp-10h]
     const char* animToModel; // [esp+8h] [ebp-Ch]
     uint32_t prev; // [esp+Ch] [ebp-8h]
+
+    if (!tree)
+    {
+        Com_Error(ERR_FATAL, "XAnimFreeInfo received a null tree");
+        return;
+    }
+    if (!XAnimValidateInfoIndex("free", tree, infoIndex, 0))
+        return;
+    XAnimEnsureFreeHeadWatch();
 
     InterlockedIncrement(&tree->modifyRefCount);
 
@@ -1228,19 +1413,45 @@ void __cdecl XAnimFreeInfo(XAnimTree_s* tree, uint32_t infoIndex)
     XAnimClearServerNotify(info);
     info->prev = 0;
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
     Sys_EnterCriticalSection(CRITSECT_XANIM_ALLOC);
 #endif
 
-    info->next = g_xAnimInfo[0].next;
-    g_xAnimInfo[g_xAnimInfo[0].next].prev = infoIndex;
+    const uint32_t freeHead = g_xAnimInfo[0].next;
+    if (freeHead >= 4096 || (freeHead && g_xAnimInfo[freeHead].prev != 0))
+    {
+#if defined(KISAK_SP) || defined(KISAK_MP)
+        Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
+#endif
+        InterlockedDecrement(&tree->modifyRefCount);
+        if (freeHead >= 4096)
+        {
+            if (xanim_info_integrity_verbose && xanim_info_integrity_verbose->current.enabled)
+            {
+                Com_PrintError(CON_CHANNEL_ANIM,
+                    "XAnim free-head owner: tree=%p infoTree=%p treeUsage=%d infoUsage=%d info=%u anim=%u parent=%u children=%u prev=%u next=%u inuse=%u\n",
+                    tree, info->tree, tree->info_usage, g_info_usage, infoIndex, info->animIndex,
+                    info->parent, info->children, info->prev, info->next, info->inuse ? 1u : 0u);
+                Com_FlushLogFile(true);
+            }
+            XAnimDumpFreeHeadWatch();
+            XAnimValidatePoolLink("free-head", tree, freeHead, infoIndex);
+        }
+        else
+            Com_Error(ERR_FATAL, "XAnim free-list head %u has prev=%u while freeing info %u",
+                freeHead, g_xAnimInfo[freeHead].prev, infoIndex);
+        return;
+    }
+
+    info->next = freeHead;
+    g_xAnimInfo[freeHead].prev = (uint16_t)infoIndex;
     g_xAnimInfo[0].next = infoIndex;
     iassert(g_info_usage);
     --g_info_usage;
     iassert(tree->info_usage);
     --tree->info_usage;
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
     Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
 #endif
 
@@ -3081,24 +3292,50 @@ uint32_t __cdecl XAnimAllocInfoWithParent(
     iassert(tree);
     iassert(tree->anims);
 
-#ifdef KISAK_SP
+    if (!tree)
+    {
+        Com_Error(ERR_FATAL, "XAnimAllocInfoWithParent received a null tree");
+        return 0;
+    }
+    if (parentInfoIndex >= 4096)
+    {
+        XAnimValidatePoolLink("allocate-parent", tree, parentInfoIndex, 0);
+        return 0;
+    }
+    XAnimEnsureFreeHeadWatch();
+
+#if defined(KISAK_SP) || defined(KISAK_MP)
     Sys_EnterCriticalSection(CRITSECT_XANIM_ALLOC);
 #endif
     infoIndex = g_xAnimInfo[0].next;
+    if (infoIndex >= 4096)
+    {
+#if defined(KISAK_SP) || defined(KISAK_MP)
+        Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
+#endif
+        XAnimValidatePoolLink("allocate-head", tree, infoIndex, 0);
+        return 0;
+    }
     if (g_xAnimInfo[0].next)
     {
+        next = g_xAnimInfo[infoIndex].next;
+        if (next >= 4096)
+        {
+#if defined(KISAK_SP) || defined(KISAK_MP)
+            Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
+#endif
+            XAnimValidatePoolLink("allocate-next", tree, next, infoIndex);
+            return 0;
+        }
         g_info_usage++;
         iassert(g_info_usage);
         if (g_info_usage > g_info_high_usage)
             g_info_high_usage = g_info_usage;
         tree->info_usage++;
         iassert(tree->info_usage);
-        iassert(infoIndex && (infoIndex < 4096));
-        g_xAnimInfo[0].next = g_xAnimInfo[infoIndex].next;
-        next = g_xAnimInfo[0].next;
-        iassert(next < 4096);
+        g_xAnimInfo[0].next = next;
         g_xAnimInfo[next].prev = 0;
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
         Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
 #endif
         info = &g_xAnimInfo[infoIndex];
@@ -3161,7 +3398,7 @@ uint32_t __cdecl XAnimAllocInfoWithParent(
     }
     else
     {
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
         Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
 #endif
         Com_Error(ERR_DROP, "exceeded maximum number of anim info");

@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <universal/profile.h>
+#include <universal/com_files.h>
 
 #ifdef KISAK_MP
 #include <client_mp/client_mp.h>
@@ -63,7 +64,34 @@ struct commandDef_t // sizeof=0x8
 };
 
 #ifdef KISAK_MP
-const commandDef_t commandList[42] =
+// The authored CoD4 SP pause menu invokes these save-availability scripts
+// during onOpen. MP has no SP save device, so use the MP save-file dvar when
+// present and treat an absent save as unavailable. Registering the commands
+// here is important: otherwise their string arguments (including "quit")
+// fall through to UI_RunMenuScript and are executed as menu actions.
+static bool UI_HasAuthoredSpSave()
+{
+    const dvar_s *lastSave = Dvar_FindVar("sv_lastSaveGame");
+    if (!lastSave || !lastSave->current.string[0])
+        return false;
+    return FS_FileExists((char *)lastSave->current.string) != 0;
+}
+
+static void Script_NoSaveHide(UiContext *dc, itemDef_s *item, const char **args)
+{
+    char name[1024];
+    if (item && item->parent && String_Parse(args, name, sizeof(name)))
+        Menu_ShowItemByName(dc->localClientNum, item->parent, name, UI_HasAuthoredSpSave());
+}
+
+static void Script_SaveAvailableHide(UiContext *dc, itemDef_s *item, const char **args)
+{
+    char name[1024];
+    if (item && item->parent && String_Parse(args, name, sizeof(name)))
+        Menu_ShowItemByName(dc->localClientNum, item->parent, name, !UI_HasAuthoredSpSave());
+}
+
+const commandDef_t commandList[44] =
 {
   { "fadein", Script_FadeIn },
   { "fadeout", Script_FadeOut },
@@ -106,7 +134,9 @@ const commandDef_t commandList[42] =
   { "statclearperknew", Script_StatClearPerkNew },
   { "statsetusingtable", Script_StatSetUsingStatsTable },
   { "statclearbitmask", Script_StatClearBitMask },
-  { "getautoupdate", Script_GetAutoUpdate }
+  { "getautoupdate", Script_GetAutoUpdate },
+  { "nosavehide", Script_NoSaveHide },
+  { "saveAvailableHide", Script_SaveAvailableHide }
 }; // idb
 #elif KISAK_SP
 void Script_SaveGameHide(UiContext *dc, itemDef_s *item, const char **args)
@@ -1499,6 +1529,7 @@ BOOL __cdecl Menu_HandleMouseMove(UiContext *dc, menuDef_t *menu)
     float y; // [esp+4Ch] [ebp-Ch]
     int focusSet; // [esp+50h] [ebp-8h]
     itemDef_s *overItem; // [esp+54h] [ebp-4h]
+    const bool useFullTextItemRect = Dvar_GetBool("kisak_cod4_sp_frontend");
 
     focusSet = 0;
     focusItem = 0;
@@ -1554,6 +1585,7 @@ BOOL __cdecl Menu_HandleMouseMove(UiContext *dc, menuDef_t *menu)
                         overItem = menu->items[i];
                         if (overItem->type
                             || !overItem->text
+                            || useFullTextItemRect
                             || (v3 = Item_CorrectedTextRect(dc->localClientNum, overItem),
                                 Rect_ContainsPoint(dc->localClientNum, v3, x, y)))
                         {
@@ -2091,17 +2123,7 @@ void __cdecl Item_RunScript(UiContext *dc, itemDef_s *item, char *s)
             if (out[0] != 59 || out[1])
             {
                 v3 = 0;
-#ifdef KISAK_XBOX
-				for (i = 0; i < 0x2A; ++i)
-#else
-
-#ifdef KISAK_SP
-				for (i = 0; i < 0x2E; ++i)// Fix for (nosavehide "saveandquit") PC
-#else
-				for (i = 0; i < 0x2A; ++i)
-#endif
-
-#endif
+				for (i = 0; i < sizeof(commandList) / sizeof(commandList[0]); ++i)
                 {
                     if (!I_stricmp(out, commandList[i].name))
                     {

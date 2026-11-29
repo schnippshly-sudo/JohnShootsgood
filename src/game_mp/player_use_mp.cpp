@@ -12,7 +12,64 @@
 
 #include <server/sv_game.h>
 #include <server/sv_world.h>
+#include <server_mp/server_mp.h>
+#include <game_mp/g_main_mp.h>
+#include <game_mp/actor_runtime/game_mp/actor_mp.h>
 #include <database/db_t4_oat_adapter.h>
+#include <universal/surfaceflags.h>
+
+extern const dvar_t *g_friendlyNameDist;
+
+void __cdecl Player_UpdateVehicleFriendlyOverlay(gentity_s *ent)
+{
+    char name[1024] = "none";
+    char detail[1024] = "none";
+    float start[3];
+    float forward[3];
+    float end[3];
+    trace_t trace;
+
+    if (!ent || !ent->client || !g_friendlyNameDist)
+        return;
+
+    G_GetPlayerViewOrigin(&ent->client->ps, start);
+    BG_GetPlayerViewDirection(&ent->client->ps, forward, nullptr, nullptr);
+    Vec3Mad(start, 15000.0f, forward, end);
+    G_TraceCapsule(&trace, start, vec3_origin, vec3_origin, end, ent->s.number, MASK_PLAYER_VISIBILITY);
+    if (trace.hitId < MAX_GENTITIES && trace.fraction < 1.0f)
+    {
+        gentity_s *target = &g_entities[trace.hitId];
+        if (target->r.inuse && target->s.eType == ET_VEHICLE && target->scr_vehicle)
+        {
+            const float dx = target->r.currentOrigin[0] - start[0];
+            const float dy = target->r.currentOrigin[1] - start[1];
+            const float dz = target->r.currentOrigin[2] - start[2];
+            const float range = g_friendlyNameDist->current.value;
+            if (target->scr_vehicle->lookAtText0
+                && dx * dx + dy * dy + dz * dz < range * range
+                && (trace.surfaceFlags & SURF_NOIMPACT) == 0)
+            {
+                I_strncpyz(name,
+                    SL_ConvertToString(target->scr_vehicle->lookAtText0),
+                    sizeof(name));
+                if (target->scr_vehicle->lookAtText1)
+                {
+                    I_strncpyz(detail,
+                        SL_ConvertToString(target->scr_vehicle->lookAtText1),
+                        sizeof(detail));
+                }
+            }
+        }
+    }
+
+    char current[1024];
+    SV_GetConfigstring(CS_IW3_FRIEND_OVERLAY, current, sizeof(current));
+    if (strcmp(current, name))
+        SV_SetConfigstring(CS_IW3_FRIEND_OVERLAY, name);
+    SV_GetConfigstring(CS_IW3_FRIEND_OVERLAY_LAST, current, sizeof(current));
+    if (strcmp(current, detail))
+        SV_SetConfigstring(CS_IW3_FRIEND_OVERLAY_LAST, detail);
+}
 
 int32_t __cdecl compare_use(float *pe1, float *pe2)
 {
@@ -258,6 +315,14 @@ void __cdecl Player_UpdateCursorHints(gentity_s *ent)
                                 hintString = self->s.index.brushmodel % 128 + WEAPON_HINT_OFFSET;
                                 ps->throwBackGrenadeTimeLeft = self->nextthink - level.time;
                                 goto LABEL_49;
+                            case ET_T4_ACTOR:
+                                if (!DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
+                                    || !self->actor)
+                                    goto LABEL_21;
+                                hintString = HINT_NOICON;
+                                if (IW3Campaign_GetActorUseHintString(self->actor) >= 0)
+                                    scale = IW3Campaign_GetActorUseHintString(self->actor);
+                                goto LABEL_49;
                             case ET_MG42:
                                 if (!G_IsTurretUsable(self, ent))
                                     goto LABEL_21;
@@ -371,9 +436,10 @@ int32_t __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int32_t pr
     Vec3Add(ps->origin, playerMaxs, v18);
     Vec3Sub(origin, b, diff);
     Vec3Add(origin, b, maxs);
+    const bool iw3Campaign = DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
     const int32_t useContentsMask = DB_IsT4CoopSession()
         ? (CONTENTS_USE | CONTENTS_PLAYERTRIGGER)
-        : CONTENTS_USE;
+        : (iw3Campaign ? (CONTENTS_USE | CONTENTS_ACTOR) : CONTENTS_USE);
     v32 = CM_AreaEntities(diff, maxs, entityList, 1024, useContentsMask);
     num = 0;
     for (i = 0; i < v32; ++i)
@@ -389,9 +455,14 @@ int32_t __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int32_t pr
                 && (!I_stricmp(className, "trigger_radius")
                     || !I_stricmp(className, "trigger_radius_use"));
         }
+        const bool isIW3UseableActor = iw3Campaign
+            && gEnt->s.eType == ET_T4_ACTOR
+            && gEnt->actor
+            && IW3Campaign_IsActorUseable(gEnt->actor);
         if (ent != gEnt
             && (gEnt->s.eType == ET_ITEM
                 || (gEnt->r.contents & CONTENTS_USE) != 0
+                || isIW3UseableActor
                 || isT4RadiusUseTrigger))
         {
             if (gEnt->classname == scr_const.trigger_use_touch)

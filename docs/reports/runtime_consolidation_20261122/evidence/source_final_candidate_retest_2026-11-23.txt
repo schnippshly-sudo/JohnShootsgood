@@ -1,0 +1,27 @@
+Source-final MP-only candidate — 2026-11-23
+
+Source repository: C:\CODmashup\Sources\JohnShootsgood
+Source HEAD: 23f45e9e1f67de31013479e49d800563b0d0c9a5 (dirty source tree)
+Build root: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122
+Deployment: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release
+Executable: C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122\app\Release\KisakCOD-Unified.exe
+Shared launch arguments: --basepath "D:\SteamLibrary\steamapps\common\Call of Duty 4" --wawpath "D:\SteamLibrary\steamapps\common\Call of Duty World at War" --homepath "<isolated home>"
+Build command: MSBuild KisakCODUnified.sln /p:Configuration=Release /p:Platform=Win32 /m:12 /nologo /v:q
+Build result: exit code 0, zero errors, 25 warnings; existing warnings were not suppressed.
+SHA-256 KisakCOD-Unified.exe: 00A653B7C2D1B0F19C2C4E94120F22A691A15C0BC86F3B92CB1EA83158CC54DA
+SHA-256 KisakCOD-MpRuntime.dll: 69F059988473E076914177590B1926D0A786D245723AAD103F46605FF3021DB1
+KisakCOD-SpRuntime.dll present in deployment: no
+Loaded module snapshot: PID 17548 loaded only KisakCOD-MpRuntime.dll from the deployment among gameplay runtime DLLs; the live local bridge reported mode MP, map bog_b, active server/client, and available D3D device.
+
+The four required paths were exercised in order against this exact deployment and DLL hash. A visible first-person player with a weapon is counted as sufficient evidence that movement and looking work, per the user's instruction; no movement/look telemetry was gathered.
+
+1. mp_crash — PID 1176, fresh process, launch arguments end in `--map mp_crash`, isolated home campaign-route-checks-20261123\21-final-candidate-mp-crash. Auto-Assign and Assault selected. Capture source_final_mp_crash_20261123.png shows first-person M16, map world, and HUD. A separate local bridge status response was not saved before the process moved to Castle; visible spawn and weapon establish the requested startup/spawn criterion.
+2. mp_castle — PID 1176, same process after the engine command `map mp_castle`. Auto-Assign was selected and confirmed, then Assault. Capture source_final_mp_castle_20261123.png shows first-person M16, Castle world, and HUD. Local status reported mode MP, map mp_castle, serverRunning=true, clientActive=true, and D3D available.
+3. nazi_zombie_prototype — PID 29704, fresh process, launch arguments end in `--map nazi_zombie_prototype`, isolated home campaign-route-checks-20261123\22-final-candidate-nacht. Local status reported mode MP, server/client active, D3D available, and the expected map. Capture source_final_mp_nazi_zombie_prototype_20261123.png shows the first-person pistol and Zombies world, with a zombie actor in view. This proves startup/spawn only; actor animation, corpse behavior, and combat were not qualified.
+4. bog_b — PID 17548, fresh process, launch arguments end in `--coopmap bog_b`, isolated home campaign-route-checks-20261123\23-final-candidate-bog-b. Local status reported mode MP, map bog_b, server/client active, and D3D available. Capture source_final_mp_bog_b_20261123.png shows the first-person weapon and outdoor campaign world.
+
+An additional same-process transition from Castle to nazi_zombie_prototype in PID 1176 reached the Zombies script debugger at `maps/_zombiemode_blockers.gsc:75`, which reports the authored door must define script angles or script vector. This is not counted as a pass for the required fresh-launch Zombies test; the separate fresh launch above did reach first-person spawn. The transition issue is recorded as profile/lifecycle evidence, not fixed in this goal.
+
+Mission Select was not retried after the temporary resolver additions were removed. The no-adapter attempt previously stopped at `maps/killhouse_code.gsc:1913` on missing `getCommandFromKey`. A temporary investigation added campaign-scoped adapters for `getCommandFromKey`, `objective_string`, and `RefreshHudCompass`, then advanced compilation to `maps/killhouse.gsc:2464` where `CinematicInGameLoopResident` was missing. The temporary additions were removed because the task explicitly reserves missing natives for the read-only gap audit; the source-final candidate contains none of those additions. Do not use the post-adapter DLL hash `F802D0AB221F67280E6BA5B1E7D4D8A01CB5EE3103BFACF657445BF7CFB02ADA` as the final candidate.
+
+The Game Control MCP transport remained closed. Status came from each process-local pipe; screenshots came from the observed game render window. Test processes were closed after capture. These checks do not establish full campaign progression, Zombies combat, checkpoint restore, or exhaustive SP behavior parity.

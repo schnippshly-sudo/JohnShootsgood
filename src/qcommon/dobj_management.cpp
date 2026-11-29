@@ -6,30 +6,36 @@
 #include <win32/win_local.h>
 
 #define DOBJ_HANDLE_MAX (MAX_GENTITIES - 128) // 2048
+#ifdef KISAK_MP
+#define DOBJ_LOCAL_CLIENT_COUNT 2
+#else
+#define DOBJ_LOCAL_CLIENT_COUNT 1
+#endif
 
 static DObj_s objBuf[DOBJ_HANDLE_MAX];
 static bool objAlloced[DOBJ_HANDLE_MAX];
-static __int16 clientObjMap[CLIENT_DOBJ_HANDLE_MAX];
+static __int16 clientObjMap[CLIENT_DOBJ_HANDLE_MAX * DOBJ_LOCAL_CLIENT_COUNT];
 static __int16 serverObjMap[SERVER_DOBJ_HANDLE_MAX];
 static int objFreeCount;
 static int com_lastDObjIndex;
 
 // LWSS: used in SP (KISAKTODO: could MP use this?)
-static __int16 clientObjMapBuffered[CLIENT_DOBJ_HANDLE_MAX];
+static __int16 clientObjMapBuffered[CLIENT_DOBJ_HANDLE_MAX * DOBJ_LOCAL_CLIENT_COUNT];
 static uint8_t serverObjDirty[272];
 
 void __cdecl TRACK_dobj_management()
 {
     track_static_alloc_internal(objBuf, 204800, "objBuf", 11);
     track_static_alloc_internal(objAlloced, 2048, "objAlloced", 11);
-    track_static_alloc_internal(clientObjMap, 2304, "clientObjMap", 11);
+    track_static_alloc_internal(clientObjMap, sizeof(clientObjMap), "clientObjMap", 11);
+    track_static_alloc_internal(clientObjMapBuffered, sizeof(clientObjMapBuffered), "clientObjMapBuffered", 11);
     track_static_alloc_internal(serverObjMap, 2048, "serverObjMap", 11);
 }
 
 DObj_s *__cdecl Com_GetClientDObj(uint32_t handle, int localClientNum)
 {
     iassert(handle >= 0 && handle < CLIENT_DOBJ_HANDLE_MAX);
-    iassert(localClientNum == 0);
+    iassert(localClientNum >= 0 && localClientNum < DOBJ_LOCAL_CLIENT_COUNT);
 
     handle = handle + CLIENT_DOBJ_HANDLE_MAX * localClientNum;
 
@@ -48,13 +54,14 @@ DObj_s *Com_GetClientDObjBuffered(uint32_t handle, int localClientNum)
     uint32_t v5; // r31
 
     iassert(handle >= 0 && handle < CLIENT_DOBJ_HANDLE_MAX);
+    iassert(localClientNum >= 0 && localClientNum < DOBJ_LOCAL_CLIENT_COUNT);
 
-    v4 = 2304 * localClientNum + handle;
+    v4 = CLIENT_DOBJ_HANDLE_MAX * localClientNum + handle;
 
     //iassert(((unsigned)handle < (sizeof(clientObjMapBuffered) / (sizeof(clientObjMapBuffered[0]) * (sizeof(clientObjMapBuffered) != 4 || sizeof(clientObjMapBuffered[0]) <= 4))));
     v5 = v4;
 
-    iassert((unsigned)clientObjMapBuffered[handle] < DOBJ_HANDLE_MAX);
+    iassert((unsigned)clientObjMapBuffered[v5] < DOBJ_HANDLE_MAX);
 
     if (clientObjMapBuffered[v5])
         return &objBuf[clientObjMapBuffered[v5]];
@@ -93,16 +100,16 @@ DObj_s *__cdecl Com_ClientDObjCreate(
     int localClientNum)
 {
     uint32_t index; // [esp+0h] [ebp-4h]
+    uint32_t clientHandle;
 
     iassert(dobjModels);
-    iassert(((unsigned)handle < CLIENT_DOBJ_HANDLE_MAX));
+    iassert(handle < CLIENT_DOBJ_HANDLE_MAX);
+    iassert(localClientNum >= 0 && localClientNum < DOBJ_LOCAL_CLIENT_COUNT);
+    clientHandle = handle + localClientNum * CLIENT_DOBJ_HANDLE_MAX;
+    iassert(clientHandle < ARRAY_COUNT(clientObjMap));
     iassert(!Com_GetClientDObj(handle, localClientNum));
     index = Com_GetFreeDObjIndex();
-    iassert((unsigned)handle < CLIENT_DOBJ_HANDLE_MAX);
-    iassert(handle >= localClientNum * CLIENT_DOBJ_HANDLE_MAX);
-    iassert(handle < localClientNum * CLIENT_DOBJ_HANDLE_MAX + CLIENT_DOBJ_HANDLE_MAX);
-
-    clientObjMap[handle] = index;
+    clientObjMap[clientHandle] = index;
 
     iassert((unsigned)index < DOBJ_HANDLE_MAX);
 
@@ -172,7 +179,7 @@ void __cdecl Com_ClientDObjClearAllSkel()
 {
     int handleOffset; // [esp+4h] [ebp-4h]
 
-    for (handleOffset = 0; handleOffset < CLIENT_DOBJ_HANDLE_MAX; ++handleOffset)
+    for (handleOffset = 0; handleOffset < ARRAY_COUNT(clientObjMap); ++handleOffset)
     {
         if (clientObjMap[handleOffset])
             DObjSkelClear(&objBuf[clientObjMap[handleOffset]]);
@@ -214,16 +221,18 @@ DObj_s *__cdecl Com_ServerDObjCreate(
 void __cdecl Com_SafeClientDObjFree(uint32_t handle, int localClientNum)
 {
     uint32_t index; // [esp+0h] [ebp-4h]
+    uint32_t clientHandle;
 
     iassert(handle < CLIENT_DOBJ_HANDLE_MAX);
+    iassert(localClientNum >= 0 && localClientNum < DOBJ_LOCAL_CLIENT_COUNT);
+    clientHandle = handle + localClientNum * CLIENT_DOBJ_HANDLE_MAX;
+    iassert(clientHandle < ARRAY_COUNT(clientObjMap));
 
-    iassert((handle - localClientNum * CLIENT_DOBJ_HANDLE_MAX) < CLIENT_DOBJ_HANDLE_MAX);
+    index = clientObjMap[clientHandle];
 
-    index = clientObjMap[handle];
-
-    if (clientObjMap[handle])
+    if (clientObjMap[clientHandle])
     {
-        clientObjMap[handle] = 0;
+        clientObjMap[clientHandle] = 0;
 
         iassert((unsigned)index < DOBJ_HANDLE_MAX);
         iassert(Sys_IsMainThread());
@@ -281,6 +290,7 @@ void __cdecl Com_InitDObj()
     Com_Memset(serverObjDirty, 0, 272);
 #endif
     Com_Memset(clientObjMap, 0, ARRAY_COUNT(clientObjMap) * sizeof(__int16));
+    Com_Memset(clientObjMapBuffered, 0, ARRAY_COUNT(clientObjMapBuffered) * sizeof(__int16));
     Com_Memset(serverObjMap, 0, ARRAY_COUNT(serverObjMap) * sizeof(__int16));
     com_lastDObjIndex = 1;
     g_bDObjInited = 1;
@@ -296,16 +306,14 @@ void __cdecl Com_ShutdownDObj()
         {
             iassert(!objAlloced[i]);
         }
-        for (int i = 0; i < CLIENT_DOBJ_HANDLE_MAX; ++i)
+        for (int i = 0; i < ARRAY_COUNT(clientObjMap); ++i)
         {
             iassert(!clientObjMap[i]);
         }
-#ifdef KISAK_SP
-        for (int i = 0; i < CLIENT_DOBJ_HANDLE_MAX; ++i)
+        for (int i = 0; i < ARRAY_COUNT(clientObjMapBuffered); ++i)
         {
             iassert(!clientObjMapBuffered[i]);
         }
-#endif
         for (int i = 0; i < SERVER_DOBJ_HANDLE_MAX; ++i)
         {
             iassert(!serverObjMap[i]);
@@ -314,47 +322,49 @@ void __cdecl Com_ShutdownDObj()
     }
 }
 
-DObj_s *Com_DObjCloneToBuffer(uint32_t entnum)
+DObj_s *Com_DObjCloneToBuffer(uint32_t entnum, int localClientNum)
 {
     uint32_t v2; // r27
     __int16 serverDobjIndex; // r11
     uint32_t v4; // r26
     uint32_t FreeDObjIndex; // r30
 
-    if (entnum >= 0x880)
+    if (entnum >= SERVER_DOBJ_HANDLE_MAX)
         MyAssertHandler(
             "c:\\trees\\cod3\\cod3src\\src\\qcommon\\dobj_management.cpp",
             325,
             0,
             "%s",
             "(unsigned)entnum < ARRAY_COUNT( serverObjMap )");
-    v2 = entnum;
+    iassert(entnum < CLIENT_DOBJ_HANDLE_MAX);
+    iassert(localClientNum >= 0 && localClientNum < DOBJ_LOCAL_CLIENT_COUNT);
+    v2 = entnum + localClientNum * CLIENT_DOBJ_HANDLE_MAX;
     serverDobjIndex = serverObjMap[entnum];
     v4 = serverDobjIndex;
     iassert( serverDobjIndex );
-    if (entnum >= 0x900)
+    if (v2 >= ARRAY_COUNT(clientObjMapBuffered))
         MyAssertHandler(
             "c:\\trees\\cod3\\cod3src\\src\\qcommon\\dobj_management.cpp",
             329,
             0,
             "%s",
-            "(unsigned)entnum < ARRAY_COUNT( clientObjMapBuffered )");
+            "client handle doesn't index ARRAY_COUNT( clientObjMapBuffered )");
     if (clientObjMapBuffered[v2])
         MyAssertHandler(
             "c:\\trees\\cod3\\cod3src\\src\\qcommon\\dobj_management.cpp",
             330,
             0,
             "%s",
-            "!clientObjMapBuffered[entnum]");
+            "!clientObjMapBuffered[clientHandle]");
     FreeDObjIndex = Com_GetFreeDObjIndex();
-    if (entnum >= 0x900)
+    if (v2 >= ARRAY_COUNT(clientObjMapBuffered))
         MyAssertHandler(
             "c:\\trees\\cod3\\cod3src\\src\\qcommon\\dobj_management.cpp",
             334,
             0,
-            "entnum doesn't index ARRAY_COUNT( clientObjMapBuffered )\n\t%i not in [0, %i)",
-            entnum,
-            2304);
+            "client handle doesn't index ARRAY_COUNT( clientObjMapBuffered )\n\t%i not in [0, %i)",
+            v2,
+            ARRAY_COUNT(clientObjMapBuffered));
 
     clientObjMapBuffered[v2] = FreeDObjIndex;
 
@@ -381,7 +391,7 @@ DObj_s *Com_DObjCloneToBuffer(uint32_t entnum)
     return &objBuf[FreeDObjIndex];
 }
 
-void Com_DObjCloneFromBuffer(uint32_t entnum)
+void Com_DObjCloneFromBuffer(uint32_t entnum, int localClientNum)
 {
     uint32_t v2; // r31
 
@@ -392,8 +402,9 @@ void Com_DObjCloneFromBuffer(uint32_t entnum)
             0,
             "%s",
             "(unsigned)entnum < ARRAY_COUNT( clientObjMap )");
-    v2 = entnum;
-    if (clientObjMap[entnum])
+    iassert(localClientNum >= 0 && localClientNum < DOBJ_LOCAL_CLIENT_COUNT);
+    v2 = entnum + localClientNum * CLIENT_DOBJ_HANDLE_MAX;
+    if (clientObjMap[v2])
         MyAssertHandler(
             "c:\\trees\\cod3\\cod3src\\src\\qcommon\\dobj_management.cpp",
             357,

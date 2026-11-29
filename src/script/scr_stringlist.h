@@ -9,7 +9,9 @@
 
 #define SL_MAX_STRING_INDEX 0x10000
 
-#define STRINGLIST_SIZE 20'000
+// Full upstream IW3 Bot Warfare adds thousands of unique identifiers to the
+// existing CoD4 campaign script set. Keep the index below uint16_t capacity.
+#define STRINGLIST_SIZE 40'000
 
 union HashEntry_unnamed_type_u
 {           
@@ -25,7 +27,7 @@ struct HashEntry
 
 struct __declspec(align(128)) scrStringGlob_t
 {                                       
-    HashEntry hashTable[20000];         
+    HashEntry hashTable[STRINGLIST_SIZE];
     bool inited;                        
     HashEntry *nextFreeEntry;
 };

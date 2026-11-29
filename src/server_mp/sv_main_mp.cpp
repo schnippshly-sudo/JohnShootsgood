@@ -4,6 +4,7 @@
 
 #include <universal/q_shared.h>
 #include "server_mp.h"
+#include <game_mp/iw3_campaign_coop.h>
 
 #include <qcommon/qcommon.h>
 #include <qcommon/mem_track.h>
@@ -19,6 +20,7 @@
 #include <universal/timing.h>
 #include <script/scr_debugger.h>
 #include <universal/profile.h>
+#include <database/db_t4_oat_adapter.h>
 
 #include <array>
 #include <deque>
@@ -220,10 +222,19 @@ void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed)
 
     BotUsercmdState &state = s_botUsercmdStates[clientNum];
     state.controlled = true;
+    const bool wasPressed = (state.buttons & button) != 0;
     if (pressed)
         state.buttons |= button;
     else
         state.buttons &= ~button;
+
+    const dvar_s *debugDvar = Dvar_FindVar("iw3_campaign_bot_warfare_debug");
+    if (button == BUTTON_ADS && wasPressed != pressed && debugDvar
+        && debugDvar->type == DVAR_TYPE_BOOL && debugDvar->current.enabled)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "IW3 campaign bot input transition: client=%d action=ADS pressed=%d mask=0x%08x\n",
+            clientNum, pressed, state.buttons);
+    }
 }
 
 bool __cdecl SV_BotSetUsercmdWeapon(int clientNum, int weaponIndex)
@@ -942,6 +953,24 @@ void __cdecl SV_PacketEvent(netadr_t from, msg_t *msg)
                             SV_ExecuteClientMessage(client, msg);
                             SV_DrainDeferredServerCommands(client);
                             T4Coop_NotifySnapshotAck();
+                            if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
+                                && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+                            {
+                                static int lastCampaignPacketSampleTime = -1000;
+                                const int now = Sys_Milliseconds();
+                                if (now - lastCampaignPacketSampleTime >= 1000)
+                                {
+                                    Com_Printf(CON_CHANNEL_SERVER,
+                                        "IW3 campaign server packet sample: client=%s state=%d serverId(client/server)=%d/%d msgAck=%d reliable(server/ack)=%d/%d netchan(in/out)=%d/%d gamestateMsg=%d lastPacket=%d serverTime=%d timeoutCount=%d\n",
+                                        client->name, client->header.state, client->serverId, sv_serverId_value,
+                                        client->messageAcknowledge, client->reliableSequence,
+                                        client->reliableAcknowledge, client->header.netchan.incomingSequence,
+                                        client->header.netchan.outgoingSequence, client->gamestateMessageNum,
+                                        client->lastPacketTime, svs.time, client->timeoutCount);
+                                    Com_FlushLogFile(true);
+                                    lastCampaignPacketSampleTime = now;
+                                }
+                            }
                         }
                     }
                     else
@@ -1234,6 +1263,19 @@ void __cdecl SV_BotUserMove(client_t *cl)
                 for (int axis = 0; axis < 3; ++axis)
                     nullcmd.angles[axis] = cl->lastUsercmd.angles[axis];
 
+                const dvar_s *debugDvar = Dvar_FindVar("iw3_campaign_bot_warfare_debug");
+                static int nextCampaignBotCommandDiagnosticTime[MAX_GENTITIES]{};
+                if (debugDvar && debugDvar->type == DVAR_TYPE_BOOL && debugDvar->current.enabled
+                    && clientNum >= 0 && clientNum < MAX_GENTITIES
+                    && svs.time >= nextCampaignBotCommandDiagnosticTime[clientNum])
+                {
+                    nextCampaignBotCommandDiagnosticTime[clientNum] = svs.time + 1000;
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "IW3 campaign bot usercmd: client=%d buttons=0x%08x ads=%d attack=%d weapon=%u\n",
+                        clientNum, nullcmd.buttons, (nullcmd.buttons & BUTTON_ADS) != 0,
+                        (nullcmd.buttons & BUTTON_ATTACK) != 0, nullcmd.weapon);
+                }
+
             }
             else
             {
@@ -1332,6 +1374,15 @@ void __cdecl SV_SetSystemInfoConfig()
 
     v0 = Dvar_InfoString_Big(8);
     I_strncpyz(dest, v0, 0x2000);
+    if (sv_iw3CampaignProtocolVerbose && sv_iw3CampaignProtocolVerbose->current.enabled
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 campaign systeminfo build: serverId=%d dvar=%d flags=0x%x len=%u value='%s'\n",
+            sv_serverId_value, Dvar_GetInt("sv_serverid"), sv_serverid ? sv_serverid->flags : 0,
+            (unsigned)strlen(dest), Info_ValueForKey(dest, "sv_serverid"));
+        Com_FlushLogFile(true);
+    }
     if (!fs_gameDirVar->current.integer)
     {
         if (strlen(dest) + strlen("\\fs_game\\\\") <= 0x400)
@@ -1472,9 +1523,9 @@ char __cdecl SV_CheckOverflow()
             {
                 if (svs.nextCachedSnapshotClients < 2147479550)
                 {
-                    if (svs.nextArchivedSnapshotFrames < 2147482446)
+                    if (DB_IsIW3CampaignSession() || svs.nextArchivedSnapshotFrames < 2147482446)
                     {
-                        if (svs.nextArchivedSnapshotBuffer < 2113929214)
+                        if (DB_IsIW3CampaignSession() || svs.nextArchivedSnapshotBuffer < 2113929214)
                         {
                             if (svs.nextCachedSnapshotFrames < 2147483134)
                             {

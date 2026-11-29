@@ -14,6 +14,15 @@ struct gentity_s;
 struct sentient_s;
 struct actor_s;
 
+// CoD4 campaign scripts are run from ClientBegin after the MP level has been
+// allocated. Preserve the SP loading state during that deferred first pass so
+// authored actors receive the same initial-spawn visibility semantics.
+enum iw3_campaign_loading_t : int32_t
+{
+    IW3_CAMPAIGN_LOADING_DONE = 0,
+    IW3_CAMPAIGN_LOADING_LEVEL = 1,
+};
+
 struct entityHandler_t // sizeof=0x28
 {
     void(__cdecl *think)(gentity_s *);
@@ -114,8 +123,14 @@ struct level_locals_t // sizeof=0x2E6C
     int32_t actorCorpseCount;
     int32_t iSearchFrame;
     int32_t currentActorClone;
+    // Appended to keep all MP engine-owned level field offsets stable.
+    iw3_campaign_loading_t campaignLoading;
+    // The unified client is initialized before the deferred CoD4 map main is
+    // entered. Preserve SP loading semantics through one complete server
+    // frame after that entry.
+    int32_t campaignLoadingStartFrame;
 };
-static_assert(sizeof(level_locals_t) == 0x2E80);
+static_assert(sizeof(level_locals_t) == 0x2E88);
 
 void __cdecl TRACK_g_main();
 int32_t __cdecl G_GetSavePersist();
@@ -289,5 +304,7 @@ extern const dvar_t *voice_deadChat;
 extern gentity_s g_entities[MAX_GENTITIES];
 extern level_locals_t level;
 extern bgs_t level_bgs;
+extern float g_iw3CampaignMapSunColor[3];
+extern float g_iw3CampaignMapSunDirection[3];
 
 void T4Coop_PlayAnimationSoundNotetrack(unsigned int entityNum, const char *aliasName);
