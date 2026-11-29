@@ -12,6 +12,8 @@ This local MCP server lets Codex inspect an already-running `KisakCOD-Unified.ex
 - `game_launch`: starts a development build in a visible, interactive foreground window by default with an isolated per-session home. Set `background_automation=true` only when automated testing must keep focus and input away from the game; this opts into non-activating mode and an ownership token. It routes the requested map after engine startup. `home_path` may select the known persistent unified MP home for final validation; omitted, it remains an isolated session home.
 - `game_shutdown`: requests graceful shutdown for an owned session, then applies a bounded fallback only after rechecking that session's process identity.
 - `game_crash_report`: reports owned-process exit state, persistent native exception JSON, minidump paths, symbolized stack paths/frames, and the complete console-log path and byte count.
+- `game_session_preserve`: writes an explicit keep marker for an MCP-owned session that is under investigation or represents an important milestone.
+- `game_session_release`: removes that marker; the session remains eligible only on a later cleanup sweep.
 - `game_desktop_status`: observes foreground window, cursor position/clipping, and the game's visible/minimized/no-activate state without changing them.
 - `game_capture`: returns a current PNG from the D3D9 final back buffer, with image content plus frame/map/stage metadata.
 - `game_capture_target`: captures the registered final composed color target and supports cropping. Unregistered intermediate targets are reported unavailable.
@@ -53,6 +55,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File C:\CODmashup\Sources\JohnSho
 ```
 
 The script builds a complete worker into a new version directory and atomically changes `active-worker.json`. The registered host notices the new pointer on the next MCP request, stops only its own worker, starts the new one, and replays MCP initialization. The Codex stdio connection stays open, and tool listings, screenshots, crash reports, and live console behavior continue through the worker. The active, currently loaded, and one rollback implementation are retained; cleanup is confined to version directories under the worker root. The worker restores MCP-owned game sessions only after checking the saved PID, start time, and executable path against each session manifest. If a worker exits during a call, that call receives a normal MCP error and the next request starts a fresh worker; side-effecting calls are never retried automatically. The host also stops its worker on host exit with a bounded cleanup fallback.
+
+### Session retention policy
+
+Before each new `game_launch`, the worker sweeps only direct, GUID-named MCP session directories with a valid owned-session manifest and a verifiable exited process identity. It never removes a running, identity-uncertain, recent, report-cited, explicitly retained, or reparse-point-containing session. A report reference is detected from Markdown and text files under `Sources\JohnShootsgood\docs\reports`.
+
+Ordinary code-0 sessions receive a 14-day grace period. Older ordinary sessions are removed; when their pool exceeds 100 sessions or 8 GiB of logical data, the oldest ordinary sessions are trimmed to the cap. Sessions with failure evidence are retained for 180 days; report-cited or explicitly retained failures remain until released. Missing or malformed exit state is kept for review.
+
+Before pruning a session, the worker writes unique profile saves, configuration, map-source files, scripts, and non-shared assets to a content-addressed store under `Build\JohnShootsgood\session-retained`. This store is capped at 2 GiB. If state cannot be saved, exceeds the per-session 256 MiB limit, or contains an unknown file type, the source session stays intact. `servercache.dat`, logs, and uncited screenshots are treated as regenerable/transient outputs. A small retention log records sweeps under `Build\JohnShootsgood\game-control\session-retention.log`.
+
+Use `game_session_preserve` with a reason before a session needs longer preservation. It creates `retention.json`; `game_session_release` removes that marker. Retention runs before a new launch, not while a game is active. The 14-day grace and quota settings are constants in `SessionRetention.cs`.
+
+The worker leaves session homes isolated. It does not hard-link mod fastfiles or scripts because the runtime has not been verified to treat every deployed file as immutable. Removing completed session homes bounds their repeated copies without changing live filesystem sharing.
 
 ### One-time stable host installation
 

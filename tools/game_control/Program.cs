@@ -43,6 +43,15 @@ public static class GameControlTools
     public static Task<string> GameCrashReport([Description("Session ID returned by game_launch.")] string session_id)
         => GameProcessManager.CrashReportAsync(session_id);
 
+    [McpServerTool(Name = "game_session_preserve", ReadOnly = false, Destructive = false), Description("Keep an MCP-owned session and its evidence out of automatic storage cleanup. Use for an unresolved investigation or important milestone.")]
+    public static string GameSessionPreserve([Description("Session ID returned by game_launch.")] string session_id,
+        [Description("Why this session must be kept, up to 1000 characters.")] string reason)
+        => GameProcessManager.PreserveSession(session_id, reason);
+
+    [McpServerTool(Name = "game_session_release", ReadOnly = false, Destructive = true), Description("Remove the explicit keep marker from a preserved MCP-owned session. A later retention sweep may remove it if it meets the ordinary cleanup rules.")]
+    public static string GameSessionRelease([Description("Session ID returned by game_launch.")] string session_id)
+        => GameProcessManager.ReleaseSession(session_id);
+
     [McpServerTool(Name = "game_desktop_status", ReadOnly = true), Description("Observe the game's window activation, visibility, virtual-screen cursor, and clip state without changing desktop input or focus.")]
     public static string GameDesktopStatus([Description("Optional game process ID.")] int? process_id = null)
         => DesktopIsolation.ReadStatus(process_id);
@@ -443,6 +452,13 @@ internal static class GameProcessManager
             if (resolution is not null && !System.Text.RegularExpressions.Regex.IsMatch(resolution, "^[0-9]{3,4}x[0-9]{3,4}$"))
                 return JsonSerializer.Serialize(new { launched = false, error = "resolution must use WIDTHxHEIGHT, for example 1280x720." });
 
+            var reportsRoot = Path.GetFullPath(Path.Combine(BuildRoot, "..", "..", "Sources", "JohnShootsgood", "docs", "reports"));
+            var retentionRoot = Path.Combine(BuildRoot, "session-retained");
+            var retentionLog = Path.Combine(BuildRoot, "game-control", "session-retention.log");
+            var retention = SessionRetentionPolicy.Sweep(SessionRoot, reportsRoot, retentionRoot, retentionLog);
+            foreach (var removedSessionId in retention.RemovedSessionIds)
+                PersistedSessions.TryRemove(removedSessionId, out _);
+
             var sessionId = Guid.NewGuid().ToString("D");
             var sessionToken = sessionId;
             var sessionDir = Path.Combine(SessionRoot, sessionId);
@@ -576,6 +592,7 @@ internal static class GameProcessManager
                     cursorClippedAfter = desktopAfter.CursorClipped
                 },
                 mcpOwned = true,
+                sessionRetention = new { removedSessions = retention.RemovedSessions, removedLogicalBytes = retention.RemovedLogicalBytes, stateArchivesWritten = retention.StateArchivesWritten, protectedSessions = retention.ProtectedSessions, retainedFailureSessions = retention.RetainedFailureSessions },
                 session = process.HasExited ? "exited" : initialStatus is not null && initialStatus.Contains("\"online\":true", StringComparison.Ordinal) ? "control_pipe_ready" : "starting",
                 initialStatus,
                 processExitCode = process.HasExited ? process.ExitCode : (int?)null,
@@ -635,6 +652,26 @@ internal static class GameProcessManager
         {
             return JsonSerializer.Serialize(new { shutdown = false, sessionId, processId = session.Process.Id, error = ex.Message });
         }
+    }
+
+    public static string PreserveSession(string sessionId, string reason)
+    {
+        if (!TryReadPersistedSession(sessionId, out var session) || session is null)
+            return JsonSerializer.Serialize(new { preserved = false, error = "session_id is not a valid MCP-owned session." });
+        if (!SessionRetentionPolicy.TryMarkRetained(sessionId, reason ?? string.Empty, session.SessionDirectory, out var error))
+            return JsonSerializer.Serialize(new { preserved = false, error });
+        PersistedSessions[sessionId] = session;
+        return JsonSerializer.Serialize(new { preserved = true, sessionId, retentionMarker = Path.Combine(session.SessionDirectory, "retention.json") });
+    }
+
+    public static string ReleaseSession(string sessionId)
+    {
+        if (!TryReadPersistedSession(sessionId, out var session) || session is null)
+            return JsonSerializer.Serialize(new { released = false, error = "session_id is not a valid MCP-owned session." });
+        if (!SessionRetentionPolicy.TryReleaseRetention(session.SessionDirectory, out var error))
+            return JsonSerializer.Serialize(new { released = false, error });
+        PersistedSessions[sessionId] = session;
+        return JsonSerializer.Serialize(new { released = true, sessionId, message = "The session may be pruned by a later retention sweep if it meets the policy." });
     }
 
     public static Task<string> CrashReportAsync(string sessionId)
