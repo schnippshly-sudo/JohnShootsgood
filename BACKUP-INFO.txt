@@ -1,0 +1,46 @@
+JohnShootsgood complete pre-migration source backup
+Created: 2026-11-16 13:42:30 -07:00
+Original: C:\CODmashup\Git Sources\KisakCOD-master
+Git HEAD: 4f850ebf3b2fa332c2284106559eebe94fa1921c
+Branch: codex/waw-zombies-hud
+Working tree state: ## codex/waw-zombies-hud
+ M src/cgame_mp/cg_draw_mp.cpp
+ M src/cgame_mp/cg_main_mp.cpp
+ M src/cgame_mp/cg_newDraw_mp.cpp
+ M src/database/db_t4_frontend_ui.cpp
+ M src/database/db_t4_oat_adapter.cpp
+ M src/database/db_t4_oat_adapter.h
+ M src/ui/ui_shared.cpp
+?? CASTLE_NATIVE_COLLISION_REPORT.md
+?? GPLv3_Logo.png
+?? WINDOW_AND_CASTLE_IMPLEMENTATION_REPORT.md
+?? scripts/common_files.cmake
+?? scripts/dedi/CMakeLists.txt
+?? scripts/dedi/dedi_files.cmake
+?? scripts/extern/increment_build.cmake
+?? scripts/extern/openal.cmake
+?? scripts/extern/tracy.cmake
+?? scripts/extern/write_build_number.cmake
+?? scripts/generate_t4_schema.js
+?? scripts/increment_build.cmd
+?? scripts/increment_build.sh
+?? scripts/mksln.bat
+?? scripts/mp/CMakeLists.txt
+?? scripts/mp/Test-MpStartup.ps1
+?? scripts/mp/mp_files.cmake
+?? scripts/platform/linux/platform.cmake
+?? scripts/platform/win32/platform.cmake
+?? scripts/platform_override.cmake
+?? scripts/post_build.cmake
+?? scripts/pre_build.cmake
+?? scripts/radiant/CMakeLists.txt
+?? scripts/radiant/radiant_files.cmake
+?? scripts/source_groups.cmake
+?? scripts/sp/CMakeLists.txt
+?? scripts/sp/sp_files.cmake
+?? scripts/unified/CMakeLists.txt
+
+Files verified by SHA-256: 2860
+Total source bytes: 787499783
+Copy method: full directory copy including .git, ignored files, untracked files, build, bin, deps and milesEq
+Manifest: SOURCE-MANIFEST.csv

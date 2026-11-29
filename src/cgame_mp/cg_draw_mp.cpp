@@ -217,8 +217,7 @@ void __cdecl CG_Draw2D(int32_t localClientNum)
                         CG_DrawFollow(localClientNum);
                     }
                     CG_DrawVote(localClientNum);
-                    const bool t4Nacht = DB_IsT4CoopSession("nazi_zombie_prototype");
-                    if (!t4Nacht)
+                    if (!DB_IsT4CoopSession())
                     {
                         CG_DrawLagometer(localClientNum);
                         CG_DrawSnapshotAnalysis(localClientNum);
@@ -231,7 +230,7 @@ void __cdecl CG_Draw2D(int32_t localClientNum)
                     }
                     if (!isScoreboardVisible)
                     {
-                        if (!t4Nacht)
+                        if (!DB_IsT4CoopSession())
                         {
                             CG_DrawMiniConsole(localClientNum);
                             CG_DrawErrorMessages(localClientNum);

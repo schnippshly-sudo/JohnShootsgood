@@ -4730,10 +4730,10 @@ char __cdecl Menu_Paint(UiContext *dc, menuDef_t *menu)
     iassert(menu);
 
 #ifdef KISAK_MP
-    // The CoD4 HUD menu always paints its minimap background, even when its
-    // compass owner-draw is suppressed. Nacht has no authentic overview image.
+    // Retail WaW Zombies sets compass=0 for the player. The inherited IW3
+    // menu's static minimap background does not test that dvar itself.
     if (menu->window.name && !I_stricmp(menu->window.name, "Compass_old")
-        && DB_IsT4CoopSession("nazi_zombie_prototype"))
+        && DB_IsT4CoopSession() && !Dvar_GetBool("compass"))
         return 0;
 #endif
 

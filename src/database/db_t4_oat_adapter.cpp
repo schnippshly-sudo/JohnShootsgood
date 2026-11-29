@@ -51,8 +51,11 @@ namespace
     struct T4FrontendZones
     {
         std::unique_ptr<Zone> ui;
+        std::unique_ptr<Zone> uiMp;
         std::unique_ptr<Zone> common;
         std::unique_ptr<Zone> localizedCommon;
+        std::unique_ptr<Zone> commonMp;
+        std::unique_ptr<Zone> localizedCommonMp;
         std::unique_ptr<Zone> codePost;
         std::unique_ptr<Zone> localizedCodePost;
         std::string installPath;
@@ -1275,12 +1278,19 @@ bool DB_T4OatLoadFrontend(const std::string &wawInstallPath, std::string &error)
         candidate.installPath = fs::absolute(wawInstallPath).lexically_normal().string();
         if (!loadZone(uiPath, true, candidate.ui))
             return false;
+        if (!loadZone(zoneDirectory / "ui_mp.ff", true, candidate.uiMp))
+        {
+            error = "World at War ui_mp.ff is required to initialize its multiplayer HUD";
+            return false;
+        }
 
         // WaW menu materials and fonts reference shared assets in these zones.
         // Keep each zone alive so the menu bridge can resolve those references
         // without registering T4 assets in the CoD4 database.
         loadZone(zoneDirectory / "common.ff", false, candidate.common);
         loadZone(zoneDirectory / "localized_common.ff", false, candidate.localizedCommon);
+        loadZone(zoneDirectory / "common_mp.ff", false, candidate.commonMp);
+        loadZone(zoneDirectory / "localized_common_mp.ff", false, candidate.localizedCommonMp);
         loadZone(zoneDirectory / "code_post_gfx.ff", false, candidate.codePost);
         loadZone(zoneDirectory / "localized_code_post_gfx.ff", false, candidate.localizedCodePost);
 
@@ -1309,19 +1319,91 @@ bool DB_T4OatFrontendLoaded()
     return ActiveT4FrontendZones().ui != nullptr;
 }
 
+bool DB_T4OatLoadMultiplayerHudAssets(const std::string &wawInstallPath, std::string &error)
+{
+    error.clear();
+    if (wawInstallPath.empty())
+    {
+        error = "World at War installation path is empty";
+        return false;
+    }
+
+    T4FrontendZones &active = ActiveT4FrontendZones();
+    if (active.uiMp)
+        return true;
+
+    try
+    {
+        namespace fs = std::filesystem;
+        const fs::path zoneDirectory = fs::path(wawInstallPath) / "zone" / "english";
+        auto loadZone = [&](const fs::path &path, bool required, std::unique_ptr<Zone> &destination) -> bool
+        {
+            auto loaded = ZoneLoading::LoadZone(path.string(), std::nullopt);
+            if (!loaded || !loaded.value() || loaded.value()->m_game_id != GameId::T4)
+            {
+                if (required)
+                    error = loaded ? "OpenAssetTools did not return a T4 Zone for " + path.string() : loaded.error();
+                return !required;
+            }
+            destination = std::move(loaded.value());
+            return true;
+        };
+
+        std::unique_ptr<Zone> uiMp;
+        if (!loadZone(zoneDirectory / "ui_mp.ff", true, uiMp))
+            return false;
+
+        std::unique_ptr<Zone> commonMp;
+        std::unique_ptr<Zone> localizedCommonMp;
+        std::unique_ptr<Zone> codePost;
+        std::unique_ptr<Zone> localizedCodePost;
+        loadZone(zoneDirectory / "common_mp.ff", false, commonMp);
+        loadZone(zoneDirectory / "localized_common_mp.ff", false, localizedCommonMp);
+        loadZone(zoneDirectory / "code_post_gfx_mp.ff", false, codePost);
+        loadZone(zoneDirectory / "localized_code_post_gfx_mp.ff", false, localizedCodePost);
+
+        active.installPath = fs::absolute(wawInstallPath).lexically_normal().string();
+        active.uiMp = std::move(uiMp);
+        active.commonMp = std::move(commonMp);
+        active.localizedCommonMp = std::move(localizedCommonMp);
+        if (!active.codePost) active.codePost = std::move(codePost);
+        if (!active.localizedCodePost) active.localizedCodePost = std::move(localizedCodePost);
+        InitializeWaWMenuCompatibilityDvars();
+        Com_Printf(CON_CHANNEL_SYSTEM, "Loaded World at War multiplayer HUD assets from '%s'.\n",
+            active.installPath.c_str());
+        return true;
+    }
+    catch (const std::exception &exception)
+    {
+        error = exception.what();
+        return false;
+    }
+    catch (...)
+    {
+        error = "OpenAssetTools raised an unknown exception while loading the World at War multiplayer HUD";
+        return false;
+    }
+}
+
 const T4::MenuList *DB_T4OatFindFrontendMenuList(const char *name)
 {
     if (!name || !*name) return nullptr;
-    const auto *zone = ActiveT4FrontendZones().ui.get();
-    const auto *asset = zone ? zone->m_pools.GetAsset<T4::AssetMenuList>(name) : nullptr;
-    return asset ? asset->Asset() : nullptr;
+    const T4FrontendZones &zones = ActiveT4FrontendZones();
+    const Zone *candidates[] = { zones.uiMp.get(), zones.ui.get() };
+    for (const Zone *zone : candidates)
+    {
+        const auto *asset = zone ? zone->m_pools.GetAsset<T4::AssetMenuList>(name) : nullptr;
+        if (asset && asset->Asset()) return asset->Asset();
+    }
+    return nullptr;
 }
 
 const T4::Font_s *DB_T4OatFindFrontendFont(const char *name)
 {
     if (!name || !*name) return nullptr;
     const T4FrontendZones &zones = ActiveT4FrontendZones();
-    const Zone *candidates[] = { zones.ui.get(), zones.common.get(), zones.localizedCommon.get(),
+    const Zone *candidates[] = { zones.uiMp.get(), zones.ui.get(), zones.commonMp.get(),
+        zones.localizedCommonMp.get(), zones.common.get(), zones.localizedCommon.get(),
         zones.localizedCodePost.get(), zones.codePost.get() };
     for (const Zone *zone : candidates)
     {
@@ -1335,8 +1417,8 @@ const char *DB_T4OatFindFrontendLocalizeValue(const char *name)
 {
     if (!name || !*name) return nullptr;
     const T4FrontendZones &zones = ActiveT4FrontendZones();
-    const Zone *candidates[] = { zones.localizedCommon.get(), zones.ui.get(), zones.common.get(),
-        zones.localizedCodePost.get(), zones.codePost.get() };
+    const Zone *candidates[] = { zones.localizedCommonMp.get(), zones.uiMp.get(), zones.localizedCommon.get(),
+        zones.ui.get(), zones.commonMp.get(), zones.common.get(), zones.localizedCodePost.get(), zones.codePost.get() };
     for (const Zone *zone : candidates)
     {
         const auto *asset = zone ? zone->m_pools.GetAsset<T4::AssetLocalize>(name) : nullptr;
@@ -1350,7 +1432,8 @@ const T4::Material *DB_T4OatFindFrontendMaterial(const char *name)
     if (!name || !*name) return nullptr;
     if (*name == ',') ++name;
     const T4FrontendZones &zones = ActiveT4FrontendZones();
-    const Zone *candidates[] = { zones.ui.get(), zones.common.get(), zones.localizedCommon.get(),
+    const Zone *candidates[] = { zones.uiMp.get(), zones.ui.get(), zones.commonMp.get(),
+        zones.localizedCommonMp.get(), zones.common.get(), zones.localizedCommon.get(),
         zones.localizedCodePost.get(), zones.codePost.get() };
     for (const Zone *zone : candidates)
     {
@@ -1368,7 +1451,8 @@ const T4::GfxImage *DB_T4OatFindFrontendImage(const char *name)
     if (!name || !*name) return nullptr;
     if (*name == ',') ++name;
     const T4FrontendZones &zones = ActiveT4FrontendZones();
-    const Zone *candidates[] = { zones.ui.get(), zones.common.get(), zones.localizedCommon.get(),
+    const Zone *candidates[] = { zones.uiMp.get(), zones.ui.get(), zones.commonMp.get(),
+        zones.localizedCommonMp.get(), zones.common.get(), zones.localizedCommon.get(),
         zones.localizedCodePost.get(), zones.codePost.get() };
     for (const Zone *zone : candidates)
     {
@@ -1386,7 +1470,8 @@ const void *DB_T4OatFindFrontendRawFile(const char *name, size_t *length)
         return nullptr;
 
     const T4FrontendZones &zones = ActiveT4FrontendZones();
-    const Zone *candidates[] = { zones.ui.get(), zones.common.get(), zones.localizedCommon.get(),
+    const Zone *candidates[] = { zones.uiMp.get(), zones.ui.get(), zones.commonMp.get(),
+        zones.localizedCommonMp.get(), zones.common.get(), zones.localizedCommon.get(),
         zones.localizedCodePost.get(), zones.codePost.get() };
     for (const Zone *zone : candidates)
     {

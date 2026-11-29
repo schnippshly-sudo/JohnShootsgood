@@ -262,7 +262,7 @@ void DB_T4OatResetFrontendUi()
 
 MenuList *DB_T4OatBuildFrontendMenuList(const char *name)
 {
-    if (!name || !*name || !DB_T4OatFrontendLoaded())
+    if (!name || !*name)
         return nullptr;
     if (const auto found = s_convertedLists.find(name); found != s_convertedLists.end())
         return found->second;
