@@ -23,6 +23,7 @@
 #include <server_mp/server_mp.h>
 #include <game_mp/g_main_mp.h>
 #include <database/db_t4_oat_adapter.h>
+#include <gfx_d3d/r_model.h>
 #include <gfx_d3d/r_t4_preview.h>
 #include <game_mp/iw3_campaign_coop.h>
 #elif KISAK_SP
@@ -48,6 +49,16 @@ static weaponInfo_s *CG_GetWeaponInfoForLocalClient(int localClientNum, uint32_t
 #endif
 }
 
+static bool CG_CampaignSplitScreenDiagnosticsEnabled()
+{
+#ifdef KISAK_MP
+    const dvar_s *diagnostics = Dvar_FindVar("iw3_campaign_splitScreenDiagnostics");
+    return diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled;
+#else
+    return false;
+#endif
+}
+
 static void CG_AssertLocalClientSupported(int localClientNum)
 {
 #ifdef KISAK_MP
@@ -62,42 +73,43 @@ const float MYLERP_END = 0.1f;
 
 int32_t removeMeWhenMPStopsCrashingInHere;
 
-int32_t g_animRateOffsets[NUM_WEAP_ANIMS] =
+// IW3 matches selected viewmodel clips to authored weapon timers.
+static constexpr int WeaponDef::*weaponAnimTimers[NUM_WEAP_ANIMS] =
 {
-  -1,
-  -1,
-  -1,
-  -1,
-  888,
-  -1,
-  -1,
-  896,
-  900,
-  904,
-  912,
-  920,
-  928,
-  936,
-  956,
-  932,
-  944,
-  940,
-  952,
-  948,
-  960,
-  964,
-  968,
-  972,
-  976,
-  -1,
-  980,
-  992,
-  -1,
-  -1,
-  -1,
-  -1,
-  -1
-}; // idb
+    nullptr, // WEAP_ANIM_ROOT
+    nullptr, // WEAP_ANIM_IDLE
+    nullptr, // WEAP_ANIM_EMPTY_IDLE
+    nullptr, // WEAP_ANIM_FIRE
+    &WeaponDef::iHoldFireTime, // WEAP_ANIM_HOLD_FIRE
+    nullptr, // WEAP_ANIM_LASTSHOT
+    nullptr, // WEAP_ANIM_RECHAMBER
+    &WeaponDef::iMeleeTime, // WEAP_ANIM_MELEE
+    &WeaponDef::meleeChargeTime, // WEAP_ANIM_MELEE_CHARGE
+    &WeaponDef::iReloadTime, // WEAP_ANIM_RELOAD
+    &WeaponDef::iReloadEmptyTime, // WEAP_ANIM_RELOAD_EMPTY
+    &WeaponDef::iReloadStartTime, // WEAP_ANIM_RELOAD_START
+    &WeaponDef::iReloadEndTime, // WEAP_ANIM_RELOAD_END
+    &WeaponDef::iRaiseTime, // WEAP_ANIM_RAISE
+    &WeaponDef::iFirstRaiseTime, // WEAP_ANIM_FIRST_RAISE
+    &WeaponDef::iDropTime, // WEAP_ANIM_DROP
+    &WeaponDef::iAltRaiseTime, // WEAP_ANIM_ALT_RAISE
+    &WeaponDef::iAltDropTime, // WEAP_ANIM_ALT_DROP
+    &WeaponDef::quickRaiseTime, // WEAP_ANIM_QUICK_RAISE
+    &WeaponDef::quickDropTime, // WEAP_ANIM_QUICK_DROP
+    &WeaponDef::iEmptyRaiseTime, // WEAP_ANIM_EMPTY_RAISE
+    &WeaponDef::iEmptyDropTime, // WEAP_ANIM_EMPTY_DROP
+    &WeaponDef::sprintInTime, // WEAP_ANIM_SPRINT_IN
+    &WeaponDef::sprintLoopTime, // WEAP_ANIM_SPRINT_LOOP
+    &WeaponDef::sprintOutTime, // WEAP_ANIM_SPRINT_OUT
+    nullptr, // WEAP_ANIM_DETONATE
+    &WeaponDef::nightVisionWearTime, // WEAP_ANIM_NIGHTVISION_WEAR
+    &WeaponDef::nightVisionRemoveTime, // WEAP_ANIM_NIGHTVISION_REMOVE
+    nullptr, // WEAP_ANIM_ADS_FIRE
+    nullptr, // WEAP_ANIM_ADS_LASTSHOT
+    nullptr, // WEAP_ANIM_ADS_RECHAMBER
+    nullptr, // WEAP_ANIM_ADS_UP
+    nullptr, // WEAP_ANIM_ADS_DOWN
+};
 
 bool __cdecl CG_JavelinADS(int32_t localClientNum)
 {
@@ -122,7 +134,7 @@ int32_t __cdecl CG_WeaponDObjHandle(int32_t weaponNum)
 #ifdef KISAK_MP
 void CG_ResolveT4WeaponSoundAliases(WeaponDef *weapDef)
 {
-    if (!weapDef || !DB_IsT4CoopSession() || !DB_T4OatFindWeapon(weapDef->szInternalName))
+    if (!weapDef || !DB_IsT4CoopSession())
         return;
     if (weapDef->fireSound || weapDef->fireSoundPlayer || weapDef->reloadSound
         || weapDef->reloadSoundPlayer || weapDef->raiseSoundPlayer || weapDef->firstRaiseSoundPlayer)
@@ -237,6 +249,7 @@ void __cdecl CG_RegisterWeapon(int32_t localClientNum, uint32_t weaponNum)
     int32_t tagIndex; // [esp+28h] [ebp-18h]
     WeaponDef *weapDef; // [esp+2Ch] [ebp-14h]
     DObjModel_s dobjModels[2]; // [esp+30h] [ebp-10h] BYREF
+    bool registrationAttempt;
 
     removeMeWhenMPStopsCrashingInHere = weaponNum;
     if (weaponNum)
@@ -245,14 +258,15 @@ void __cdecl CG_RegisterWeapon(int32_t localClientNum, uint32_t weaponNum)
         iassert(weaponNum + WEAPON_HINT_OFFSET <= LAST_WEAPON_HINT);
         weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponNum);
         weapDef = BG_GetWeaponDef(weaponNum);
-        if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled())
+        registrationAttempt = !weapInfo->registered;
+        if (registrationAttempt && localClientNum == 1 && CL_IsCampaignSplitScreenEnabled()
+            && CG_CampaignSplitScreenDiagnosticsEnabled())
         {
             Com_Printf(CON_CHANNEL_CLIENT,
                 "IW3 bot weapon registration: weapon=%u registered=%d handXModel=%p gunXModel0=%p existingDObj=%p tree=%p.\n",
                 weaponNum, weapInfo->registered, weapDef ? weapDef->handXModel : nullptr,
                 weapDef ? weapDef->gunXModel[0] : nullptr,
                 weapInfo->viewModelDObj, weapInfo->tree);
-            Com_FlushLogFile(true);
         }
         if (!weapInfo->registered)
         {
@@ -302,9 +316,9 @@ void __cdecl CG_RegisterWeapon(int32_t localClientNum, uint32_t weaponNum)
                 DObjUpdateClientInfo(weapInfo->viewModelDObj, 0.05f, 0);
             }
             if (weapDef->hudIcon)
-                cgMedia.stanceMaterials[weaponNum - 129] = weapDef->hudIcon;
+                cgMedia.hintMaterials[weaponNum + WEAPON_HINT_OFFSET] = weapDef->hudIcon;
             else
-                cgMedia.stanceMaterials[weaponNum - 129] = 0;
+                cgMedia.hintMaterials[weaponNum + WEAPON_HINT_OFFSET] = 0;
             weapInfo->translatedDisplayName = SEH_StringEd_GetString(weapDef->szDisplayName);
             if (!weapInfo->translatedDisplayName)
             {
@@ -366,12 +380,12 @@ void __cdecl CG_RegisterWeapon(int32_t localClientNum, uint32_t weaponNum)
                 weapInfo->translatedAIOverlayDescription = weapDef->szOverlayName;
             }
         }
-        if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled())
+        if (registrationAttempt && localClientNum == 1 && CL_IsCampaignSplitScreenEnabled()
+            && CG_CampaignSplitScreenDiagnosticsEnabled())
         {
             Com_Printf(CON_CHANNEL_CLIENT,
                 "IW3 bot weapon registration result: weapon=%u registered=%d infoDObj=%p tree=%p.\n",
                 weaponNum, weapInfo->registered, weapInfo->viewModelDObj, weapInfo->tree);
-            Com_FlushLogFile(true);
         }
     }
 }
@@ -563,7 +577,8 @@ void __cdecl CG_UpdateHandViewmodels(int32_t localClientNum, XModel *handModel)
     for (weaponIndex = 1; weaponIndex < BG_GetNumWeapons(); ++weaponIndex)
     {
         weaponInfo_s *weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
-        if (weapInfo->handModel != handModel)
+        if (weapInfo->handModel != handModel
+            || ((DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession()) && !weapInfo->viewModelDObj))
             ChangeViewmodelDobj(
                 localClientNum,
                 weaponIndex,
@@ -753,9 +768,54 @@ void __cdecl CG_AddPlayerWeapon(
         && (cent->nextState.lerp.eFlags & 0x20000) == 0)
     {
         weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponNum);
+        if (!weapInfo->viewModelDObj)
+        {
+            static char loggedMissingMap[MAX_LOCAL_CLIENTS][64]{};
+            static bool loggedMissingDObj[MAX_LOCAL_CLIENTS][MAX_WEAPONS]{};
+            if (localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS && weaponNum < MAX_WEAPONS)
+            {
+                const char *mapName = Dvar_GetString("mapname");
+                if (!mapName)
+                    mapName = "";
+                if (I_stricmp(loggedMissingMap[localClientNum], mapName))
+                {
+                    I_strncpyz(loggedMissingMap[localClientNum], mapName, sizeof(loggedMissingMap[localClientNum]));
+                    memset(loggedMissingDObj[localClientNum], 0, sizeof(loggedMissingDObj[localClientNum]));
+                }
+                if (!loggedMissingDObj[localClientNum][weaponNum])
+                {
+                    weapDef = BG_GetWeaponDef(weaponNum);
+                    const int modelSlot = ps ? ps->weaponmodels[weaponNum] : -1;
+                    const XModel *selectedModel = weapDef && modelSlot >= 0
+                        && modelSlot < static_cast<int>(ARRAY_COUNT(weapDef->gunXModel))
+                        ? weapDef->gunXModel[modelSlot] : nullptr;
+                    Com_PrintError(CON_CHANNEL_ERROR,
+                        "Campaign weapon DObj missing at submission: localClient=%d activeLocalClient=%d info=%p weapon=%d name='%s' registered=%d DObj=%p tree=%p viewmodelIndex=%d modelSlot=%d hands='%s' selectedGun='%s'.\n",
+                        localClientNum,
+                        cg_activeLocalClientNum,
+                        weapInfo,
+                        weaponNum,
+                        weapDef && weapDef->szInternalName ? weapDef->szInternalName : "<missing>",
+                        weapInfo->registered,
+                        weapInfo->viewModelDObj,
+                        weapInfo->tree,
+                        ps ? ps->viewmodelIndex : -1,
+                        modelSlot,
+                        weapInfo->handModel ? XModelGetName(weapInfo->handModel) : "<null>",
+                        selectedModel ? XModelGetName(selectedModel) : "<null>");
+                    Com_FlushLogFile(true);
+                    loggedMissingDObj[localClientNum][weaponNum] = true;
+                }
+            }
+        }
         iassert(weapInfo->viewModelDObj);
+        // Campaign weapons can receive their hands through a model configstring
+        // after the first playerstate. Keep the render path from dereferencing a
+        // missing DObj while the snapshot path is waiting to rebuild it.
+        if (!weapInfo->viewModelDObj)
+            return;
         static bool loggedHybridViewmodelState = false;
-        if (!loggedHybridViewmodelState && ps && ps->pm_type == PM_NORMAL)
+        if (Com_IsRuntimeDiagnosticsEnabled() && !loggedHybridViewmodelState && ps && ps->pm_type == PM_NORMAL)
         {
             weapDef = BG_GetWeaponDef(weaponNum);
             Com_Printf(CON_CHANNEL_PLAYERWEAP,
@@ -770,6 +830,25 @@ void __cdecl CG_AddPlayerWeapon(
         }
         if (ps)
         {
+#ifdef KISAK_MP
+            if (CL_IsCampaignBotViewActive(localClientNum) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+            {
+                static int nextTrace[MAX_LOCAL_CLIENTS]{};
+                const int now = Sys_Milliseconds();
+                if (now >= nextTrace[localClientNum])
+                {
+                    nextTrace[localClientNum] = now + 1000;
+                    const XModel *hands = weapInfo->handModel;
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "Companion viewmodel: local=%d weapon=%u handIndex=%d hands='%s' bones=%d offset=[%.2f %.2f %.2f]\n",
+                        localClientNum, weaponNum, ps->viewmodelIndex,
+                        hands ? XModelGetName(hands) : "<missing>", hands ? hands->numBones : 0,
+                        placement->base.origin[0] - cgameGlob->refdef.vieworg[0],
+                        placement->base.origin[1] - cgameGlob->refdef.vieworg[1],
+                        placement->base.origin[2] - cgameGlob->refdef.vieworg[2]);
+                }
+            }
+#endif
             UnitQuatToAxis(placement->base.quat, (mat3x3&)cgameGlob->viewModelAxis);
             cgameGlob->viewModelAxis[3][0] = placement->base.origin[0];
             cgameGlob->viewModelAxis[3][1] = placement->base.origin[1];
@@ -785,55 +864,53 @@ void __cdecl CG_AddPlayerWeapon(
                 weapDef = BG_GetWeaponDef(weaponNum);
                 iassert(weapDef);
 #ifdef KISAK_MP
-                const bool t4SourceWeapon = DB_IsT4CoopSession()
-                    && DB_T4OatFindWeapon(weapDef->szInternalName) != nullptr;
-                if (t4SourceWeapon)
+                bool adaptedSourceModel = false;
+                bool materialsReady = true;
+                std::string materialError;
+                const uint32_t modelCount = DObjGetNumModels(weapInfo->viewModelDObj);
+                for (uint32_t modelIndex = 0; modelIndex < modelCount; ++modelIndex)
                 {
-                    bool materialsReady = true;
-                    std::string materialError;
-                    const uint32_t modelCount = DObjGetNumModels(weapInfo->viewModelDObj);
-                    for (uint32_t modelIndex = 0; modelIndex < modelCount; ++modelIndex)
+                    const XModel *model = DObjGetModel(weapInfo->viewModelDObj, modelIndex);
+                    if (DB_T4OatIsSkeletalXModel(model))
                     {
-                        if (!DB_T4OatPrepareSkeletalXModelMaterials(
-                            DObjGetModel(weapInfo->viewModelDObj, modelIndex), materialError))
-                        {
-                            materialsReady = false;
-                            break;
-                        }
+                        adaptedSourceModel = true;
+                        materialsReady = DB_T4OatPrepareSkeletalXModelMaterials(model, materialError);
                     }
+                    else if (DB_IW4OatIsSkeletalXModel(model))
+                    {
+                        adaptedSourceModel = true;
+                        materialsReady = DB_IW4OatPrepareSkeletalXModelMaterials(model, materialError);
+                    }
+                    if (!materialsReady)
+                        break;
+                }
+                if (adaptedSourceModel)
+                {
                     if (materialsReady)
                     {
                         R_AddDObjToScene(weapInfo->viewModelDObj, &cgameGlob->viewModelPose,
                             ENTITYNUM_NONE, 3u, lightingOrigin, 0.0);
-                        static bool loggedNativeT4ViewmodelPose = false;
-                        if (!loggedNativeT4ViewmodelPose)
+                        static bool loggedNativeCampaignViewmodel = false;
+                        if (!loggedNativeCampaignViewmodel)
                         {
                             Com_Printf(CON_CHANNEL_PLAYERWEAP,
-                                "T4 viewmodel pose: player %.2f %.2f %.2f, placement %.2f %.2f %.2f, pose %.2f %.2f %.2f, camera %.2f %.2f %.2f.\n",
+                                "campaign viewmodel pose: player %.2f %.2f %.2f, placement %.2f %.2f %.2f, pose %.2f %.2f %.2f, camera %.2f %.2f %.2f.\n",
                                 ps->origin[0], ps->origin[1], ps->origin[2],
                                 placement->base.origin[0], placement->base.origin[1], placement->base.origin[2],
                                 cgameGlob->viewModelPose.origin[0], cgameGlob->viewModelPose.origin[1], cgameGlob->viewModelPose.origin[2],
                                 cgameGlob->refdef.vieworg[0], cgameGlob->refdef.vieworg[1], cgameGlob->refdef.vieworg[2]);
-                            loggedNativeT4ViewmodelPose = true;
-                        }
-                        static bool loggedNativeT4Viewmodel = false;
-                        if (!loggedNativeT4Viewmodel)
-                        {
-                            Com_Printf(CON_CHANNEL_PLAYERWEAP,
-                                "T4 viewmodel '%s' submitted through KisakCOD's DObj skeletal renderer (%u models, original T4 XAnim tree and converted per-surface materials).\n",
-                                weapDef->szInternalName, modelCount);
-                            loggedNativeT4Viewmodel = true;
+                            loggedNativeCampaignViewmodel = true;
                         }
                     }
                     else
                     {
-                        static bool loggedT4ViewmodelMaterialFailure = false;
-                        if (!loggedT4ViewmodelMaterialFailure)
+                        static bool loggedCampaignViewmodelMaterialFailure = false;
+                        if (!loggedCampaignViewmodelMaterialFailure)
                         {
                             Com_PrintWarning(CON_CHANNEL_PLAYERWEAP,
-                                "T4 viewmodel '%s' was not submitted because its original WaW materials are unavailable to the skeletal renderer: %s.\n",
+                                "campaign viewmodel '%s' was not submitted because an adapted model material is unavailable to the DObj renderer: %s.\n",
                                 weapDef->szInternalName, materialError.c_str());
-                            loggedT4ViewmodelMaterialFailure = true;
+                            loggedCampaignViewmodelMaterialFailure = true;
                         }
                     }
                 }
@@ -995,16 +1072,73 @@ void __cdecl CG_UpdateViewWeaponAnim(int32_t localClientNum)
         {
             CG_RegisterWeapon(localClientNum, weaponIndex);
             weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
-            if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled())
+            if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled()
+                && CG_CampaignSplitScreenDiagnosticsEnabled())
             {
-                Com_Printf(CON_CHANNEL_CLIENT,
-                    "IW3 bot viewmodel state: weapon=%d info=%p registered=%d infoDObj=%p mappedDObj=%p tree=%p handle=%d.\n",
-                    weaponIndex, weapInfo, weapInfo->registered, weapInfo->viewModelDObj,
-                    Com_GetClientDObj(CG_WeaponDObjHandle(weaponIndex), localClientNum),
-                    weapInfo->tree, CG_WeaponDObjHandle(weaponIndex));
-                Com_FlushLogFile(true);
+                static int lastLoggedWeapon = -1;
+                static weaponInfo_s *lastLoggedInfo;
+                static DObj_s *lastLoggedInfoDObj;
+                static DObj_s *lastLoggedMappedDObj;
+                static XAnimTree_s *lastLoggedTree;
+                static int lastLoggedHandle = -1;
+                const int handle = CG_WeaponDObjHandle(weaponIndex);
+                DObj_s *mappedDObj = Com_GetClientDObj(handle, localClientNum);
+                if (lastLoggedWeapon != weaponIndex || lastLoggedInfo != weapInfo
+                    || lastLoggedInfoDObj != weapInfo->viewModelDObj || lastLoggedMappedDObj != mappedDObj
+                    || lastLoggedTree != weapInfo->tree || lastLoggedHandle != handle)
+                {
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "IW3 bot viewmodel state changed: weapon=%d info=%p registered=%d infoDObj=%p mappedDObj=%p tree=%p handle=%d.\n",
+                        weaponIndex, weapInfo, weapInfo->registered, weapInfo->viewModelDObj,
+                        mappedDObj, weapInfo->tree, handle);
+                    lastLoggedWeapon = weaponIndex;
+                    lastLoggedInfo = weapInfo;
+                    lastLoggedInfoDObj = weapInfo->viewModelDObj;
+                    lastLoggedMappedDObj = mappedDObj;
+                    lastLoggedTree = weapInfo->tree;
+                    lastLoggedHandle = handle;
+                }
             }
+#ifdef KISAK_MP
+            if (!weapInfo->viewModelDObj && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            {
+                // Campaign weapon defs omit handXModel; the authentic hands
+                // arrive through the player's model configstring. A weapon
+                // can register before that string becomes available, so retry
+                // the normal DObj build when it is ready.
+                const int modelIndex = ps->viewmodelIndex;
+                const char *modelName = modelIndex > 0 && modelIndex < CS_MODELS_COUNT
+                    ? CL_GetConfigString(localClientNum, modelIndex + CS_MODELS) : "";
+                if (modelName && *modelName)
+                {
+                    XModel *handModel = R_RegisterModel(modelName);
+                    if (handModel)
+                    {
+                        CG_UpdateHandViewmodels(localClientNum, handModel);
+                        weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
+                    }
+                }
+                if (!weapInfo->viewModelDObj)
+                {
+                static bool loggedMissingCampaignViewmodel[MAX_LOCAL_CLIENTS][MAX_WEAPONS] = {};
+                if (localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS
+                    && weaponIndex < MAX_WEAPONS
+                    && !loggedMissingCampaignViewmodel[localClientNum][weaponIndex])
+                {
+                    loggedMissingCampaignViewmodel[localClientNum][weaponIndex] = true;
+                    Com_PrintWarning(CON_CHANNEL_CLIENT,
+                        "CoD4 campaign viewmodel is not ready: localClient=%d weapon=%d viewmodelIndex=%d model='%s' modelSlot=%u registered=%d handModel=%p tree=%p; retrying on the next frame.\n",
+                        localClientNum, weaponIndex, modelIndex, modelName ? modelName : "",
+                        ps->weaponmodels[weaponIndex], weapInfo->registered,
+                        weapInfo->handModel, weapInfo->tree);
+                }
+                return;
+                }
+            }
+#endif
             iassert(weapInfo->viewModelDObj);
+            if (!weapInfo->viewModelDObj)
+                return;
             UpdateViewmodelAttachments(localClientNum, weaponIndex, ps->weaponmodels[weaponIndex], weapInfo);
             WeaponRunXModelAnims(localClientNum, ps, weapInfo);
             dtime = (float)cgameGlob->frametime * EQUAL_EPSILON;
@@ -1193,6 +1327,15 @@ void __cdecl StartWeaponAnim(
     iassert(anims);
     weapDef = BG_GetWeaponDef(weaponNum);
     rate = GetWeaponAnimRate(weapDef, anims, animIndex);
+    const dvar_t *inputDiagnostics = Dvar_FindVar("iw3_inputDiagnostics");
+    const auto timer = weaponAnimTimers[animIndex];
+    if (localClientNum == 0 && timer && inputDiagnostics && inputDiagnostics->current.enabled)
+    {
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 weapon timing: local=%d time=%d weapon=%s anim=%d clipMs=%d authoredMs=%d rate=%.3f\n",
+            localClientNum, CG_GetLocalClientGlobals(localClientNum)->time, weapDef->szInternalName,
+            animIndex, XAnimGetLengthMsec(anims, animIndex), weapDef->*timer, rate);
+    }
     
 #ifdef KISAK_MP
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
@@ -1230,16 +1373,13 @@ void __cdecl StartWeaponAnim(
 
 double __cdecl GetWeaponAnimRate(WeaponDef *weapDef, XAnim_s *anims, uint32_t animIndex)
 {
-    int32_t offset; // [esp+8h] [ebp-8h]
-    int32_t time; // [esp+Ch] [ebp-4h]
-
     iassert(weapDef);
     iassert(anims);
     bcassert(animIndex, WEAP_ANIM_ADS_DOWN);
-    offset = g_animRateOffsets[animIndex];
-    if (offset < 0)
+    const auto timer = weaponAnimTimers[animIndex];
+    if (!timer)
         return 1.0;
-    time = *(int32_t *)((char *)&weapDef->szInternalName + offset);
+    const int time = weapDef->*timer;
     iassert(time >= 0);
     if (!time)
         return 0.0;
@@ -2246,17 +2386,22 @@ void __cdecl CalculateWeaponPostion_PositionToADS(cg_s *cgameGlob, playerState_s
 
 void __cdecl CG_NextWeapon_f()
 {
+    CG_NextWeaponForLocalClient(0);
+}
+
+void __cdecl CG_NextWeaponForLocalClient(int localClientNum)
+{
     cg_s *cgameGlob;
 
-    cgameGlob = CG_GetLocalClientGlobals(0);
+    cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
     if (cgameGlob->nextSnap)
     {
         if (WeaponCycleAllowed(cgameGlob))
         {
             cgameGlob->weaponSelectTime = cgameGlob->time;
-            CG_MenuShowNotify(0, 1);
-            CycleWeapPrimary(0, 1, 0);
+            CG_MenuShowNotify(localClientNum, 1);
+            CycleWeapPrimary(localClientNum, 1, 0);
         }
     }
 }
@@ -2270,6 +2415,10 @@ bool __cdecl WeaponCycleAllowed(cg_s *cgameGlob)
     iassert(cgameGlob);
     if ((cgameGlob->predictedPlayerState.pm_flags & (PMF_RESPAWNED | PMF_FROZEN)) != 0)
         return 0;
+#ifdef KISAK_MP
+    if ((cgameGlob->predictedPlayerState.pm_flags & PMF_SCRIPT_NO_WEAPON_CYCLING) != 0)
+        return 0;
+#endif
     if ((cgameGlob->predictedPlayerState.weapFlags & 0x80) != 0)
         return 0;
     if (cgameGlob->time - cgameGlob->weaponSelectTime < cg_weaponCycleDelay->current.integer)
@@ -2281,16 +2430,21 @@ bool __cdecl WeaponCycleAllowed(cg_s *cgameGlob)
 
 void __cdecl CG_PrevWeapon_f()
 {
+    CG_PrevWeaponForLocalClient(0);
+}
+
+void __cdecl CG_PrevWeaponForLocalClient(int localClientNum)
+{
     cg_s *cgameGlob;
 
-    cgameGlob = CG_GetLocalClientGlobals(0);
+    cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
     if (cgameGlob->nextSnap)
     {
         if (WeaponCycleAllowed(cgameGlob))
         {
             cgameGlob->weaponSelectTime = cgameGlob->time;
-            CycleWeapPrimary(0, 0, 0);
+            CycleWeapPrimary(localClientNum, 0, 0);
         }
     }
 }
@@ -2732,6 +2886,44 @@ void __cdecl CG_FireWeapon(
             iassert(weaponDef);
 #ifdef KISAK_MP
             CG_ResolveT4WeaponEffects(weaponDef);
+            // Actor and remote-player fire events do not run the local
+            // equipped-weapon sound setup in CG_EntityEvent.
+            CG_ResolveT4WeaponSoundAliases(weaponDef);
+            if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_cargoshipFireTrace")
+                && event == EV_FIRE_WEAPON && p_nextState->eType == ET_T4_ACTOR)
+            {
+                Com_Printf(CON_CHANNEL_FX,
+                    "Cargoship actor fire received: client=%d entity=%u eType=%d event=%d weapon=%s time=%d actorCapability=%u flash=%u brass=%u sound=%s.\n",
+                    localClientNum, p_nextState->number, p_nextState->eType, event,
+                    weaponDef->szInternalName ? weaponDef->szInternalName : "<none>",
+                    CG_GetLocalClientGlobals(localClientNum)->time,
+                    DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS) ? 1u : 0u,
+                    weaponDef->worldFlashEffect ? 1u : 0u,
+                    weaponDef->worldShellEjectEffect ? 1u : 0u,
+                    weaponDef->fireSound ? weaponDef->fireSound->aliasName : "<none>");
+            }
+            // Bounded opt-in trace: confirm the network fire event reached the
+            // presentation path and identify the actual retail assets/tag.
+            static unsigned int campaignCoaxTraceCount = 0;
+            if (DB_IsIW3CampaignSession() && Dvar_GetInt("developer") != 0
+                && event == EV_FIRE_WEAPON_MG42 && campaignCoaxTraceCount < 32
+                && weaponDef->szInternalName
+                && !I_stricmp(weaponDef->szInternalName, "m1a1_coaxial_mg"))
+            {
+                ++campaignCoaxTraceCount;
+                DObj_s *turretObj = Com_GetClientDObj(p_nextState->number, localClientNum);
+                float flashOrigin[3] = {};
+                const bool hasFlashTag = turretObj
+                    && CG_DObjGetWorldTagPos(&cent->pose, turretObj, tagName, flashOrigin);
+                Com_Printf(CON_CHANNEL_FX,
+                    "Campaign coax client fire: client=%d entity=%u event=%d parm=%u weapon=%u time=%d dobj=%u flashTag=%u flashOrigin=[%.1f %.1f %.1f] worldFx=%u fireSound=%s loopSound=%s.\n",
+                    localClientNum, p_nextState->number, event, p_nextState->eventParm,
+                    weapon, CG_GetLocalClientGlobals(localClientNum)->time, turretObj ? 1u : 0u,
+                    hasFlashTag ? 1u : 0u, flashOrigin[0], flashOrigin[1], flashOrigin[2],
+                    weaponDef->worldFlashEffect ? 1u : 0u,
+                    weaponDef->fireSound ? weaponDef->fireSound->aliasName : "<none>",
+                    weaponDef->fireLoopSound ? weaponDef->fireLoopSound->aliasName : "<none>");
+            }
 #endif
             cent->bMuzzleFlash = 1;
             CG_AssertLocalClientSupported(localClientNum);
@@ -2743,6 +2935,12 @@ void __cdecl CG_FireWeapon(
 
             if (sv_clientSideBullets->current.enabled)
                 DrawBulletImpacts(localClientNum, cent, weaponDef, tagName, ps);
+            // Gas weapons use a sustained flame stream rather than a bullet
+            // tracer. Keep the retail first-person muzzle effect attached to
+            // tag_flash on each native fire event while the FlameTable stream
+            // renderer is being reconstructed.
+            if (isPlayer && weaponDef->weapType == WEAPTYPE_GAS && DB_IsT4CoopSession())
+                WeaponFlash(localClientNum, CG_WeaponDObjHandle(weapon), weapon, 1, scr_const.tag_flash);
 #elif KISAK_SP
             isPlayer = cgameGlob->nextSnap->ps.clientNum == p_nextState->number;
 #endif
@@ -2776,6 +2974,11 @@ void __cdecl CG_FireWeapon(
                 WeaponFlash(localClientNum, p_nextState->number, weapon, playerUsingTurret, tagName);
 
 #ifdef KISAK_MP
+            // Campaign land vehicles emit the native weapon-fire event from
+            // CMD_VEH_FireWeapon. Present its world flash on the same tag as
+            // other mounted weapons, without changing regular MP vehicles.
+            if (p_nextState->eType == ET_VEHICLE && DB_IsIW3CampaignSession())
+                WeaponFlash(localClientNum, p_nextState->number, weapon, 0, tagName);
             if (p_nextState->eType == ET_HELICOPTER)
             {
                 WeaponFlash(localClientNum, p_nextState->number, weapon, 0, tagName);
@@ -2943,7 +3146,7 @@ void __cdecl DrawBulletImpacts(
         else
         {
             const bool campaignActor = ent->nextState.eType == ET_T4_ACTOR
-                && DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
+                && (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS) || DB_IsT4CoopSession());
             if (!campaignActor
                 && ent->nextState.eType != ET_VEHICLE
                 && ent->nextState.eType != ET_HELICOPTER)
@@ -3552,6 +3755,12 @@ void __cdecl CG_DrawTracer(const float *start, const float *finish, const refdef
     beam.beginRadius = startWidth;
     beam.endRadius = finishWidth;
     beam.material = cgMedia.tracerMaterial;
+    if (DB_IsT4WorldSession() && R_T4Preview_CanConvertT4Effects())
+    {
+        const auto *source = DB_T4OatFindMaterial("gfx_tracer");
+        if (Material *tracer = R_T4Preview_GetFxMaterial(source))
+            beam.material = tracer;
+    }
     Vec3Sub(finish, start, diff);
     v3 = Vec3Length(diff);
     beam.segmentCount = (int)(v3 * 8.0 / cg_tracerScrewDist->current.value);
@@ -4289,15 +4498,18 @@ void __cdecl CG_SetupWeaponDef(int32_t localClientNum)
     char v1; // [esp+3h] [ebp-2225h]
     _BYTE *v2; // [esp+8h] [ebp-2220h]
     const char *v3; // [esp+Ch] [ebp-221Ch]
-    _DWORD dst[129]; // [esp+10h] [ebp-2218h] BYREF
+    const char *dst[129]; // [esp+10h] [ebp-2218h] BYREF
     const char *ConfigString; // [esp+214h] [ebp-2014h]
     int32_t iNumFiles; // [esp+218h] [ebp-2010h]
     _BYTE *v7; // [esp+21Ch] [ebp-200Ch]
     _BYTE v8[8196]; // [esp+220h] [ebp-2008h] BYREF
 
-    memset((uint8_t *)dst, 0, 0x1FCu);
+    memset((uint8_t *)dst, 0, 127 * sizeof(dst[0])); // 0x1FC on x86
     iNumFiles = 0;
     ConfigString = CL_GetConfigString(localClientNum, CS_WEAPONFILES);
+    if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose"))
+        Com_Printf(CON_CHANNEL_CLIENT, "Campaign weapon list consume map=%s count=%u list=%s\n",
+            Dvar_GetString("mapname"), BG_GetNumWeapons() - 1, ConfigString);
     v3 = ConfigString;
     v2 = v8;
     do
@@ -4306,7 +4518,7 @@ void __cdecl CG_SetupWeaponDef(int32_t localClientNum)
         *v2++ = *v3++;
     } while (v1);
     v7 = v8;
-    dst[iNumFiles++] = (_DWORD)v8;
+    dst[iNumFiles++] = (const char *)v8;
     while (*v7)
     {
         if (*v7 == 32)
@@ -4316,7 +4528,7 @@ void __cdecl CG_SetupWeaponDef(int32_t localClientNum)
             {
                 if (iNumFiles >= 127)
                     break;
-                dst[iNumFiles++] = (_DWORD)v7;
+                dst[iNumFiles++] = (const char *)v7;
             }
         }
         else
@@ -4324,7 +4536,7 @@ void __cdecl CG_SetupWeaponDef(int32_t localClientNum)
             ++v7;
         }
     }
-    ParseWeaponDefFiles((const char **)dst, iNumFiles);
+    ParseWeaponDefFiles(dst, iNumFiles);
 #elif KISAK_SP
     iassert(bg_lastParsedWeaponIndex > 0);
 #endif
@@ -4338,8 +4550,10 @@ void __cdecl ParseWeaponDefFiles(const char **ppszFiles, int32_t iNumFiles)
     for (i = 0; i < iNumFiles; ++i)
     {
         name = ppszFiles[i];
-        if (BG_GetWeaponIndexForName(name, 0) != i + 1)
-            Com_Error(ERR_DROP, "Weapon index mismatch for '%s'", name);
+        const auto resolvedIndex = BG_GetWeaponIndexForName(name, nullptr);
+        if (resolvedIndex != i + 1)
+            Com_Error(ERR_DROP, "Weapon index mismatch for '%s': server slot %d, local slot %u",
+                name, i + 1, static_cast<unsigned int>(resolvedIndex));
     }
 }
 

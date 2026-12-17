@@ -124,7 +124,7 @@ struct Console // sizeof=0x14ACC
     int32_t visiblePixelWidth;              // ...
     float screenMin[2];                 // ...
     float screenMax[2];                 // ...
-    MessageBuffer messageBuffer[1];     // ...
+    MessageBuffer messageBuffer[4];     // one game-message buffer per split-screen viewport
     float color[4];                     // ...
 };
 
@@ -554,7 +554,7 @@ void __cdecl ScrPlace_ApplyRect(
     int32_t vertAlign);
 
 #ifdef KISAK_MP
-extern struct ScreenPlacement scrPlaceView[2];
+extern struct ScreenPlacement scrPlaceView[4];
 #else
 extern struct ScreenPlacement scrPlaceView[1];
 #endif
@@ -562,7 +562,11 @@ extern struct ScreenPlacement scrPlaceFull;
 extern float cg_hudSplitscreenScale;
 extern ScreenPlacement scrPlaceFullUnsafe;
 
+#ifdef KISAK_MP
+extern PlayerKeyState playerKeys[4];
+#else
 extern PlayerKeyState playerKeys[1];
+#endif
 
 
 

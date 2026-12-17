@@ -3,12 +3,17 @@
 #include "../database/db_t4_oat_adapter.h"
 #include "../database/db_t4_collision.h"
 #include "../database/t4_retail_maps.h"
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include "../database/db_t5_oat_provider.h"
+#include "../gfx_d3d/t5_native_draw.h"
+#endif
 
 #include <client/client.h>
 #include <database/database.h>
 #ifndef KISAK_SP
 #include <client_mp/client_mp.h>
 #include <game_mp/iw3_campaign_coop.h>
+#include <server_mp/checkpoint_probe_mp.h>
 #include <server_mp/server_mp.h>
 #endif
 #include <qcommon/cmd.h>
@@ -19,16 +24,21 @@
 #include <gfx_d3d/r_screenshot.h>
 #include <sound/snd_local.h>
 #include <sound/snd_public.h>
+#ifndef KISAK_SP
+#include <ui_mp/ui_campaign_lobby.h>
+#include <qcommon/session_roster.h>
+#endif
 #include <ui/ui_shared.h>
 #include <win32/win_local.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cstring>
-#include <deque>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -38,7 +48,6 @@ void __cdecl Unified_Frontend_f();
 
 namespace
 {
-constexpr int kRuntimeApiVersion = 13;
 
 #ifdef KISAK_SP
 constexpr int kRuntimeMode = KISAK_UNIFIED_MODE_SP;
@@ -55,6 +64,7 @@ bool g_audioActive = false;
 bool g_audioCoreInitialized = false;
 bool g_windowVisible = false;
 bool g_backgroundAutomation = false;
+bool g_localDevelopmentSession = false;
 std::string g_lastSharedSettings;
 cmd_function_s unifiedMapCommand;
 cmd_function_s unifiedDevMapCommand;
@@ -68,14 +78,19 @@ cmd_function_s unifiedLoadGameContinueCommand;
 cmd_function_s unifiedMcpCompleteCommand;
 #ifndef KISAK_SP
 cmd_function_s unifiedFrontendCommand;
+cmd_function_s unifiedLocalTransportTestCommand;
 #endif
 struct RemoteCommand
 {
 	uint64_t id = 0;
-	std::string text;
+	char text[1025]{};
 };
+constexpr size_t kRemoteCommandCapacity = 32;
 std::mutex g_remoteCommandMutex;
-std::deque<RemoteCommand> g_remoteCommands;
+std::array<RemoteCommand, kRemoteCommandCapacity> g_remoteCommands{};
+size_t g_remoteCommandHead = 0;
+size_t g_remoteCommandCount = 0;
+std::unordered_set<std::string> g_remoteRegisteredCommandNames;
 std::atomic<uint64_t> g_lastCompletedRemoteCommand{0};
 std::mutex g_frameCaptureMutex;
 uint64_t g_pendingFrameCapture = 0;
@@ -141,6 +156,22 @@ BOOL __cdecl GetFrameCapture(uint64_t requestId, uint8_t *pixels, uint32_t pixel
 	return TRUE;
 }
 
+std::string NormalizeRemoteCommandName(const char *name)
+{
+	std::string normalized = name ? name : "";
+	std::transform(normalized.begin(), normalized.end(), normalized.begin(), [](unsigned char character)
+	{
+		return static_cast<char>(std::tolower(character));
+	});
+	return normalized;
+}
+
+void __cdecl CacheRemoteCommandName(const char *name)
+{
+	if (name && name[0])
+		g_remoteRegisteredCommandNames.insert(NormalizeRemoteCommandName(name));
+}
+
 bool IsSafeRemoteCommand(const char *command)
 {
 	if (!command || !command[0] || std::strlen(command) > 1024)
@@ -160,11 +191,56 @@ bool IsRemoteCommandAllowed(const std::string &command)
 {
 	const size_t separator = command.find_first_of(" \t");
 	const std::string name = command.substr(0, separator);
+	if (name.size() >= 7 && !_strnicmp(name.c_str(), "jsg_t5_", 7))
+		return g_backgroundAutomation || g_localDevelopmentSession;
+	// This command is registered later with the client input handlers, after the
+	// startup command-name snapshot. Permit it only when its diagnostic gate is
+	// explicitly enabled so Game Control can exercise the normal SE_KEY path.
+	if (!_stricmp(name.c_str(), "jsg_nativekey") || !_stricmp(name.c_str(), "jsg_nativekeypulse"))
+	{
+		const dvar_s *diagnostics = Dvar_FindVar("iw3_inputDiagnostics");
+		return diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled;
+	}
 	// Game Control runs only when the host explicitly enables background
 	// automation. Permit the user-requested session transitions there while
 	// keeping quit/disconnect unavailable to ordinary remote command clients.
 	if (!_stricmp(name.c_str(), "quit") || !_stricmp(name.c_str(), "disconnect"))
 		return g_backgroundAutomation;
+	if (!_stricmp(name.c_str(), "jsg_lobby"))
+		return g_backgroundAutomation;
+	if (!_stricmp(name.c_str(), "jsg_input") || !_stricmp(name.c_str(), "jsg_controller")
+		|| !_stricmp(name.c_str(), "jsg_character") || !_stricmp(name.c_str(), "jsg_actor_add")
+		|| !_stricmp(name.c_str(), "jsg_actor_move") || !_stricmp(name.c_str(), "jsg_actor_remove"))
+		return g_backgroundAutomation || g_localDevelopmentSession;
+	if (!_stricmp(name.c_str(), "jsg_campaign_configure"))
+		return true;
+	if (!_stricmp(name.c_str(), "ai_spawnreport"))
+		return true;
+	// Campaign actor and render probes are registered after the host captures
+	// its startup command-name snapshot. Keep those late-bound diagnostics
+	// available only to explicitly opted-in local development sessions.
+	if (!_stricmp(name.c_str(), "jsg_actor_dump")
+		|| !_stricmp(name.c_str(), "jsg_client_actor_anim_list")
+		|| !_stricmp(name.c_str(), "jsg_client_actor_anim_dump")
+		|| !_stricmp(name.c_str(), "splitcap_mark")
+		|| !_stricmp(name.c_str(), "splitcap_dump"))
+		return g_backgroundAutomation || g_localDevelopmentSession;
+	// The actor spawner remains background-automation-only. Local development
+	// sessions may use the server-side positioning diagnostic on private T4 MP
+	// maps; the named pipe is owner/SYSTEM-only and the game command separately
+	// checks developer mode and the active T4 world session.
+	if (!_stricmp(name.c_str(), "jsg_campaign_actor_spawner_test"))
+		return g_backgroundAutomation;
+	if (!_stricmp(name.c_str(), "jsg_campaign_teleport"))
+		return g_backgroundAutomation || g_localDevelopmentSession;
+	if (!_stricmp(name.c_str(), "jsg_campaign_bot_snapshot"))
+		return g_backgroundAutomation || g_localDevelopmentSession;
+	if (!_stricmp(name.c_str(), "jsg_campaign_bot_mode"))
+		return g_backgroundAutomation || g_localDevelopmentSession;
+	if (!_stricmp(name.c_str(), "jsg_campaign_invincible"))
+		return g_backgroundAutomation || g_localDevelopmentSession;
+	if (!_stricmp(name.c_str(), "jsg_vehicle_dump"))
+		return g_backgroundAutomation || g_localDevelopmentSession;
 	if (!_stricmp(name.c_str(), "vid_restart"))
 		return g_backgroundAutomation;
 	static const char *blocked[] = {"exec", "exit", "writeconfig", "writeconsole", "connect",
@@ -172,7 +248,11 @@ bool IsRemoteCommandAllowed(const std::string &command)
 	for (const char *blockedName : blocked)
 		if (_stricmp(name.c_str(), blockedName) == 0)
 			return false;
-	return Cmd_FindCommand(name.c_str()) != nullptr || Dvar_FindVar(name.c_str()) != nullptr;
+	// Client shutdown can invalidate the command list while the unified host is
+	// still draining requests. Dvars remain queryable; command names are checked
+	// against the copy captured during startup instead of traversing that list.
+	return Dvar_FindVar(name.c_str()) != nullptr
+		|| g_remoteRegisteredCommandNames.count(NormalizeRemoteCommandName(name.c_str())) != 0;
 }
 
 void __cdecl Unified_McpCommandComplete_f()
@@ -189,22 +269,38 @@ void __cdecl Unified_McpCommandComplete_f()
 
 void DrainRemoteConsoleCommands()
 {
-	std::deque<RemoteCommand> commands;
+	for (;;)
 	{
-		std::lock_guard<std::mutex> lock(g_remoteCommandMutex);
-		commands.swap(g_remoteCommands);
-	}
-	for (const RemoteCommand &remote : commands)
-	{
-		if (!IsRemoteCommandAllowed(remote.text))
+		RemoteCommand remote{};
+		{
+			std::lock_guard<std::mutex> lock(g_remoteCommandMutex);
+			if (!g_remoteCommandCount)
+				break;
+			remote = g_remoteCommands[g_remoteCommandHead];
+			g_remoteCommands[g_remoteCommandHead] = {};
+			g_remoteCommandHead = (g_remoteCommandHead + 1) % kRemoteCommandCapacity;
+			--g_remoteCommandCount;
+		}
+		const std::string commandText(remote.text);
+		const bool inputDiagnostics = Dvar_FindVar("iw3_inputDiagnostics")
+			&& Dvar_FindVar("iw3_inputDiagnostics")->type == DVAR_TYPE_BOOL
+			&& Dvar_FindVar("iw3_inputDiagnostics")->current.enabled;
+		const bool allowed = IsRemoteCommandAllowed(commandText);
+		if (inputDiagnostics)
+			Com_Printf(CON_CHANNEL_SYSTEM, "IW3 inputdiag remote dequeue: id=%llu allowed=%d text=%s\n",
+				static_cast<unsigned long long>(remote.id), allowed ? 1 : 0, remote.text);
+		if (!allowed)
 		{
 			Com_PrintWarning(CON_CHANNEL_SYSTEM, "MCP command rejected: command is unknown or blocked.\n");
 			continue;
 		}
 		char queued[1200]{};
 		_snprintf_s(queued, sizeof(queued), _TRUNCATE, "%s\n__jsg_mcp_complete %llu\n",
-			remote.text.c_str(), static_cast<unsigned long long>(remote.id));
+			remote.text, static_cast<unsigned long long>(remote.id));
 		Cbuf_AddText(0, queued);
+		if (inputDiagnostics)
+			Com_Printf(CON_CHANNEL_SYSTEM, "IW3 inputdiag remote appended: id=%llu local=0 bytes=%u\n",
+				static_cast<unsigned long long>(remote.id), static_cast<unsigned>(std::strlen(queued)));
 	}
 }
 
@@ -212,10 +308,15 @@ BOOL __cdecl QueueConsoleCommand(uint64_t commandId, const char *command)
 {
 	if (!g_initialized || !commandId || !IsSafeRemoteCommand(command))
 		return FALSE;
+	const size_t commandLength = std::strlen(command);
 	std::lock_guard<std::mutex> lock(g_remoteCommandMutex);
-	if (g_remoteCommands.size() >= 32)
+	if (g_remoteCommandCount >= kRemoteCommandCapacity)
 		return FALSE;
-	g_remoteCommands.push_back({commandId, command});
+	const size_t tail = (g_remoteCommandHead + g_remoteCommandCount) % kRemoteCommandCapacity;
+	RemoteCommand &queued = g_remoteCommands[tail];
+	queued.id = commandId;
+	memcpy(queued.text, command, commandLength + 1);
+	++g_remoteCommandCount;
 	return TRUE;
 }
 
@@ -271,7 +372,11 @@ std::string CaptureSharedSettings()
 		const dvar_s *dvar = Dvar_FindVar(name);
 		if (!dvar)
 			continue;
-		const char *value = Dvar_DisplayableValue(dvar);
+		// Shared settings preserve user intent when a renderer dvar is latched
+		// for the next device creation (for example resolution and VSync).
+		const char *value = Dvar_HasLatchedValue(dvar)
+			? Dvar_DisplayableLatchedValue(dvar)
+			: Dvar_DisplayableValue(dvar);
 		if (!value)
 			continue;
 		settings.append(name).push_back('=');
@@ -409,7 +514,17 @@ void __cdecl ApplySharedSettings(const char *settings)
 				{
 					std::string dvarName;
 					std::string action;
-					if (ResolveSharedSettingName(name, dvarName) && Dvar_FindVar(dvarName.c_str()))
+					const dvar_s *dvar = ResolveSharedSettingName(name, dvarName)
+						? Dvar_FindVar(dvarName.c_str())
+						: nullptr;
+					if (dvar && dvar->type == DVAR_TYPE_ENUM
+						&& Dvar_StringToEnum(&dvar->domain, value.c_str()) == -1337)
+					{
+						Com_Printf(CON_CHANNEL_SYSTEM,
+							"Unified runtime skipped out-of-domain shared enum %s=%s; retained the current value.\n",
+							dvarName.c_str(), value.c_str());
+					}
+					else if (dvar)
 					{
 						Dvar_SetFromStringByNameFromSource(dvarName.c_str(), value.c_str(), DVAR_SOURCE_EXTERNAL);
 						++appliedDvarCount;
@@ -521,6 +636,9 @@ int ModeForMap(const char *mapName)
 	const auto kind = T4ClassifyRetailMap(mapName);
 	if (kind != T4RetailMapKind::Unknown)
 		return KISAK_UNIFIED_MODE_MP;
+	// IW4 worlds use CoD4 multiplayer gameplay through the unified MP runtime.
+	if (!I_stricmp(mapName, "roadkill") || !I_stricmp(mapName, "mp_rust") || !I_stricmp(mapName, "mp_highrise"))
+		return KISAK_UNIFIED_MODE_MP;
 	return 0;
 }
 
@@ -567,6 +685,13 @@ void QueueT4MapCommand(const char *mapName)
 	Cbuf_AddText(0, command);
 }
 
+void QueueIW4MapCommand(const char *mapName)
+{
+	char command[96]{};
+	_snprintf_s(command, sizeof(command), _TRUNCATE, "iw4map %s\n", mapName);
+	Cbuf_AddText(0, command);
+}
+
 void RouteMap(const char *mapName, bool devMap)
 {
 	const int destinationMode = IsSafeMapName(mapName) ? ModeForMap(mapName) : 0;
@@ -587,6 +712,11 @@ void RouteMap(const char *mapName, bool devMap)
 		if (T4ClassifyRetailMap(mapName) != T4RetailMapKind::Unknown)
 		{
 			QueueT4MapCommand(mapName);
+			return;
+		}
+		if (!I_stricmp(mapName, "roadkill") || !I_stricmp(mapName, "mp_rust") || !I_stricmp(mapName, "mp_highrise"))
+		{
+			QueueIW4MapCommand(mapName);
 			return;
 		}
 		if (IsIW3CampaignMapName(mapName))
@@ -646,22 +776,100 @@ void __cdecl Unified_SpDevMap_f()
 	Unified_SpMap_f();
 }
 
-void __cdecl Unified_LoadGameUnavailable_f()
+void Unified_ReportLoadGameError(const char *commandName, const std::string &error)
 {
-	Com_Printf(CON_CHANNEL_ERROR,
-		"Campaign save/load is unfinished in the MP runtime; no checkpoint was loaded.\n");
+	Com_PrintError(CON_CHANNEL_ERROR, "%s: %s\n", commandName,
+		error.empty() ? "campaign save could not be loaded" : error.c_str());
+}
+
+void __cdecl Unified_LoadGame_f()
+{
+	const int argumentCount = Cmd_Argc();
+	if (argumentCount > 3)
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: loadgame [campaign-map] [save-name]\n");
+		return;
+	}
+
+	SV_RegisterCheckpointProbeCommand();
+	std::string error;
+	std::string targetMap;
+	if (argumentCount >= 2)
+	{
+		const char *mapName = Cmd_Argv(1);
+		if (!IsSafeMapName(mapName))
+		{
+			Com_PrintError(CON_CHANNEL_ERROR, "loadgame rejected an invalid campaign map name.\n");
+			return;
+		}
+		const char *saveName = argumentCount == 3 ? Cmd_Argv(2) : nullptr;
+		if (!svcheckpoint::QueuePersistedRestoreForMap(mapName, saveName, error))
+		{
+			Unified_ReportLoadGameError("loadgame", error);
+			return;
+		}
+		targetMap = mapName;
+	}
+	else if (sv.state == SS_GAME)
+	{
+		const char *currentMap = Dvar_GetString("sv_mapname");
+		if (!currentMap || !*currentMap)
+			currentMap = Dvar_GetString("mapname");
+		if (!IsSafeMapName(currentMap)
+			|| !svcheckpoint::QueuePersistedRestoreForMap(currentMap, nullptr, error))
+		{
+			Unified_ReportLoadGameError("loadgame", error);
+			return;
+		}
+		return;
+	}
+	else
+	{
+		if (!svcheckpoint::QueueContinueRestore(targetMap, error))
+		{
+			Unified_ReportLoadGameError("loadgame", error);
+			return;
+		}
+	}
+
+	const char *currentMap = sv.state == SS_GAME ? Dvar_GetString("sv_mapname") : nullptr;
+	if (sv.state != SS_GAME || !currentMap || I_stricmp(currentMap, targetMap.c_str()))
+		RouteMap(targetMap.c_str(), false);
+}
+
+void __cdecl Unified_LoadGameContinue_f()
+{
+	if (Cmd_Argc() != 1)
+	{
+		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: loadgame_continue\n");
+		return;
+	}
+
+	SV_RegisterCheckpointProbeCommand();
+	std::string targetMap;
+	std::string error;
+	if (!svcheckpoint::QueueContinueRestore(targetMap, error))
+	{
+		Unified_ReportLoadGameError("loadgame_continue", error);
+		return;
+	}
+
+	const char *currentMap = sv.state == SS_GAME ? Dvar_GetString("sv_mapname") : nullptr;
+	if (sv.state != SS_GAME || !currentMap || I_stricmp(currentMap, targetMap.c_str()))
+		RouteMap(targetMap.c_str(), false);
 }
 
 void __cdecl Unified_CoopMap_f()
 {
-	if (Cmd_Argc() < 2 || Cmd_Argc() > 3)
+	const bool lobbyLaunch = Cmd_Argc() == 4 && !I_stricmp(Cmd_Argv(3), "lobby");
+	if (Cmd_Argc() < 2 || (Cmd_Argc() > 3 && !lobbyLaunch))
 	{
 		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: coopmap <campaign-map> [developer-map] (experimental CoD4 campaign hosting)\n");
 		return;
 	}
 
 	const char *mapName = Cmd_Argv(1);
-	const bool devMap = Cmd_Argc() == 3 && atoi(Cmd_Argv(2)) != 0;
+	const bool devMap = Cmd_Argc() >= 3 && atoi(Cmd_Argv(2)) != 0;
 	const MapSessionDescriptor &currentSession = DB_GetMapSessionDescriptor();
 	const bool continuingCampaign = DB_IsIW3CampaignSession();
 	if (!IsIW3CampaignMapName(mapName))
@@ -684,9 +892,63 @@ void __cdecl Unified_CoopMap_f()
 	}
 	const std::string savedGametype = continuingCampaign && !currentSession.savedGameplayGametype.empty()
 		? currentSession.savedGameplayGametype : (Dvar_GetString("g_gametype") ? Dvar_GetString("g_gametype") : "war");
+	session::SessionRoster &roster = session::GetSessionRoster();
+	roster.SetPartyAdmissionsEnabled(lobbyLaunch || (continuingCampaign && roster.PartyAdmissionsEnabled()));
 	DB_SelectIW3GameplaySession(mapName, true, savedGametype);
 	Com_Printf(CON_CHANNEL_SYSTEM, "CoD4 campaign co-op: requesting %s through the native MP server.\n", mapName);
 	ExecuteServerMapCommand(devMap, mapName);
+}
+
+void TestLocalCampaignTransport()
+{
+	if (!g_backgroundAutomation || (com_sv_running && com_sv_running->current.enabled))
+		return;
+
+	netadr_t server{};
+	server.type = NA_LOOPBACK;
+	server.port = NS_CLIENT1;
+	constexpr int firstQport = 24000;
+	char outgoing[16]{};
+	char fragments[16]{};
+	uint8_t messageData[16384]{};
+	msg_t message{};
+	netadr_t source{};
+	MSG_Init(&message, messageData, sizeof(messageData));
+	bool passed = true;
+	for (int local = 1; local <= 3; ++local)
+	{
+		const netsrc_t socket = NET_LocalClientSocket(local);
+		netadr_t endpoint = server;
+		endpoint.port = static_cast<uint16_t>(socket);
+		netchan_t channel{};
+		Netchan_Setup(socket, &channel, server, firstQport + local,
+			outgoing, sizeof(outgoing), fragments, sizeof(fragments));
+		char payload = static_cast<char>(local);
+		passed &= !NET_CompareAdr(server, endpoint);
+		passed &= Netchan_Transmit(&channel, 1, &payload);
+		const bool received = NET_GetLoopPacket_Real(NS_SERVER, &source, &message) != 0;
+		if (received)
+		{
+			MSG_BeginReading(&message);
+			const int sequence = MSG_ReadLong(&message);
+			const int qport = MSG_ReadShort(&message);
+			const int receivedPayload = MSG_ReadByte(&message);
+			passed &= source.type == NA_LOOPBACK && source.port == endpoint.port
+				&& sequence == 1 && qport == firstQport + local && receivedPayload == local;
+		}
+		else
+			passed = false;
+		uint8_t reply = static_cast<uint8_t>(local + 10);
+		passed &= NET_SendPacket(NS_SERVER, 1, &reply, endpoint) != 0;
+	}
+	for (int local = 3; local >= 1; --local)
+	{
+		const bool received = NET_GetLoopPacket_Real(NET_LocalClientSocket(local), &source, &message) != 0;
+		passed &= received && source.type == NA_LOOPBACK && source.port == NS_CLIENT1
+			&& message.cursize == 1 && message.data[0] == local + 10;
+	}
+	Com_Printf(CON_CHANNEL_SYSTEM, "Campaign local transport: %s (three secondary queues and qports).\n",
+		passed ? "PASS" : "FAIL");
 }
 #endif
 
@@ -709,19 +971,22 @@ void RegisterUnifiedMapCommands()
 	}
 
 #ifndef KISAK_SP
+	if (g_backgroundAutomation && Cmd_FindCommand("jsg_local_transport_test") != &unifiedLocalTransportTestCommand)
+		Cmd_AddCommandInternal("jsg_local_transport_test", TestLocalCampaignTransport, &unifiedLocalTransportTestCommand);
 	Cmd_RemoveCommand("spmap");
 	Cmd_AddCommandInternal("spmap", Unified_SpMap_f, &unifiedSpMapCommand);
 	Cmd_RemoveCommand("spdevmap");
 	Cmd_AddCommandInternal("spdevmap", Unified_SpDevMap_f, &unifiedSpDevMapCommand);
 	Cmd_RemoveCommand("loadgame");
-	Cmd_AddCommandInternal("loadgame", Unified_LoadGameUnavailable_f, &unifiedLoadGameCommand);
+	Cmd_AddCommandInternal("loadgame", Unified_LoadGame_f, &unifiedLoadGameCommand);
 	Cmd_RemoveCommand("loadgame_continue");
-	Cmd_AddCommandInternal("loadgame_continue", Unified_LoadGameUnavailable_f, &unifiedLoadGameContinueCommand);
+	Cmd_AddCommandInternal("loadgame_continue", Unified_LoadGameContinue_f, &unifiedLoadGameContinueCommand);
 #endif
 }
 
 BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
-	KisakUnifiedHostCallback callback, HWND sharedWindow, BOOL initializeAudio, BOOL backgroundAutomation)
+	KisakUnifiedHostCallback callback, HWND sharedWindow, BOOL initializeAudio, BOOL backgroundAutomation,
+	BOOL localDevelopmentSession)
 {
 	if (g_initialized)
 		return TRUE;
@@ -735,6 +1000,7 @@ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
 	g_audioCoreInitialized = false;
 	g_windowVisible = false;
 	g_backgroundAutomation = backgroundAutomation != FALSE;
+	g_localDevelopmentSession = localDevelopmentSession != FALSE;
 	if (!Sys_BindUnifiedConsoleStreams())
 	{
 		UnifiedRuntime_ReportStartupStage("interactive console stream binding failed");
@@ -746,6 +1012,10 @@ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
 	if (!Win_InitializeUnifiedRuntime(hostInstance, engineCommandLine))
 		return FALSE;
 	UnifiedRuntime_ReportStartupStage("Win_InitializeUnifiedRuntime returned");
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+	DB_T5OatRegisterCommands();
+	R_T5NativeRegisterCommands();
+#endif
 	g_lastSharedSettings = CaptureSharedSettings();
 
 	if (!Cmd_FindCommand("map") || !Cmd_FindCommand("devmap"))
@@ -762,6 +1032,8 @@ BOOL __cdecl Initialize(HINSTANCE hostInstance, const char *engineCommandLine,
 	Cmd_AddCommandInternal("kisak_frontend", Unified_Frontend_f, &unifiedFrontendCommand);
 #endif
 	Cmd_AddCommandInternal("__jsg_mcp_complete", Unified_McpCommandComplete_f, &unifiedMcpCompleteCommand);
+	g_remoteRegisteredCommandNames.clear();
+	Cmd_ForEach(CacheRemoteCommandName);
 	if (g_wv.hWnd != g_sharedWindow)
 		ShowWindow(g_wv.hWnd, SW_HIDE);
 	g_initialized = true;
@@ -916,7 +1188,7 @@ void __cdecl GetDisplaySettings(char *modeName, uint32_t modeNameCapacity, BOOL 
 }
 
 const KisakUnifiedRuntimeApi runtimeApi = {
-	static_cast<uint32_t>(kRuntimeApiVersion),
+	KISAK_UNIFIED_RUNTIME_ABI_VERSION,
 	kRuntimeMode,
 	Initialize,
 	Frame,
@@ -957,6 +1229,11 @@ BOOL UnifiedRuntime_IsWindowVisible()
 BOOL UnifiedRuntime_IsBackgroundAutomation()
 {
 	return g_backgroundAutomation ? TRUE : FALSE;
+}
+
+BOOL UnifiedRuntime_IsLocalDevelopmentSession()
+{
+	return g_localDevelopmentSession ? TRUE : FALSE;
 }
 
 void UnifiedRuntime_ReportStartupStage(const char *stage)
@@ -1074,6 +1351,7 @@ void __cdecl Unified_Frontend_f()
 {
 	const char *requestedMode = Cmd_Argv(1);
 	const bool singleplayer = !I_stricmp(requestedMode, "sp");
+	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: requested mode '%s', selected=%d.\n", requestedMode, singleplayer);
 	if (I_stricmp(requestedMode, "sp") && I_stricmp(requestedMode, "mp"))
 	{
 		Com_Printf(CON_CHANNEL_SYSTEM, "Usage: kisak_frontend <sp|mp>\n");
@@ -1121,7 +1399,14 @@ void __cdecl Unified_Frontend_f()
 	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: assets synchronized.\n");
 	CL_InitUI();
 	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: UI initialization complete.\n");
+	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: opening main menu.\n");
 	UI_SetActiveMenu(0, UIMENU_MAIN);
+	Com_Printf(CON_CHANNEL_SYSTEM, "Unified frontend switch: main menu opened.\n");
+	if (singleplayer)
+	{
+		UI_RestoreCampaignLobby();
+		Com_Printf(CON_CHANNEL_SYSTEM, "Unified campaign lobby restore completed after main menu activation.\n");
+	}
 	Dvar_SetBoolByName("kisak_unified_frontend_force_menus", false);
 	Com_Printf(CON_CHANNEL_SYSTEM,
 		"Unified frontend activated CoD4 %s menus in KisakCOD-MpRuntime.dll.\n",

@@ -25,6 +25,7 @@
 #include <gfx_d3d/r_t4_preview.h>
 #include <database/database.h>
 #include <database/db_t4_oat_adapter.h>
+#include <database/db_t4_oat_adapter.h>
 #include <universal/com_files.h>
 #include <universal/q_parse.h>
 #include <EffectsCore/fx_system.h>
@@ -225,8 +226,8 @@ void __cdecl CL_DumpReliableCommands(int32_t localClientNum)
     int32_t i; // [esp+4h] [ebp-4h]
 
     clc = CL_GetLocalClientConnection(localClientNum);
-    for (i = 0; i < 128; ++i)
-        Com_PrintError(CON_CHANNEL_ERROR, "cmd %5d: '%s'\n", i, clc->serverCommands[i]);
+    for (i = (std::max)(1, clc->serverCommandSequence - MAX_RELIABLE_COMMANDS + 1); i <= clc->serverCommandSequence; ++i)
+        Com_PrintError(CON_CHANNEL_ERROR, "cmd %5d: '%s'\n", i, clc->serverCommands[i & clientConnection_t::SERVER_COMMAND_HISTORY_MASK]);
 }
 
 int32_t __cdecl CL_CGameNeedsServerCommand(int32_t localClientNum, int32_t serverCommandNumber)
@@ -249,19 +250,24 @@ int32_t __cdecl CL_CGameNeedsServerCommand(int32_t localClientNum, int32_t serve
     int32_t argc; // [esp+94h] [ebp-4h]
 
     clc = CL_GetLocalClientConnection(localClientNum);
-    if (serverCommandNumber <= clc->serverCommandSequence - 128)
+    if (serverCommandNumber <= clc->serverCommandSequence - clientConnection_t::SERVER_COMMAND_HISTORY)
     {
         if (clc->demoplaying)
             return 0;
         Com_Printf(CON_CHANNEL_CLIENT, "===== CL_CGameNeedsServerCommand =====\n");
-        Com_Printf(CON_CHANNEL_CLIENT, "serverCommandNumber: %d\n", serverCommandNumber & 0x7F);
+        Com_Printf(CON_CHANNEL_CLIENT, "serverCommandNumber: %d, latest received: %d, last executed: %d\n", serverCommandNumber, clc->serverCommandSequence, clc->lastExecutedServerCommand);
         CL_DumpReliableCommands(localClientNum);
         Com_Error(ERR_DROP, "CL_CGameNeedsServerCommand: EXE_ERR_RELIABLE_CYCLED_OUT");
     }
     if (serverCommandNumber > clc->serverCommandSequence)
         Com_Error(ERR_DROP, "CL_CGameNeedsServerCommand: EXE_ERRO_NOT_RECEIVED");
-    s = clc->serverCommands[serverCommandNumber & 0x7F];
+    s = clc->serverCommands[serverCommandNumber & clientConnection_t::SERVER_COMMAND_HISTORY_MASK];
     clc->lastExecutedServerCommand = serverCommandNumber;
+    if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
+        && (s[0] == 'd' || s[0] == 'x' || s[0] == 'y' || s[0] == 'z')
+        && s[1] == ' ' && atoi(s + 2) == CS_WEAPONFILES)
+        Com_Printf(CON_CHANNEL_CLIENT, "Campaign weapon command seq=%d latest=%d text=%s\n",
+            serverCommandNumber, clc->serverCommandSequence, s);
     if (cl_showServerCommands->current.enabled)
         Com_DPrintf(CON_CHANNEL_CLIENT, "serverCommand: %i : %s\n", serverCommandNumber, s);
     while (2)
@@ -416,7 +422,7 @@ void __cdecl CL_CM_LoadMap(char *mapname)
 {
     int32_t checksum; // [esp+0h] [ebp-4h] BYREF
 
-    if (!IsFastFileLoad())
+    if (!IsFastFileLoad() || DB_IsIW2WorldSession(mapname))
         Com_LoadBsp(mapname);
 
     CM_LoadMap(mapname, &checksum);
@@ -520,14 +526,14 @@ const char *__cdecl CL_GetConfigString(int32_t localClientNum, uint32_t configSt
 {
     clientActive_t *LocalClientGlobals; // [esp+0h] [ebp-4h]
 
-    if (configStringIndex >= 0x98A)
+    if (configStringIndex >= MAX_CONFIGSTRINGS)
         MyAssertHandler(
             ".\\client_mp\\cl_cgame_mp.cpp",
             726,
             0,
             "configStringIndex doesn't index MAX_CONFIGSTRINGS\n\t%i not in [0, %i)",
             configStringIndex,
-            2442);
+            MAX_CONFIGSTRINGS);
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
     if (LocalClientGlobals->gameState.stringData[0])
         MyAssertHandler(".\\client_mp\\cl_cgame_mp.cpp", 729, 0, "%s", "!cl->gameState.stringData[0]");
@@ -695,7 +701,7 @@ int32_t __cdecl LoadWorld(char *mapname)
     int32_t checksum; // [esp+0h] [ebp-4h] BYREF
 
     R_LoadWorld(mapname, &checksum, 0);
-    if (!IsFastFileLoad())
+    if (!IsFastFileLoad() || DB_IsIW2WorldSession(mapname))
         Com_UnloadBsp();
     return checksum;
 }
@@ -767,7 +773,9 @@ void __cdecl CL_InitCGame(int32_t localClientNum)
     t1 = Sys_Milliseconds();
     if (localClientNum == 0)
         SND_ErrorCleanup();
-    Con_Close(localClientNum);
+    // The developer console and its message buffers belong to client zero.
+    if (localClientNum == 0)
+        Con_Close(localClientNum);
     cl = CL_GetLocalClientGlobals(localClientNum);
     clUI = CL_GetLocalClientUIGlobals(localClientNum);
     info = &cl->gameState.stringData[cl->gameState.stringOffsets[0]];
@@ -854,20 +862,25 @@ void __cdecl CL_FirstSnapshot(int32_t localClientNum)
                 localClientNum,
                 CLIENT_OBSERVER_CONTEXT_COUNT);
         clientUIActives[localClientNum].connectionState = CA_ACTIVE;
-        if (DB_IsT4WorldWithIW3Gameplay())
+        const bool cod4GameplayOnExternalWorld = DB_IsT4WorldWithIW3Gameplay() || DB_IsIW4WorldSession();
+        if (cod4GameplayOnExternalWorld)
         {
             Com_Printf(CON_CHANNEL_CLIENT,
-                "T4 IW3 local client reached CA_ACTIVE on snapshot serverTime %d; ps.clientNum %d, player origin [%.2f %.2f %.2f]. Waiting for the native CoD4 script-menu choice; no team or class response was queued.\n",
+                "External-world CoD4 local client reached CA_ACTIVE on snapshot serverTime %d; ps.clientNum %d, player origin [%.2f %.2f %.2f], pm_type %d.\n",
                 LocalClientGlobals->snap.serverTime, LocalClientGlobals->snap.ps.clientNum,
                 LocalClientGlobals->snap.ps.origin[0], LocalClientGlobals->snap.ps.origin[1],
-                LocalClientGlobals->snap.ps.origin[2]);
+                LocalClientGlobals->snap.ps.origin[2], LocalClientGlobals->snap.ps.pm_type);
         }
         clc->isServerRestarting = 0;
         const int activeMenu = UI_GetActiveMenu(localClientNum);
-        if (DB_IsT4WorldWithIW3Gameplay() && activeMenu == UIMENU_SCRIPT_POPUP)
+        if (DB_IsIW4WorldSession())
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW4 first snapshot UI state: active menu %d, key catchers 0x%x, snap server time %d.\n",
+                activeMenu, clientUIActives[localClientNum].keyCatchers, LocalClientGlobals->snap.serverTime);
+        if (cod4GameplayOnExternalWorld && activeMenu == UIMENU_SCRIPT_POPUP)
         {
             Com_Printf(CON_CHANNEL_CLIENT,
-                "T4 IW3 first snapshot preserved the active CoD4 script-selection menu (active menu %d).\n",
+                "External-world CoD4 first snapshot preserved the active script-selection menu (active menu %d).\n",
                 activeMenu);
         }
         else
@@ -879,7 +892,7 @@ void __cdecl CL_FirstSnapshot(int32_t localClientNum)
         LocalClientGlobals->serverTime = LocalClientGlobals->snap.serverTime;
         clc->timeDemoBaseTime = LocalClientGlobals->snap.serverTime;
         Con_TimeJumped(localClientNum, LocalClientGlobals->serverTime);
-        if (*(_BYTE *)cl_activeAction->current.integer)
+        if (cl_activeAction->current.string[0])
         {
             Cbuf_AddText(localClientNum, cl_activeAction->current.string);
             Cbuf_AddText(localClientNum, "\n");
@@ -953,7 +966,7 @@ void __cdecl CL_NextDemo(int32_t localClientNum)
 {
     char v[1028]; // [esp+0h] [ebp-408h] BYREF
 
-    I_strncpyz(v, (char *)nextdemo->current.integer, 1024);
+    I_strncpyz(v, nextdemo->current.string, 1024);
     Com_DPrintf(CON_CHANNEL_CLIENT, "CL_NextDemo: %s\n", v);
     if (v[0])
     {

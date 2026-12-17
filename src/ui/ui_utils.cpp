@@ -4,6 +4,26 @@
 #include <qcommon/threads.h>
 #include <universal/q_parse.h>
 #include <universal/profile.h>
+#include <unordered_map>
+
+static std::unordered_map<const int *, int> s_secondaryMenuIntegers;
+static std::unordered_map<const rectDef_s *, rectDef_s> s_secondaryMenuRects;
+
+int &UI_SecondaryMenuField(const int *primary)
+{
+    return s_secondaryMenuIntegers.try_emplace(primary, *primary).first->second;
+}
+
+rectDef_s &UI_SecondaryMenuField(const rectDef_s *primary)
+{
+    return s_secondaryMenuRects.try_emplace(primary, *primary).first->second;
+}
+
+void UI_ClearSecondaryMenuFields()
+{
+    s_secondaryMenuIntegers.clear();
+    s_secondaryMenuRects.clear();
+}
 
 stringDef_s *g_strHandle[2048];
 
@@ -14,14 +34,14 @@ void __cdecl TRACK_ui_utils()
 
 void __cdecl Window_SetDynamicFlags(int localClientNum, windowDef_t *w, int flags)
 {
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             ".\\ui\\ui_utils.cpp",
             43,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     if (flags && (flags & 0xFFFFF) == 0)
         MyAssertHandler(".\\ui\\ui_utils.cpp", 44, 0, "%s\n\t(flags) = %i", "(flags == 0 || flags & 0x000FFFFF)", flags);
     if ((flags & 0xFFF00000) != 0)
@@ -31,14 +51,14 @@ void __cdecl Window_SetDynamicFlags(int localClientNum, windowDef_t *w, int flag
 
 void __cdecl Window_AddDynamicFlags(int localClientNum, windowDef_t *w, int newFlags)
 {
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\ui_utils.h",
             23,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     Window_SetDynamicFlags(localClientNum, w, newFlags | w->dynamicFlags[localClientNum]);
 }
 
@@ -46,14 +66,14 @@ void __cdecl Window_RemoveDynamicFlags(int localClientNum, windowDef_t *w, int n
 {
     int modifiedFlags; // [esp+0h] [ebp-8h]
 
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\ui_utils.h",
             23,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     modifiedFlags = newFlags;
     if ((newFlags & 4) != 0)
         modifiedFlags = newFlags | 2;
@@ -71,14 +91,14 @@ void __cdecl Window_SetStaticFlags(windowDef_t *w, int flags)
 
 void __cdecl Menu_SetCursorItem(int localClientNum, menuDef_t *menu, int cursorItem)
 {
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             ".\\ui\\ui_utils.cpp",
             90,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     if (!menu)
         MyAssertHandler(".\\ui\\ui_utils.cpp", 91, 0, "%s", "menu");
     menu->cursorItem[localClientNum] = cursorItem;
@@ -128,14 +148,14 @@ void __cdecl Item_SetTextRect(int localClientNum, itemDef_s *item, const rectDef
 {
     rectDef_s *v3; // edx
 
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             ".\\ui\\ui_utils.cpp",
             234,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     if (!item)
         MyAssertHandler(".\\ui\\ui_utils.cpp", 235, 0, "%s", "item");
     if (!textRect)
@@ -169,14 +189,14 @@ int __cdecl Item_GetCursorPosOffset(int localClientNum, const itemDef_s *item, c
 {
     int pos; // [esp+0h] [ebp-4h]
 
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             ".\\ui\\ui_utils.cpp",
             254,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     pos = item->cursorPos[localClientNum];
     if (delta > 0)
     {
@@ -224,14 +244,14 @@ bool __cdecl ListBox_HasValidCursorPos(int localClientNum, itemDef_s *item)
     const listBoxDef_s *listPtr; // [esp+4h] [ebp-8h]
     int cursorPos; // [esp+8h] [ebp-4h]
 
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             ".\\ui\\ui_utils.cpp",
             295,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     listPtr = Item_GetListBoxDef(item);
     cursorPos = item->cursorPos[localClientNum];
     return cursorPos >= listPtr->startPos[localClientNum] && cursorPos < listPtr->endPos[localClientNum];
@@ -405,7 +425,7 @@ const char *__cdecl String_Alloc(const char *p)
         last = stra;
         stra = stra->next;
     }
-    strb = (stringDef_s *)UI_Alloc(8u, 4);
+    strb = (stringDef_s *)UI_Alloc(sizeof(stringDef_s), alignof(stringDef_s));
     strb->next = 0;
     strb->str = (const char *)s;
     if (last)
@@ -422,7 +442,7 @@ int __cdecl hashForString(const char *str)
 
     hash = 0;
     for (i = 0; str[i]; ++i)
-        hash += tolower(str[i]) * (i + 119);
+        hash += tolower(static_cast<unsigned char>(str[i])) * (i + 119);
     return hash & 0x7FF;
 }
 

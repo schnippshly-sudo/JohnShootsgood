@@ -9,6 +9,7 @@
 #include <universal/profile.h>
 
 #ifdef KISAK_MP
+#include <database/db_t4_oat_adapter.h>
 #include <cgame_mp/cg_local_mp.h>
 #include <game_mp/g_main_mp.h>
 #elif KISAK_SP
@@ -20,6 +21,37 @@
 const statement_s *g_releaseBuildStatement;
 static const statement_s *s_reportedExpressionErrors[32];
 static int s_reportedExpressionErrorCount;
+
+namespace
+{
+    // T4's UI operator IDs extend past IW3's fixed operator-name and
+    // precedence arrays. Keep those arrays IW3-sized and route only the two
+    // operators used by the T4 HUD through their native semantics.
+    constexpr int T4_UI_OP_ISSQUADLEADER = 85;
+    constexpr int T4_UI_OP_ISARTILLERY = 87;
+
+    bool UI_IsT4ExpressionExtension(int op)
+    {
+#ifdef KISAK_MP
+        return DB_IsT4WorldSession()
+            && (op == T4_UI_OP_ISSQUADLEADER || op == T4_UI_OP_ISARTILLERY);
+#else
+        (void)op;
+        return false;
+#endif
+    }
+
+    const char *UI_GetExpressionOperatorName(int op)
+    {
+        if (op == T4_UI_OP_ISSQUADLEADER)
+            return "issquadleader";
+        if (op == T4_UI_OP_ISARTILLERY)
+            return "isartillery";
+        if (op >= 0 && op < NUM_OPERATORS && g_expOperatorNames[op])
+            return g_expOperatorNames[op];
+        return "unsupported";
+    }
+}
 
 static void UI_LogExpressionErrorContext(const char *reason)
 {
@@ -45,7 +77,7 @@ static void UI_LogExpressionErrorContext(const char *reason)
         {
             const int op = entry->data.op;
             Com_PrintError(CON_CHANNEL_UI, "  expression token %d: operator %d (%s)\n",
-                i, op, op >= 0 && op < 81 && g_expOperatorNames[op] ? g_expOperatorNames[op] : "invalid");
+                i, op, UI_GetExpressionOperatorName(op));
         }
         else if (entry->type == 1)
         {
@@ -65,7 +97,7 @@ static void UI_LogExpressionErrorContext(const char *reason)
     }
 }
 
-int s_operatorPrecedence[81] =
+int s_operatorPrecedence[83] =
 {
   2147483647,
   0,
@@ -147,10 +179,22 @@ int s_operatorPrecedence[81] =
   5,
   5,
   5,
+  5,
+  5,
   5
 }; // idb
 
-const char *g_expOperatorNames[81] =
+static int UI_GetExpressionOperatorPrecedence(operationEnum op)
+{
+    const int value = static_cast<int>(op);
+    if (value >= 0 && value < NUM_OPERATORS)
+        return s_operatorPrecedence[value];
+    if (UI_IsT4ExpressionExtension(value))
+        return s_operatorPrecedence[OP_FIRSTFUNCTIONCALL];
+    return 0;
+}
+
+const char *g_expOperatorNames[83] =
 {
   "NOOP",
   ")",
@@ -232,7 +276,9 @@ const char *g_expOperatorNames[81] =
   "hudfade",
   "maxrecommendedplayers",
   "acceptinginvite",
-  "isintermission"
+  "isintermission",
+  "issplitscreen",
+  "issplitscreenhost"
 }; // idb
 
 int currentTempOperand;
@@ -364,7 +410,7 @@ char *__cdecl GetSourceString(Operand operand)
     char *result; // [esp+8h] [ebp-4h]
 
     if (operand.dataType == VAL_STRING)
-        return (char *)operand.internals.intVal;
+        return const_cast<char *>(operand.internals.string);
     if ((uint32_t)currentTempOperand >= 0x10)
         MyAssertHandler(
             ".\\ui\\ui_expressions.cpp",
@@ -481,7 +527,8 @@ void(__cdecl *__cdecl GetOperationFunction(
 
 bool __cdecl OpPairsWithRightParen(operationEnum op)
 {
-    return op >= OP_SIN && op <= NUM_OPERATORS || op == OP_LEFTPAREN;
+    const int value = static_cast<int>(op);
+    return (op >= OP_SIN && op < NUM_OPERATORS) || UI_IsT4ExpressionExtension(value) || op == OP_LEFTPAREN;
 }
 
 void __cdecl RunLogicOp(
@@ -570,14 +617,14 @@ void __cdecl AddOperandToStack(OperandStack *dataStack, Operand *data)
     operandInternalDataUnion v2; // ecx
     int numOperandLists; // edx
 
-    if (data->dataType == VAL_STRING && !data->internals.intVal)
+    if (data->dataType == VAL_STRING && !data->internals.string)
         MyAssertHandler(
             ".\\ui\\ui_expressions.cpp",
             1605,
             0,
             "%s",
             "data->dataType != VAL_STRING || data->internals.string");
-    v2.intVal = (int)data->internals;
+    v2 = data->internals;
     numOperandLists = dataStack->numOperandLists;
     dataStack->stack[numOperandLists].operands[0].dataType = data->dataType;
     dataStack->stack[numOperandLists].operands[0].internals = v2;
@@ -595,11 +642,11 @@ char __cdecl GetOperand(OperandStack *dataStack, Operand *data)
         list = &dataStack->stack[dataStack->numOperandLists - 1];
         if (list->operandCount == 1)
         {
-            v4.intVal = (int)list->operands[0].internals;
+            v4 = list->operands[0].internals;
             data->dataType = list->operands[0].dataType;
             data->internals = v4;
             --dataStack->numOperandLists;
-            if (data->dataType == VAL_STRING && !data->internals.intVal)
+            if (data->dataType == VAL_STRING && !data->internals.string)
                 MyAssertHandler(
                     ".\\ui\\ui_expressions.cpp",
                     1796,
@@ -625,7 +672,7 @@ char __cdecl GetOperand(OperandStack *dataStack, Operand *data)
         Com_PrintError(CON_CHANNEL_UI, "Error: Invalid operation - missing parameter inside function or parenthesis\n");
         dataStack->numOperandLists = 1;
         dataStack->stack[0].operandCount = 1;
-        v2.intVal = (int)dataStack->stack[0].operands[0].internals;
+        v2 = dataStack->stack[0].operands[0].internals;
         data->dataType = dataStack->stack[0].operands[0].dataType;
         data->internals = v2;
         data->dataType = VAL_INT;
@@ -636,9 +683,7 @@ char __cdecl GetOperand(OperandStack *dataStack, Operand *data)
 
 char __cdecl GetTwoOperands(OperandStack *dataStack, Operand *data1, Operand *data2)
 {
-    GetOperand(dataStack, data2);
-    GetOperand(dataStack, data1);
-    return 1;
+    return GetOperand(dataStack, data2) && GetOperand(dataStack, data1);
 }
 
 char __cdecl GetOperandList(OperandStack *dataStack, OperandList *list)
@@ -664,7 +709,9 @@ char __cdecl GetOperandList(OperandStack *dataStack, OperandList *list)
 #ifdef KISAK_MP
 BOOL __cdecl CG_IsIntermission(int localClientNum)
 {
-    return CG_GetLocalClientGlobals(localClientNum)->nextSnap->ps.pm_type == PM_INTERMISSION;
+    const cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    return cgameGlob && cgameGlob->nextSnap
+        && cgameGlob->nextSnap->ps.pm_type == PM_INTERMISSION;
 }
 
 void __cdecl GetIsIntermission(int localClientNum, Operand *result)
@@ -702,7 +749,7 @@ void __cdecl RunOp(int localClientNum, OperatorStack *opStack, OperandStack *dat
     op = opStack->stack[--opStack->numOperators];
     opStack->stack[opStack->numOperators] = OP_NOOP;
     if (uiscript_debug->current.integer > 1)
-        Com_Printf(CON_CHANNEL_UI, "evaluating %s\n", g_expOperatorNames[op]);
+        Com_Printf(CON_CHANNEL_UI, "evaluating %s\n", UI_GetExpressionOperatorName(op));
     switch (op)
     {
     case OP_NOOP:
@@ -746,8 +793,8 @@ void __cdecl RunOp(int localClientNum, OperatorStack *opStack, OperandStack *dat
             return;
         if (dataStack->numOperandLists >= 1)
         {
-            GetOperand(dataStack, &data1);
-            RunLogicOp(localClientNum, op, dataStack, data1, data2, g_expOperatorNames[op]);
+            if (GetOperand(dataStack, &data1))
+                RunLogicOp(localClientNum, op, dataStack, data1, data2, g_expOperatorNames[op]);
         }
         else
         {
@@ -817,6 +864,39 @@ void __cdecl RunOp(int localClientNum, OperatorStack *opStack, OperandStack *dat
         MaxValue(&list1, &operandResult);
         AddOperandToStack(dataStack, &operandResult);
         return;
+    case T4_UI_OP_ISSQUADLEADER:
+    {
+        if (!UI_IsT4ExpressionExtension(static_cast<int>(op)))
+            return;
+        // The original WaW Xbox SP evaluator returns false for this operator.
+        operandResult = {};
+        operandResult.dataType = VAL_INT;
+        operandResult.internals.intVal = 0;
+        AddOperandToStack(dataStack, &operandResult);
+        return;
+    }
+    case T4_UI_OP_ISARTILLERY:
+    {
+#ifdef KISAK_MP
+        if (!UI_IsT4ExpressionExtension(static_cast<int>(op))
+            || localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
+            return;
+
+        // WaW's original evaluator tests predictedPlayerState.cursorHintString
+        // with this exact bit rule: (value & 3) < 2.
+        const cg_s *cgame = CG_GetLocalClientGlobals(localClientNum);
+        if (!cgame)
+            return;
+        const uint32_t hintString = static_cast<uint32_t>(cgame->predictedPlayerState.cursorHintString);
+        operandResult = {};
+        operandResult.dataType = VAL_INT;
+        operandResult.internals.intVal = (hintString & 3u) < 2u;
+        AddOperandToStack(dataStack, &operandResult);
+#else
+        (void)localClientNum;
+#endif
+        return;
+    }
     case OP_MILLISECONDS:
         GetMilliseconds(&operandResult);
         AddOperandToStack(dataStack, &operandResult);
@@ -1001,7 +1081,7 @@ void __cdecl RunOp(int localClientNum, OperatorStack *opStack, OperandStack *dat
     case OP_TOSTRING:
         GetOperand(dataStack, &data1);
         operandResult.dataType = VAL_STRING;
-        operandResult.internals.intVal = (int)GetSourceString(data1);
+        operandResult.internals.string = GetSourceString(data1);
         AddOperandToStack(dataStack, &operandResult);
         return;
     case OP_TOFLOAT:
@@ -1058,6 +1138,18 @@ void __cdecl RunOp(int localClientNum, OperatorStack *opStack, OperandStack *dat
         AddOperandToStack(dataStack, &operandResult);
         return;
 #ifdef KISAK_MP
+    case OP_T4_ISSPLITSCREEN:
+        operandResult.dataType = VAL_INT;
+        operandResult.internals.intVal = CL_GetLocalClientActiveCount() > 1;
+        AddOperandToStack(dataStack, &operandResult);
+        return;
+    case OP_T4_ISSPLITSCREENHOST:
+        // T4's objective HUD chooses one local view as the splitscreen host
+        // for shared elements. Local client zero is the primary split view.
+        operandResult.dataType = VAL_INT;
+        operandResult.internals.intVal = localClientNum == 0;
+        AddOperandToStack(dataStack, &operandResult);
+        return;
     case OP_ISINTERMISSION:
         GetIsIntermission(localClientNum, &operandResult);
         AddOperandToStack(dataStack, &operandResult);
@@ -1089,11 +1181,11 @@ void __cdecl GetDvarStringValue(Operand *source, Operand *result)
                 VariantString = CopyDvarString(dvar->current.string);
             else
                 VariantString = (char *)Dvar_GetVariantString(source->internals.string);
-            result->internals.intVal = (int)VariantString;
+            result->internals.string = VariantString;
         }
         else
         {
-            result->internals.intVal = (int)"";
+            result->internals.string = "";
         }
         if (uiscript_debug->current.integer)
             Com_Printf(CON_CHANNEL_UI, "dvarstring( %s ) = %s\n", source->internals.string, result->internals.string);
@@ -1103,7 +1195,7 @@ void __cdecl GetDvarStringValue(Operand *source, Operand *result)
         NameForValueType = GetNameForValueType(source->dataType);
         Com_PrintError(CON_CHANNEL_UI, "Error: Must use a string as the name of a dvar, not a %s\n", NameForValueType);
         result->dataType = VAL_STRING;
-        result->internals.intVal = (int)"";
+        result->internals.string = "";
     }
 }
 
@@ -1455,7 +1547,7 @@ void __cdecl GetPlayerField(int localClientNum, Operand *source, Operand *result
             else
             {
                 result->dataType = VAL_STRING;
-                result->internals.intVal = (int)CG_GetPlayerOpposingTeamName(localClientNum);
+                result->internals.string = CG_GetPlayerOpposingTeamName(localClientNum);
                 if (uiscript_debug->current.integer)
                     Com_Printf(CON_CHANNEL_UI, "player( %s ) = %s\n", source->internals.string, result->internals.string);
             }
@@ -1463,7 +1555,7 @@ void __cdecl GetPlayerField(int localClientNum, Operand *source, Operand *result
         else
         {
             result->dataType = VAL_STRING;
-            result->internals.intVal = (int)CG_GetPlayerTeamName(localClientNum);
+            result->internals.string = CG_GetPlayerTeamName(localClientNum);
             if (uiscript_debug->current.integer)
                 Com_Printf(CON_CHANNEL_UI, "player( %s ) = %s\n", source->internals.string, result->internals.string);
         }
@@ -1473,7 +1565,7 @@ void __cdecl GetPlayerField(int localClientNum, Operand *source, Operand *result
         NameForValueType = GetNameForValueType(source->dataType);
         Com_PrintError(CON_CHANNEL_UI, "Error: Must use a string as the name of a player field, not a %s\n", NameForValueType);
         result->dataType = VAL_STRING;
-        result->internals.intVal = (int)"";
+        result->internals.string = "";
     }
 }
 
@@ -1527,7 +1619,7 @@ void __cdecl GetFieldForTeam(int localClientNum, team_t team, Operand *fieldName
             else
             {
                 result->dataType = VAL_STRING;
-                result->internals.intVal = (int)CG_GetTeamName(team);
+                result->internals.string = CG_GetTeamName(team);
                 if (uiscript_debug->current.integer)
                     Com_Printf(CON_CHANNEL_UI, "team(%i)( %s ) = %s\n", team, fieldName->internals.string, result->internals.string);
             }
@@ -1549,7 +1641,7 @@ void __cdecl GetFieldForTeam(int localClientNum, team_t team, Operand *fieldName
         NameForValueType = GetNameForValueType(fieldName->dataType);
         Com_PrintError(CON_CHANNEL_UI, "Error: Must use a string as the name of a team parameter, not a %s\n", NameForValueType);
         result->dataType = VAL_STRING;
-        result->internals.intVal = (int)"";
+        result->internals.string = "";
     }
 }
 
@@ -1822,14 +1914,14 @@ void __cdecl GetKeyBinding(int localClientNum, Operand *fieldName, Operand *resu
     {
         UI_GetKeyBindingLocalizedStringSingle(localClientNum, fieldName->internals.string, resultString);
         result->dataType = VAL_STRING;
-        result->internals.intVal = (int)resultString;
+        result->internals.string = resultString;
     }
     else
     {
         NameForValueType = GetNameForValueType(fieldName->dataType);
         Com_PrintError(CON_CHANNEL_UI, "Error: Must use a string as KeyBinding() parameter, not a %s\n", NameForValueType);
         result->dataType = VAL_STRING;
-        result->internals.intVal = (int)"";
+        result->internals.string = "";
     }
 }
 
@@ -2112,7 +2204,7 @@ void __cdecl SecondsToTimeDisplay(int localClientNum, Operand *source, Operand *
         v3 % 1440 / 60,
         v3 % 60);
     result->dataType = VAL_STRING;
-    result->internals.intVal = (int)resultString_0;
+    result->internals.string = resultString_0;
     if (uiscript_debug->current.integer)
         Com_Printf(CON_CHANNEL_UI, "secondsToTime() = %s\n", resultString_0);
 }
@@ -2122,7 +2214,7 @@ void __cdecl SecondsToCountdownDisplay(int localClientNum, int seconds, Operand 
     static char resultString_1[128];
 
     result->dataType = VAL_STRING;
-    result->internals.intVal = (int)resultString_1;
+    result->internals.string = resultString_1;
     if (seconds >= 0)
     {
         _snprintf(resultString_1, 0x80u, "%2i:%02i", seconds / 60, seconds % 60);
@@ -2131,7 +2223,7 @@ void __cdecl SecondsToCountdownDisplay(int localClientNum, int seconds, Operand 
     }
     else
     {
-        result->internals.intVal = (int)"";
+        result->internals.string = "";
     }
 }
 
@@ -2146,6 +2238,7 @@ void __cdecl GetTimeLeft(int localClientNum, Operand *result)
     {
         result->dataType = VAL_INT;
         result->internals.intVal = 0;
+        return;
     }
     cgs = CG_GetLocalClientStaticGlobals(localClientNum);
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
@@ -2176,17 +2269,17 @@ void __cdecl GetGametypeObjective(int localClientNum, Operand *result)
                 "%s\n\t(localClientNum) = %i",
                 "(localClientNum == 0)",
                 localClientNum);
-        result->internals.intVal = (int)CG_GetGametypeDescription(localClientNum);
-        if (!result->internals.intVal)
-            result->internals.intVal = (int)"";
+        result->internals.string = CG_GetGametypeDescription(localClientNum);
+        if (!result->internals.string)
+            result->internals.string = "";
     }
     else
     {
-        result->internals.intVal = (int)"";
+        result->internals.string = "";
     }
 #elif KISAK_SP
     result->dataType = VAL_STRING;
-    result->internals.intVal = (int)"";
+    result->internals.string = "";
 #endif
 }
 
@@ -2200,22 +2293,22 @@ void __cdecl GetGametypeName(int localClientNum, Operand *result)
     if (CL_GetLocalClientConnectionState(localClientNum) >= CA_LOADING)
     {
         cgs = CG_GetLocalClientStaticGlobals(localClientNum);
-        result->internals.intVal = (int)UI_GetGameTypeDisplayName(cgs->gametype);
+        result->internals.string = UI_GetGameTypeDisplayName(cgs->gametype);
     }
     else if (g_gametype)
     {
-        result->internals.intVal = (int)UI_GetGameTypeDisplayName(g_gametype->current.string);
+        result->internals.string = UI_GetGameTypeDisplayName(g_gametype->current.string);
     }
     else
     {
-        result->internals.intVal = (int)"";
+        result->internals.string = "";
     }
-    if (!result->internals.intVal)
-        result->internals.intVal = (int)"";
+    if (!result->internals.string)
+        result->internals.string = "";
 
 #elif KISAK_SP
     result->dataType = VAL_STRING;
-    result->internals.intVal = (int)"";
+    result->internals.string = "";
 #endif
 }
 
@@ -2227,15 +2320,15 @@ void __cdecl GetGametypeInternal(int localClientNum, Operand *result)
     result->dataType = VAL_STRING;
 
     if (CL_GetLocalClientConnectionState(localClientNum) >= CA_LOADING)
-        result->internals.intVal = (int)cgs->gametype;
+        result->internals.string = cgs->gametype;
     else
-        result->internals.intVal = g_gametype->current.integer;
-    if (!result->internals.intVal)
-        result->internals.intVal = (int)"";
+        result->internals.string = g_gametype->current.string;
+    if (!result->internals.string)
+        result->internals.string = "";
 
 #elif KISAK_SP
     result->dataType = VAL_STRING;
-    result->internals.intVal = (int)"";
+    result->internals.string = "";
 #endif
 }
 
@@ -2308,10 +2401,10 @@ void __cdecl RunCommaOp(int localClientNum, OperandStack *dataStack, OperandList
         operand = 0;
         for (list1Operand = 0; list1Operand < list1->operandCount; ++list1Operand)
         {
-            v4.intVal = (int)list1->operands[list1Operand].internals;
+            v4 = list1->operands[list1Operand].internals;
             finalList[operand].dataType = list1->operands[list1Operand].dataType;
             finalList[operand].internals = v4;
-            if (finalList[operand].dataType == VAL_STRING && !finalList[operand].internals.intVal)
+            if (finalList[operand].dataType == VAL_STRING && !finalList[operand].internals.string)
                 MyAssertHandler(
                     ".\\ui\\ui_expressions.cpp",
                     1637,
@@ -2322,10 +2415,10 @@ void __cdecl RunCommaOp(int localClientNum, OperandStack *dataStack, OperandList
         }
         for (list2Operand = 0; list2Operand < list2->operandCount; ++list2Operand)
         {
-            v5.intVal = (int)list2->operands[list2Operand].internals;
+            v5 = list2->operands[list2Operand].internals;
             finalList[operand].dataType = list2->operands[list2Operand].dataType;
             finalList[operand].internals = v5;
-            if (finalList[operand].dataType == VAL_STRING && !finalList[operand].internals.intVal)
+            if (finalList[operand].dataType == VAL_STRING && !finalList[operand].internals.string)
                 MyAssertHandler(
                     ".\\ui\\ui_expressions.cpp",
                     1643,
@@ -2372,7 +2465,7 @@ void __cdecl TableLookup(int localClientNum, OperandList *list, Operand *operand
             intVal = GetSourceInt(&list->operands[3]).intVal;
             v8 = GetSourceString(list->operands[2]);
             v4.intVal = GetSourceInt(&list->operands[1]).intVal;
-            operandResult->internals.intVal = (int)StringTable_Lookup(table, v4.intVal, v8, intVal);
+            operandResult->internals.string = StringTable_Lookup(table, v4.intVal, v8, intVal);
             if (uiscript_debug->current.integer)
             {
                 string = operandResult->internals.string;
@@ -2390,13 +2483,13 @@ void __cdecl TableLookup(int localClientNum, OperandList *list, Operand *operand
                 "UI Expression Error: Expected 4 params to function StringTableLookup, found %i\n",
                 list->operandCount);
             operandResult->dataType = VAL_STRING;
-            operandResult->internals.intVal = (int)"";
+            operandResult->internals.string = "";
         }
     }
     else
     {
         operandResult->dataType = VAL_STRING;
-        operandResult->internals.intVal = (int)"";
+        operandResult->internals.string = "";
     }
 }
 
@@ -2518,9 +2611,9 @@ void __cdecl LocalizeString(OperandList *list, Operand *operandResult)
     }
     string[stringLen] = 0;
     operandResult->dataType = VAL_STRING;
-    operandResult->internals.intVal = (int)SEH_LocalizeTextMessage(string, "ui string", LOCMSG_NOERR);
-    if (!operandResult->internals.intVal)
-        operandResult->internals.intVal = (int)"";
+    operandResult->internals.string = SEH_LocalizeTextMessage(string, "ui string", LOCMSG_NOERR);
+    if (!operandResult->internals.string)
+        operandResult->internals.string = "";
 }
 
 void __cdecl LocalizationError(const char *errorMessage)
@@ -2575,8 +2668,10 @@ void __cdecl RunHigherPriorityOperators(
     while (opNum >= 0 && opStack->numOperators)
     {
         opNum = opStack->numOperators - 1;
-        if ((s_operatorPrecedence[opStack->stack[opNum]] >= s_operatorPrecedence[op]
-            || s_operatorPrecedence[opStack->stack[opNum]] == 5 && op != OP_RIGHTPAREN)
+        const int stackedPrecedence = UI_GetExpressionOperatorPrecedence(opStack->stack[opNum]);
+        const int incomingPrecedence = UI_GetExpressionOperatorPrecedence(op);
+        if ((stackedPrecedence >= incomingPrecedence
+            || stackedPrecedence == 5 && op != OP_RIGHTPAREN)
             && (IsOpAssociative(op) || opStack->stack[opNum] != op))
         {
             break;
@@ -2645,12 +2740,20 @@ Operand *__cdecl EvaluateExpression(int localClientNum, const statement_s *state
     OperandStack dst; // [esp+FCh] [ebp-13C0h] BYREF
     int i; // [esp+14B8h] [ebp-4h]
 
+    if (!statement || !result || statement->numEntries <= 0 || !statement->entries)
+        return nullptr;
+
     g_releaseBuildStatement = statement;
     memset((uint8_t *)&dst, 0, sizeof(dst));
     opStack.numOperators = 0;
     for (i = 0; i < statement->numEntries; ++i)
     {
         v4 = statement->entries[i];
+        if (!v4)
+        {
+            UI_LogExpressionErrorContext("missing expression entry");
+            return nullptr;
+        }
         if (v4->type == 1)
         {
             if (dst.numOperandLists == 60)
@@ -2662,6 +2765,14 @@ Operand *__cdecl EvaluateExpression(int localClientNum, const statement_s *state
         }
         else if (!v4->type)
         {
+            if (v4->data.op < OP_NOOP
+                || (v4->data.op >= NUM_OPERATORS
+                    && !UI_IsT4ExpressionExtension(static_cast<int>(v4->data.op))))
+            {
+                UI_LogExpressionErrorContext("unsupported operator");
+                Com_PrintError(CON_CHANNEL_UI, "Invalid expression operator %d\n", static_cast<int>(v4->data.op));
+                return nullptr;
+            }
             if (v4->data.op != OP_LEFTPAREN)
                 RunHigherPriorityOperators(localClientNum, v4->data.op, &opStack, &dst);
             if (opStack.numOperators == 60)

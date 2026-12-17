@@ -7,10 +7,9 @@
 
 void __cdecl FX_Restore(int32_t clientIndex, MemoryFile *memFile)
 {
-    int32_t v2; // [esp+0h] [ebp-201Ch] BYREF
+    uintptr_t savedBase; // [esp+0h] [ebp-201Ch] BYREF
     FxEffectDefTable table; // [esp+4h] [ebp-2018h] BYREF
-    int32_t v4; // [esp+200Ch] [ebp-10h]
-    int32_t relocationDistance; // [esp+2010h] [ebp-Ch]
+    intptr_t relocationDistance; // [esp+2010h] [ebp-Ch]
     void *p; // [esp+2014h] [ebp-8h]
     FxSystemBuffers *systemBuffers; // [esp+2018h] [ebp-4h]
 
@@ -27,10 +26,9 @@ void __cdecl FX_Restore(int32_t clientIndex, MemoryFile *memFile)
     FX_LinkSystemBuffers((FxSystem *)p, systemBuffers);
     MemFile_ReadData(memFile, 291968, (uint8_t *)systemBuffers);
     FX_FixupEffectDefHandles((FxSystem *)p, &table);
-    MemFile_ReadData(memFile, 4, (uint8_t *)&v2);
-    v4 = v2;
-    relocationDistance = (int)p - v2;
-    FX_RelocateSystem((FxSystem *)p, (int)p - v2);
+    MemFile_ReadData(memFile, (uint32_t)sizeof(savedBase), (uint8_t *)&savedBase);
+    relocationDistance = (intptr_t)p - (intptr_t)savedBase;
+    FX_RelocateSystem((FxSystem *)p, relocationDistance);
     FX_RestorePhysicsData((FxSystem *)p, memFile);
     *((_BYTE *)p + 2526) = 0;
 }
@@ -39,7 +37,7 @@ void __cdecl FX_RestoreEffectDefTable(MemoryFile *memFile, FxEffectDefTable *tab
 {
     uint32_t p; // [esp+0h] [ebp-10h] BYREF
     const FxEffectDef *effectDef; // [esp+4h] [ebp-Ch]
-    uint32_t key; // [esp+8h] [ebp-8h]
+    uintptr_t key; // [esp+8h] [ebp-8h]
     const char *effectDefName; // [esp+Ch] [ebp-4h]
 
     table->count = 0;
@@ -48,14 +46,14 @@ void __cdecl FX_RestoreEffectDefTable(MemoryFile *memFile, FxEffectDefTable *tab
         effectDefName = MemFile_ReadCString(memFile);
         if (!*effectDefName)
             break;
-        MemFile_ReadData(memFile, 4, (uint8_t *)&p);
+        MemFile_ReadData(memFile, (uint32_t)sizeof(p), (uint8_t *)&p);
         key = p;
         effectDef = FX_Register((char *)effectDefName);
         FX_AddEffectDefTableEntry(table, key, effectDef);
     }
 }
 
-void __cdecl FX_AddEffectDefTableEntry(FxEffectDefTable *table, uint32_t key, const FxEffectDef *effectDef)
+void __cdecl FX_AddEffectDefTableEntry(FxEffectDefTable *table, uintptr_t key, const FxEffectDef *effectDef)
 {
     if (!table)
         MyAssertHandler(".\\EffectsCore\\fx_archive.cpp", 47, 0, "%s", "table");
@@ -86,7 +84,7 @@ void __cdecl FX_FixupEffectDefHandles(FxSystem *system, FxEffectDefTable *table)
     for (activeIndex = system->firstActiveEffect; activeIndex != system->firstNewEffect; ++activeIndex)
     {
         effect = FX_EffectFromHandle(system, system->allEffectHandles[activeIndex & 0x3FF]);
-        effectDef = FX_FindEffectDefInTable(table, (uint32_t)effect->def);
+        effectDef = FX_FindEffectDefInTable(table, (uintptr_t)effect->def);
         if (!effectDef)
             MyAssertHandler(".\\EffectsCore\\fx_archive.cpp", 139, 0, "%s", "effectDef");
         effect->def = effectDef;
@@ -95,26 +93,13 @@ void __cdecl FX_FixupEffectDefHandles(FxSystem *system, FxEffectDefTable *table)
 
 FxEffect *__cdecl FX_EffectFromHandle(FxSystem *system, uint16_t handle)
 {
-    const char *v2; // eax
-
-    if (!system)
-        MyAssertHandler("c:\\trees\\cod3\\src\\effectscore\\fx_system.h", 256, 0, "%s", "system");
-    if (handle >= 0x8000u || handle % 0x20u)
-    {
-        v2 = va("%p %i", system->effects, handle);
-        MyAssertHandler(
-            "c:\\trees\\cod3\\src\\effectscore\\fx_system.h",
-            257,
-            0,
-            "%s\n\t%s",
-            "handle < FX_EFFECT_LIMIT * sizeof( FxEffect ) / FxEffect::HANDLE_SCALE && handle % (sizeof( FxEffect ) / FxEffect:"
-            ":HANDLE_SCALE) == 0",
-            v2);
-    }
-    return (FxEffect *)((char *)system->effects + 4 * handle);
+    using Handle = fx::EffectHandle<FX_EFFECT_LIMIT>;
+    iassert(system);
+    vassert(Handle::Contains(handle), "%p %u", system->effects, handle);
+    return &system->effects[Handle::Index(handle)];
 }
 
-const FxEffectDef *__cdecl FX_FindEffectDefInTable(const FxEffectDefTable *table, uint32_t key)
+const FxEffectDef *__cdecl FX_FindEffectDefInTable(const FxEffectDefTable *table, uintptr_t key)
 {
     int32_t index; // [esp+0h] [ebp-4h]
 
@@ -152,7 +137,7 @@ void __cdecl FX_RestorePhysicsData(FxSystem *system, MemoryFile *memFile)
             elemHandleNext = elem->item.nextElemHandleInEffect;
             if (elemDef->elemType == 5 && (elemDef->flags & 0x8000000) != 0)
             {
-                elem->item.physObjId = (int)Phys_ObjLoad(PHYS_WORLD_FX, memFile);
+                elem->item.physObjId = reinterpret_cast<uintptr_t>(Phys_ObjLoad(PHYS_WORLD_FX, memFile));
                 visuals = FX_GetElemVisuals(
                     elemDef,
                     (296 * elem->item.sequence + elem->item.msecBegin + (uint32_t)effect->randomSeed) % 0x1DF).model;
@@ -204,7 +189,7 @@ void __cdecl FX_Save(int32_t clientIndex, MemoryFile *memFile)
     v3 = MemFile_GetUsedSize(memFile);
     // ProfMem_End(v3);
     p = system;
-    MemFile_WriteData(memFile, 4, &p);
+    MemFile_WriteData(memFile, (uint32_t)sizeof(p), &p);
     FX_SavePhysicsData(system, memFile);
     system->isArchiving = 0;
 }
@@ -224,7 +209,7 @@ void __cdecl FX_SaveEffectDefTableEntry_FileLoadObj(const FxEffectDef* effectDef
 
     MemFile_WriteCString(data, (char*)effectDef->name);
     p = effectDef;
-    MemFile_WriteData(data, 4, &p);
+    MemFile_WriteData(data, (uint32_t)sizeof(p), &p);
 }
 
 void __cdecl FX_SaveEffectDefTable_LoadObj(MemoryFile* memFile)

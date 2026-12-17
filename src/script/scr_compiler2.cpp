@@ -1,3 +1,4 @@
+#include "scr_bytecode.hpp"
 // adapted from: https://github.com/voron00/CoD2rev_Server/blob/41e33ed97d0339ac631772f25eee3910ddef87e5/src/script/scr_compiler.cpp
 // (GPL v3.0) (Thanks)
 
@@ -13,8 +14,191 @@
 #include "scr_animtree.h"
 #include "scr_parsetree.h"
 #include "scr_yacc.h"
+#include <game_mp/iw3_campaign_coop.h>
 
 #include <universal/profile.h>
+#include <algorithm>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace
+{
+bool traceIW3HelicopterCompiler = false;
+bool traceIW3HelicopterTargetAssignment = false;
+bool traceIW3BotScriptCompiler = false;
+uint64_t traceIW3HelicopterStatementCount = 0;
+uint32_t traceIW3BotActiveThread = 0;
+uint64_t traceIW3BotStatementCount = 0;
+uint64_t traceIW3BotLocalStatementCount = 0;
+
+struct CompileDiagnosticRecord
+{
+	std::string kind;
+	std::string symbol;
+	std::string script;
+	std::string lineText;
+	std::string reason;
+	uint32_t line = 0;
+	uint32_t column = 0;
+	uint32_t sourcePos = 0;
+};
+
+struct PendingCompileDiagnostic
+{
+	CompileDiagnosticRecord record;
+	const char *referenceCodePos = nullptr;
+	std::string resolverHint;
+};
+
+bool s_compileDiagnosticsActive = false;
+std::string s_compileDiagnosticsProvider;
+std::vector<CompileDiagnosticRecord> s_compileDiagnosticRecords;
+std::unordered_map<const char *, PendingCompileDiagnostic> s_pendingCompileDiagnostics;
+const char *s_compileDiagnosticContext = nullptr;
+std::string s_compileDiagnosticResolverHint;
+bool s_emittingNativeFunctionPointerReference = false;
+
+uint32_t Scr_GetScriptCallNameId(sval_u call)
+{
+	if (call.node[0].type != ENUM_script_call)
+		return 0;
+	call = call.node[1];
+	if (call.node[0].type != ENUM_function)
+		return 0;
+	call = call.node[1];
+	if (call.node[0].type != ENUM_local_function)
+		return 0;
+	return call.node[1].idValue;
+}
+
+CompileDiagnosticRecord MakeCompileDiagnosticRecord(const char *kind, const char *symbol, uint32_t sourcePos)
+{
+	CompileDiagnosticRecord record;
+	record.kind = kind ? kind : "unknown";
+	record.symbol = symbol ? symbol : "<unknown>";
+	record.script = scrParserPub.scriptfilename ? scrParserPub.scriptfilename : "<unknown script>";
+	record.sourcePos = sourcePos;
+	if (scrParserPub.sourceBuf)
+	{
+		char lineText[1028]{};
+		int column = 0;
+		record.line = Scr_GetLineInfo(scrParserPub.sourceBuf, sourcePos, &column, lineText) + 1;
+		record.column = static_cast<uint32_t>(column + 1);
+		record.lineText = lineText;
+	}
+	return record;
+}
+
+void AddCompileDiagnosticRecord(CompileDiagnosticRecord record)
+{
+	for (const CompileDiagnosticRecord &previous : s_compileDiagnosticRecords)
+	{
+		if (previous.kind == record.kind && previous.symbol == record.symbol
+			&& previous.script == record.script && previous.sourcePos == record.sourcePos)
+			return;
+	}
+	s_compileDiagnosticRecords.push_back(std::move(record));
+}
+}
+
+void Scr_BeginCompileDiagnostics(bool enabled, const char *provider)
+{
+	s_compileDiagnosticsActive = enabled;
+	s_compileDiagnosticsProvider = provider ? provider : "unknown provider";
+	s_compileDiagnosticRecords.clear();
+	s_pendingCompileDiagnostics.clear();
+	s_compileDiagnosticContext = nullptr;
+	s_compileDiagnosticResolverHint.clear();
+	if (enabled)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+			"SCRIPT_DIAGNOSTICS_BEGIN provider=%s mode=compile-only\n",
+			s_compileDiagnosticsProvider.c_str());
+}
+
+bool Scr_CompileDiagnosticsActive()
+{
+	return s_compileDiagnosticsActive;
+}
+
+void Scr_RecordCompileDiagnostic(const char *kind, const char *symbol, uint32_t sourcePos)
+{
+	if (!s_compileDiagnosticsActive || !kind || !symbol)
+		return;
+
+	CompileDiagnosticRecord record = MakeCompileDiagnosticRecord(kind, symbol, sourcePos);
+	record.reason = "native callback resolver miss";
+	AddCompileDiagnosticRecord(std::move(record));
+}
+
+void Scr_AddPendingCompileDiagnostic(const char *kind, const char *symbol, uint32_t sourcePos,
+	const char *referenceCodePos, const char *resolverHint)
+{
+	if (!s_compileDiagnosticsActive || !kind || !symbol || !referenceCodePos)
+		return;
+
+	PendingCompileDiagnostic pending;
+	pending.record = MakeCompileDiagnosticRecord(kind, symbol, sourcePos);
+	pending.referenceCodePos = referenceCodePos;
+	pending.resolverHint = resolverHint ? resolverHint : "";
+	s_pendingCompileDiagnostics[referenceCodePos] = std::move(pending);
+}
+
+bool Scr_FinishPendingCompileDiagnostic(const char *referenceCodePos, bool unresolved, const char *reason)
+{
+	if (!s_compileDiagnosticsActive || !referenceCodePos)
+		return false;
+
+	auto it = s_pendingCompileDiagnostics.find(referenceCodePos);
+	if (it == s_pendingCompileDiagnostics.end())
+		return false;
+
+	if (unresolved)
+	{
+		it->second.record.reason = reason ? reason : "unresolved after script linking";
+		if (!it->second.resolverHint.empty())
+		{
+			it->second.record.reason += "; ";
+			it->second.record.reason += it->second.resolverHint;
+		}
+		AddCompileDiagnosticRecord(std::move(it->second.record));
+	}
+	s_pendingCompileDiagnostics.erase(it);
+	return true;
+}
+
+void Scr_PrintCompileDiagnostics()
+{
+	if (!s_compileDiagnosticsActive)
+		return;
+
+	std::vector<std::string> distinctSymbols;
+	for (const CompileDiagnosticRecord &record : s_compileDiagnosticRecords)
+	{
+		const std::string identity = record.kind + "\n" + record.symbol;
+		if (std::find(distinctSymbols.begin(), distinctSymbols.end(), identity) == distinctSymbols.end())
+			distinctSymbols.push_back(identity);
+	}
+	Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+		"SCRIPT_DIAGNOSTICS_SUMMARY provider=%s distinct_symbols=%zu callsites=%zu\n",
+		s_compileDiagnosticsProvider.c_str(), distinctSymbols.size(), s_compileDiagnosticRecords.size());
+	for (const CompileDiagnosticRecord &record : s_compileDiagnosticRecords)
+	{
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+		"SCRIPT_DIAGNOSTIC kind=%s symbol=%s location=%s:%u:%u source=%s reason=%s\n",
+			record.kind.c_str(), record.symbol.c_str(), record.script.c_str(), record.line, record.column,
+			record.lineText.c_str(), record.reason.c_str());
+	}
+}
+
+void Scr_EndCompileDiagnostics()
+{
+	s_compileDiagnosticsActive = false;
+	s_pendingCompileDiagnostics.clear();
+	s_compileDiagnosticContext = nullptr;
+	s_compileDiagnosticResolverHint.clear();
+}
 
 void EmitStatement(sval_u val, bool lastStatement, uint32_t endSourcePos, scr_block_s *block);
 void EmitOpcode(uint32_t op, int offset, int callType);
@@ -53,11 +237,13 @@ enum
 	FUNC_SCOPE_FAR
 };
 
+//SCRIPT_DEBUGGER_BUILTIN_TYPES_BEGIN
 enum scr_builtin_type_t
 {
 	BUILTIN_ANY = 0x0,
 	BUILTIN_DEVELOPER_ONLY = 0x1,
 };
+//SCRIPT_DEBUGGER_BUILTIN_TYPES_END
 
 enum : __int32
 {
@@ -70,7 +256,13 @@ enum : __int32
 void EmitPreAssignmentPos()
 {
 	if (scrVarPub.developer && scrCompilePub.developer_statement != 3)
+	{
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target assignment-position begin opcode=%p\n", scrCompilePub.opcodePos);
 		Scr_AddAssignmentPos((char*)scrCompilePub.opcodePos);
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target assignment-position complete\n");
+	}
 }
 
 void EmitAssignmentPos()
@@ -101,6 +293,7 @@ int CompareCaseInfo(const void *elem1, const void *elem2)
 GetExpressionCount
 ============
 */
+//SCRIPT_DEBUGGER_COUNT_BEGIN
 int GetExpressionCount(sval_u exprlist)
 {
 	sval_u *node;
@@ -113,6 +306,7 @@ int GetExpressionCount(sval_u exprlist)
 
 	return expr_count;
 }
+//SCRIPT_DEBUGGER_COUNT_END
 
 /*
 ============
@@ -201,6 +395,7 @@ void Scr_CalcLocalVarsArrayPrimitiveExpressionRef(sval_u expr, scr_block_s *bloc
 Scr_GetUncacheType
 ============
 */
+//SCRIPT_DEBUGGER_UNCACHE_TYPE_BEGIN
 int Scr_GetUncacheType(int type)
 {
 	if (type == VAR_CODEPOS)
@@ -211,12 +406,14 @@ int Scr_GetUncacheType(int type)
 	iassert(type == VAR_DEVELOPER_CODEPOS);
 	return BUILTIN_DEVELOPER_ONLY;
 }
+//SCRIPT_DEBUGGER_UNCACHE_TYPE_END
 
 /*
 ============
 Scr_GetCacheType
 ============
 */
+//SCRIPT_DEBUGGER_CACHE_TYPE_BEGIN
 int Scr_GetCacheType(int type)
 {
 	if (type == BUILTIN_ANY)
@@ -227,6 +424,7 @@ int Scr_GetCacheType(int type)
 	iassert(type == BUILTIN_DEVELOPER_ONLY);
 	return VAR_DEVELOPER_CODEPOS;
 }
+//SCRIPT_DEBUGGER_CACHE_TYPE_END
 
 /*
 ============
@@ -608,7 +806,7 @@ void EmitCaseStatementInfo(uint32_t name, sval_u sourcePos)
 	}
 
 	//newCaseStatement = (CaseStatementInfo *)Hunk_AllocateTempMemoryHighInternal(sizeof(*newCaseStatement));
-	newCaseStatement = (CaseStatementInfo *)Hunk_AllocateTempMemoryHigh(16, "EmitCaseStatementInfo");
+	newCaseStatement = (CaseStatementInfo *)Hunk_AllocateTempMemoryHigh(sizeof(CaseStatementInfo), "EmitCaseStatementInfo");
 
 	newCaseStatement->name = name;
 	newCaseStatement->codePos = (char *)TempMalloc(0);
@@ -697,7 +895,7 @@ void Scr_BeginDevScript(int *type, char **savedPos)
 	*type = BUILTIN_DEVELOPER_ONLY;
 }
 
-int __cdecl AddFunction(int func, const char *name)
+int __cdecl AddFunction(uintptr_t func, const char *name)
 {
 	int i; // [esp+0h] [ebp-4h]
 
@@ -736,7 +934,7 @@ void Scr_CopyBlock(scr_block_s *from, scr_block_s **to)
 	if (*to == NULL)
 	{
 		//*to = (scr_block_s *)Hunk_AllocateTempMemoryHighInternal(sizeof(**to));
-		*to = (scr_block_s*)Hunk_AllocateTempMemoryHigh(536, "Scr_CopyBlock");
+		*to = (scr_block_s*)Hunk_AllocateTempMemoryHigh(sizeof(scr_block_s), "Scr_CopyBlock");
 	}
 
 	**to = *from;
@@ -780,8 +978,12 @@ EmitByte
 */
 void EmitByte(byte value)
 {
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target EmitByte begin value=%u code=%p\n", value, scrCompileGlob.codePos);
 	scrCompileGlob.codePos = (byte *)TempMalloc(sizeof(byte));
 	*(byte *)scrCompileGlob.codePos = value;
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target EmitByte complete code=%p\n", scrCompileGlob.codePos);
 }
 
 /*
@@ -904,9 +1106,7 @@ void Scr_TransferBlock(scr_block_s *from, scr_block_s *to)
 
 		while (j > i)
 		{
-			//to->localVars[j] = *(scr_localVar_t *)&to->localVarsInitBits[sizeof(scr_localVar_t) * j + sizeof(uint32_t)];
-			to->localVars[j].name = *(uint32_t*)&to->localVarsInitBits[8 * j];
-			to->localVars[j].sourcePos = *(uint32_t*)&to->localVarsInitBits[8 * j + 4];
+			to->localVars[j] = to->localVars[j - 1];
 			j--;
 		}
 
@@ -970,9 +1170,7 @@ void Scr_MergeChildBlocks(scr_block_s **childBlocks, int childCount, scr_block_s
 
 			while (j > i)
 			{
-				//childBlock->localVars[j] = *(scr_localVar_t *)&childBlock->localVarsInitBits[sizeof(scr_localVar_t) * j + sizeof(uint32_t)];
-				childBlock->localVars[j].name = *(uint32_t *)&childBlock->localVarsInitBits[8 * j];
-				childBlock->localVars[j].sourcePos = *(uint32_t *)&childBlock->localVarsInitBits[8 * j + 4];
+				childBlock->localVars[j] = childBlock->localVars[j - 1];
 				j--;
 			}
 
@@ -1021,6 +1219,13 @@ void EmitCodepos(const char *pos)
 {
 	scrCompileGlob.codePos = (byte *)TempMallocAlignStrict(sizeof(const char *));
 	*(const char **)scrCompileGlob.codePos = pos;
+}
+
+static void EmitCodeposInteger(uint32_t value)
+{
+	const uintptr_t nativeValue = static_cast<uintptr_t>(value);
+	scrCompileGlob.codePos = (byte *)TempMallocAlignStrict(sizeof(nativeValue));
+	memcpy(scrCompileGlob.codePos, &nativeValue, sizeof(nativeValue));
 }
 
 /*
@@ -1096,8 +1301,9 @@ void EmitCanonicalString(uint32_t stringValue)
 	}
 	else if (scrCompilePub.developer_statement == SCR_DEV_EVALUATE)
 	{
-		*(unsigned short*)scrCompileGlob.codePos = Scr_CompileCanonicalString(stringValue);
-		if (!*scrCompileGlob.codePos)
+		const unsigned short canonicalString = Scr_CompileCanonicalString(stringValue);
+		Scr_WriteBytecodeValue(scrCompileGlob.codePos, canonicalString);
+		if (!canonicalString)
 			CompileError(0, "unknown field");
 	}
 	else
@@ -1107,7 +1313,7 @@ void EmitCanonicalString(uint32_t stringValue)
 			SL_AddRefToString(stringValue);
 		}
 
-		*(unsigned short *)scrCompileGlob.codePos = SL_TransferToCanonicalString(stringValue);
+		Scr_WriteBytecodeValue(scrCompileGlob.codePos, static_cast<unsigned short>(SL_TransferToCanonicalString(stringValue)));
 	}
 }
 
@@ -1118,10 +1324,20 @@ EmitIncludeList
 */
 void EmitIncludeList(sval_u val)
 {
+	int includeCount = 0;
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter include-list begin head=%p\n", val.node[0].node[1].node);
+
 	for (sval_u *node = val.node[0].node[1].node; node; node = node[1].node)
 	{
+		++includeCount;
+		if (traceIW3HelicopterCompiler && (includeCount == 1 || includeCount % 32 == 0))
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter include[%d] node=%p type=%d\n", includeCount, node, node[0].node[0].type);
 		EmitInclude(node[0]);
 	}
+
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter include-list complete count=%d\n", includeCount);
 }
 
 /*
@@ -1411,7 +1627,7 @@ void EmitGetInteger(int value, sval_u sourcePos)
 	}
 	EmitOpcode(OP_GetInteger, 1, 0);
 	AddOpcodePos(sourcePos.stringValue, 1);
-	EmitCodepos((const char*)value);
+	EmitCodeposInteger(static_cast<uint32_t>(value));
 }
 
 /*
@@ -1435,12 +1651,20 @@ Scr_CalcLocalVarsFormalParameterListInternal
 */
 void Scr_CalcLocalVarsFormalParameterListInternal(sval_u *node, scr_block_s *block)
 {
+	uint32_t traceFormalCount = 0;
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local-formal list begin head=%p\n", node);
 	while (1)
 	{
 		node = node[1].node;
+		++traceFormalCount;
+		if (traceIW3BotActiveThread && (traceFormalCount <= 64 || traceFormalCount % 64 == 0))
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local-formal list step[%u] node=%p\n", traceFormalCount, node);
 
 		if (!node)
 		{
+			if (traceIW3BotActiveThread)
+				Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local-formal list complete count=%u\n", traceFormalCount - 1);
 			break;
 		}
 
@@ -1522,6 +1746,8 @@ void EmitOpcode(uint32_t op, int offset, int callType)
 {
 	uint32_t index;
 	int value_count, valueIndex;
+	if (traceIW3HelicopterTargetAssignment && op == OP_CastFieldObject)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target CastFieldObject opcode begin valueCount=%d opcodePos=%p previous=%u dev=%d developer=%d\n", scrCompilePub.value_count, scrCompilePub.opcodePos, scrCompilePub.opcodePos ? *scrCompilePub.opcodePos : 0, scrCompilePub.developer_statement, scrVarPub.developer);
 	
 	if (scrCompilePub.developer_statement == 3)
 	{
@@ -1534,11 +1760,15 @@ void EmitOpcode(uint32_t op, int offset, int callType)
 	{
 		value_count = scrCompilePub.value_count;
 		scrCompilePub.value_count = 0;
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target opcode value flush begin count=%d\n", value_count);
 
 		for (valueIndex = 0; valueIndex < value_count; valueIndex++)
 		{
 			EmitValue(&scrCompileGlob.value_start[valueIndex]);
 		}
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target opcode value flush complete\n");
 	}
 
 	scrCompilePub.allowedBreakpoint = false;
@@ -1731,9 +1961,13 @@ void EmitOpcode(uint32_t op, int offset, int callType)
 		return;
 
 	case OP_CastFieldObject:
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target CastFieldObject optimizer previous=%u\n", *scrCompilePub.opcodePos);
 		if (*scrCompilePub.opcodePos == OP_EvalLocalVariableCached)
 		{
 			*scrCompilePub.opcodePos = OP_EvalLocalVariableObjectCached;
+			if (traceIW3HelicopterTargetAssignment)
+				Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target CastFieldObject optimized local\n");
 			return;
 		}
 
@@ -1744,6 +1978,8 @@ void EmitOpcode(uint32_t op, int offset, int callType)
 
 		*scrCompilePub.opcodePos = OP_EvalLocalVariableObjectCached;
 		EmitByte(index);
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target CastFieldObject optimized local-index\n");
 		return;
 
 	case OP_JumpOnFalse:
@@ -1758,6 +1994,8 @@ void EmitOpcode(uint32_t op, int offset, int callType)
 	}
 
 END:
+	if (traceIW3HelicopterTargetAssignment && op == OP_CastFieldObject)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target CastFieldObject append opcode\n");
 	scrCompileGlob.prevOpcodePos = scrCompilePub.opcodePos;
 	scrCompilePub.opcodePos = (byte *)TempMalloc(sizeof(byte));
 	scrCompileGlob.codePos = scrCompilePub.opcodePos;
@@ -1920,7 +2158,7 @@ void EmitPreFunctionCall(sval_u func_name)
 EmitPostScriptThreadPointer
 ============
 */
-void EmitPostScriptThreadPointer(sval_u expr, int param_count, bool bMethod, sval_u sourcePos, scr_block_s *block)
+void EmitPostScriptThreadPointer(sval_u expr, int param_count, bool bMethod, bool childThread, sval_u sourcePos, scr_block_s *block)
 {
 	EmitExpression(expr, block);
 
@@ -1930,7 +2168,7 @@ void EmitPostScriptThreadPointer(sval_u expr, int param_count, bool bMethod, sva
 		EmitOpcode(OP_ScriptThreadCallPointer, -param_count, CALL_THREAD);
 
 	AddOpcodePos(sourcePos.sourcePosValue, SOURCE_TYPE_BREAKPOINT);
-	EmitCodepos((const char *)param_count);
+	EmitCodeposInteger(static_cast<uint32_t>(param_count) | (childThread ? SCR_CHILD_THREAD_FLAG : 0));
 }
 
 /*
@@ -1943,9 +2181,14 @@ void EmitPostScriptFunctionPointer(sval_u expr, int param_count, bool bMethod, s
 	EmitExpression(expr, block);
 
 	if (bMethod)
+	{
 		EmitOpcode(OP_ScriptMethodCallPointer, -param_count - 2, CALL_FUNCTION);
+	}
 	else
 		EmitOpcode(OP_ScriptFunctionCallPointer, -param_count - 1, CALL_FUNCTION);
+
+	Scr_RegisterScriptFunctionPointerCall(reinterpret_cast<const char *>(scrCompileGlob.codePos),
+		static_cast<uint32_t>(param_count));
 
 	AddOpcodePos(sourcePos.sourcePosValue, SOURCE_TYPE_NONE);
 	AddOpcodePos(nameSourcePos.sourcePosValue, SOURCE_TYPE_BREAKPOINT);
@@ -1958,9 +2201,17 @@ EmitCastFieldObject
 */
 void EmitCastFieldObject(sval_u sourcePos)
 {
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target cast begin source=%u\n", sourcePos.sourcePosValue);
 	EmitOpcode(OP_CastFieldObject, -1, CALL_NONE);
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target cast opcode complete\n");
 	EmitPreAssignmentPos();
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target cast pre-assignment position complete\n");
 	AddOpcodePos(sourcePos.sourcePosValue, SOURCE_TYPE_NONE);
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target cast opcode-position complete\n");
 }
 
 /*
@@ -2335,7 +2586,7 @@ void EmitBoolAndExpression(sval_u expr1, sval_u expr2, sval_u expr1sourcePos, sv
 
 	iassert(offset < 65536);
 
-	*(unsigned short *)pos = offset;
+	Scr_WriteBytecodeValue(const_cast<char *>(pos), static_cast<unsigned short>(offset));
 }
 
 /*
@@ -2367,7 +2618,7 @@ void EmitBoolOrExpression(sval_u expr1, sval_u expr2, sval_u expr1sourcePos, sva
 
 	iassert(offset < 65536);
 
-	*(unsigned short *)pos = offset;
+	Scr_WriteBytecodeValue(const_cast<char *>(pos), static_cast<unsigned short>(offset));
 }
 
 /*
@@ -2688,13 +2939,13 @@ uint32_t SpecifyThreadPosition(uint32_t posId, uint32_t name, uint32_t sourcePos
 	if (pos.type == VAR_UNDEFINED)
 	{
 		pos.type = (Vartype_t)type;
-		pos.u.intValue = 0;
+		pos.u.codePosValue = nullptr;
 
 		SetNewVariableValue(id, &pos);
 		return id;
 	}
 
-	if (pos.u.intValue)
+	if (pos.u.codePosValue)
 		CompileError(sourcePos, "function '%s' already defined in '%s'", SL_ConvertToString(name), scrParserPub.sourceBufferLookup[Scr_GetSourceBuffer(pos.u.codePosValue)].buf);
 	else
 		CompileError(sourcePos, "function '%s' already defined", SL_ConvertToString(name));
@@ -2742,15 +2993,53 @@ void LinkThread(uint32_t threadCountId, VariableValue *pos, bool allowFarCall)
 
 		if (pos->type == VAR_UNDEFINED)
 		{
+			uint16_t builtinFunctionIndex = 0;
+			uint16_t builtinMethodIndex = 0;
+			const bool hasBuiltinFunctionCallback = Scr_TakeBuiltinFunctionCallbackCandidate(
+				value->codePosValue, &builtinFunctionIndex);
+			const bool hasBuiltinMethodCallback = Scr_TakeBuiltinMethodCallbackCandidate(
+				value->codePosValue, &builtinMethodIndex);
+			if (hasBuiltinFunctionCallback || hasBuiltinMethodCallback)
+			{
+				if (hasBuiltinFunctionCallback)
+					Scr_RegisterBuiltinFunctionCallback(value->codePosValue, builtinFunctionIndex);
+				if (hasBuiltinMethodCallback)
+					Scr_RegisterBuiltinMethodCallback(value->codePosValue, builtinMethodIndex);
+				// Keep the callback as an in-program code-position token. The VM
+				// dispatches through the appropriate native table for each opcode.
+				Scr_WriteBytecodeValue(const_cast<char *>(value->codePosValue), value->codePosValue);
+				RemoveVariable(threadCountId, i + 2);
+				continue;
+			}
+			if (Scr_FinishPendingCompileDiagnostic(value->codePosValue, true,
+				"unresolved after script includes and native lookup"))
+			{
+				// The bytecode is deliberately never executed in diagnostic mode.
+				// Leave a null code-position operand so later scripts can still be
+				// linked and reported independently.
+				Scr_WriteBytecodeValue(const_cast<char *>(value->codePosValue), static_cast<const char *>(nullptr));
+				RemoveVariable(threadCountId, i + 2);
+				continue;
+			}
 			CompileError2((char *)value->codePosValue, "unknown function");
 		}
 
-		if (!allowFarCall && *(intptr_t *)value->codePosValue == FUNC_SCOPE_FAR)
+		if (!allowFarCall && Scr_ReadBytecodeValue<intptr_t>(value->codePosValue) == FUNC_SCOPE_FAR)
 		{
+			if (Scr_FinishPendingCompileDiagnostic(value->codePosValue, true,
+				"far script reference is not allowed from this include context"))
+			{
+				Scr_WriteBytecodeValue(const_cast<char *>(value->codePosValue), static_cast<const char *>(nullptr));
+				RemoveVariable(threadCountId, i + 2);
+				continue;
+			}
 			CompileError2((char *)value->codePosValue, "unknown function");
 		}
 
-		*(const char **)value->codePosValue = pos->u.codePosValue;
+		Scr_FinishPendingCompileDiagnostic(value->codePosValue, false, nullptr);
+		Scr_TakeBuiltinMethodCallbackCandidate(value->codePosValue, nullptr);
+		Scr_TakeBuiltinFunctionCallbackCandidate(value->codePosValue, nullptr);
+		Scr_WriteBytecodeValue(const_cast<char *>(value->codePosValue), pos->u.codePosValue);
 		
 		RemoveVariable(threadCountId, i + 2);// free the per-reference position temp
 	}
@@ -2766,9 +3055,10 @@ EmitFunction
 void EmitFunction(sval_u func, sval_u sourcePos)
 {
 	uint32_t threadId, valueId, filename, fileId, posId, countId;
-	int scope;
+	int scope, builtinFunctionIndex = -1;
 	VariableValue value, pos, count;
-	bool bExists;
+	bool bExists, unqualifiedBuiltinReference = false, unresolvedNativeCallback = false;
+	const char *unresolvedCallbackName = nullptr;
 
 	if (scrCompilePub.developer_statement == SCR_DEV_IGNORE)
 	{
@@ -2799,8 +3089,10 @@ void EmitFunction(sval_u func, sval_u sourcePos)
 	{
 		iassert(func.node[0].type == ENUM_far_function);
 		scope = FUNC_SCOPE_FAR;
+		const char *referencedFile = SL_ConvertToString(func.node[1].stringValue);
+		unqualifiedBuiltinReference = !referencedFile || !*referencedFile;
 
-		filename = Scr_CreateCanonicalFilename(SL_ConvertToString(func.node[1].stringValue));
+		filename = Scr_CreateCanonicalFilename(referencedFile);
 		Scr_CompileRemoveRefToString(func.node[1].stringValue);
 
 		value = Scr_EvalVariable(FindVariable(scrCompilePub.loadedscripts, filename));
@@ -2814,11 +3106,16 @@ void EmitFunction(sval_u func, sval_u sourcePos)
 
 			if (!valueId || GetValueType(valueId) != VAR_POINTER)
 			{
-				CompileError(sourcePos.sourcePosValue, "unknown function");
-				return;
+				if (Scr_CompileDiagnosticsActive())
+					bExists = false;
+				else
+				{
+					CompileError(sourcePos.sourcePosValue, "unknown function");
+					return;
+				}
 			}
 		}
-		else
+		if (!bExists)
 		{
 			valueId = GetVariable(fileId, func.node[2].idValue);
 		}
@@ -2831,32 +3128,114 @@ void EmitFunction(sval_u func, sval_u sourcePos)
 		if (posId)
 		{
 			pos = Scr_EvalVariable(posId);
-			iassert((pos.type == VAR_CODEPOS || pos.type == VAR_DEVELOPER_CODEPOS));
-			//iassert(pos.u.codePosValue);
-
-			if (pos.type == VAR_INCLUDE_CODEPOS)
+			if (pos.type == VAR_INCLUDE_CODEPOS || pos.type == VAR_UNDEFINED)
 			{
-				CompileError(sourcePos.sourcePosValue, "unknown function");
-				return;
+				if (!Scr_CompileDiagnosticsActive())
+				{
+					CompileError(sourcePos.sourcePosValue, "unknown function");
+					return;
+				}
 			}
-
-			if (pos.u.codePosValue)
+			else
 			{
-				if (pos.type == VAR_CODEPOS || scrCompilePub.developer_statement != SCR_DEV_NO)
+				iassert((pos.type == VAR_CODEPOS || pos.type == VAR_DEVELOPER_CODEPOS));
+				if (pos.u.codePosValue)
 				{
-					EmitCodepos(pos.u.codePosValue);
-				}
-				else
-				{
-					CompileError(sourcePos.sourcePosValue, "normal script cannot reference a function in a /# ... #/ comment");
-				}
+					if (pos.type == VAR_CODEPOS || scrCompilePub.developer_statement != SCR_DEV_NO)
+					{
+						EmitCodepos(pos.u.codePosValue);
+					}
+					else
+					{
+						CompileError(sourcePos.sourcePosValue, "normal script cannot reference a function in a /# ... #/ comment");
+					}
 
-				return;
+					return;
+				}
+			}
+		}
+
+		// An unqualified ::name denotes a native callback only after script
+		// symbol resolution has failed. Use the active provider resolver and
+		// retain an engine code-position token in the script value.
+		if (unqualifiedBuiltinReference && s_emittingNativeFunctionPointerReference)
+		{
+			const char *builtinName = SL_ConvertToString(func.node[2].stringValue);
+			const char *lookupName = builtinName;
+			int builtinType = BUILTIN_ANY;
+			const auto builtin = Scr_GetFunction(&lookupName, &builtinType);
+			if (builtin && (builtinType != BUILTIN_DEVELOPER_ONLY
+				|| scrCompilePub.developer_statement != SCR_DEV_NO))
+			{
+				builtinFunctionIndex = AddFunction(reinterpret_cast<uintptr_t>(builtin), lookupName);
+			}
+			else if (Scr_CompileDiagnosticsActive() && !s_compileDiagnosticContext)
+			{
+				unresolvedNativeCallback = true;
+				unresolvedCallbackName = builtinName;
 			}
 		}
 	}
 
-	EmitCodepos((const char *)scope);
+	EmitCodeposInteger(static_cast<uint32_t>(scope));
+	const char *referenceCodePos = reinterpret_cast<const char *>(scrCompileGlob.codePos);
+	if (Scr_CompileDiagnosticsActive() && s_compileDiagnosticContext)
+	{
+		const char *diagnosticSymbol = nullptr;
+		if (func.node[0].type == ENUM_local_function)
+			diagnosticSymbol = SL_ConvertToString(GetVariableName(valueId));
+		else if (func.node[0].type == ENUM_far_function)
+		diagnosticSymbol = SL_ConvertToString(func.node[2].stringValue);
+		if (diagnosticSymbol)
+			Scr_AddPendingCompileDiagnostic(s_compileDiagnosticContext, diagnosticSymbol,
+				sourcePos.sourcePosValue, referenceCodePos,
+				s_compileDiagnosticResolverHint.empty() ? nullptr : s_compileDiagnosticResolverHint.c_str());
+	}
+	if (Scr_CompileDiagnosticsActive() && unqualifiedBuiltinReference
+		&& s_emittingNativeFunctionPointerReference)
+	{
+		if (s_compileDiagnosticContext)
+			Scr_AddPendingCompileDiagnostic(s_compileDiagnosticContext,
+				SL_ConvertToString(func.node[2].stringValue), sourcePos.sourcePosValue, referenceCodePos);
+		else if (unresolvedNativeCallback)
+			Scr_AddPendingCompileDiagnostic("native callback", unresolvedCallbackName,
+				sourcePos.sourcePosValue, referenceCodePos, nullptr);
+	}
+	if (func.node[0].type == ENUM_local_function)
+	{
+		const char *methodName = SL_ConvertToString(GetVariableName(valueId));
+		const char *lookupName = methodName;
+		int methodType = BUILTIN_ANY;
+		const auto method = Scr_GetMethod(&lookupName, &methodType);
+		if (s_emittingNativeFunctionPointerReference && !s_compileDiagnosticContext && method
+			&& (methodType != BUILTIN_DEVELOPER_ONLY || scrCompilePub.developer_statement != SCR_DEV_NO))
+		{
+			const int methodIndex = AddFunction(reinterpret_cast<uintptr_t>(method), lookupName);
+			if (methodIndex >= 0 && methodIndex <= UINT16_MAX)
+				Scr_AddBuiltinMethodCallbackCandidate(reinterpret_cast<const char *>(scrCompileGlob.codePos), static_cast<uint16_t>(methodIndex));
+		}
+
+		const char *globalLookupName = methodName;
+		int globalFunctionType = BUILTIN_ANY;
+		const auto globalFunction = Scr_GetFunction(&globalLookupName, &globalFunctionType);
+		if (s_emittingNativeFunctionPointerReference && !s_compileDiagnosticContext && globalFunction && (globalFunctionType != BUILTIN_DEVELOPER_ONLY
+			|| scrCompilePub.developer_statement != SCR_DEV_NO))
+		{
+			const int globalFunctionIndex = AddFunction(reinterpret_cast<uintptr_t>(globalFunction), globalLookupName);
+			if (globalFunctionIndex >= 0 && globalFunctionIndex <= UINT16_MAX)
+				Scr_AddBuiltinFunctionCallbackCandidate(reinterpret_cast<const char *>(scrCompileGlob.codePos),
+					static_cast<uint16_t>(globalFunctionIndex));
+		}
+		if (s_emittingNativeFunctionPointerReference && Scr_CompileDiagnosticsActive()
+			&& !s_compileDiagnosticContext && !method && !globalFunction)
+			Scr_AddPendingCompileDiagnostic("native callback", methodName, sourcePos.sourcePosValue,
+				referenceCodePos, nullptr);
+	}
+	else if (!s_compileDiagnosticContext && builtinFunctionIndex >= 0 && builtinFunctionIndex <= UINT16_MAX)
+	{
+		Scr_AddBuiltinFunctionCallbackCandidate(reinterpret_cast<const char *>(scrCompileGlob.codePos),
+			static_cast<uint16_t>(builtinFunctionIndex));
+	}
 
 	countId = GetVariable(threadId, 0);
 	count = Scr_EvalVariable(countId);
@@ -2939,8 +3318,8 @@ void EmitObject(sval_u expr, sval_u sourcePos)
 	if (!entnum && s[1] != 48)
 		goto LABEL_17;
 	EmitOpcode(0x81u, 1, 0);
-	EmitCodepos((const char*)classnum);
-	EmitCodepos((const char*)entnum);
+	EmitCodeposInteger(static_cast<uint32_t>(classnum));
+	EmitCodeposInteger(static_cast<uint32_t>(entnum));
 }
 
 /*
@@ -3390,7 +3769,7 @@ void LinkFile(uint32_t fileId)
 EmitPostScriptThread
 ============
 */
-void EmitPostScriptThread(sval_u func, int param_count, bool bMethod, sval_u sourcePos)
+void EmitPostScriptThread(sval_u func, int param_count, bool bMethod, bool childThread, sval_u sourcePos)
 {
 	if (bMethod)
 		EmitOpcode(OP_ScriptMethodThreadCall, -param_count, CALL_THREAD);
@@ -3399,7 +3778,7 @@ void EmitPostScriptThread(sval_u func, int param_count, bool bMethod, sval_u sou
 
 	AddOpcodePos(sourcePos.sourcePosValue, SOURCE_TYPE_BREAKPOINT | SOURCE_TYPE_CALL);
 	EmitFunction(func, sourcePos);
-	EmitCodepos((const char *)param_count);
+	EmitCodeposInteger(static_cast<uint32_t>(param_count) | (childThread ? SCR_CHILD_THREAD_FLAG : 0));
 }
 
 /*
@@ -3427,7 +3806,10 @@ void EmitGetFunction(sval_u func, sval_u sourcePos)
 {
 	EmitOpcode(OP_GetFunction, 1, CALL_NONE);
 	AddOpcodePos(sourcePos.sourcePosValue, SOURCE_TYPE_BREAKPOINT | SOURCE_TYPE_CALL);
+	const bool wasEmittingNativeFunctionPointerReference = s_emittingNativeFunctionPointerReference;
+	s_emittingNativeFunctionPointerReference = true;
 	EmitFunction(func, sourcePos);
+	s_emittingNativeFunctionPointerReference = wasEmittingNativeFunctionPointerReference;
 }
 
 /*
@@ -3439,7 +3821,7 @@ void EmitAnimation(sval_u anim, sval_u sourcePos)
 {
 	EmitOpcode(OP_GetAnimation, 1, CALL_NONE);
 	AddOpcodePos(sourcePos.sourcePosValue, SOURCE_TYPE_BREAKPOINT);
-	EmitCodepos((const char *)0xFFFFFFFF);
+	EmitCodeposInteger(0xFFFFFFFFu);
 
 	if (scrCompilePub.developer_statement != SCR_DEV_IGNORE)
 		Scr_EmitAnimation((char *)scrCompileGlob.codePos, anim.stringValue, sourcePos.sourcePosValue);
@@ -3481,7 +3863,11 @@ EmitLocalVariable
 */
 void EmitLocalVariable(sval_u expr, sval_u sourcePos, scr_block_s *block)
 {
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target local-variable begin id=%u source=%u\n", expr.idValue, sourcePos.sourcePosValue);
 	int index = Scr_FindLocalVarIndex(expr.idValue, sourcePos, false, block);
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target local-variable index=%d\n", index);
 
 	if (index > 5)
 	{
@@ -3520,9 +3906,15 @@ EmitSafeSetVariableField
 void EmitSafeSetVariableField(sval_u expr, sval_u sourcePos, scr_block_s *block)
 {
 	int index; // [esp+0h] [ebp-4h]
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: formal variable begin id=%u source=%u\n", expr.stringValue, sourcePos.sourcePosValue);
 
 	index = Scr_FindLocalVarIndex(expr.stringValue, sourcePos, 1, block);
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: formal variable local index=%d\n", index);
 	EmitOpcode((index != 0) + OP_SafeSetVariableFieldCached0, 0, 0);
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: formal variable opcode complete\n");
 	EmitPreAssignmentPos();
 	if (index)
 		EmitByte(index);
@@ -3557,12 +3949,20 @@ EmitFormalParameterListInternal
 */
 void EmitFormalParameterListInternal(sval_u *node, scr_block_s *block)
 {
+	uint32_t traceFormalCount = 0;
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: formal list begin head=%p\n", node);
 	while (1)
 	{
 		node = node[1].node;
+		++traceFormalCount;
+		if (traceIW3BotActiveThread && (traceFormalCount <= 64 || traceFormalCount % 64 == 0))
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: formal list step[%u] node=%p\n", traceFormalCount, node);
 
 		if (!node)
 		{
+			if (traceIW3BotActiveThread)
+				Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: formal list complete count=%u\n", traceFormalCount - 1);
 			break;
 		}
 
@@ -3630,13 +4030,15 @@ EmitPostScriptThreadCall
 */
 void EmitPostScriptThreadCall(sval_u func_name, int param_count, bool bMethod, sval_u sourcePos, sval_u nameSourcePos, scr_block_s *block)
 {
+	const bool childThread = (sourcePos.sourcePosValue & SCR_CHILD_THREAD_FLAG) != 0;
+	sourcePos.sourcePosValue &= ~SCR_CHILD_THREAD_FLAG;
 	if (func_name.node[0].type == ENUM_function)
 	{
-		EmitPostScriptThread(func_name.node[1], param_count, bMethod, nameSourcePos);
+		EmitPostScriptThread(func_name.node[1], param_count, bMethod, childThread, nameSourcePos);
 	}
 	else if (func_name.node[0].type == ENUM_function_pointer)
 	{
-		EmitPostScriptThreadPointer(func_name.node[1], param_count, bMethod, func_name.node[2], block);
+		EmitPostScriptThreadPointer(func_name.node[1], param_count, bMethod, childThread, func_name.node[2], block);
 	}
 
 	AddOpcodePos(sourcePos.sourcePosValue, SOURCE_TYPE_NONE);
@@ -3899,22 +4301,70 @@ void Scr_CalcLocalVarsWhileStatement(sval_u expr, sval_u stmt, scr_block_s *bloc
 EmitMethod
 ============
 */
+//SCRIPT_DEBUGGER_METHOD_CACHE_BEGIN
+using ScrBuiltinMethod = void (*)(scr_entref_t);
+static ScrBuiltinMethod Scr_GetCachedBuiltinMethod(uint32_t name, const char **pName, int *type)
+{
+	// Native resolver results depend on the active campaign provider. The
+	// compiler's per-name cache can outlive a provider transition, so validate
+	// every direct method lookup through the current resolver before compiling
+	// an opcode. This also refreshes stale positive and negative cache entries.
+	*type = BUILTIN_ANY;
+	const ScrBuiltinMethod method = Scr_GetMethod(pName, type);
+	// GetNewVariable requires the key to be absent. Provider refreshes can hit
+	// an entry created by an earlier lookup in this same compile, so update it
+	// in place instead of inserting a duplicate child into the variable table.
+	uint32_t methodId = FindVariable(scrCompilePub.builtinMeth, name);
+	if (!methodId)
+		methodId = GetNewVariable(scrCompilePub.builtinMeth, name);
+	VariableValue value;
+	value.type = static_cast<Vartype_t>(Scr_GetCacheType(*type));
+	value.u.codePosValue = reinterpret_cast<const char *>(method);
+	SetVariableValue(methodId, &value);
+	return method;
+}
+//SCRIPT_DEBUGGER_METHOD_CACHE_END
+
 void EmitMethod(sval_u expr, sval_u func_name, sval_u params, sval_u methodSourcePos, bool bStatement, scr_block_s *block)
 {
-	VariableValue value;
-	uint32_t methId, name;
+	uint32_t name;
 	char *savedPos = NULL;
 	void (*meth)(scr_entref_t);
 	int type, param_count;
+	bool recordNativeMiss = false;
 	const char *pName;
 	sval_u sourcePos;
+	std::string resolverHint;
+	const std::string previousResolverHint = s_compileDiagnosticResolverHint;
 
 	name = Scr_GetBuiltin(func_name);
 
 	if (!name)
 	{
+		// Scr_GetBuiltin intentionally leaves script-defined names on the script
+		// call path. In diagnostic mode, track those references too so a missing
+		// script method is reported and compilation can continue through the file.
+		recordNativeMiss = Scr_CompileDiagnosticsActive();
+		if (recordNativeMiss)
+		{
+			const uint32_t symbolId = Scr_GetScriptCallNameId(func_name);
+			if (symbolId)
+			{
+				const char *rawName = SL_ConvertToString(symbolId);
+				const bool hasScriptSymbol = FindVariable(scrCompileGlob.fileId, symbolId) != 0;
+				const char *lookupName = rawName;
+				int lookupType = BUILTIN_ANY;
+				const auto candidate = Scr_GetMethod(&lookupName, &lookupType);
+				resolverHint = hasScriptSymbol ? "same-name script table entry exists but may be an unresolved reference; " : "script call AST bypassed builtin-name lookup; ";
+				if (candidate)
+					resolverHint += std::string("active method resolver has a native candidate (canonical name=") + lookupName + ")";
+				else
+					resolverHint += "active method resolver has no native candidate";
+			}
+		}
+		s_compileDiagnosticResolverHint = std::move(resolverHint);
 script_method:
-		if (scrCompilePub.developer_statement == 3)
+		if (scrCompilePub.developer_statement == 3 && !recordNativeMiss)
 		{
 			CompileError(func_name.node[2].sourcePosValue, "unknown builtin method");
 			return;
@@ -3924,7 +4374,12 @@ script_method:
 		param_count = EmitExpressionList(params, block);
 
 		EmitPrimitiveExpression(expr, block);
+		const char *previousContext = s_compileDiagnosticContext;
+		if (recordNativeMiss)
+			s_compileDiagnosticContext = "entity method";
 		EmitPostFunctionCall(func_name, param_count, true, block);
+		s_compileDiagnosticContext = previousContext;
+		s_compileDiagnosticResolverHint = previousResolverHint;
 
 		AddOpcodePos(methodSourcePos.sourcePosValue, SOURCE_TYPE_NONE);
 		AddExpressionListOpcodePos(params);
@@ -3940,35 +4395,8 @@ script_method:
 	pName = SL_ConvertToString(name);
 	sourcePos = func_name.node[2];
 
-	if (scrCompilePub.developer_statement == 3)
-	{
-		type = BUILTIN_ANY;
-		meth = Scr_GetMethod(&pName, &type);
-	}
-	else
-	{
-		methId = FindVariable(scrCompilePub.builtinMeth, name);
-
-		if (methId)
-		{
-			value = Scr_EvalVariable(methId);
-			type = Scr_GetUncacheType(value.type);
-
-			meth = (void (*)(scr_entref_t))value.u.pointerValue;
-		}
-		else
-		{
-			type = BUILTIN_ANY;
-			meth = Scr_GetMethod(&pName, &type);
-
-			methId = GetNewVariable(scrCompilePub.builtinMeth, name);
-
-			value.type = (Vartype_t)Scr_GetCacheType(type);
-			value.u.pointerValue = (intptr_t)meth;
-
-			SetVariableValue(methId, &value);
-		}
-	}
+	meth = Scr_GetCachedBuiltinMethod(name, &pName, &type);
+	recordNativeMiss = !meth && Scr_CompileDiagnosticsActive();
 
 	if (!meth)
 	{
@@ -3999,7 +4427,7 @@ script_method:
 	EmitCallBuiltinMethodOpcode(param_count, sourcePos);
 
 	//EmitUnsignedShort(AddFunction(meth, pName));
-	EmitShort(AddFunction((int)meth, pName));
+	EmitShort(AddFunction(reinterpret_cast<uintptr_t>(meth), pName));
 
 	AddOpcodePos(methodSourcePos.sourcePosValue, SOURCE_TYPE_NONE);
 	AddExpressionListOpcodePos(params);
@@ -4029,15 +4457,39 @@ void EmitCall(sval_u func_name, sval_u params, bool bStatement, scr_block_s *blo
 	char *savedPos = NULL;
 	void (*func)();
 	int type, param_count;
+	bool recordNativeMiss = false;
 	const char *pName;
 	sval_u sourcePos;
+	std::string resolverHint;
+	const std::string previousResolverHint = s_compileDiagnosticResolverHint;
 
 	name = Scr_GetBuiltin(func_name);
 
 	if (!name)
 	{
+		// Preserve script-first lookup in production, but allow unresolved script
+		// references to use the same deferred diagnostic path as native misses.
+		recordNativeMiss = Scr_CompileDiagnosticsActive();
+		if (recordNativeMiss)
+		{
+			const uint32_t symbolId = Scr_GetScriptCallNameId(func_name);
+			if (symbolId)
+			{
+				const char *rawName = SL_ConvertToString(symbolId);
+				const bool hasScriptSymbol = FindVariable(scrCompileGlob.fileId, symbolId) != 0;
+				const char *lookupName = rawName;
+				int lookupType = BUILTIN_ANY;
+				const auto candidate = Scr_GetFunction(&lookupName, &lookupType);
+				resolverHint = hasScriptSymbol ? "same-name script table entry exists but may be an unresolved reference; " : "script call AST bypassed builtin-name lookup; ";
+				if (candidate)
+					resolverHint += std::string("active global resolver has a native candidate (canonical name=") + lookupName + ")";
+				else
+					resolverHint += "active global resolver has no native candidate";
+			}
+		}
+		s_compileDiagnosticResolverHint = std::move(resolverHint);
 script_function:
-		if (scrCompilePub.developer_statement == 3)
+		if (scrCompilePub.developer_statement == 3 && !recordNativeMiss)
 		{
 			CompileError(func_name.node[2].sourcePosValue, "unknown builtin function");
 		}
@@ -4045,7 +4497,12 @@ script_function:
 		{
 			EmitPreFunctionCall(func_name);
 			param_count = EmitExpressionList(params, block);
+			const char *previousContext = s_compileDiagnosticContext;
+			if (recordNativeMiss)
+				s_compileDiagnosticContext = "global function";
 			EmitPostFunctionCall(func_name, param_count, 0, block);
+			s_compileDiagnosticContext = previousContext;
+			s_compileDiagnosticResolverHint = previousResolverHint;
 			AddExpressionListOpcodePos(params);
 			if (bStatement)
 			{
@@ -4058,35 +4515,19 @@ script_function:
 	pName = SL_ConvertToString(name);
 	sourcePos = func_name.node[2];
 
-	if (scrCompilePub.developer_statement == 3)
-	{
-		type = BUILTIN_ANY;
-		func = Scr_GetFunction(&pName, &type);
-	}
-	else
-	{
-		funcId = FindVariable(scrCompilePub.builtinFunc, name);
+	// Like methods, global native registrations are provider-specific. Refresh
+	// the cached entry from the active resolver so a previous MP/campaign
+	// provider cannot leak a stale result into this script compilation.
+	type = BUILTIN_ANY;
+	func = Scr_GetFunction(&pName, &type);
+	funcId = FindVariable(scrCompilePub.builtinFunc, name);
+	if (!funcId)
+		funcId = GetNewVariable(scrCompilePub.builtinFunc, name);
+	value.type = static_cast<Vartype_t>(Scr_GetCacheType(type));
+	value.u.codePosValue = reinterpret_cast<const char *>(func);
+	SetVariableValue(funcId, &value);
 
-		if (funcId)
-		{
-			value = Scr_EvalVariable(funcId);
-			type = Scr_GetUncacheType(value.type);
-
-			func = (void (*)())value.u.pointerValue;
-		}
-		else
-		{
-			type = BUILTIN_ANY;
-			func = Scr_GetFunction(&pName, &type);
-
-			funcId = GetNewVariable(scrCompilePub.builtinFunc, name);
-
-			value.type = (Vartype_t)Scr_GetCacheType(type);
-			value.u.pointerValue = (intptr_t)func;
-
-			SetVariableValue(funcId, &value);
-		}
-	}
+	recordNativeMiss = !func && Scr_CompileDiagnosticsActive();
 
 	if (!func)
 	{
@@ -4116,7 +4557,7 @@ script_function:
 	EmitCallBuiltinOpcode(param_count, sourcePos);
 
 	//EmitUnsignedShort(AddFunction((intptr_t)func, pName));
-	EmitShort(AddFunction((intptr_t)func, pName));
+	EmitShort(AddFunction(reinterpret_cast<uintptr_t>(func), pName));
 
 	AddExpressionListOpcodePos(params);
 
@@ -4138,6 +4579,10 @@ Scr_CalcLocalVarsStatement
 */
 void Scr_CalcLocalVarsStatement(sval_u val, scr_block_s *block)
 {
+	const bool traceBotStatement = traceIW3BotScriptCompiler && traceIW3BotActiveThread != 0;
+	const uint64_t traceBotStatementIndex = traceBotStatement ? ++traceIW3BotLocalStatementCount : 0;
+	if (traceBotStatement && (traceBotStatementIndex <= 512 || traceBotStatementIndex % 256 == 0))
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local-stmt[%llu] begin node=%p type=%d child1=%p child2=%p child3=%p\n", static_cast<unsigned long long>(traceBotStatementIndex), val.node, val.node[0].type, val.node[1].node, val.node[2].node, val.node[3].node);
 	switch (val.node[0].type)
 	{
 	case ENUM_assignment:
@@ -4200,6 +4645,8 @@ void Scr_CalcLocalVarsStatement(sval_u val, scr_block_s *block)
 			block->abortLevel = SCR_ABORT_CONTINUE;
 		break;
 	}
+	if (traceBotStatement && (traceBotStatementIndex <= 512 || traceBotStatementIndex % 256 == 0))
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local-stmt[%llu] complete node=%p type=%d\n", static_cast<unsigned long long>(traceBotStatementIndex), val.node, val.node[0].type);
 }
 
 /*
@@ -4245,10 +4692,19 @@ Scr_CalcLocalVarsStatementList
 */
 void Scr_CalcLocalVarsStatementList(sval_u val, scr_block_s *block)
 {
+	const bool traceBotList = traceIW3BotScriptCompiler && traceIW3BotActiveThread != 0;
+	uint32_t traceListCount = 0;
+	if (traceBotList)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local-statement-list begin head=%p\n", val.node[0].node[1].node);
 	for (sval_u *node = val.node[0].node[1].node; node; node = node[1].node)
 	{
+		++traceListCount;
+		if (traceBotList && (traceListCount <= 256 || traceListCount % 128 == 0))
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local-statement-list item[%u] node=%p type=%d next=%p\n", traceListCount, node, node[0].node[0].type, node[1].node);
 		Scr_CalcLocalVarsStatement(node[0], block);
 	}
+	if (traceBotList)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local-statement-list complete count=%u\n", traceListCount);
 }
 
 /*
@@ -4268,11 +4724,19 @@ EmitPrimitiveExpressionFieldObject
 */
 void EmitPrimitiveExpressionFieldObject(sval_u expr, sval_u sourcePos, scr_block_s *block)
 {
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target field-object begin node=%p type=%d source=%u\n", expr.node, expr.node[0].type, sourcePos.sourcePosValue);
 	switch (expr.node[0].type)
 	{
 	case ENUM_variable:
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target field-object variable=%p childType=%d\n", expr.node[1].node, expr.node[1].node[0].type);
 		EmitVariableExpression(expr.node[1], block);
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target field-object value emitted\n");
 		EmitCastFieldObject(expr.node[2]);
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target field-object cast emitted\n");
 		break;
 
 	case ENUM_call_expression:
@@ -4322,9 +4786,17 @@ EmitFieldVariableRef
 */
 void EmitFieldVariableRef(sval_u expr, sval_u field, sval_u sourcePos, scr_block_s *block)
 {
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target field-ref begin object=%p objectType=%d field=%u source=%u\n", expr.node, expr.node[0].type, field.stringValue, sourcePos.sourcePosValue);
 	EmitPrimitiveExpressionFieldObject(expr, sourcePos, block);
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target field-ref object emitted\n");
 	EmitOpcode(OP_EvalFieldVariableRef, 0, CALL_NONE);
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target field-ref opcode emitted\n");
 	EmitCanonicalString(field.stringValue);
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target field-ref complete\n");
 }
 
 /*
@@ -4347,6 +4819,8 @@ Scr_CalcLocalVarsThread
 */
 void Scr_CalcLocalVarsThread(sval_u exprlist, sval_u stmtlist, sval_u *stmttblock)
 {
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local thread block allocation begin formals=%p statements=%p\n", exprlist.node, stmtlist.node);
 	scrCompileGlob.forceNotCreate = false;
 
 	//stmttblock->block = (scr_block_s *)Hunk_AllocateTempMemoryHighInternal(sizeof(*stmttblock->block));
@@ -4360,7 +4834,11 @@ void Scr_CalcLocalVarsThread(sval_u exprlist, sval_u stmtlist, sval_u *stmttbloc
 	memset(stmttblock->block->localVarsInitBits, 0, sizeof(stmttblock->block->localVarsInitBits));
 
 	Scr_CalcLocalVarsFormalParameterList(exprlist, stmttblock->block);
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local thread formals complete\n");
 	Scr_CalcLocalVarsStatementList(stmtlist, stmttblock->block);
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local thread statements complete\n");
 }
 
 /*
@@ -4370,10 +4848,14 @@ EmitVariableExpression
 */
 void EmitVariableExpression(sval_u expr, scr_block_s *block)
 {
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target variable-expression begin node=%p type=%d\n", expr.node, expr.node[0].type);
 	switch (expr.node[0].type)
 	{
 	case ENUM_local_variable:
 		EmitLocalVariable(expr.node[1], expr.node[2], block);
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target local expression complete\n");
 		break;
 
 	case ENUM_array_variable:
@@ -4382,6 +4864,8 @@ void EmitVariableExpression(sval_u expr, scr_block_s *block)
 
 	case ENUM_field_variable:
 		EmitFieldVariable(expr.node[1], expr.node[2], expr.node[3], block);
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target nested field expression complete\n");
 		break;
 
 	case ENUM_self_field:
@@ -4395,6 +4879,8 @@ void EmitVariableExpression(sval_u expr, scr_block_s *block)
 		EmitObject(expr.node[1], expr.node[2]);
 		break;
 	}
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target variable-expression complete\n");
 }
 
 /*
@@ -4579,7 +5065,7 @@ void EmitForStatement(sval_u stmt1, sval_u expr, sval_u stmt2, sval_u stmt, sval
 	oldContinueChildCount = scrCompileGlob.continueChildCount;
 	breakChildCount = 0;
 	continueChildCount = 0;
-	continueChildBlocks = (scr_block_s**)Hunk_AllocateTempMemoryHigh(4096, "EmitForStatement");
+	continueChildBlocks = (scr_block_s**)Hunk_AllocateTempMemoryHigh(sizeof(scr_block_s *) * MAX_SWITCH_CASES, "EmitForStatement");
 	scrCompileGlob.continueChildBlocks = continueChildBlocks;
 	scrCompileGlob.continueChildCount = &continueChildCount;
 	scrCompileGlob.breakBlock = forStatBlock->block;
@@ -4587,7 +5073,7 @@ void EmitForStatement(sval_u stmt1, sval_u expr, sval_u stmt2, sval_u stmt, sval
 	{
 		pos2 = 0;
 		nextPos2 = 0;
-		breakChildBlocks = (scr_block_s**)Hunk_AllocateTempMemoryHigh(4096, "EmitForStatement");
+		breakChildBlocks = (scr_block_s**)Hunk_AllocateTempMemoryHigh(sizeof(scr_block_s *) * MAX_SWITCH_CASES, "EmitForStatement");
 		scrCompileGlob.breakChildCount = &breakChildCount;
 	}
 	else
@@ -4623,13 +5109,13 @@ void EmitForStatement(sval_u stmt1, sval_u expr, sval_u stmt2, sval_u stmt, sval
 	offset = TempMalloc(0) - pos1;
 	if (offset >= 0x10000)
 		MyAssertHandler(".\\script\\scr_compiler.cpp", 3658, 0, "%s", "offset < 65536");
-	*(unsigned short*)scrCompileGlob.codePos = offset;
+	Scr_WriteBytecodeValue(scrCompileGlob.codePos, static_cast<unsigned short>(offset));
 	if (pos2)
 	{
 		offset = TempMalloc(0) - nextPos2;
 		if (offset >= 0x10000)
 			MyAssertHandler(".\\script\\scr_compiler.cpp", 3663, 0, "%s", "offset < 65536");
-		*(unsigned short *)pos2 = offset;
+		Scr_WriteBytecodeValue(const_cast<char *>(pos2), static_cast<unsigned short>(offset));
 	}
 	ConnectBreakStatements();
 	scrCompileGlob.bCanBreak = bOldCanBreak;
@@ -4708,7 +5194,7 @@ void EmitWhileStatement(sval_u expr, sval_u stmt, sval_u sourcePos, sval_u while
 	{
 		pos2 = 0;
 		nextPos2 = 0;
-		breakChildBlocks = (scr_block_s**)Hunk_AllocateTempMemoryHigh(4096, "EmitWhileStatement");
+		breakChildBlocks = (scr_block_s**)Hunk_AllocateTempMemoryHigh(sizeof(scr_block_s *) * MAX_SWITCH_CASES, "EmitWhileStatement");
 		scrCompileGlob.breakChildCount = &breakChildCount;
 	}
 	else
@@ -4747,13 +5233,13 @@ void EmitWhileStatement(sval_u expr, sval_u stmt, sval_u sourcePos, sval_u while
 	offset = TempMalloc(0) - pos1;
 	if (offset >= 0x10000)
 		MyAssertHandler(".\\script\\scr_compiler.cpp", 3429, 0, "%s", "offset < 65536");
-	*(unsigned short*)scrCompileGlob.codePos = offset;
+	Scr_WriteBytecodeValue(scrCompileGlob.codePos, static_cast<unsigned short>(offset));
 	if (pos2)
 	{
 		offset = TempMalloc(0) - nextPos2;
 		if (offset >= 0x10000)
 			MyAssertHandler(".\\script\\scr_compiler.cpp", 3434, 0, "%s", "offset < 65536");
-		*(unsigned short *)pos2 = offset;
+		Scr_WriteBytecodeValue(const_cast<char *>(pos2), static_cast<unsigned short>(offset));
 	}
 	ConnectBreakStatements();
 	scrCompileGlob.bCanBreak = bOldCanBreak;
@@ -4843,7 +5329,7 @@ void EmitSwitchStatement(sval_u expr, sval_u stmtlist, sval_u sourcePos, bool la
 	AddOpcodePos(sourcePos.stringValue, 0);
 	EmitShort(0);
 	pos2 = scrCompileGlob.codePos;
-	*(uintptr_t *)pos1 = (scrCompileGlob.codePos - (byte *)nextPos1);
+	Scr_WriteBytecodeValue(pos1, static_cast<uintptr_t>(scrCompileGlob.codePos - reinterpret_cast<byte *>(nextPos1)));
 	pos3 = TempMallocAlignStrict(0);
 	num = 0;
 
@@ -4851,22 +5337,22 @@ void EmitSwitchStatement(sval_u expr, sval_u stmtlist, sval_u sourcePos, bool la
 
 	while (caseStatement)
 	{
-		EmitCodepos((const char*)caseStatement->name);
+		EmitCodeposInteger(static_cast<uint32_t>(caseStatement->name));
 		EmitCodepos(caseStatement->codePos);
 		caseStatement = caseStatement->next;
 		num++;
 	}
 
-	*(unsigned short *)pos2 = num;
-	qsort(pos3, num, 8u, CompareCaseInfo);
+	Scr_WriteBytecodeValue(pos2, static_cast<unsigned short>(num));
+	qsort(pos3, num, sizeof(ScrSwitchCase), CompareCaseInfo);
 
 	while (num > 1)
 	{
-		if (*(intptr_t *)pos3 == *((intptr_t *)pos3 + 2))
+		if (Scr_ReadBytecodeValue<uintptr_t>(pos3) == Scr_ReadBytecodeValue<uintptr_t>(pos3 + sizeof(ScrSwitchCase)))
 		{
 			for (CaseStatementInfo *caseStatementa = scrCompileGlob.currentCaseStatement; caseStatementa; caseStatementa = caseStatementa->next)
 			{
-				if (caseStatementa->name == *(intptr_t *)pos3)
+				if (caseStatementa->name == Scr_ReadBytecodeValue<uintptr_t>(pos3))
 				{
 					CompileError(caseStatementa->sourcePos, "duplicate case expression");
 					return;
@@ -4874,7 +5360,7 @@ void EmitSwitchStatement(sval_u expr, sval_u stmtlist, sval_u sourcePos, bool la
 			}
 		}
 		--num;
-		pos3 += 8;
+		pos3 += sizeof(ScrSwitchCase);
 	}
 
 	ConnectBreakStatements();
@@ -5120,7 +5606,7 @@ void EmitIfStatement(sval_u expr, sval_u stmt, sval_u sourcePos, bool lastStatem
 	//offset = TempMallocAlignStrict(0) - nextPos;
 	offset = (TempMalloc(0) - nextPos);
 	iassert(offset < 65536);
-	*(unsigned short *)pos = offset;
+	Scr_WriteBytecodeValue(const_cast<char *>(pos), static_cast<unsigned short>(offset));
 }
 
 /*
@@ -5196,6 +5682,8 @@ EmitVariableExpressionRef
 */
 void EmitVariableExpressionRef(sval_u expr, scr_block_s *block)
 {
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target variable-ref begin node=%p type=%d\n", expr.node, expr.node[0].type);
 	switch (expr.node[0].type)
 	{
 	case ENUM_local_variable:
@@ -5208,6 +5696,8 @@ void EmitVariableExpressionRef(sval_u expr, scr_block_s *block)
 
 	case ENUM_field_variable:
 		EmitFieldVariableRef(expr.node[1], expr.node[2], expr.node[3], block);
+		if (traceIW3HelicopterTargetAssignment)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target nested field variable-ref complete\n");
 		break;
 
 	case ENUM_self_field:
@@ -5218,6 +5708,8 @@ void EmitVariableExpressionRef(sval_u expr, scr_block_s *block)
 			CompileError(expr.node[2].sourcePosValue, "not an lvalue");
 		break;
 	}
+	if (traceIW3HelicopterTargetAssignment)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: target variable-ref complete\n");
 }
 
 /*
@@ -5287,17 +5779,32 @@ EmitAssignmentStatement
 */
 void EmitAssignmentStatement(sval_u lhs, sval_u rhs, sval_u sourcePos, sval_u rhsSourcePos, scr_block_s *block)
 {
+	traceIW3HelicopterTargetAssignment = traceIW3HelicopterCompiler && sourcePos.sourcePosValue == 12145;
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter assignment begin lhs=%p type=%d rhs=%p type=%d source=%u rhsSource=%u\n", lhs.node, lhs.node[0].type, rhs.node, rhs.node[0].type, sourcePos.sourcePosValue, rhsSourcePos.sourcePosValue);
+
 	if (IsUndefinedExpression(rhs))
 	{
 		if (EmitClearVariableExpression(lhs, rhsSourcePos, block))
 		{
+			if (traceIW3HelicopterCompiler)
+				Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter assignment cleared\n");
 			return;
 		}
 	}
 
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter assignment rhs emit begin rhs=%p type=%d\n", rhs.node, rhs.node[0].type);
 	EmitExpression(rhs, block);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter assignment rhs emit complete rhs=%p\n", rhs.node);
 	EmitVariableExpressionRef(lhs, block);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter assignment lhs emit complete lhs=%p\n", lhs.node);
 	EmitSetVariableField(sourcePos);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter assignment complete lhs=%p\n", lhs.node);
+	traceIW3HelicopterTargetAssignment = false;
 }
 
 /*
@@ -5307,6 +5814,14 @@ EmitStatement
 */
 void EmitStatement(sval_u val, bool lastStatement, uint32_t endSourcePos, scr_block_s *block)
 {
+	const uint64_t traceStatementIndex = traceIW3HelicopterCompiler ? ++traceIW3HelicopterStatementCount : 0;
+	const bool traceBotStatement = traceIW3BotScriptCompiler && traceIW3BotActiveThread != 0;
+	const uint64_t traceBotStatementIndex = traceBotStatement ? ++traceIW3BotStatementCount : 0;
+	if (traceBotStatement && (traceBotStatementIndex <= 512 || traceBotStatementIndex % 256 == 0))
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: stmt[%llu] begin node=%p type=%d child1=%p child2=%p child3=%p last=%d\n", static_cast<unsigned long long>(traceBotStatementIndex), val.node, val.node[0].type, val.node[1].node, val.node[2].node, val.node[3].node, lastStatement);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter statement begin #%llu node=%p type=%d\n", static_cast<unsigned long long>(traceStatementIndex), val.node, val.node[0].type);
+
 	switch (val.node[0].type)
 	{
 	case ENUM_assignment:
@@ -5420,6 +5935,11 @@ void EmitStatement(sval_u val, bool lastStatement, uint32_t endSourcePos, scr_bl
 	default:
 		return;
 	}
+	if (traceBotStatement && (traceBotStatementIndex <= 512 || traceBotStatementIndex % 256 == 0))
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: stmt[%llu] complete node=%p type=%d\n", static_cast<unsigned long long>(traceBotStatementIndex), val.node, val.node[0].type);
+
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter statement complete #%llu node=%p\n", static_cast<unsigned long long>(traceStatementIndex), val.node);
 }
 
 /*
@@ -5430,16 +5950,31 @@ EmitStatementList
 void EmitStatementList(sval_u val, bool lastStatement, uint32_t endSourcePos, scr_block_s *block)
 {
 	sval_u *node, *next_node;
+	uint32_t traceListCount = 0;
+	const bool traceBotList = traceIW3BotScriptCompiler && traceIW3BotActiveThread != 0;
+	if (traceBotList)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: statement-list begin head=%p\n", val.node[0].node[1].node);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter statement-list begin head=%p\n", val.node[0].node[1].node);
 
 	for (next_node = val.node[0].node[1].node; next_node; next_node = node)
 	{
 		node = next_node[1].node;
+		++traceListCount;
+		if (traceBotList && (traceListCount <= 256 || traceListCount % 128 == 0))
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: statement-list item[%u] node=%p type=%d next=%p\n", traceListCount, next_node, next_node[0].node[0].type, node);
+		if (traceIW3HelicopterCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter statement-list item[%u] node=%p type=%d next=%p\n", traceListCount, next_node, next_node[0].node[0].type, node);
 
 		if (lastStatement && Scr_IsLastStatement(node))
 			EmitStatement(next_node[0], true, endSourcePos, block);
 		else
 			EmitStatement(next_node[0], false, endSourcePos, block);
 	}
+	if (traceBotList)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: statement-list complete count=%u\n", traceListCount);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter statement-list complete count=%u\n", traceListCount);
 }
 
 /*
@@ -5449,17 +5984,38 @@ EmitThreadInternal
 */
 void EmitThreadInternal(uint32_t threadId, sval_u val, sval_u sourcePos, sval_u endSourcePos, scr_block_s *block)
 {
+	traceIW3BotActiveThread = traceIW3BotScriptCompiler && (sourcePos.sourcePosValue == 45884 || traceIW3BotActiveThread != 0) ? threadId : 0;
+	if (traceIW3BotActiveThread)
+		traceIW3BotStatementCount = 0;
+	if (traceIW3BotScriptCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: body begin thread=%u source=%u end=%u node=%p statements=%p\n", threadId, sourcePos.sourcePosValue, endSourcePos.sourcePosValue, val.node, val.node[3].node);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter EmitThreadInternal begin thread=%u node=%p source=%u end=%u statements=%p\n", threadId, val.node, sourcePos.sourcePosValue, endSourcePos.sourcePosValue, val.node[3].node);
+
 	scrCompileGlob.threadId = threadId;
 	AddThreadStartOpcodePos(sourcePos.sourcePosValue);
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: AddThreadStartOpcodePos complete\n");
 
 	scrCompileGlob.cumulOffset = 0;
 	scrCompileGlob.maxOffset = 0;
 	scrCompileGlob.maxCallOffset = 0;
 
 	CompileTransferRefToString(val.node[1].stringValue, 2);
+	if (traceIW3BotActiveThread)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: CompileTransferRefToString complete name=%u\n", val.node[1].stringValue);
 
 	EmitFormalParameterList(val.node[2], sourcePos, block);
+	if (traceIW3BotScriptCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: formals complete thread=%u\n", threadId);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter formals complete thread=%u\n", threadId);
 	EmitStatementList(val.node[3], true, endSourcePos.sourcePosValue, block);
+	traceIW3BotActiveThread = 0;
+	if (traceIW3BotScriptCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: statements complete thread=%u\n", threadId);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter statement emission complete thread=%u\n", threadId);
 
 	EmitEnd();
 
@@ -5539,14 +6095,36 @@ EmitThread
 */
 void EmitThread(sval_u val)
 {
+	const bool traceBotLocalThread = traceIW3BotScriptCompiler && val.node[0].type == ENUM_thread && (val.node[4].sourcePosValue == 45884 || val.node[1].sourcePosValue == 45616);
+	if (traceBotLocalThread)
+	{
+		traceIW3BotActiveThread = 1;
+		traceIW3BotLocalStatementCount = 0;
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: local thread begin node=%p token=%u source=%u formals=%p statements=%p\n", val.node, val.node[1].sourcePosValue, val.node[4].sourcePosValue, val.node[2].node, val.node[3].node);
+	}
+	if (traceIW3BotScriptCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: thread begin node=%p type=%d source=%u\n", val.node, val.node[0].type, val.node[1].sourcePosValue);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter thread emit begin node=%p type=%d source=%u\n", val.node, val.node[0].type, val.node[1].sourcePosValue);
+
 	switch (val.node[0].type)
 	{
 	case ENUM_thread:
 		Scr_CalcLocalVarsThread(val.node[2], val.node[3], &val.node[6]);
+		if (traceIW3BotScriptCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: locals complete node=%p\n", val.node);
+		if (traceIW3HelicopterCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter thread locals complete node=%p\n", val.node);
 		if (scrCompileGlob.in_developer_thread)
 			EmitDeveloperThread(val, &val.node[6]);
 		else
 			EmitNormalThread(val, &val.node[6]);
+		if (traceIW3BotScriptCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: thread complete node=%p\n", val.node);
+		if (traceIW3HelicopterCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter thread emit complete node=%p\n", val.node);
+		if (traceBotLocalThread)
+			traceIW3BotActiveThread = 0;
 		break;
 
 	case ENUM_begin_developer_thread:
@@ -5579,13 +6157,24 @@ EmitThreadList
 void EmitThreadList(sval_u val)
 {
 	sval_u *node;
+	int threadCount = 0;
+	int emittedThreadCount = 0;
 
 	scrCompileGlob.in_developer_thread = false;
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter thread-list begin head=%p\n", val.node[0].node[1].node);
 
 	for (node = val.node[0].node[1].node; node; node = node[1].node)
 	{
+		++threadCount;
+		if (traceIW3BotScriptCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: specify[%d] node=%p type=%d\n", threadCount, node, node[0].node[0].type);
+		if (traceIW3HelicopterCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter specify[%d] node=%p type=%d\n", threadCount, node, node[0].node[0].type);
 		SpecifyThread(node[0]);
 	}
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter specify-list complete count=%d\n", threadCount);
 
 	if (scrCompileGlob.in_developer_thread)
 	{
@@ -5599,8 +6188,15 @@ void EmitThreadList(sval_u val)
 
 	for (node = val.node[0].node[1].node; node; node = node[1].node)
 	{
+		++emittedThreadCount;
+		if (traceIW3BotScriptCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: emit[%d/%d] node=%p type=%d source=%u\n", emittedThreadCount, threadCount, node, node[0].node[0].type, node[0].node[1].sourcePosValue);
 		EmitThread(node[0]);
+		if (traceIW3BotScriptCompiler)
+			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: emit[%d/%d] complete\n", emittedThreadCount, threadCount);
 	}
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter emit-list complete count=%d\n", threadCount);
 
 	iassert(!scrCompileGlob.in_developer_thread);
 }
@@ -5633,6 +6229,19 @@ void __cdecl ScriptCompile(
 
 	scrCompileGlob.fileId = fileId;
 	scrCompileGlob.bConstRefCount = 0;
+	const bool traceCampaignCompiler = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+		&& Dvar_GetBool("iw3_campaignScriptTrace");
+	traceIW3HelicopterCompiler = traceCampaignCompiler
+		&& !I_stricmp(scrParserPub.scriptfilename, "maps/mp/_helicopter.gsc");
+	traceIW3BotScriptCompiler = traceCampaignCompiler
+		&& !I_stricmp(scrParserPub.scriptfilename, "maps/mp/bots/_bot_script.gsc");
+	traceIW3BotActiveThread = 0;
+	traceIW3BotStatementCount = 0;
+	traceIW3BotLocalStatementCount = 0;
+	if (traceIW3HelicopterCompiler)
+		traceIW3HelicopterStatementCount = 0;
+	if (traceIW3BotScriptCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 Bot Warfare compiler: ScriptCompile begin includes=%p threads=%p entries=%d far=%d\n", val.node[0].node, val.node[1].node, entriesCount, scrCompilePub.far_function_count);
 
 	scrAnimPub.animTreeIndex = 0;
 
@@ -5649,8 +6258,14 @@ void __cdecl ScriptCompile(
 		Com_Error(ERR_DROP, "MAX_PRECACHE_ENTRIES exceeded"); // This means that script recursion is too deep
 
 	scrCompileGlob.precachescriptList = precachescriptList;
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter ScriptCompile begin includes=%p threads=%p entries=%d far=%d\n", val.node[0].node, val.node[1].node, entriesCount, scrCompilePub.far_function_count);
 	EmitIncludeList(val.node[0]);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter include phase complete\n");
 	EmitThreadList(val.node[1]);
+	if (traceIW3HelicopterCompiler)
+		Com_Printf(CON_CHANNEL_PARSERSCRIPT, "IW3 compiler detail: helicopter thread phase complete\n");
 	scrCompilePub.programLen = TempMalloc(0) - scrVarPub.programBuffer;
 	Scr_ShutdownAllocNode();
 	Hunk_ClearTempMemoryHigh();

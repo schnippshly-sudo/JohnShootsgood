@@ -10,8 +10,12 @@ struct XModel;
 
 #define DOBJ_HANDLE_NONE -1
 
-#define DOBJ_MAX_PARTS 0x80
-#define DOBJ_MAX_PART_BITS 4
+#define DOBJ_MAX_MODEL_PARTS 0x80
+#define DOBJ_MAX_PARTS 0xC0
+#define DOBJ_MAX_PART_BITS (DOBJ_MAX_PARTS / 32)
+#define DOBJ_LEGACY_PART_BITS 4
+#define XANIM_UNMAPPED_BONE 0xFF
+#define XANIM_MAX_TRACKS DOBJ_MAX_PARTS
 #define DOBJ_MAX_SUBMODELS 32
 
 #define HIGH_BIT 0x80000000
@@ -43,12 +47,9 @@ static_assert(sizeof(DObjAnimMat) == 32);
 
 struct DSkelPartBits // sizeof=0x30
 {                                       // ...
-    //int anim[4];                        // ...
-    //int control[4];                     // ...
-    //int skel[4];                        // ...
-    bitarray<128> anim;
-    bitarray<128> control;
-    bitarray<128> skel;
+    bitarray<DOBJ_MAX_PARTS> anim;
+    bitarray<DOBJ_MAX_PARTS> control;
+    bitarray<DOBJ_MAX_PARTS> skel;
 };
 
 struct DSkel // sizeof=0x38
@@ -64,12 +65,12 @@ struct DObjSkelMat // sizeof=0x40
     float origin[4];
 };
 
-struct DObj_s // sizeof=0x64
+struct DObj_s // sizeof=0x64 on Win32, 0x78 on native x64
 {
     XAnimTree_s* tree;
     uint16_t duplicateParts;
     uint16_t entnum;
-    unsigned __int8 duplicatePartsSize;
+    uint16_t duplicatePartsSize;
     unsigned __int8 numModels;
     unsigned __int8 numBones;
     // padding byte
@@ -77,17 +78,19 @@ struct DObj_s // sizeof=0x64
     volatile uint32_t locked;
     DSkel skel;
     float radius;
-    uint32_t hidePartBits[4];
+    uint32_t hidePartBits[DOBJ_MAX_PART_BITS];
     XModel** models;
 };
+static_assert(sizeof(DObj_s) == (sizeof(void *) == 8 ? 0x98 : 0x84));
 
-struct DObjModel_s // sizeof=0x8
+struct DObjModel_s // sizeof=0x8 on Win32, 0x10 on native x64
 {                                       // ...
     XModel* model;                      // ...
     uint16_t boneName;          // ...
     bool ignoreCollision;               // ...
     // padding byte
 };
+static_assert(sizeof(DObjModel_s) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
 void __cdecl DObjInit();
 void __cdecl DObjShutdown();
@@ -135,6 +138,8 @@ int __cdecl DObjGetBoneIndex(const DObj_s *obj, uint32_t name, unsigned __int8 *
 int __cdecl DObjGetModelBoneIndex(const DObj_s *obj, const char *modelName, uint32_t name, unsigned __int8 *index);
 void __cdecl DObjGetBasePoseMatrix(const DObj_s *obj, unsigned __int8 boneIndex, DObjAnimMat *outMat);
 void __cdecl DObjSetHidePartBits(DObj_s *obj, const uint32_t *partBits);
+void __cdecl DObjGetHidePartBitsWide(const DObj_s *obj, uint32_t *partBits);
+void __cdecl DObjSetHidePartBitsWide(DObj_s *obj, const uint32_t *partBits);
 int DObjGetNumSurfaces(const DObj_s *obj, char *lods);
 void DObjClone(const DObj_s *from, DObj_s *obj);
 

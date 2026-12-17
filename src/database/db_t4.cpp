@@ -2,6 +2,7 @@
 #include "db_t4_schema.h"
 #include "db_t4_oat_adapter.h"
 #include "db_t4_collision.h"
+#include "db_iw4_collision.h"
 #include "t4_retail_maps.h"
 #include <gfx_d3d/r_t4_preview.h>
 #include <gfx_d3d/r_rendercmds.h>
@@ -12,7 +13,9 @@
 #endif
 
 #include <qcommon/cmd.h>
+#include <qcommon/com_bsp.h>
 #include <qcommon/qcommon.h>
+#include <universal/com_files.h>
 #include <win32/win_local.h>
 #include <win32/win_localize.h>
 
@@ -2177,6 +2180,78 @@ namespace
 #endif
     }
 
+    void IW2_ToujaneCollisionTest_f()
+    {
+        char report[1024];
+        Com_sprintf(report, sizeof(report), "IW2 native collision diagnostic invoked.\n");
+        FS_WriteFile((char *)"iw2colltest_result.txt", report, (uint32_t)strlen(report));
+        // The BSP loader's format flag is scoped to disk-BSP loading and can
+        // be cleared after the server clipmap has been built. The clipmap's
+        // retained native-collision flag is the authoritative runtime state.
+        if (!cm.iw2Collision || cm.iw2TriangleCount <= 0)
+        {
+            Com_sprintf(report, sizeof(report),
+                "IW2 native collision diagnostic unavailable: isIW2=%d iw2Collision=%d triangles=%d.\n",
+                Com_IsIW2Bsp(), cm.iw2Collision, cm.iw2TriangleCount);
+            FS_WriteFile((char *)"iw2colltest_result.txt", report, (uint32_t)strlen(report));
+            Com_PrintError(CON_CHANNEL_ERROR,
+                "iw2colltest: active collision map is not a loaded IW2 BSP with native collision triangles.\n");
+            return;
+        }
+
+        // Research identified this authored TDM spawn as a clear terrain
+        // sample in the retail BSP. Keep the sample in the opt-in diagnostic;
+        // normal map loading and collision behavior remain data driven.
+        const float spawn[3] = { 2324.0f, 482.0f, 51.0f };
+        const float pointMins[3] = { 0.0f, 0.0f, 0.0f };
+        const float pointMaxs[3] = { 0.0f, 0.0f, 0.0f };
+        const float playerMins[3] = { -15.0f, -15.0f, 0.0f };
+        const float playerMaxs[3] = { 15.0f, 15.0f, 70.0f };
+        const float traceEnd[3] = { spawn[0], spawn[1], -2048.0f };
+        const float groundedPosition[3] = { spawn[0], spawn[1], spawn[2] };
+        const float belowGroundPosition[3] = { spawn[0], spawn[1], 30.0f };
+        trace_t pointTrace{};
+        trace_t playerTrace{};
+        trace_t groundedTest{};
+        trace_t embeddedTest{};
+
+        CM_BoxTrace(&pointTrace, spawn, traceEnd, pointMins, pointMaxs, 0, CONTENTS_SOLID);
+        CM_BoxTrace(&playerTrace, spawn, traceEnd, playerMins, playerMaxs, 0, CONTENTS_SOLID);
+        CM_BoxTrace(&groundedTest, groundedPosition, groundedPosition,
+            playerMins, playerMaxs, 0, CONTENTS_SOLID);
+        CM_BoxTrace(&embeddedTest, belowGroundPosition, belowGroundPosition,
+            playerMins, playerMaxs, 0, CONTENTS_SOLID);
+
+        const bool pointHit = pointTrace.fraction < 1.0f && pointTrace.normal[2] > 0.7f;
+        const bool playerHit = playerTrace.fraction < 1.0f && playerTrace.normal[2] > 0.7f;
+        const bool spawnClear = !groundedTest.startsolid && !groundedTest.allsolid;
+        const bool belowGroundBlocked = embeddedTest.startsolid || embeddedTest.allsolid;
+        const bool passed = pointHit && playerHit && spawnClear && belowGroundBlocked;
+
+        Com_sprintf(report, sizeof(report),
+            "IW2 native collision diagnostic\n"
+            "triangles=%u spawn=(%.2f %.2f %.2f)\n"
+            "point_trace fraction=%.6f normalZ=%.3f hit=%d\n"
+            "player_box_trace fraction=%.6f normalZ=%.3f hit=%d\n"
+            "authored_spawn startsolid=%d allsolid=%d clear=%d\n"
+            "below_ground startsolid=%d allsolid=%d blocked=%d\n"
+            "result=%s\n",
+            cm.iw2TriangleCount, spawn[0], spawn[1], spawn[2],
+            pointTrace.fraction, pointTrace.normal[2], pointHit,
+            playerTrace.fraction, playerTrace.normal[2], playerHit,
+            groundedTest.startsolid, groundedTest.allsolid, spawnClear,
+            embeddedTest.startsolid, embeddedTest.allsolid, belowGroundBlocked,
+            passed ? "PASS" : "INCOMPLETE");
+        FS_WriteFile((char *)"iw2colltest_result.txt", report, (uint32_t)strlen(report));
+        Com_Printf(CON_CHANNEL_SYSTEM, "%s", report);
+        if (passed)
+            Com_Printf(CON_CHANNEL_SYSTEM, "iw2colltest: runtime IW2 point, player-box, and position tests PASS.\n");
+        else
+            Com_PrintError(CON_CHANNEL_ERROR,
+                "iw2colltest: runtime IW2 collision checks INCOMPLETE (point=%d player=%d spawnClear=%d embeddedBlocked=%d).\n",
+                pointHit, playerHit, spawnClear, belowGroundBlocked);
+    }
+
     void T4_WawMap_f()
     {
 #if defined(KISAK_MP) || defined(KISAK_SP)
@@ -2231,6 +2306,7 @@ namespace
             R_SyncRenderThread();
             R_T4Preview_Shutdown();
             DB_T4OatReleaseNativeCollision();
+            DB_IW4OatReleaseNativeCollision();
             DB_T4OatShutdown();
             if (!savedGametype.empty())
                 Dvar_SetStringByName("g_gametype", savedGametype.c_str());
@@ -2285,7 +2361,8 @@ namespace
         const std::string savedGametype = campaignRestoreGametype
             ? campaignRestoreGametype
             : gameType && gameType->current.string ? gameType->current.string : "war";
-        if (!(coop ? DB_T4OatSelectCoopGameplaySession(mapName, savedGametype, error)
+        if (!(coop ? DB_T4OatSelectCoopGameplaySession(mapName, savedGametype,
+                       mapKind == T4RetailMapKind::Campaign, error)
                    : DB_T4OatSelectIW3GameplaySession(mapName, savedGametype, error)))
         {
             Com_PrintError(CON_CHANNEL_ERROR, "wawmap: could not select T4 world + IW3 gameplay: %s\n", error.c_str());
@@ -2379,6 +2456,215 @@ namespace
     {
         T4_WawMap_f();
     }
+
+    void IW4_ZoneLoad_f()
+    {
+#if defined(KISAK_MP) || defined(KISAK_SP)
+        if (Cmd_Argc() != 2)
+        {
+            Com_Printf(CON_CHANNEL_DONT_FILTER, "Usage: iw4zone <multiplayer-map>\n");
+            return;
+        }
+        if (DB_IsT4WorldSession() || DB_IsIW4WorldSession())
+        {
+            Com_PrintError(CON_CHANNEL_ERROR,
+                "iw4zone: unload the active external-world session before replacing its provider-owned map\n");
+            return;
+        }
+        std::string mapName;
+        const char *argument = Cmd_Argv(1);
+        if (!argument || !argument[0])
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4zone: map name is empty\n");
+            return;
+        }
+        for (const unsigned char *p = reinterpret_cast<const unsigned char *>(argument); *p; ++p)
+        {
+            if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z')
+                || (*p >= '0' && *p <= '9') || *p == '_'))
+            {
+                Com_PrintError(CON_CHANNEL_ERROR, "iw4zone: use a map token containing only letters, numbers, and underscores\n");
+                return;
+            }
+            mapName.push_back(static_cast<char>(*p >= 'A' && *p <= 'Z' ? *p + ('a' - 'A') : *p));
+        }
+        const dvar_s *rootDvar = Dvar_FindVar("fs_iw4path");
+        const char *rootValue = rootDvar && rootDvar->current.string ? rootDvar->current.string : nullptr;
+        if (!rootValue || !rootValue[0])
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4zone: fs_iw4path is not configured\n");
+            return;
+        }
+        const std::filesystem::path fastfile = std::filesystem::path(rootValue)
+            / "zone" / "english" / (mapName + ".ff");
+        const std::string worldAsset = (DB_IsIW4CampaignMap(mapName.c_str()) ? "maps/" : "maps/mp/") + mapName + ".d3dbsp";
+        std::string error;
+        R_SyncRenderThread();
+        if (!DB_IW4OatLoadZone(fastfile.string(), worldAsset, error))
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4zone: %s\n", error.c_str());
+            return;
+        }
+        const IW4OatMapView *view = DB_IW4OatGetMapView();
+        if (!view)
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4zone: provider returned no active IW4MS map view\n");
+            return;
+        }
+        if (!R_IW4Preview_SetWorld(view))
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4zone: provider-aware geometry preparation failed\n");
+            DB_IW4OatShutdown();
+            return;
+        }
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "iw4zone: loaded IW4MS world '%s' (%u vertices, %u indices, %u surfaces); assets remain provider-owned.\n",
+            view->worldAssetName.c_str(), view->vertexCount, view->indexCount, view->surfaceCount);
+#else
+        Com_PrintError(CON_CHANNEL_ERROR, "iw4zone is unavailable in this runtime build.\n");
+#endif
+    }
+
+    void IW4_Map_f()
+    {
+#ifdef KISAK_MP
+        if (Cmd_Argc() != 2)
+        {
+            Com_Printf(CON_CHANNEL_DONT_FILTER, "Usage: iw4map <map>\n");
+            return;
+        }
+        std::string mapName;
+        const char *argument = Cmd_Argv(1);
+        if (!argument || !argument[0])
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: map name is empty\n");
+            return;
+        }
+        for (const unsigned char *p = reinterpret_cast<const unsigned char *>(argument); *p; ++p)
+        {
+            if (!((*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z')
+                || (*p >= '0' && *p <= '9') || *p == '_'))
+            {
+                Com_PrintError(CON_CHANNEL_ERROR, "iw4map: invalid map token\n");
+                return;
+            }
+            mapName.push_back(static_cast<char>(*p >= 'A' && *p <= 'Z' ? *p + ('a' - 'A') : *p));
+        }
+        const bool campaign = DB_IsIW4CampaignMap(mapName.c_str());
+        if (!campaign && mapName != "mp_rust" && mapName != "mp_highrise")
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: supported IW4 destinations are roadkill, mp_rust, and mp_highrise\n");
+            return;
+        }
+
+        const dvar_s *rootDvar = Dvar_FindVar("fs_iw4path");
+        const char *rootValue = rootDvar && rootDvar->current.string ? rootDvar->current.string : nullptr;
+        if (!rootValue || !rootValue[0])
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: fs_iw4path is not configured\n");
+            return;
+        }
+        const std::filesystem::path installRoot(rootValue);
+        const std::filesystem::path fastfile = installRoot / "zone" / "english" / (mapName + ".ff");
+        const std::filesystem::path common = installRoot / "zone" / "english" / (campaign ? "common.ff" : "common_mp.ff");
+        const std::filesystem::path codePost = installRoot / "zone" / "english" / (campaign ? "code_post_gfx.ff" : "code_post_gfx_mp.ff");
+        std::error_code assetError;
+        const auto exists = [&](const std::filesystem::path &path)
+        {
+            return std::filesystem::is_regular_file(path, assetError);
+        };
+        if (!exists(fastfile) || !exists(common) || !exists(codePost))
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: %s or required IW4 dependencies are missing under %s\n",
+                mapName.c_str(), rootValue);
+            return;
+        }
+
+        const MapSessionDescriptor previous = DB_GetMapSessionDescriptor();
+        if (previous.active && (previous.worldProvider == MapWorldProvider::T4 || previous.worldProvider == MapWorldProvider::IW4))
+        {
+            Com_Printf(CON_CHANNEL_SYSTEM, "iw4map: releasing previous %s world '%s' before loading %s.\n",
+                previous.worldProvider == MapWorldProvider::T4 ? "T4" : "IW4", previous.mapName.c_str(), mapName.c_str());
+            Com_ShutdownInternal("EXE_SERVERQUIT");
+            R_SyncRenderThread();
+            R_T4Preview_Shutdown();
+            DB_T4OatReleaseNativeCollision();
+            DB_IW4OatReleaseNativeCollision();
+            DB_T4OatShutdown();
+            Dvar_SetStringByName("g_gametype", previous.savedGameplayGametype.empty() ? "war" : previous.savedGameplayGametype.c_str());
+        }
+        else
+        {
+            R_SyncRenderThread();
+        }
+
+        const std::string worldAsset = (DB_IsIW4CampaignMap(mapName.c_str()) ? "maps/" : "maps/mp/") + mapName + ".d3dbsp";
+        std::string error;
+        if (!DB_IW4OatLoadZone(fastfile.string(), worldAsset, error))
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: IW4MS loading failed: %s\n", error.c_str());
+            return;
+        }
+        const IW4OatMapView *view = DB_IW4OatGetMapView();
+        if (!view || !view->world || !view->clipMap || !view->mapEnts || (campaign ? view->iw4CampaignEntityText.empty() : view->iw3TdmEntityText.empty()))
+        {
+            DB_IW4OatShutdown();
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: %s is missing world, collision or required map entities\n",
+                mapName.c_str());
+            return;
+        }
+        const dvar_s *gameType = Dvar_FindVar("g_gametype");
+        const char *campaignRestoreGametype = SV_GetIW3CampaignCoopRestoreGametype();
+        const std::string savedGametype = campaignRestoreGametype
+            ? campaignRestoreGametype
+            : gameType && gameType->current.string ? gameType->current.string : "war";
+        if (!DB_IW4OatSelectIW3GameplaySession(mapName, savedGametype, error))
+        {
+            DB_IW4OatShutdown();
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: IW4 session selection failed: %s\n", error.c_str());
+            return;
+        }
+        if (!R_IW4Preview_SetWorld(view))
+        {
+            DB_ClearMapSessionDescriptor();
+            DB_IW4OatShutdown();
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: gameplay-scene renderer preparation failed for %s\n", mapName.c_str());
+            return;
+        }
+        // Drain the preview upload before CoD4's synchronous gametype script
+        // precaches XModels against its native MP asset database.
+        R_SyncRenderThread();
+
+        if (!campaign)
+            R_T4Preview_GetHudImage(("compass_map_" + mapName).c_str());
+        Dvar_SetStringByName("g_gametype", campaign ? "coop" : "war");
+        const auto &entityText = campaign ? view->iw4CampaignEntityText : view->iw3TdmEntityText;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW4 map bootstrap: world=IW4MS(%s), collision=IW4MS->IW3 typed adapter, gameplay=%s; %u validated world surfaces, %u collision brushes, %u entity blocks.\n",
+            mapName.c_str(), campaign ? "IW4 campaign" : "CoD4 war", view->surfaceCount, view->collisionCounts.brushes,
+            static_cast<unsigned int>(std::count(entityText.begin(), entityText.end(), '{')));
+        SV_SpawnServer(mapName.data());
+        if (!SV_Loaded())
+        {
+            Com_PrintError(CON_CHANNEL_ERROR, "iw4map: server did not reach SS_GAME for %s\n", mapName.c_str());
+            return;
+        }
+        const connstate_t localState = CL_GetLocalClientConnectionState(0);
+        if (localState < CA_CONNECTING)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 map bootstrap: SS_GAME reached; starting a loopback CoD4 client connection to %s.\n", mapName.c_str());
+            Cbuf_AddText(0, campaign ? "connect localhost\n" : "connect 127.0.0.1\n");
+        }
+        else
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 map bootstrap: retaining local client connection state %d for %s.\n", localState, mapName.c_str());
+        }
+#else
+        Com_PrintError(CON_CHANNEL_ERROR, "iw4map is available only in the unified MP runtime\n");
+#endif
+    }
 }
 
 bool DB_T4_ResolveInstallPath(std::string &installPath, std::string &error)
@@ -2448,6 +2734,9 @@ void T4_RegisterCommands()
     static cmd_function_s wawmapCommand{};
     static cmd_function_s wawpreviewCommand{};
     static cmd_function_s wawcolltestCommand{};
+    static cmd_function_s iw2colltestCommand{};
+    static cmd_function_s iw4zoneCommand{};
+    static cmd_function_s iw4mapCommand{};
     static cmd_function_s wawhostCommand{};
 #ifdef KISAK_MP
     static cmd_function_s wawbarreltestCommand{};
@@ -2461,9 +2750,15 @@ void T4_RegisterCommands()
         Com_PrintWarning(CON_CHANNEL_SYSTEM, "World at War asset path setup: %s\n", pathError.c_str());
     Dvar_RegisterString("fs_wawpath", defaultInstallPath.c_str(), DVAR_NOFLAG,
         "World at War game-content root selected by the unified host.");
+    Dvar_RegisterString("fs_iw4path",
+        "", DVAR_NOFLAG,
+        "Modern Warfare 2 Steam asset root for the IW4MS world provider.");
     Cmd_AddCommandInternal("wawmap", T4_WawMap_f, &wawmapCommand);
     Cmd_AddCommandInternal("wawpreview", T4_WawPreview_f, &wawpreviewCommand);
     Cmd_AddCommandInternal("wawcolltest", T4_WawCollisionTest_f, &wawcolltestCommand);
+    Cmd_AddCommandInternal("iw2colltest", IW2_ToujaneCollisionTest_f, &iw2colltestCommand);
+    Cmd_AddCommandInternal("iw4zone", IW4_ZoneLoad_f, &iw4zoneCommand);
+    Cmd_AddCommandInternal("iw4map", IW4_Map_f, &iw4mapCommand);
     Cmd_AddCommandInternal("wawhost", T4_WawHost_f, &wawhostCommand);
 #ifdef KISAK_MP
     Cmd_AddCommandInternal("wawbarreltest", G_T4Barrels_DevTest, &wawbarreltestCommand);

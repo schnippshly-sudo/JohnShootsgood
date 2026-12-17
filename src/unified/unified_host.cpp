@@ -2,6 +2,7 @@
 #include "unified_shared_settings.h"
 #include "../database/t4_retail_maps.h"
 #include "../game_mp/iw3_campaign_coop.h"
+#include "../qcommon/t5_reviewed_maps.h"
 
 #include <shellapi.h>
 #include <filesystem>
@@ -43,8 +44,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-constexpr uint32_t kRuntimeAbiVersion = 13;
-
 struct Runtime
 {
 	HMODULE module = nullptr;
@@ -121,6 +120,7 @@ std::wstring g_bridgePipeName;
 fs::path g_bridgeHomeRoot;
 fs::path g_bridgeExePath;
 bool g_backgroundAutomation = false;
+bool g_localDevelopmentSession = false;
 bool g_consoleAttached = false;
 std::string g_mcpSessionToken;
 bool g_skipIntroMovies = false;
@@ -344,13 +344,27 @@ void AppendSharedSettings(std::string &commandLine)
 	// typed placeholders are registered; never inject them into CoD4 startup.
 		if (!IsSharedDvar(name) || !IsSafeSharedSettingValue(value))
 			continue;
+		// r_displayRefresh's domain is created from the active adapter during
+		// renderer initialization. Injecting a saved value here registers it as
+		// an untyped command-line string first; the later enum registration then
+		// rejects valid-but-unavailable saved rates (for example 60 Hz on a
+		// 144 Hz-only display) before ApplySharedSettings can validate it.
+		if (_stricmp(name.c_str(), "r_displayRefresh") == 0)
+			continue;
 		commandLine += " +set " + name + " " + QuoteEngineValue(value);
 	}
 }
 
 bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
 {
-	if (IsIW3CampaignMapName(mapName.c_str()) || IsIW3MultiplayerMapName(mapName.c_str()))
+	// Native Nuketown is restricted to the existing local development route.
+	if (g_localDevelopmentSession && T5ReviewedMaps::Find(mapName))
+	{
+		if (mode) *mode = KISAK_UNIFIED_MODE_MP;
+		return true;
+	}
+	if (_stricmp(mapName.c_str(), "mp_toujane") == 0
+		|| IsIW3CampaignMapName(mapName.c_str()) || IsIW3MultiplayerMapName(mapName.c_str()))
 	{
 		if (mode)
 			*mode = KISAK_UNIFIED_MODE_MP;
@@ -621,6 +635,20 @@ bool ValidateWaWInstallPath(const fs::path &gameRoot, const std::string &mapName
 	return true;
 }
 
+bool ValidateCoD2InstallPath(const fs::path &gameRoot, std::string &error)
+{
+	std::error_code filesystemError;
+	if (!fs::is_directory(gameRoot, filesystemError) || filesystemError
+		|| !IsRegularFile(gameRoot / L"main" / L"iw_04.iwd"))
+	{
+		error = "CoD2 game-content root is missing or has no retail main/iw_04.iwd archive: " + gameRoot.string();
+		return false;
+	}
+	return true;
+}
+
+bool IsSafeBridgeCommand(const std::string &command);
+
 bool IsPathWithin(const fs::path &childPath, const fs::path &parentPath)
 {
 	std::error_code error;
@@ -641,8 +669,9 @@ bool IsPathWithin(const fs::path &childPath, const fs::path &parentPath)
 }
 
 bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initialMap, bool &campaignCoop,
-	bool &wawFrontend, fs::path &wawInstallPath, bool &backgroundAutomation,
-	std::string &mcpSessionToken, std::string &renderResolution, std::string &error)
+	std::string &initialCampaignCommand,
+	bool &wawFrontend, fs::path &wawInstallPath, fs::path &iw2InstallPath, bool &backgroundAutomation,
+	std::string &mcpSessionToken, std::string &renderResolution, bool &localDevelopmentSession, std::string &error)
 {
 	int argc = 0;
 	LPWSTR *argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -656,16 +685,20 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 	const fs::path installConfigPath = exeDir / L"unified-install-paths.ini";
 	const std::wstring configuredBase = ReadInstallPathConfigValue(installConfigPath, L"CoD4Root");
 	const std::wstring configuredWawPath = ReadInstallPathConfigValue(installConfigPath, L"WaWRoot");
+	const std::wstring configuredIw2Path = ReadInstallPathConfigValue(installConfigPath, L"CoD2Root");
 	homeRoot = exeDir.parent_path().parent_path() / L"home";
 	initialMap.clear();
 	std::wstring requestedBase;
 	std::wstring requestedHome;
 	std::wstring requestedMap;
 	std::wstring requestedCoopMap;
+	std::wstring requestedCampaignCommand;
 	std::wstring requestedWawPath;
+	std::wstring requestedIw2Path;
 	std::wstring requestedResolution;
 	wawFrontend = false;
 	backgroundAutomation = false;
+	localDevelopmentSession = false;
 
 	for (int i = 1; i < argc; ++i)
 	{
@@ -682,12 +715,18 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 			if (i + 1 < argc)
 				requestedCoopMap = argv[++i];
 		}
+		else if (arg == L"--campaign-config" && i + 1 < argc)
+			requestedCampaignCommand = argv[++i];
 		else if (arg == L"-waw" || arg == L"--waw")
 			wawFrontend = true;
 		else if ((arg == L"--wawpath" || arg == L"-wawpath") && i + 1 < argc)
 			requestedWawPath = argv[++i];
+		else if ((arg == L"--iw2path" || arg == L"-iw2path") && i + 1 < argc)
+			requestedIw2Path = argv[++i];
 		else if (arg == L"--background-automation")
 			backgroundAutomation = true;
+		else if (arg == L"--local-dev-control")
+			localDevelopmentSession = true;
 		else if (arg == L"--mcp-session" && i + 1 < argc)
 			mcpSessionToken = Narrow(argv[++i]);
 		else if (arg == L"--resolution" && i + 1 < argc)
@@ -732,6 +771,22 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 			error = "Use --coopmap <installed CoD4 campaign map> without --map.";
 			return false;
 		}
+		if (!requestedCampaignCommand.empty())
+		{
+			initialCampaignCommand = Narrow(requestedCampaignCommand);
+			const std::string expectedPrefix = "jsg_campaign_configure " + initialMap + " ";
+			if (initialCampaignCommand.rfind(expectedPrefix, 0) != 0
+				|| !IsSafeBridgeCommand(initialCampaignCommand))
+			{
+				error = "The startup campaign configuration must be one safe jsg_campaign_configure command.";
+				return false;
+			}
+		}
+	}
+	else if (!requestedCampaignCommand.empty())
+	{
+		error = "--campaign-config requires --coopmap.";
+		return false;
 	}
 	else if (!requestedMap.empty())
 		initialMap = Narrow(requestedMap);
@@ -785,7 +840,30 @@ bool ParseArguments(fs::path &basePath, fs::path &homeRoot, std::string &initial
 	if (filesystemError || !ValidateWaWInstallPath(wawInstallPath, initialMap, error))
 		return false;
 
-	if (IsPathWithin(homeRoot, basePath) || IsPathWithin(homeRoot, wawInstallPath))
+	std::wstring selectedIw2Path = requestedIw2Path.empty() ? configuredIw2Path : requestedIw2Path;
+	if (selectedIw2Path.empty())
+	{
+		const fs::path sameLibraryCandidate = basePath.parent_path() / L"Call of Duty 2";
+		if (IsRegularFile(sameLibraryCandidate / L"main" / L"iw_04.iwd"))
+			selectedIw2Path = sameLibraryCandidate.wstring();
+	}
+	if (!selectedIw2Path.empty())
+	{
+		iw2InstallPath = fs::path(selectedIw2Path);
+		if (iw2InstallPath.is_relative())
+			iw2InstallPath = exeDir / iw2InstallPath;
+		iw2InstallPath = fs::absolute(iw2InstallPath, filesystemError).lexically_normal();
+		if (filesystemError || !ValidateCoD2InstallPath(iw2InstallPath, error))
+			return false;
+	}
+	if (_stricmp(initialMap.c_str(), "mp_toujane") == 0 && iw2InstallPath.empty())
+	{
+		error = "CoD2 Toujane requires CoD2Root in unified-install-paths.ini or --iw2path <CoD2 install folder>.";
+		return false;
+	}
+
+	if (IsPathWithin(homeRoot, basePath) || IsPathWithin(homeRoot, wawInstallPath)
+		|| (!iw2InstallPath.empty() && IsPathWithin(homeRoot, iw2InstallPath)))
 	{
 		error = "The isolated runtime home must be outside both original game-content roots.";
 		return false;
@@ -845,10 +923,24 @@ void StageIW3CampaignSupportZone(const fs::path &home, const fs::path &exeDir)
 	for (const wchar_t *zoneName : {
 		L"iw3_campaign_mp_models.ff",
 		L"iw3_campaign_sp_actor_models.ff",
+		L"iw3_campaign_sp_russian_loyalist_d.ff",
 		L"iw3_campaign_mp_models_shocks.ff",
+		L"iw3_campaign_dog_reactions.ff",
 		L"iw3_xmodel_compatibility.ff",
 		L"iw3_campaign_sp_cargoship_mark.ff",
-		L"iw3_campaign_sp_cargoship_boris.ff"})
+		L"iw3_campaign_sp_cargoship_boris.ff",
+		L"iw3_killhouse_sas_player_models.ff",
+		L"iw3_bog_b_usmc_players.ff",
+		L"iw3_blackout_char_sas_hugh.ff",
+		L"iw3_blackout_char_sas_mac.ff",
+		L"iw3_blackout_char_sas_peter.ff",
+		L"iw3_blackout_char_sas_todd.ff",
+		L"iw3_blackout_char_sas_zied.ff",
+		L"iw3_blackout_char_russian_loyalist_a.ff",
+		L"iw3_blackout_char_russian_loyalist_b.ff",
+		L"iw3_blackout_char_russian_loyalist_c.ff",
+		L"iw3_hands_sas_woodland.ff",
+		L"iw3_hands_sas_black_kit.ff"})
 	{
 		const fs::path source = sourceDirectory / zoneName;
 		const fs::path destination = destinationDirectory / zoneName;
@@ -909,6 +1001,250 @@ void StageIW3CampaignBotWarfareScript(const fs::path &home, const fs::path &exeD
 		Log("Staged upstream IW3 Bot Warfare modules into campaign home: " + upstreamDestination.string());
 }
 
+void StageIW3MultiplayerBotWarfareScript(const fs::path &home, const fs::path &exeDir)
+{
+	const fs::path outputDirectory = exeDir.parent_path();
+	const fs::path modDirectory = home / L"mods" / L"iw3_bot_warfare_kisak";
+	// Stage only JSG's own compatibility entry in the isolated mod directory.
+	{
+		const auto source = exeDir.parent_path() / L"mp_scripts" / L"jsg_t5_nuked.gsc";
+		const auto destination = modDirectory / L"maps" / L"mp" / L"jsg_t5_nuked.gsc";
+		std::error_code error;
+		fs::create_directories(destination.parent_path(), error);
+		if (!error)
+			fs::copy_file(source, destination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage T5 compatibility entry: " + error.message());
+	}
+
+	const fs::path campaignHelperSource = outputDirectory / L"campaign_scripts";
+	const fs::path campaignHelperDestination = modDirectory / L"scripts" / L"sp";
+	const fs::path source = outputDirectory / L"mp_scripts" / L"iw3_multiplayer_bot_warfare.gsc";
+	const fs::path destination = modDirectory / L"scripts" / L"mp" / L"iw3_multiplayer_bot_warfare.gsc";
+	std::error_code error;
+	fs::create_directories(destination.parent_path(), error);
+	if (error)
+	{
+		Log("Could not create isolated multiplayer Bot Warfare script directory: " + error.message());
+		return;
+	}
+	if (!fs::is_regular_file(source))
+	{
+		Log("Multiplayer Bot Warfare bridge script is missing from the unified output: " + source.string());
+		return;
+	}
+	error.clear();
+	fs::copy_file(source, destination, fs::copy_options::overwrite_existing, error);
+	if (error)
+		Log("Could not stage multiplayer Bot Warfare bridge into isolated home: " + error.message());
+	else
+		Log("Staged shared IW3 multiplayer Bot Warfare bridge into isolated home: " + destination.string());
+	const fs::path botNamesSource = outputDirectory / L"mp_scripts" / L"scriptdata" / L"botnames.txt";
+	const fs::path botNamesDestination = modDirectory / L"scriptdata" / L"botnames.txt";
+	error.clear();
+	fs::create_directories(botNamesDestination.parent_path(), error);
+	if (error)
+		Log("Could not create isolated Bot Warfare scriptdata directory: " + error.message());
+	else if (!fs::is_regular_file(botNamesSource))
+		Log("Bot Warfare botnames resource is missing from the unified output: " + botNamesSource.string());
+	else
+	{
+		error.clear();
+		fs::copy_file(botNamesSource, botNamesDestination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage Bot Warfare botnames resource into isolated home: " + error.message());
+		else
+			Log("Staged authentic Bot Warfare botnames resource into isolated home: " + botNamesDestination.string());
+	}
+	const fs::path hudUtilSource = outputDirectory / L"mp_scripts" / L"maps" / L"mp" / L"gametypes" / L"_hud_util.gsc";
+	const fs::path hudUtilDestination = modDirectory / L"maps" / L"mp" / L"gametypes" / L"_hud_util.gsc";
+	error.clear();
+	fs::create_directories(hudUtilDestination.parent_path(), error);
+	if (error)
+		Log("Could not create multiplayer gametype script override directory: " + error.message());
+	else if (!fs::is_regular_file(hudUtilSource))
+		Log("Retail-backed multiplayer HUD utility override is missing from the unified output: " + hudUtilSource.string());
+	else
+	{
+		error.clear();
+		fs::copy_file(hudUtilSource, hudUtilDestination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage multiplayer HUD utility override into isolated home: " + error.message());
+		else
+			Log("Staged multiplayer HUD utility override into isolated home: " + hudUtilDestination.string());
+	}
+	const fs::path mpUtilitySource = outputDirectory / L"mp_scripts" / L"maps" / L"mp" / L"_utility.gsc";
+	const fs::path mpUtilityDestination = modDirectory / L"maps" / L"mp" / L"_utility.gsc";
+	error.clear();
+	fs::create_directories(mpUtilityDestination.parent_path(), error);
+	if (error)
+		Log("Could not create multiplayer utility script override directory: " + error.message());
+	else if (!fs::is_regular_file(mpUtilitySource))
+		Log("Retail-backed multiplayer utility override is missing from the unified output: " + mpUtilitySource.string());
+	else
+	{
+		error.clear();
+		fs::copy_file(mpUtilitySource, mpUtilityDestination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage multiplayer utility override into isolated home: " + error.message());
+		else
+			Log("Staged multiplayer utility override into isolated home: " + mpUtilityDestination.string());
+	}
+	const fs::path globalLogicSource = outputDirectory / L"mp_scripts" / L"maps" / L"mp" / L"gametypes" / L"_globallogic.gsc";
+	const fs::path globalLogicDestination = modDirectory / L"maps" / L"mp" / L"gametypes" / L"_globallogic.gsc";
+	error.clear();
+	fs::create_directories(globalLogicDestination.parent_path(), error);
+	if (error)
+		Log("Could not create multiplayer gametype script override directory: " + error.message());
+	else if (!fs::is_regular_file(globalLogicSource))
+		Log("Retail-backed multiplayer gametype override is missing from the unified output: " + globalLogicSource.string());
+	else
+	{
+		error.clear();
+		fs::copy_file(globalLogicSource, globalLogicDestination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage multiplayer gametype script override into isolated home: " + error.message());
+		else
+			Log("Staged multiplayer gametype script override into isolated home: " + globalLogicDestination.string());
+	}
+	const fs::path hudMessageSource = outputDirectory / L"mp_scripts" / L"maps" / L"mp" / L"gametypes" / L"_hud_message.gsc";
+	const fs::path hudMessageDestination = modDirectory / L"maps" / L"mp" / L"gametypes" / L"_hud_message.gsc";
+	error.clear();
+	fs::create_directories(hudMessageDestination.parent_path(), error);
+	if (error)
+		Log("Could not create multiplayer HUD message override directory: " + error.message());
+	else if (!fs::is_regular_file(hudMessageSource))
+		Log("Retail-backed multiplayer HUD message override is missing from the unified output: " + hudMessageSource.string());
+	else
+	{
+		error.clear();
+		fs::copy_file(hudMessageSource, hudMessageDestination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage multiplayer HUD message override into isolated home: " + error.message());
+		else
+			Log("Staged multiplayer HUD message override into isolated home: " + hudMessageDestination.string());
+	}
+	const fs::path damageFeedbackSource = outputDirectory / L"mp_scripts" / L"maps" / L"mp" / L"gametypes" / L"_damagefeedback.gsc";
+	const fs::path damageFeedbackDestination = modDirectory / L"maps" / L"mp" / L"gametypes" / L"_damagefeedback.gsc";
+	error.clear();
+	fs::create_directories(damageFeedbackDestination.parent_path(), error);
+	if (error)
+		Log("Could not create multiplayer damage feedback override directory: " + error.message());
+	else if (!fs::is_regular_file(damageFeedbackSource))
+		Log("Retail-backed multiplayer damage feedback override is missing from the unified output: " + damageFeedbackSource.string());
+	else
+	{
+		error.clear();
+		fs::copy_file(damageFeedbackSource, damageFeedbackDestination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage multiplayer damage feedback override into isolated home: " + error.message());
+		else
+			Log("Staged multiplayer damage feedback override into isolated home: " + damageFeedbackDestination.string());
+	}
+	const fs::path rankSource = outputDirectory / L"mp_scripts" / L"maps" / L"mp" / L"gametypes" / L"_rank.gsc";
+	const fs::path rankDestination = modDirectory / L"maps" / L"mp" / L"gametypes" / L"_rank.gsc";
+	error.clear();
+	fs::create_directories(rankDestination.parent_path(), error);
+	if (error)
+		Log("Could not create multiplayer rank script override directory: " + error.message());
+	else if (!fs::is_regular_file(rankSource))
+		Log("Retail-backed multiplayer rank override is missing from the unified output: " + rankSource.string());
+	else
+	{
+		error.clear();
+		fs::copy_file(rankSource, rankDestination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage multiplayer rank override into isolated home: " + error.message());
+		else
+			Log("Staged multiplayer rank override into isolated home: " + rankDestination.string());
+	}
+	const fs::path classSource = outputDirectory / L"mp_scripts" / L"maps" / L"mp" / L"gametypes" / L"_class.gsc";
+	const fs::path classDestination = modDirectory / L"maps" / L"mp" / L"gametypes" / L"_class.gsc";
+	error.clear();
+	fs::create_directories(classDestination.parent_path(), error);
+	if (error)
+		Log("Could not create multiplayer class script override directory: " + error.message());
+	else if (!fs::is_regular_file(classSource))
+		Log("Retail-backed multiplayer class override is missing from the unified output: " + classSource.string());
+	else
+	{
+		error.clear();
+		fs::copy_file(classSource, classDestination, fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage multiplayer class override into isolated home: " + error.message());
+		else
+			Log("Staged multiplayer class override into isolated home: " + classDestination.string());
+	}
+	error.clear();
+	fs::create_directories(campaignHelperDestination, error);
+	if (!error)
+	{
+		for (const wchar_t *name : { L"iw3_campaign_bot_warfare.gsc", L"iw3_campaign_bot_internal.gsc" })
+		{
+			error.clear();
+			fs::copy_file(campaignHelperSource / name, campaignHelperDestination / name,
+				fs::copy_options::overwrite_existing, error);
+			if (error)
+				Log("Could not stage shared Bot Warfare campaign helper definition " + fs::path(name).string()
+					+ ": " + error.message());
+		}
+	}
+	else
+		Log("Could not create Bot Warfare shared helper script directory: " + error.message());
+	const fs::path botSource = outputDirectory / L"campaign_scripts" / L"iw3_bot_warfare" / L"maps" / L"mp" / L"bots";
+	const fs::path botDestination = modDirectory / L"maps" / L"mp" / L"bots";
+	if (fs::is_directory(botSource))
+	{
+		error.clear();
+		fs::create_directories(botDestination.parent_path(), error);
+		if (!error)
+			fs::copy(botSource, botDestination,
+				fs::copy_options::recursive | fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage upstream IW3 Bot Warfare multiplayer modules: " + error.message());
+		else
+			Log("Staged upstream IW3 Bot Warfare multiplayer modules into isolated home: " + botDestination.string());
+	}
+	else
+		Log("Upstream IW3 Bot Warfare multiplayer modules are missing from the unified output: " + botSource.string());
+	const fs::path waypointSource = outputDirectory / L"mp_scripts" / L"scriptdata" / L"waypoints";
+	const fs::path waypointDestination = modDirectory / L"scriptdata" / L"waypoints";
+	if (!fs::is_directory(waypointSource))
+	{
+		Log("Original IW3 Bot Warfare waypoint directory is missing from the unified output: "
+			+ waypointSource.string());
+	}
+	else
+	{
+		error.clear();
+		fs::create_directories(waypointDestination.parent_path(), error);
+		if (!error)
+			fs::copy(waypointSource, waypointDestination,
+				fs::copy_options::recursive | fs::copy_options::overwrite_existing, error);
+		if (error)
+			Log("Could not stage original IW3 Bot Warfare waypoints into isolated home: " + error.message());
+		else
+			Log("Staged original IW3 Bot Warfare waypoint graphs into isolated home: "
+				+ waypointDestination.string());
+	}
+
+	const fs::path iw2WaypointSource = outputDirectory / L"mp_scripts" / L"scriptdata" / L"mp_toujane_tdm.wp";
+	const fs::path iw2WaypointDestination = modDirectory / L"scriptdata" / L"mp_toujane_tdm.wp";
+	if (!fs::is_regular_file(iw2WaypointSource))
+	{
+		Log("IW2 Toujane Bot Warfare graph is not staged; the bot system will use its normal waypoint fallback.");
+		return;
+	}
+	error.clear();
+	fs::create_directories(iw2WaypointDestination.parent_path(), error);
+	if (!error)
+		fs::copy_file(iw2WaypointSource, iw2WaypointDestination, fs::copy_options::overwrite_existing, error);
+	if (error)
+		Log("Could not stage IW2 Toujane Bot Warfare graph into isolated home: " + error.message());
+	else
+		Log("Staged authored IW2 Toujane Bot Warfare graph into isolated home: " + iw2WaypointDestination.string());
+}
+
 bool LoadRuntime(Runtime &runtime, int mode, const fs::path &exeDir)
 {
 	if (runtime.initialized)
@@ -919,32 +1255,37 @@ bool LoadRuntime(Runtime &runtime, int mode, const fs::path &exeDir)
 	mode = KISAK_UNIFIED_MODE_MP;
 	const char *dllName = "KisakCOD-MpRuntime.dll";
 	const fs::path dllPath = exeDir / dllName;
-	runtime.module = LoadLibraryA(dllPath.string().c_str());
-	if (!runtime.module)
+	HMODULE module = LoadLibraryW(dllPath.c_str());
+	if (!module)
 	{
-		Log("LoadLibrary failed for " + dllPath.string() + ", error=" + std::to_string(GetLastError()));
+		const DWORD error = GetLastError();
+		Log("LoadLibrary failed for " + dllPath.string() + ", error=" + std::to_string(error));
 		return false;
 	}
 
-	using GetApiFn = const KisakUnifiedRuntimeApi *(__cdecl *)();
-	auto getApi = reinterpret_cast<GetApiFn>(GetProcAddress(runtime.module, "KisakUnifiedGetRuntimeApi"));
+	const auto getApi = reinterpret_cast<decltype(&KisakUnifiedGetRuntimeApi)>(
+		GetProcAddress(module, "KisakUnifiedGetRuntimeApi"));
 	if (!getApi)
 	{
 		Log("KisakUnifiedGetRuntimeApi export is missing from " + dllPath.string());
+		FreeLibrary(module);
 		return false;
 	}
-	runtime.api = getApi();
-	if (!runtime.api || runtime.api->abiVersion != kRuntimeAbiVersion || runtime.api->mode != mode)
+	const KisakUnifiedRuntimeApi *api = getApi();
+	if (!api || api->abiVersion != KISAK_UNIFIED_RUNTIME_ABI_VERSION || api->mode != mode)
 	{
 		Log("Runtime API version or mode mismatch in " + dllPath.string());
+		FreeLibrary(module);
 		return false;
 	}
+	runtime.module = module;
+	runtime.api = api;
 	runtime.mode = mode;
 	return true;
 }
 
 bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, const fs::path &homeRoot,
-	const fs::path &exeDir, const fs::path &wawInstallPath, bool wawFrontend = false,
+	const fs::path &exeDir, const fs::path &wawInstallPath, const fs::path &iw2InstallPath, bool wawFrontend = false,
 	HWND sharedWindow = nullptr, const std::string &sharedDisplayMode = {}, bool initializeAudio = true,
 	bool backgroundAutomation = false, const std::string &renderResolution = {})
 {
@@ -967,12 +1308,28 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
 	}
 	StageIW3CampaignSupportZone(home, exeDir);
 	StageIW3CampaignBotWarfareScript(home, exeDir);
+	StageIW3MultiplayerBotWarfareScript(home, exeDir);
 
-	std::string commandLine = "+set fs_cdpath \"\" +set fs_basepath " + QuoteEngineValue(basePath.string()) +
+	std::string commandLine = "+set fs_basepath " + QuoteEngineValue(basePath.string()) +
 		" +set fs_homepath " + QuoteEngineValue(home.string());
 	commandLine += " +set fs_game \"mods/iw3_bot_warfare_kisak\"";
 	if (fs::is_directory(wawInstallPath))
 		commandLine += " +set fs_wawpath " + QuoteEngineValue(wawInstallPath.string());
+	if (fs::is_directory(iw2InstallPath))
+		commandLine += " +set fs_iw2path " + QuoteEngineValue(iw2InstallPath.string());
+	// IW4 assets are a separate read-only installation. Resolve the local
+	// installation before engine startup so the first map request uses it.
+	const std::wstring configuredIw4Path = ReadInstallPathConfigValue(
+		exeDir / L"unified-install-paths.ini", L"IW4Root");
+	if (!configuredIw4Path.empty())
+	{
+		const fs::path iw4Path(configuredIw4Path);
+		std::error_code iw4Error;
+		if (iw4Path.is_absolute() && fs::is_regular_file(iw4Path / L"zone" / L"english" / L"common.ff", iw4Error))
+			commandLine += " +set fs_iw4path " + QuoteEngineValue(iw4Path.string());
+		else
+			Log("Configured IW4 root is unavailable: " + iw4Path.string());
+	}
 	if (wawFrontend)
 		commandLine += " +set kisak_waw_frontend 1 +set logfile 2";
 	if (g_skipIntroMovies)
@@ -983,12 +1340,12 @@ bool InitializeRuntime(Runtime &runtime, int mode, const fs::path &basePath, con
 	if (backgroundAutomation)
 		commandLine += " +set r_fullscreen \"0\"";
 	if (!renderResolution.empty())
-		commandLine += " +set r_mode " + QuoteEngineValue(renderResolution);
+		Log("Unified renderer startup resolution requested: " + renderResolution);
 	const double setupMilliseconds = MillisecondsSince(setupStart);
 
 	const auto engineStart = std::chrono::steady_clock::now();
 	if (!runtime.api->initialize(GetModuleHandleA(nullptr), commandLine.c_str(), OnRuntimeRequest, sharedWindow,
-		initializeAudio ? TRUE : FALSE, backgroundAutomation ? TRUE : FALSE))
+		initializeAudio ? TRUE : FALSE, backgroundAutomation ? TRUE : FALSE, g_localDevelopmentSession ? TRUE : FALSE))
 	{
 		Log("Runtime initialization failed for mode " + std::to_string(mode));
 		return false;
@@ -1509,20 +1866,30 @@ std::vector<std::string> SymbolizedExceptionStack(EXCEPTION_POINTERS *exception)
 	SymRefreshModuleList(process);
 	CONTEXT context = *exception->ContextRecord;
 	STACKFRAME64 frame{};
+	#if defined(_M_X64)
+	constexpr DWORD machineType = IMAGE_FILE_MACHINE_AMD64;
+	frame.AddrPC.Offset = context.Rip;
+	frame.AddrFrame.Offset = context.Rsp;
+	frame.AddrStack.Offset = context.Rsp;
+#elif defined(_M_IX86)
+	constexpr DWORD machineType = IMAGE_FILE_MACHINE_I386;
 	frame.AddrPC.Offset = context.Eip;
-	frame.AddrPC.Mode = AddrModeFlat;
 	frame.AddrFrame.Offset = context.Ebp;
-	frame.AddrFrame.Mode = AddrModeFlat;
 	frame.AddrStack.Offset = context.Esp;
+#else
+#error Unsupported unified crash unwind architecture
+#endif
+	frame.AddrPC.Mode = AddrModeFlat;
+	frame.AddrFrame.Mode = AddrModeFlat;
 	frame.AddrStack.Mode = AddrModeFlat;
 	for (unsigned int index = 0; index < 96; ++index)
 	{
-		if (!StackWalk64(IMAGE_FILE_MACHINE_I386, process, GetCurrentThread(), &frame, &context,
+		if (!StackWalk64(machineType, process, GetCurrentThread(), &frame, &context,
 			nullptr, SymFunctionTableAccess64, SymGetModuleBase64, nullptr) || !frame.AddrPC.Offset)
 			break;
 		std::ostringstream line;
 		line << "#" << std::dec << index << " 0x" << std::hex << frame.AddrPC.Offset;
-		char symbolStorage[sizeof(SYMBOL_INFO) + MAX_SYM_NAME]{};
+		alignas(SYMBOL_INFO) char symbolStorage[sizeof(SYMBOL_INFO) + MAX_SYM_NAME]{};
 		auto *symbol = reinterpret_cast<SYMBOL_INFO *>(symbolStorage);
 		symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
 		symbol->MaxNameLen = MAX_SYM_NAME;
@@ -1625,7 +1992,7 @@ LONG WINAPI CaptureUnhandledException(EXCEPTION_POINTERS *exception)
 			<< "\nMinidump written: " << (dumpWritten ? "true" : "false") << "\n\nModules:\n";
 		for (const auto &module : modules)
 			stack << module << "\n";
-		stack << "\nSymbolized exception stack (x86):\n";
+		stack << "\nSymbolized exception stack:\n";
 		for (const auto &frame : frames)
 			stack << frame << "\n";
 		WriteDurableCrashArtifact(stackPath, stack.str());
@@ -1675,13 +2042,15 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	fs::path basePath;
 	fs::path homeRoot;
 	fs::path wawInstallPath;
+	fs::path iw2InstallPath;
 	std::string initialMap;
+	std::string initialCampaignCommand;
 	std::string pathError;
 	std::string renderResolution;
 	bool wawFrontend = false;
 	bool campaignCoop = false;
-	if (exeDir.empty() || !ParseArguments(basePath, homeRoot, initialMap, campaignCoop, wawFrontend, wawInstallPath,
-		g_backgroundAutomation, g_mcpSessionToken, renderResolution, pathError))
+	if (exeDir.empty() || !ParseArguments(basePath, homeRoot, initialMap, campaignCoop, initialCampaignCommand, wawFrontend, wawInstallPath, iw2InstallPath,
+		g_backgroundAutomation, g_mcpSessionToken, renderResolution, g_localDevelopmentSession, pathError))
 	{
 		ReportStartupFailure(pathError.empty() ? "KisakCOD Unified could not resolve the configured game-content roots." : pathError);
 		return 1;
@@ -1728,6 +2097,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	Log("Install-path configuration: " + (exeDir / L"unified-install-paths.ini").string());
 	Log("CoD4 game-content root: " + basePath.string());
 	Log("World at War game-content root: " + wawInstallPath.string());
+	if (!iw2InstallPath.empty())
+		Log("CoD2 game-content root: " + iw2InstallPath.string());
 	Log("Isolated runtime write root: " + homeRoot.string());
 	Log("Starting unified host" +
 		(wawFrontend ? std::string(", frontend=WaW") : std::string(", frontend=CoD4")));
@@ -1751,7 +2122,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 		return 1;
 	Runtime *runtime = RuntimeForMode(initialMode);
 	if (!runtime || !InitializeRuntime(*runtime, initialMode, basePath, homeRoot, exeDir,
-		wawInstallPath, wawFrontend, nullptr, {}, true, g_backgroundAutomation, renderResolution))
+		wawInstallPath, iw2InstallPath, wawFrontend, nullptr, {}, true, g_backgroundAutomation, renderResolution))
 	{
 		ReportStartupFailure("The selected KisakCOD runtime failed to start. See home\\unified_runtime.log for details.");
 		DestroyLoadedModules();
@@ -1783,14 +2154,32 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	g_active->api->setInputActive(g_backgroundAutomation ? FALSE : TRUE);
 	if (campaignCoop)
 	{
-		const std::string command = "coopmap " + initialMap;
+		const std::string command = initialCampaignCommand.empty()
+			? "coopmap " + initialMap
+			: initialCampaignCommand;
 		const uint64_t commandId = g_nextBridgeCommandId.fetch_add(1, std::memory_order_relaxed);
 		if (!g_active->api->queueConsoleCommand(commandId, command.c_str()))
 		{
 			ReportStartupFailure("Could not queue the MP campaign map: " + initialMap);
 			return 1;
 		}
-		Log("Queued " + command + " as the first gameplay map on the MP runtime");
+		Log("Queued " + command + " before the first campaign gameplay map on the MP runtime");
+	}
+	else if (g_localDevelopmentSession && T5ReviewedMaps::Find(initialMap))
+	{
+		const auto *entry=T5ReviewedMaps::Find(initialMap);
+		const std::string commands[]={"developer 1","set sv_maxclients 1",
+			"set jsg_t5_local_visibility 1",std::string("map ")+entry->map};
+		for(const auto &command:commands)
+		{
+			const uint64_t commandId = g_nextBridgeCommandId.fetch_add(1, std::memory_order_relaxed);
+			if (!g_active->api->queueConsoleCommand(commandId,command.c_str()))
+			{
+				ReportStartupFailure("Could not queue the local T5 compatibility session.");
+				return 1;
+			}
+		}
+		Log("Queued local T5 world with IW3 compatibility rules: "+initialMap);
 	}
 	else if (!initialMap.empty())
 		g_active->api->queueMap(initialMap.c_str(), FALSE);
@@ -1907,7 +2296,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 			previous->api->getDisplaySettings(sharedMode, sizeof(sharedMode), &sharedFullscreen);
 			HWND sharedWindow = sharedFullscreen ? nullptr : previous->api->getWindow();
 			const bool initialized = InitializeRuntime(*destination, destinationMode, basePath, homeRoot, exeDir,
-				wawInstallPath, false, sharedWindow, sharedMode, true, g_backgroundAutomation, renderResolution);
+				wawInstallPath, iw2InstallPath, false, sharedWindow, sharedMode, true, g_backgroundAutomation, renderResolution);
 			initializeMilliseconds = MillisecondsSince(initializeStart);
 			if (!initialized)
 			{

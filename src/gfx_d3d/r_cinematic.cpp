@@ -1,5 +1,8 @@
 #include <universal/q_shared.h>
 #include "r_cinematic.h"
+#ifdef KISAK_OPENAL
+#include "r_bink_ffmpeg.h"
+#endif
 
 #include <universal/assertive.h>
 #include <qcommon/threads.h>
@@ -30,7 +33,7 @@ CinematicGlob cinematicGlob;
 bool g_cinematicThreadInitialized;
 CinematicThreadState g_cinematicThreadState;
 
-int __cdecl CinematicHunk_Alloc(CinematicHunk* hunk, int size)
+void *__cdecl CinematicHunk_Alloc(CinematicHunk* hunk, int size)
 {
     const char* v2; // eax
     char* alloced; // [esp+0h] [ebp-4h]
@@ -43,13 +46,13 @@ int __cdecl CinematicHunk_Alloc(CinematicHunk* hunk, int size)
     alloced = (char*)hunk->atFront;
     hunk->atFront = &alloced[size];
     if (hunk->atFront <= hunk->atBack)
-        return (int)alloced;
+        return alloced;
     if (!alwaysfails)
     {
-        v2 = va("CinematicHunk_Alloc failed: 0x%08x 0x%08x 0x%08x\n", hunk->atFront, size, hunk->atBack);
+        v2 = va("CinematicHunk_Alloc failed: %p 0x%08x %p\n", hunk->atFront, size, hunk->atBack);
         MyAssertHandler(".\\r_cinematic.cpp", 376, 0, v2);
     }
-    return -1;
+    return (void *)(intptr_t)-1;
 }
 
 void R_Cinematic_RelinquishIO()
@@ -779,6 +782,7 @@ char __cdecl R_Cinematic_BinkOpenPath(
     RawFile *rawfile; // [esp+5Ch] [ebp-Ch]
     const void *filledBuffer; // [esp+60h] [ebp-8h] BYREF
     uint32_t flags; // [esp+64h] [ebp-4h]
+    size_t memorySize = 0;
 
     if ((playbackFlags & 8) != 0)
     {
@@ -801,7 +805,7 @@ char __cdecl R_Cinematic_BinkOpenPath(
                 else
                     _snprintf_s(t4Path, sizeof(t4Path), _TRUNCATE, "%s", filepath);
                 t4AssetPath = t4Path;
-                filledBuffer = DB_T4OatFindFrontendRawFile(t4AssetPath, nullptr);
+                filledBuffer = DB_T4OatFindFrontendRawFile(t4AssetPath, &memorySize);
                 if (!filledBuffer)
                 {
                     if (errText)
@@ -820,15 +824,20 @@ char __cdecl R_Cinematic_BinkOpenPath(
                 return 0;
             }
             filledBuffer = rawfile->buffer;
+            memorySize = rawfile->len > 0 ? static_cast<size_t>(rawfile->len) : 0;
             }
         }
-        else if (!R_Cinematic_BinkOpenPath_MemoryResident(filepath, &filledBuffer, errText, errTextSize))
+        else if (!R_Cinematic_BinkOpenPath_MemoryResident(filepath, &filledBuffer, &memorySize, errText, errTextSize))
         {
             return 0;
         }
         flags = (BINKFROMMEMORY | BINKALPHA | BINKSNDTRACK | 0x400);
         iassert(flags == 0x4104400); // lwss add
+#ifdef KISAK_OPENAL
+        cinematicGlob.bink = (BINK *)KisakBinkOpenMemory(filledBuffer, memorySize, flags);
+#else
         cinematicGlob.bink = (BINK *)BinkOpen((const char*)filledBuffer, flags);
+#endif
         if (!cinematicGlob.bink)
             CinematicHunk_Reset(&cinematicGlob.residentHunk);
         if ((cinematicGlob.playbackFlags & 1) == 0)
@@ -899,6 +908,7 @@ bool R_CinematicThread_EndBinkAsync()
 char __cdecl R_Cinematic_BinkOpenPath_MemoryResident(
     const char *filename,
     const void **outPtr,
+    size_t *outSize,
     char *errText,
     uint32_t errTextSize)
 {
@@ -938,6 +948,8 @@ char __cdecl R_Cinematic_BinkOpenPath_MemoryResident(
     }
     allocedBuffer = (void *)CinematicHunk_Alloc(&cinematicGlob.residentHunk, fileSize);
     *outPtr = allocedBuffer;
+    if (outSize)
+        *outSize = static_cast<size_t>(fileSize);
     numberOfBytesRead = fread(allocedBuffer, 1u, fileSize, fileHandle);
     fclose(fileHandle);
     if (numberOfBytesRead == fileSize)

@@ -224,7 +224,8 @@ struct dxSimpleSpace : public dxSpace {
 };
 
 struct dxUserGeom : public dxGeom {
-    char user_data[16]; // MOD
+    // BrushInfo contains a native pointer and a three-float center of mass.
+    alignas(void *) unsigned char user_data[(sizeof(void *) + 3 * sizeof(float) + alignof(void *) - 1) / alignof(void *) * alignof(void *)];
 
     dxUserGeom(int class_num = dFirstUserClass, dxSpace *space = nullptr, dxBody *body = nullptr); // MOD
 
@@ -275,6 +276,8 @@ struct dxGeomTransform : public dxGeom {
 };
 
 dxGeom *ODE_CreateGeom(int classnum, dxSpace *space, dxBody *body);
+static_assert(sizeof(dxUserGeom) <= sizeof(dxGeomTransform), "user geometry must fit the ODE geometry pool");
+static_assert(alignof(dxUserGeom) <= alignof(dxGeomTransform), "user geometry must fit the ODE pool alignment");
 dxGeom *ODE_AllocateGeom();
 void ODE_GeomDestruct(dxGeom* g);
 // LWSS END

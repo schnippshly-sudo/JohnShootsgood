@@ -141,7 +141,7 @@ void __cdecl CG_DrawCrosshair(int32_t localClientNum)
 #ifdef KISAK_MP
     const bool campaignSession = DB_IsIW3CampaignSession();
     const bool campaignThirdPersonCrosshair = campaignSession
-        && iw3_campaign_thirdPerson->current.enabled
+        && CG_CampaignPrefersThirdPerson(localClientNum)
         && ps->pm_type < PM_DEAD;
     const dvar_t *crosshairDiagnostic = Dvar_FindVar("cg_debugCrosshairColorDiagnostics");
     if (crosshairDiagnostic && crosshairDiagnostic->current.enabled)
@@ -229,6 +229,10 @@ void __cdecl CG_DrawCrosshair(int32_t localClientNum)
                         && AllowedToDrawCrosshair(localClientNum, &cgameGlob->predictedPlayerState))
                     {
                         CG_CalcCrosshairPosition(cgameGlob, &centerX, &centerY);
+#ifdef KISAK_MP
+                        if (campaignThirdPersonCrosshair)
+                            centerY += camera_thirdPersonCrosshairOffset->current.value * 240.0f;
+#endif
                         if (posLerp != 0.0)
                         {
                             CG_TransitionToAds(cgameGlob, weapDef, posLerp, &transScale, &transShift);
@@ -260,7 +264,9 @@ void __cdecl CG_DrawCrosshair(int32_t localClientNum)
                             // center reticle and the MP reticle material can be
                             // absent from their active asset set. Use a small
                             // fixed HUD cross only for this campaign view.
-                            if (campaignThirdPersonCrosshair && !weapDef->reticleCenter)
+                            if (campaignThirdPersonCrosshair
+                                && cg_drawThirdPersonAimTrace->current.enabled
+                                && !weapDef->reticleCenter)
                             {
                                 if (cgMedia.whiteMaterial)
                                 {

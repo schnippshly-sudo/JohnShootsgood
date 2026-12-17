@@ -16,7 +16,6 @@ struct GfxConfiguration;
 
 #define MAX_PARSE_ENTITIES 16384
 #define MAX_PARSE_CLIENTS 2048
-#define CLIENT_OBSERVER_CONTEXT_COUNT 2
 static_assert(((MAX_PARSE_ENTITIES) & (MAX_PARSE_ENTITIES - 1)) == 0, "MAX_PARSE_ENTITIES must be power of 2");
 static_assert(((MAX_PARSE_CLIENTS) & (MAX_PARSE_CLIENTS - 1)) == 0, "MAX_PARSE_CLIENTS must be power of 2");
 
@@ -230,7 +229,31 @@ struct gclient_s
     float campaignLinkAnglesMaxClamp[2];
     float campaignLinkAngles[3];
     float campaignPrevLinkedInvQuat[4];
+    // IW4 PlayerLinkToBlend eases the view toward its linked tag over time.
+    bool campaignLinkBlendActive;
+    float campaignLinkBlendStartTime;
+    float campaignLinkBlendDuration;
+    float campaignLinkBlendAccel;
+    float campaignLinkBlendDecel;
+    float campaignLinkBlendStartAngles[2];
+    // IW4 LerpViewAngleClamp transitions the pitch/yaw arc limits while the
+    // player is linked. Keep its curve and start limits as pointer-free client
+    // state so campaign checkpoints retain an in-flight transition.
+    bool campaignViewClampLerpActive;
+    float campaignViewClampLerpStartTime;
+    float campaignViewClampLerpDuration;
+    float campaignViewClampLerpAccel;
+    float campaignViewClampLerpDecel;
+    float campaignViewClampLerpFromMin[2];
+    float campaignViewClampLerpFromMax[2];
     int32_t groundTiltEntNum;
+    // IW4 stores the akimbo latch with each inventory weapon. Keep the
+    // campaign-only equivalent outside playerState_s so the network ABI stays
+    // unchanged.
+    uint32_t campaignDualWieldWeapons[4];
+    // IW4 campaign tracks its selected primary offhand class separately from
+    // the CoD4 playerState's secondary flash/smoke selector.
+    uint32_t campaignOffhandPrimaryClass;
 };
 
 #define MAX_BASELINES MAX_GENTITIES // Maximum baseline index used by the MP client.
@@ -285,7 +308,7 @@ struct clientActive_t // entity baseline and parse arrays use profile capacity
     int32_t serverId;
     int32_t skelTimeStamp;                  // XREF: CL_GetSkelTimeStamp(void)+E/r
     volatile uint32_t skelMemPos;            // XREF: CL_AllocSkelMemory(uint)+97/o
-    char skelMemory[262144];
+    char skelMemory[1048576];
     char *skelMemoryStart;              // XREF: CL_AllocSkelMemory(uint)+66/r
                                         // CL_AllocSkelMemory(uint)+BB/r
     bool allowedAllocSkel;
@@ -328,7 +351,10 @@ struct clientConnection_t // sizeof=0x615E8
     int32_t serverMessageSequence;
     int32_t serverCommandSequence;
     int32_t lastExecutedServerCommand;
-    char serverCommands[128][1024];     // ...
+    // Received commands can wait for snapshot execution after packet acknowledgment.
+    static constexpr int SERVER_COMMAND_HISTORY = 4096;
+    static constexpr int SERVER_COMMAND_HISTORY_MASK = SERVER_COMMAND_HISTORY - 1;
+    char serverCommands[SERVER_COMMAND_HISTORY][1024];     // ...
     bool isServerRestarting;
     // padding byte
     // padding byte
@@ -957,12 +983,16 @@ void __cdecl CL_Netchan_AddOOBProfilePacket(int32_t localClientNum, int32_t iLen
 void __cdecl CL_Netchan_PrintProfileStats(int32_t localClientNum, int32_t bPrintToConsole);
 void __cdecl CL_Netchan_UpdateProfileStats(int32_t localClientNum);
 void __cdecl CL_ProfDraw(int32_t y, char *pszString);
-void __cdecl CL_Netchan_Encode(uint8_t *data, int32_t size);
+void __cdecl CL_Netchan_Encode(int32_t localClientNum, uint8_t *data, int32_t size);
 void __cdecl CL_Netchan_Decode(int32_t localClientNum, uint8_t *data, int32_t size);
 bool __cdecl CL_CampaignObserverProcessPacket(netadr_t from, msg_t *msg);
 void __cdecl CL_CampaignObserverReset();
 bool __cdecl CL_IsCampaignSplitScreenEnabled();
 bool __cdecl CL_IsCampaignBotViewActive(int localClientNum);
+bool __cdecl CL_IsCampaignPlayerBotModeActive(int localClientNum);
+bool __cdecl CL_SetCampaignPlayerBotMode(int localClientNum, bool enabled);
+bool CL_IsCampaignLocalHuman(int localClientNum);
+bool CL_IsCampaignLocalHumanViewActive(int localClientNum);
 
 
 

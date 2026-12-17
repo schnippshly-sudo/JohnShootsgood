@@ -9,6 +9,40 @@
 #include "r_dpvs.h"
 #include "r_meshdata.h"
 #include "r_spotshadow.h"
+
+#include <cstddef>
+
+namespace
+{
+// Render commands are packed back to back and walked by header.byteCount, so
+// every command's size is a multiple of the widest command alignment (4 on
+// x86, 8 once commands hold 64-bit pointers). On x86 these produce exactly the
+// historical literal sizes.
+constexpr int kRenderCmdAlign = alignof(void *) > 4 ? int(alignof(void *)) : 4;
+
+constexpr int R_RenderCmdBytes(size_t bytes)
+{
+    return int((bytes + kRenderCmdAlign - 1) & ~size_t(kRenderCmdAlign - 1));
+}
+
+template <typename T> constexpr int R_RenderCmdSize()
+{
+    return R_RenderCmdBytes(sizeof(T));
+}
+
+// A text command carries its string, and terminator, inline from `text`.
+int R_DrawText2DCmdSize(size_t charCount)
+{
+    return R_RenderCmdBytes(offsetof(GfxCmdDrawText2D, text) + charCount + 1);
+}
+} // namespace
+
+// On x86 every command size matches the original literal.
+static_assert(sizeof(void *) != 4 || R_RenderCmdSize<GfxCmdStretchPic>() == 44);
+static_assert(sizeof(void *) != 4 || R_RenderCmdSize<GfxCmdStretchPicRotateXY>() == 48);
+static_assert(sizeof(void *) != 4 || R_RenderCmdSize<GfxCmdStretchPicRotateST>() == 52);
+static_assert(sizeof(void *) != 4 || R_RenderCmdSize<GfxCmdDrawQuadPic>() == 44);
+static_assert(sizeof(void *) != 4 || offsetof(GfxCmdDrawText2D, text) == 0x50);
 #include "r_buffers.h"
 #include "r_model.h"
 #include "r_state.h"
@@ -412,7 +446,7 @@ void __cdecl R_BeginSharedCmdList()
 
 void __cdecl R_AddCmdEndOfList()
 {
-    R_GetCommandBuffer(RC_END_OF_LIST, 4);
+    R_GetCommandBuffer(RC_END_OF_LIST, R_RenderCmdSize<GfxCmdHeader>());
 }
 
 GfxCmdHeader *__cdecl R_GetCommandBuffer(GfxRenderCommand renderCmd, int bytes)
@@ -429,7 +463,7 @@ GfxCmdHeader *__cdecl R_GetCommandBuffer(GfxRenderCommand renderCmd, int bytes)
             "%s\n\t(renderCmd) = %i",
             "(renderCmd >= 0 && renderCmd < RC_COUNT)",
             renderCmd);
-    iassert( ((bytes & 3) == 0) );
+    bytes = R_RenderCmdBytes(bytes);
     iassert( (bytes < s_renderCmdBufferSize) );
     if (bytes != (uint16_t)bytes)
         MyAssertHandler(
@@ -502,7 +536,11 @@ DebugGlobals *R_ToggleSmpFrame()
     frontEndDataOut->viewInfoCount = rg.viewInfoCount;
     frontEndDataOut->viewInfo = g_viewInfo[g_frameIndex];
     frontEndDataOut->commands = &g_frontEndCmds[g_frameIndex];
-    if (!rg.viewInfoCount)
+    // Two campaign views are two renderer frames but one displayed game frame.
+    // Share the model-lighting allocation epoch between the no-present P1 frame
+    // and P2's frame so its per-frame LRU age and cache recycling advance once
+    // per completed image, not once per viewport.
+    if (!rg.viewInfoCount && frontEndDataOut->drawType != RENDER_DRAW_SPLIT_FRAME_NO_PRESENT)
         R_ToggleModelLightingFrame();
     frontEndDataOut->skinnedCacheVb = &gfxBuf.skinnedCacheVbPool[gfxBuf.dynamicBufferFrame];
     gfxBuf.preTessIndexBuffer = &gfxBuf.preTessIndexBufferPool[gfxBuf.preTessBufferFrame];
@@ -531,8 +569,8 @@ DebugGlobals *R_ToggleSmpFrame()
             "%s\n\t(frontEndDataOut->surfPos) = %i",
             "(frontEndDataOut->surfPos >= 0)",
             frontEndDataOut->surfPos);
-    if (frontEndDataOut->surfPos > 0x20000)
-        surfPos = 0x20000;
+    if (frontEndDataOut->surfPos > sizeof(frontEndDataOut->surfsBuffer))
+        surfPos = sizeof(frontEndDataOut->surfsBuffer);
     else
         surfPos = frontEndDataOut->surfPos;
     frontEndDataOut->surfPos = surfPos;
@@ -630,7 +668,7 @@ void __cdecl R_AddCmdDrawStretchPic(
         actualMaterial = rgp.defaultMaterial;
     }
     iassert( !Material_UsesDepthBuffer( actualMaterial ) );
-    cmd = (GfxCmdStretchPic *)R_GetCommandBuffer(RC_FIRST_NONCRITICAL, 44);
+    cmd = (GfxCmdStretchPic *)R_GetCommandBuffer(RC_FIRST_NONCRITICAL, R_RenderCmdSize<GfxCmdStretchPic>());
     if (cmd)
     {
         cmd->material = actualMaterial;
@@ -732,7 +770,7 @@ void __cdecl R_AddCmdDrawStretchPicFlipST(
         actualMaterial = rgp.defaultMaterial;
     }
     iassert( !Material_UsesDepthBuffer( actualMaterial ) );
-    cmd = (GfxCmdStretchPic *)R_GetCommandBuffer(RC_STRETCH_PIC_FLIP_ST, 44);
+    cmd = (GfxCmdStretchPic *)R_GetCommandBuffer(RC_STRETCH_PIC_FLIP_ST, R_RenderCmdSize<GfxCmdStretchPic>());
     if (cmd)
     {
         cmd->material = actualMaterial;
@@ -764,7 +802,7 @@ void __cdecl R_AddCmdDrawStretchPicRotateXY(
     Material *defaultMaterial; // [esp+4h] [ebp-8h]
     GfxCmdStretchPicRotateXY *cmd; // [esp+8h] [ebp-4h]
 
-    cmd = (GfxCmdStretchPicRotateXY *)R_GetCommandBuffer(RC_STRETCH_PIC_ROTATE_XY, 48);
+    cmd = (GfxCmdStretchPicRotateXY *)R_GetCommandBuffer(RC_STRETCH_PIC_ROTATE_XY, R_RenderCmdSize<GfxCmdStretchPicRotateXY>());
     if (cmd)
     {
         if (material)
@@ -802,7 +840,7 @@ void __cdecl R_AddCmdDrawStretchPicRotateST(
     Material *defaultMaterial; // [esp+4h] [ebp-8h]
     GfxCmdStretchPicRotateST *cmd; // [esp+8h] [ebp-4h]
 
-    cmd = (GfxCmdStretchPicRotateST *)R_GetCommandBuffer(RC_STRETCH_PIC_ROTATE_ST, 52);
+    cmd = (GfxCmdStretchPicRotateST *)R_GetCommandBuffer(RC_STRETCH_PIC_ROTATE_ST, R_RenderCmdSize<GfxCmdStretchPicRotateST>());
     if (cmd)
     {
         if (material)
@@ -863,7 +901,7 @@ GfxCmdDrawText2D *__cdecl AddBaseDrawTextCmd(
     if (!*text && cursorPos < 0)
         return 0;
     v13 = strlen(text);
-    cmd = (GfxCmdDrawText2D *)R_GetCommandBuffer(RC_DRAW_TEXT_2D, (v13 + 84) & 0xFFFFFFFC);
+    cmd = (GfxCmdDrawText2D *)R_GetCommandBuffer(RC_DRAW_TEXT_2D, R_DrawText2DCmdSize(v13));
     if (!cmd)
         return 0;
     cmd->x = x;
@@ -1073,7 +1111,7 @@ GfxCmdDrawText2D *__cdecl AddBaseDrawConsoleTextCmd(
     iassert( textPool );
     if (!charCount)
         return 0;
-    cmd = (GfxCmdDrawText2D *)R_GetCommandBuffer(RC_DRAW_TEXT_2D, (charCount + 84) & 0xFFFFFFFC);
+    cmd = (GfxCmdDrawText2D *)R_GetCommandBuffer(RC_DRAW_TEXT_2D, R_DrawText2DCmdSize(charCount));
     if (!cmd)
         return 0;
     cmd->x = x;
@@ -1207,7 +1245,7 @@ void __cdecl R_AddCmdDrawQuadPic(const float (*verts)[2], const float *color, Ma
     int cornerIndex; // [esp+Ch] [ebp-8h]
     GfxCmdDrawQuadPic *cmd; // [esp+10h] [ebp-4h]
 
-    cmd = (GfxCmdDrawQuadPic *)R_GetCommandBuffer(RC_DRAW_QUAD_PIC, 44);
+    cmd = (GfxCmdDrawQuadPic *)R_GetCommandBuffer(RC_DRAW_QUAD_PIC, R_RenderCmdSize<GfxCmdDrawQuadPic>());
     if (cmd)
     {
         if (material)
@@ -1242,7 +1280,7 @@ void __cdecl R_BeginFrame()
         if (Sys_IsMainThread())
             R_UpdateFrontEndDvarOptions();
         Material_OverrideTechniqueSets();
-        if ((rgp.world || DB_IsT4WorldSession()) && rgp.needSortMaterials)
+        if ((rgp.world || DB_IsT4WorldSession() || DB_IsIW4WorldSession()) && rgp.needSortMaterials)
         {
             rgp.needSortMaterials = 0;
             if (Sys_IsMainThread())
@@ -1506,7 +1544,7 @@ void __cdecl R_AddCmdClearScreen(int whichToClear, const float *color, float dep
             whichToClear);
     iassert( color );
     iassert( (depth >= 0.0f && depth <= 1.0f) );
-    cmd = (GfxCmdClearScreen *)R_GetCommandBuffer(RC_CLEAR_SCREEN, 28);
+    cmd = (GfxCmdClearScreen *)R_GetCommandBuffer(RC_CLEAR_SCREEN, R_RenderCmdSize<GfxCmdClearScreen>());
     iassert( cmd );
     cmd->whichToClear = whichToClear;
     iassert( cmd->whichToClear == whichToClear );
@@ -1531,7 +1569,7 @@ void __cdecl R_AddCmdSaveScreen(uint32_t screenTimerId)
             screenTimerId,
             0,
             3);
-    cmd = (GfxCmdSaveScreen *)R_GetCommandBuffer(RC_SAVE_SCREEN, 8);
+    cmd = (GfxCmdSaveScreen *)R_GetCommandBuffer(RC_SAVE_SCREEN, R_RenderCmdSize<GfxCmdSaveScreen>());
     iassert( cmd );
     cmd->screenTimerId = screenTimerId;
 }
@@ -1554,7 +1592,7 @@ void __cdecl R_AddCmdSaveScreenSection(
             screenTimerId,
             0,
             3);
-    cmd = (GfxCmdSaveScreenSection *)R_GetCommandBuffer(RC_SAVE_SCREEN_SECTION, 24);
+    cmd = (GfxCmdSaveScreenSection *)R_GetCommandBuffer(RC_SAVE_SCREEN_SECTION, R_RenderCmdSize<GfxCmdSaveScreenSection>());
     iassert( cmd );
     cmd->s0 = viewX;
     cmd->t0 = viewY;
@@ -1584,7 +1622,7 @@ void __cdecl R_AddCmdBlendSavedScreenShockBlurred(
             3);
     if (fadeMsec > 0)
     {
-        cmd = (GfxCmdBlendSavedScreenBlurred *)R_GetCommandBuffer(RC_BLEND_SAVED_SCREEN_BLURRED, 28);
+        cmd = (GfxCmdBlendSavedScreenBlurred *)R_GetCommandBuffer(RC_BLEND_SAVED_SCREEN_BLURRED, R_RenderCmdSize<GfxCmdBlendSavedScreenBlurred>());
         if (cmd)
         {
             cmd->fadeMsec = fadeMsec;
@@ -1607,7 +1645,7 @@ void __cdecl R_AddCmdBlendSavedScreenShockFlashed(
 {
     GfxCmdBlendSavedScreenFlashed *cmd; // [esp+0h] [ebp-4h]
 
-    cmd = (GfxCmdBlendSavedScreenFlashed *)R_GetCommandBuffer(RC_BLEND_SAVED_SCREEN_FLASHED, 28);
+    cmd = (GfxCmdBlendSavedScreenFlashed *)R_GetCommandBuffer(RC_BLEND_SAVED_SCREEN_FLASHED, R_RenderCmdSize<GfxCmdBlendSavedScreenFlashed>());
     if (cmd)
     {
         cmd->intensityWhiteout = intensityWhiteout;
@@ -1621,7 +1659,7 @@ void __cdecl R_AddCmdBlendSavedScreenShockFlashed(
 
 void __cdecl R_AddCmdDrawProfile()
 {
-    R_GetCommandBuffer(RC_DRAW_PROFILE, 4);
+    R_GetCommandBuffer(RC_DRAW_PROFILE, R_RenderCmdSize<GfxCmdHeader>());
 }
 
 void __cdecl R_AddCmdProjectionSet2D()
@@ -1638,7 +1676,7 @@ void __cdecl R_AddCmdProjectionSet(GfxProjectionTypes projection)
 {
     GfxCmdProjectionSet *cmd; // [esp+0h] [ebp-4h]
 
-    cmd = (GfxCmdProjectionSet *)R_GetCommandBuffer(RC_PROJECTION_SET, 8);
+    cmd = (GfxCmdProjectionSet *)R_GetCommandBuffer(RC_PROJECTION_SET, R_RenderCmdSize<GfxCmdProjectionSet>());
     if (cmd)
         cmd->projection = projection;
 }
@@ -1767,7 +1805,7 @@ void __cdecl R_InitTempSkinBuf()
 #ifdef KISAK_RADIANT
         data->tempSkinBuf = (uint8_t *)Z_VirtualReserve(0x5000000);
 #else
-		data->tempSkinBuf = (uint8_t *)Z_VirtualReserve(0x480000);
+		data->tempSkinBuf = (uint8_t *)Z_VirtualReserve(R_SKIN_CACHE_BYTES);
 #endif
     }
 }
@@ -1779,7 +1817,7 @@ void R_AddCmdSetViewportValues(int x, int y, int width, int height)
     iassert(width > 0);
     iassert(height > 0);
     
-    cmd = R_GetCommandBuffer(RC_SET_VIEWPORT, 20);
+    cmd = R_GetCommandBuffer(RC_SET_VIEWPORT, R_RenderCmdBytes(sizeof(GfxCmdHeader) + 4 * sizeof(int)));
 
     iassert(cmd);
 
@@ -2318,7 +2356,7 @@ void __cdecl R_AddCmdDrawTextAtPosition(
         return;
     size_t tlen = strlen(text);
     GfxCmdDrawText3D *cmd =
-        (GfxCmdDrawText3D *)R_GetCommandBuffer(RC_DRAW_TEXT_3D, (tlen + sizeof(GfxCmdDrawText3D)) & ~3u);
+        (GfxCmdDrawText3D *)R_GetCommandBuffer(RC_DRAW_TEXT_3D, offsetof(GfxCmdDrawText3D, text) + tlen + 1);
     if ( !cmd )
         return;
     cmd->org[0] = origin[0];
@@ -2355,7 +2393,7 @@ void __cdecl R_AddCmdDraw2DImage(
     const float *color, Material *material)
 {
     Material *actualMaterial = material ? (Material *)Material_FromHandle(material) : rgp.defaultMaterial;
-    GfxCmdStretchPic *cmd = (GfxCmdStretchPic *)R_GetCommandBuffer(RC_STRETCH_PIC, 44);
+    GfxCmdStretchPic *cmd = (GfxCmdStretchPic *)R_GetCommandBuffer(RC_STRETCH_PIC, R_RenderCmdSize<GfxCmdStretchPic>());
     if ( cmd )
     {
         cmd->material = actualMaterial;

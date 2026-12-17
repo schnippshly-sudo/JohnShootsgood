@@ -4,6 +4,9 @@
 #include "bg_local.h"
 #include <universal/profile.h>
 #include <xanim/dobj_utils.h>
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <database/db_t4_oat_adapter.h>
+#endif
 
 #ifdef KISAK_MP
 #include <game_mp/g_main_mp.h>
@@ -11,6 +14,13 @@
 #include <game/g_main.h>
 #endif
 #include <cgame/cg_local.h>
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_player.h>
+#include <qcommon/jsg_world_trace_scope.h>
+#include <cstdio>
+#include <cstdlib>
+#include <mutex>
+#endif
 
 #ifdef KISAK_SP
 char __cdecl BG_CheckProneView(
@@ -1632,6 +1642,137 @@ void __cdecl PM_MeleeChargeClear(playerState_s *ps)
     ps->meleeChargeTime = 0;
 }
 
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+// Optional per-tick trace for comparing authoritative and predicted movement.
+static bool JsgStepTraceEnabled()
+{
+    static const char *path=std::getenv("JSG_T5_STEP_CSV");
+    return path && *path;
+}
+
+static void JsgTraceStep(unsigned handler,int client,const T5Player::Command &cmd,
+                         const T5Player::State &before,const T5Player::State &after,bool ok)
+{
+    static const char *path=std::getenv("JSG_T5_STEP_CSV");
+    static std::mutex mutex;
+    static FILE *file=nullptr;
+    std::lock_guard<std::mutex> lock(mutex);
+    if(!path || !*path) return;
+    if(!file)
+    {
+        if(fopen_s(&file,path,"w") || !file) return;
+        std::fprintf(file,"handler,client,time,yaw,pitch,forward,right,jump,crouch,ok");
+        for(const char *prefix : {"pre_","post_"})
+            for(const char *field : {"time","x","y","z","vx","vy","vz","flags","pmTime","ground","walking","jumpHeld","speed","gravity","jumpTime","jumpZ","viewHeight","viewTarget"})
+                std::fprintf(file,",%s%s",prefix,field);
+        std::fprintf(file,"\n");
+    }
+    std::fprintf(file,"%u,%d,%d,%u,%u,%d,%d,%d,%d,%d",handler,client,cmd.time,
+        unsigned(cmd.yaw),unsigned(cmd.pitch),int(cmd.forward),int(cmd.right),int(cmd.jump),int(cmd.crouch),int(ok));
+    auto writeState=[&](const T5Player::State &s) {
+        std::fprintf(file,",%d,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g,%d,%d,%d,%d,%d,%d,%d,%d,%.9g,%.9g,%d",
+            s.commandTime,s.origin.x,s.origin.y,s.origin.z,s.velocity.x,s.velocity.y,s.velocity.z,
+            s.pmFlags,s.pmTime,s.groundEntity,int(s.walking),int(s.jumpHeld),s.speed,s.gravity,
+            s.jumpTime,s.jumpOriginZ,s.viewHeight,s.viewHeightTarget);
+    };
+    writeState(before); writeState(after);
+    std::fprintf(file,"\n");
+    static unsigned rows=0;
+    if((++rows & 255u)==0) std::fflush(file);
+}
+
+// Both the server and prediction enter here with the owner from playerState.
+// Position, velocity, stance and timing remain in the canonical playerState.
+static void PmoveT5(pmove_t *pm)
+{
+    auto *ps=pm->ps;
+    const int finalTime=pm->cmd.serverTime;
+    if(finalTime<=ps->commandTime) return;
+    const int elapsed=finalTime-ps->commandTime;
+    PM_UpdateViewAngles(ps,float(elapsed),&pm->cmd,pm->handler);
+    BG_AnimUpdatePlayerStateConditions(pm);
+    T5Player::State state;
+    state.origin=T5Sweep::Read(ps->origin);
+    state.velocity=T5Sweep::Read(ps->velocity);
+    state.commandTime=ps->commandTime;
+    state.pmType=ps->pm_type; state.pmFlags=ps->pm_flags; state.pmTime=ps->pm_time;
+    state.groundEntity=ps->groundEntityNum; state.walking=ps->groundEntityNum!=ENTITYNUM_NONE;
+    state.speed=ps->speed; state.gravity=ps->gravity;
+    state.jumpTime=ps->jumpTime; state.jumpOriginZ=ps->jumpOriginZ;
+    state.viewHeight=ps->viewHeightCurrent; state.viewHeightTarget=ps->viewHeightTarget;
+    state.jumpHeld=(pm->oldcmd.buttons & BUTTON_JUMP)!=0;
+    int ground=ps->groundEntityNum;
+    const T5Player::Trace trace=[&](T5Sweep::V a,T5Sweep::V b,T5Sweep::V mins,T5Sweep::V maxs,
+                                    unsigned mask,T5Sweep::Hit &hit) {
+        const float start[]={a.x,a.y,a.z}, end[]={b.x,b.y,b.z};
+        const float lo[]={mins.x,mins.y,mins.z}, hi[]={maxs.x,maxs.y,maxs.z};
+        trace_t result{};
+        JsgWorldTrace::ExactPlayerBoundsScope boundsScope;
+        pmoveHandlers[pm->handler].trace(&result,start,lo,hi,end,ps->clientNum,int(mask)&pm->tracemask);
+        hit.fraction=result.fraction; hit.normal=T5Sweep::Read(result.normal);
+        hit.startSolid=result.startsolid; hit.allSolid=result.allsolid;
+        hit.surface=result.surfaceFlags; hit.contents=result.contents;
+        if(b.z<a.z && result.fraction<1 && result.normal[2]>=0.7f)
+            ground=result.hitType==TRACE_HITTYPE_ENTITY?result.hitId:ENTITYNUM_WORLD;
+        return true;
+    };
+    pm->numtouch=0;
+    while(state.commandTime<finalTime)
+    {
+        T5Player::Command cmd;
+        cmd.time=(std::min)(finalTime,state.commandTime+T5Player::TickMs);
+        cmd.yaw=T5Player::AngleToShort(ps->viewangles[1]);
+        cmd.pitch=T5Player::AngleToShort(ps->viewangles[0]);
+        cmd.forward=pm->cmd.forwardmove; cmd.right=pm->cmd.rightmove;
+        cmd.jump=(pm->cmd.buttons & BUTTON_JUMP)!=0;
+        cmd.crouch=(pm->cmd.buttons & (BUTTON_CROUCH|BUTTON_TEMP_STANCE))!=0;
+        const unsigned before=state.eventSequence;
+        const T5Player::State previous=state;
+        const bool stepped=T5Player::Step(state,cmd,trace);
+        if(JsgStepTraceEnabled()) JsgTraceStep(unsigned(pm->handler),ps->clientNum,cmd,previous,state,stepped);
+        if(!stepped)
+        {
+            Com_PrintWarning(CON_CHANNEL_SYSTEM,"T5 controller failed for client %d at %d.\n",ps->clientNum,cmd.time);
+            state.commandTime=finalTime;
+            break;
+        }
+        if(state.eventSequence!=before && state.lastEvent==T5Player::State::Event::Jump)
+            BG_AddPredictableEventToPlayerstate(EV_JUMP,0,ps);
+    }
+    ps->origin[0]=state.origin.x; ps->origin[1]=state.origin.y; ps->origin[2]=state.origin.z;
+    ps->velocity[0]=state.velocity.x; ps->velocity[1]=state.velocity.y; ps->velocity[2]=state.velocity.z;
+    ps->commandTime=state.commandTime; ps->pm_flags=state.pmFlags; ps->pm_time=state.pmTime;
+    ps->groundEntityNum=state.walking?ground:ENTITYNUM_NONE;
+    ps->jumpTime=state.jumpTime; ps->jumpOriginZ=state.jumpOriginZ;
+    ps->viewHeightCurrent=state.viewHeight; ps->viewHeightTarget=state.viewHeightTarget;
+    ps->eFlags &= ~12u;
+    if(state.pmFlags & PMF_DUCKED) ps->eFlags |= 4u;
+    pm->mins[0]=pm->mins[1]=-15; pm->mins[2]=0;
+    pm->maxs[0]=pm->maxs[1]=15; pm->maxs[2]=(state.pmFlags & PMF_DUCKED)?50.f:70.f;
+    pm->xyspeed=std::sqrt(state.velocity.x*state.velocity.x+state.velocity.y*state.velocity.y);
+}
+
+static void JsgTraceController(const pmove_t *pm)
+{
+    static const char *path=std::getenv("JSG_T5_CONTROLLER_CSV");
+    if(!path || !*path) return;
+    static std::mutex mutex;
+    static FILE *file=nullptr;
+    std::lock_guard<std::mutex> lock(mutex);
+    if(!file)
+    {
+        if(fopen_s(&file,path,"w") || !file) return;
+        std::fprintf(file,"handler,client,controller,time,forward,right,flags,x,y,z,vx,vy,vz\n");
+    }
+    const auto *ps=pm->ps;
+    std::fprintf(file,"%u,%d,%d,%d,%d,%d,%d,%.6f,%.6f,%.6f,%.6f,%.6f,%.6f\n",
+        unsigned(pm->handler),ps->clientNum,ps->jsgController,ps->commandTime,
+        int(pm->cmd.forwardmove),int(pm->cmd.rightmove),ps->pm_flags,
+        ps->origin[0],ps->origin[1],ps->origin[2],ps->velocity[0],ps->velocity[1],ps->velocity[2]);
+    std::fflush(file);
+}
+#endif
+
 void __cdecl Pmove(pmove_t *pm)
 {
     int32_t msec; // [esp+38h] [ebp-Ch]
@@ -1655,12 +1796,62 @@ void __cdecl Pmove(pmove_t *pm)
             pm->cmd.serverTime = msec + ps->commandTime;
             {
                 PROF_SCOPED("PmoveSingle");
-                PmoveSingle(pm);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+                if(ps->jsgController==JSG_CONTROLLER_T5 && ps->pm_type==PM_NORMAL)
+                    PmoveT5(pm);
+                else
+#endif
+                    PmoveSingle(pm);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+                JsgTraceController(pm);
+#endif
             }
             memcpy(&pm->oldcmd, &pm->cmd, sizeof(pm->oldcmd));
         }
     }
 }
+
+#ifdef KISAK_UNIFIED_RUNTIME
+static bool PM_IsThirdPersonAdsEligible(const pmove_t *pm)
+{
+    const playerState_s *ps = pm->ps;
+    if (!DB_IsIW3CampaignSession()
+        || (pm->cmd.buttons & BUTTON_ADS) == 0
+        || ps->pm_type >= PM_DEAD)
+        return false;
+
+    const dvar_s *campaignThirdPerson = Dvar_FindVar("iw3_campaign_thirdPerson");
+    if (!(campaignThirdPerson && campaignThirdPerson->current.enabled))
+        return false;
+
+    const WeaponDef *weapon = ps->weapon ? BG_GetWeaponDef(ps->weapon) : nullptr;
+    return !(weapon && weapon->overlayReticle != WEAPOVERLAYRETICLE_NONE
+        && ps->fWeaponPosFrac >= 1.0f);
+}
+
+static void PM_HandleThirdPersonShoulderInput(pmove_t *pm)
+{
+    if (!DB_IsIW3CampaignSession())
+        return;
+
+    playerState_s *ps = pm->ps;
+    const bool sprintDown = (pm->cmd.buttons & BUTTON_SPRINT) != 0;
+    if (!sprintDown)
+    {
+        ps->pm_flags &= ~(PMF_THIRDPERSON_SPRINT_INPUT_HELD
+            | PMF_THIRDPERSON_SHOULDER_SPRINT_CONSUMED);
+        return;
+    }
+
+    const bool wasHeld = (ps->pm_flags & PMF_THIRDPERSON_SPRINT_INPUT_HELD) != 0;
+    if (!wasHeld && PM_IsThirdPersonAdsEligible(pm))
+    {
+        ps->pm_flags ^= PMF_THIRDPERSON_LEFT_SHOULDER;
+        ps->pm_flags |= PMF_THIRDPERSON_SHOULDER_SPRINT_CONSUMED;
+    }
+    ps->pm_flags |= PMF_THIRDPERSON_SPRINT_INPUT_HELD;
+}
+#endif
 
 void __cdecl PmoveSingle(pmove_t *pm)
 {
@@ -1695,6 +1886,11 @@ void __cdecl PmoveSingle(pmove_t *pm)
 
     ps = pm->ps;
     iassert(ps);
+#ifdef KISAK_UNIFIED_RUNTIME
+    // Intercept the logical sprint press before ADS and weapon processing can
+    // interpret it as a request to leave the sight or start a sprint.
+    PM_HandleThirdPersonShoulderInput(pm);
+#endif
 #ifdef KISAK_MP
     BG_AnimUpdatePlayerStateConditions(pm);
 #endif
@@ -2048,6 +2244,36 @@ void __cdecl PM_UpdateSprint(pmove_t *pm, const pml_t *pml)
     SprintState* p_sprintState = &ps->sprintState; // [esp+4h] [ebp-10h]
     if (ps->sprintState.sprintButtonUpRequired && (pm->cmd.buttons & BUTTON_SPRINT) == 0)
         p_sprintState->sprintButtonUpRequired = 0;
+
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (DB_IsIW3CampaignSession()
+        && (ps->pm_flags & PMF_THIRDPERSON_SHOULDER_SPRINT_CONSUMED) != 0
+        && (pm->cmd.buttons & BUTTON_SPRINT) != 0)
+    {
+        if ((ps->pm_flags & PMF_SPRINTING) != 0)
+            PM_EndSprint(ps, pm);
+        return;
+    }
+
+    if (DB_IsIW3CampaignSession())
+    {
+        const dvar_s *campaignThirdPerson = Dvar_FindVar("iw3_campaign_thirdPerson");
+        if (campaignThirdPerson && campaignThirdPerson->current.enabled)
+        {
+            // The replicated lateral sign feeds authoritative firing correction.
+            // Do not advance it during client prediction: command replay restarts
+            // from snapshot state and was resetting the partial blend each frame.
+            // The local view owns its separate per-client render interpolation.
+            if (pm->handler == 1)
+            {
+                const float targetSign = (ps->pm_flags & PMF_THIRDPERSON_LEFT_SHOULDER) ? -1.0f : 1.0f;
+                const float blend = fminf(1.0f, static_cast<float>(pml->msec) / 200.0f);
+                ps->thirdPersonShoulderLateral +=
+                    (targetSign - ps->thirdPersonShoulderLateral) * blend;
+            }
+        }
+    }
+#endif
 
     if (ps->pm_type >= PM_NOCLIP || BG_GetMaxSprintTime(ps) <= 0)
     {
@@ -3076,6 +3302,99 @@ void __cdecl PM_GroundTrace(pmove_t *pm, pml_t *pml)
 
     point[2] = v2;
     PM_playerTrace(pm, &trace, start, pm->mins, pm->maxs, point, ps->clientNum, pm->tracemask);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession() && ps->clientNum == 0)
+    {
+        const dvar_s *diagnostics = Dvar_FindVar("iw4_campaignPlayerDiagnostics");
+        if (diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled)
+        {
+            static int nextIW4GroundTraceTime[2] = { 0, 0 };
+            static unsigned int iw4GroundTraceSamples[2] = { 0, 0 };
+            static unsigned int iw4PairedMaskTraceSamples[2] = { 0, 0 };
+            static bool iw4GroundTraceStateValid[2] = { false, false };
+            static bool iw4PairedMaskTracePoseValid[2] = { false, false };
+            static float iw4LastGroundTraceOrigin[2][3]{};
+            static float iw4LastPairedMaskTraceOrigin[2][3]{};
+            static int iw4LastGroundTracePmType[2] = { -1, -1 };
+            static uint16_t iw4LastGroundTraceEntity[2] = { ENTITYNUM_NONE, ENTITYNUM_NONE };
+            static bool iw4LastGroundTraceStartsolid[2] = { false, false };
+            static bool iw4LastGroundTraceAllsolid[2] = { false, false };
+            const unsigned int handler = pm->handler < 2 ? pm->handler : 0;
+            const int sampleTime = ps->commandTime;
+            float traceOriginDelta[3];
+            Vec3Sub(ps->origin, iw4LastGroundTraceOrigin[handler], traceOriginDelta);
+            const bool originChanged = Vec3LengthSq(traceOriginDelta) >= 1.0f;
+            const bool movementStateChanged = !iw4GroundTraceStateValid[handler]
+                || originChanged
+                || ps->pm_type != iw4LastGroundTracePmType[handler]
+                || ps->groundEntityNum != iw4LastGroundTraceEntity[handler]
+                || trace.startsolid != iw4LastGroundTraceStartsolid[handler]
+                || trace.allsolid != iw4LastGroundTraceAllsolid[handler];
+            if (movementStateChanged && sampleTime >= nextIW4GroundTraceTime[handler]
+                && iw4GroundTraceSamples[handler] < 80)
+            {
+                ++iw4GroundTraceSamples[handler];
+                iw4GroundTraceStateValid[handler] = true;
+                nextIW4GroundTraceTime[handler] = sampleTime + 100;
+                Vec3Copy(ps->origin, iw4LastGroundTraceOrigin[handler]);
+                iw4LastGroundTracePmType[handler] = ps->pm_type;
+                iw4LastGroundTraceEntity[handler] = ps->groundEntityNum;
+                iw4LastGroundTraceStartsolid[handler] = trace.startsolid;
+                iw4LastGroundTraceAllsolid[handler] = trace.allsolid;
+                Com_Printf(handler ? CON_CHANNEL_SERVER : CON_CHANNEL_CLIENT,
+                    "IW4 campaign PM ground trace %u: handler=%u time=%d client=%d origin=[%.2f %.2f %.2f] velocity=[%.2f %.2f %.2f] pmType=%d pmFlags=0x%x priorGround=%u mask=0x%x bounds=[%.1f %.1f %.1f]..[%.1f %.1f %.1f] start=[%.2f %.2f %.2f] end=[%.2f %.2f %.2f] fraction=%.5f hit=%u contents=0x%x surface=0x%x startsolid=%d allsolid=%d walkable=%d normal=[%.3f %.3f %.3f].\n",
+                    iw4GroundTraceSamples[handler], handler, sampleTime, ps->clientNum,
+                    ps->origin[0], ps->origin[1], ps->origin[2],
+                    ps->velocity[0], ps->velocity[1], ps->velocity[2],
+                    ps->pm_type, ps->pm_flags, ps->groundEntityNum, pm->tracemask,
+                    pm->mins[0], pm->mins[1], pm->mins[2],
+                    pm->maxs[0], pm->maxs[1], pm->maxs[2],
+                    start[0], start[1], start[2], point[0], point[1], point[2],
+                    trace.fraction, Trace_GetEntityHitId(&trace), trace.contents, trace.surfaceFlags,
+                    trace.startsolid, trace.allsolid, trace.walkable,
+                    trace.normal[0], trace.normal[1], trace.normal[2]);
+            }
+
+            // An all-solid player ground trace can be caused by a clip brush
+            // surrounding the scripted intro pose, even when renderable BSP
+            // geometry is present. Query the two relevant contents separately
+            // at the exact failing hull and segment before changing movement.
+            float pairedOriginDelta[3];
+            Vec3Sub(ps->origin, iw4LastPairedMaskTraceOrigin[handler], pairedOriginDelta);
+            const bool newPairedMaskPose = !iw4PairedMaskTracePoseValid[handler]
+                || Vec3LengthSq(pairedOriginDelta) >= 1.0f;
+            if (trace.allsolid && newPairedMaskPose && iw4PairedMaskTraceSamples[handler] < 16)
+            {
+                ++iw4PairedMaskTraceSamples[handler];
+                iw4PairedMaskTracePoseValid[handler] = true;
+                Vec3Copy(ps->origin, iw4LastPairedMaskTraceOrigin[handler]);
+                trace_t maskTrace;
+
+                PM_playerTrace(pm, &maskTrace, start, pm->mins, pm->maxs, point,
+                    ps->clientNum, CONTENTS_SOLID);
+                Com_Printf(handler ? CON_CHANNEL_SERVER : CON_CHANNEL_CLIENT,
+                    "IW4 campaign PM mask trace %u: handler=%u mask=CONTENTS_SOLID origin=[%.2f %.2f %.2f] start=[%.2f %.2f %.2f] end=[%.2f %.2f %.2f] fraction=%.5f hit=%u contents=0x%x startsolid=%d allsolid=%d walkable=%d normal=[%.3f %.3f %.3f].\n",
+                    iw4PairedMaskTraceSamples[handler], handler,
+                    ps->origin[0], ps->origin[1], ps->origin[2],
+                    start[0], start[1], start[2], point[0], point[1], point[2],
+                    maskTrace.fraction, Trace_GetEntityHitId(&maskTrace), maskTrace.contents,
+                    maskTrace.startsolid, maskTrace.allsolid, maskTrace.walkable,
+                    maskTrace.normal[0], maskTrace.normal[1], maskTrace.normal[2]);
+
+                PM_playerTrace(pm, &maskTrace, start, pm->mins, pm->maxs, point,
+                    ps->clientNum, CONTENTS_PLAYERCLIP);
+                Com_Printf(handler ? CON_CHANNEL_SERVER : CON_CHANNEL_CLIENT,
+                    "IW4 campaign PM mask trace %u: handler=%u mask=CONTENTS_PLAYERCLIP origin=[%.2f %.2f %.2f] start=[%.2f %.2f %.2f] end=[%.2f %.2f %.2f] fraction=%.5f hit=%u contents=0x%x startsolid=%d allsolid=%d walkable=%d normal=[%.3f %.3f %.3f].\n",
+                    iw4PairedMaskTraceSamples[handler], handler,
+                    ps->origin[0], ps->origin[1], ps->origin[2],
+                    start[0], start[1], start[2], point[0], point[1], point[2],
+                    maskTrace.fraction, Trace_GetEntityHitId(&maskTrace), maskTrace.contents,
+                    maskTrace.startsolid, maskTrace.allsolid, maskTrace.walkable,
+                    maskTrace.normal[0], maskTrace.normal[1], maskTrace.normal[2]);
+            }
+        }
+    }
+#endif
     memcpy(&pml->groundTrace, &trace, sizeof(pml->groundTrace));
 
     if (!trace.allsolid || PM_CorrectAllSolid(pm, pml, &trace))
@@ -3712,8 +4031,13 @@ void __cdecl PM_CheckDuck(pmove_t *pm, pml_t *pml)
                             else
                             {
 #ifdef KISAK_MP
-                                BG_AnimScriptEvent(ps, ANIM_ET_PRONE_TO_STAND, 0, 0);
-                                ps->pm_flags &= ~(PMF_PRONE | PMF_DUCKED);
+#if defined(KISAK_UNIFIED_RUNTIME)
+                                if ((ps->pm_flags & PMF_SCRIPT_NO_STAND) == 0)
+#endif
+                                {
+                                    BG_AnimScriptEvent(ps, ANIM_ET_PRONE_TO_STAND, 0, 0);
+                                    ps->pm_flags &= ~(PMF_PRONE | PMF_DUCKED);
+                                }
 #elif KISAK_SP
                                 if ((ps->pm_flags & PMF_SCRIPT_NO_STAND) == 0)
                                 {
@@ -3740,8 +4064,13 @@ void __cdecl PM_CheckDuck(pmove_t *pm, pml_t *pml)
                             else
                             {
 #ifdef KISAK_MP
-                                BG_AnimScriptEvent(ps, ANIM_ET_CROUCH_TO_STAND, 0, 0);
-                                ps->pm_flags &= ~PMF_DUCKED;
+#if defined(KISAK_UNIFIED_RUNTIME)
+                                if ((ps->pm_flags & PMF_SCRIPT_NO_STAND) == 0)
+#endif
+                                {
+                                    BG_AnimScriptEvent(ps, ANIM_ET_CROUCH_TO_STAND, 0, 0);
+                                    ps->pm_flags &= ~PMF_DUCKED;
+                                }
 #elif KISAK_SP
                                 if ((ps->pm_flags & PMF_SCRIPT_NO_STAND) == 0)
                                 {

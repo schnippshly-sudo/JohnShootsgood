@@ -23,6 +23,13 @@
 #include <EffectsCore/fx_system.h>
 #include <cstring>
 
+#ifdef KISAK_MP
+void R_SetSplitScreenModelDrawContext(
+    const void *backEndData, uint32_t objectId, const XSurface *xsurf,
+    const char *materialName, const float *worldOrigin);
+void R_ClearSplitScreenModelDrawContext();
+#endif
+
 static void R_SyncT4MeshStreamCache(GfxCmdBufContext context)
 {
     IDirect3DDevice9 *device = context.state->prim.device;
@@ -61,8 +68,8 @@ static void R_SyncT4MeshStreamCache(GfxCmdBufContext context)
                 loggedOffsets[loggedCount] = actualOffset;
                 loggedStrides[loggedCount] = actualStride;
                 ++loggedCount;
-                Com_PrintWarning(CON_CHANNEL_GFX,
-                    "T4 code-mesh stream cache mismatch: cached %p/%u/%u, device %p/%u/%u; resyncing before draw.\n",
+                Com_Printf(CON_CHANNEL_GFX,
+                    "T4 code-mesh stream state resynced after custom D3D draws: cached %p/%u/%u, device %p/%u/%u.\n",
                     cached.vb, cached.offset, cached.stride, actualBuffer, actualOffset, actualStride);
             }
         }
@@ -979,10 +986,21 @@ void __cdecl R_DrawXModelSkinnedModelSurf(GfxCmdBufContext context, const GfxMod
 {
     iassert(modelSurf);
 
+#ifdef KISAK_MP
+    const GfxBackEndData *data = context.source->input.data;
+    const ptrdiff_t surfOffset = reinterpret_cast<const char *>(modelSurf) - reinterpret_cast<const char *>(data);
+    const char *materialName = context.state->material ? context.state->material->info.name : "<none>";
+    R_SetSplitScreenModelDrawContext(data, static_cast<uint32_t>(surfOffset / 4), modelSurf->xsurf,
+        materialName, context.source->skinnedPlacement.base.origin);
+#endif
+
     if (modelSurf->skinnedCachedOffset < 0)
         R_DrawXModelSkinnedUncached(context, modelSurf->xsurf, modelSurf->skinnedVert);
     else
         R_DrawXModelSkinnedCached(context, modelSurf);
+#ifdef KISAK_MP
+    R_ClearSplitScreenModelDrawContext();
+#endif
 }
 
 void __cdecl R_DrawXModelSkinnedCached(GfxCmdBufContext context, const GfxModelSkinnedSurface *modelSurf)

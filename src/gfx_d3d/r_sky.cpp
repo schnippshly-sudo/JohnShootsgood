@@ -220,9 +220,9 @@ void __cdecl R_SetSunFromDvars(sunflare_t *sun)
 {
     iassert(sun);
 
-    sun->spriteMaterial = Material_RegisterHandle((char *)r_sunsprite_shader->current.integer, IMAGE_TRACK_FX);
+    sun->spriteMaterial = Material_RegisterHandle(r_sunsprite_shader->current.string, IMAGE_TRACK_FX);
     sun->spriteSize = r_sunsprite_size->current.value;
-    sun->flareMaterial = Material_RegisterHandle((char *)r_sunflare_shader->current.integer, IMAGE_TRACK_FX);
+    sun->flareMaterial = Material_RegisterHandle(r_sunflare_shader->current.string, IMAGE_TRACK_FX);
     sun->flareMinSize = r_sunflare_min_size->current.value * 0.5f;
     sun->flareMinDot = cos(DEG2RAD( r_sunflare_min_angle->current.value ));
     sun->flareMaxSize = r_sunflare_max_size->current.value * 0.5f;
@@ -317,8 +317,10 @@ void __cdecl R_Cmd_SaveSun()
 void __cdecl R_SaveSunFromDvars(const char *sunName)
 {
     char *v1; // eax
-    char buffer; // [esp+10h] [ebp-2008h] BYREF
-    _BYTE v3[3]; // [esp+11h] [ebp-2007h] BYREF
+    // One 0x2000-byte buffer on x86 (buffer + v3); separate locals overflow on 64-bit.
+    char bufferBuf[0x2000];
+    char &buffer = bufferBuf[0];
+    _BYTE *v3 = (_BYTE *)&bufferBuf[1];
 
     if (Com_SaveDvarsToBuffer(sunDvarNames, 0x15u, &buffer, 0x2000u))
     {

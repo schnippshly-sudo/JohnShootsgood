@@ -30,7 +30,7 @@ void IW3Campaign_AnimScriptedStart(
     const float *angles,
     unsigned int anim,
     unsigned int root,
-    unsigned int notifyName);
+    unsigned int notifyName, bool deathPlant = false);
 void IW3Campaign_AnimScriptedStop(gentity_s *ent);
 void IW3Campaign_AnimScriptedThink(gentity_s *ent);
 void G_AnimScripted_UpdateEntityOriginAndAngles(gentity_s *ent, const float *origin, const float *angles);

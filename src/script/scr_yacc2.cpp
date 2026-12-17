@@ -1,9 +1,9 @@
 // adapted from: https://github.com/voron00/CoD2rev_Server/blob/41e33ed97d0339ac631772f25eee3910ddef87e5/src/script/scr_yacc.cpp
 // (GPL v3.0) (Thanks)
 
-#include <universal/q_shared.h>
 #include "../qcommon/qcommon.h"
 //#include "script_public.h"
+#include <universal/q_shared.h>
 #include "scr_yacc.h"
 #include "scr_debugger.h"
 #include "scr_parsetree.h"
@@ -13,10 +13,11 @@
 
 #include "scr_yacc_structs.h"
 #include "scr_vm.h"
-
+#include "scr_bytecode.hpp"
 #ifdef KISAK_MP
-#include <client_mp/client_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #endif
+
 
 //#pragma GCC push_options
 //#pragma GCC optimize ("O0")
@@ -28,6 +29,7 @@ struct stype_t // sizeof=0x8
 };
 
 #define YY_BUF_SIZE 0x4000 //16384
+static constexpr int GSC_TOKEN_THREAD = 297;
 
 uint32_t g_out_pos;
 uint32_t g_sourcePos;
@@ -42,7 +44,7 @@ unsigned char *yytext;
 FILE *yyin = 0;
 FILE *yyout = 0;
 char yy_hold_char;
-unsigned char ch_buf[YY_BUF_SIZE];
+unsigned char ch_buf[YY_BUF_SIZE + 2]; // flex's two end-of-buffer NULs
 sval_u yaccResult;
 int yynerrs;
 int yy_last_accepting_state;
@@ -228,8 +230,11 @@ LPVOID __cdecl yy_flex_alloc(uint32_t size)
 
 void yy_fatal_error(const char *msg)
 {
-	fprintf(stderr, "%s\n", msg);
-	exit(2);
+	// flex exits the process here (a lexeme longer than the buffer, #225).
+	// Fail the script compile instead; CompileError returns only in evaluate
+	// mode, and the scanner cannot continue there either.
+	CompileError(g_sourcePos, "%s", msg);
+	Com_Error(ERR_DROP, "%s", msg);
 }
 
 void *yy_flex_realloc(void *ptr, uint32_t size)
@@ -390,6 +395,15 @@ int yy_get_next_buffer()
 	}
 
 	return result;
+}
+
+// flex's yywrap(): each script is one buffer, so end of input is final. The
+// decompile showed CL_GetLocalClientActiveCount() here, an identical
+// `return 1` the compiler folded into it; compiling that call out of the
+// headless build made the lexer rescan the same buffer forever (#224).
+static int yywrap()
+{
+	return 1;
 }
 
 int __cdecl yylex()
@@ -695,7 +709,7 @@ int __cdecl yylex()
 				yylval.pos = g_out_pos;
 				g_sourcePos = g_out_pos;
 				g_out_pos += yyleng;
-				return 297;
+				return GSC_TOKEN_THREAD;
 			case 46:
 				yylval.pos = g_out_pos;
 				g_sourcePos = g_out_pos;
@@ -925,6 +939,17 @@ int __cdecl yylex()
 				yylval.pos = g_out_pos;
 				g_sourcePos = g_out_pos;
 				g_out_pos += yyleng;
+#ifdef KISAK_MP
+				if (yyleng == sizeof("childthread") - 1
+					&& !memcmp(yytext, "childthread", sizeof("childthread") - 1)
+					&& DB_IsIW4CampaignSession())
+				{
+					// Keep the original source offset in the shared thread
+					// production while recording its distinct call mode.
+					yylval.pos |= SCR_CHILD_THREAD_FLAG;
+					return GSC_TOKEN_THREAD;
+				}
+#endif
 				TextValue((char*)yytext, yyleng);
 				return 258;
 			case 92:
@@ -989,7 +1014,7 @@ int __cdecl yylex()
 					continue;
 				}
 				yy_did_buffer_switch_on_eof = 0;
-				if (CL_GetLocalClientActiveCount())
+				if (yywrap())
 				{
 					yy_c_buf_p = yytext;
 					yy_act = (yy_start - 1) / 2 + 96;
@@ -1008,6 +1033,19 @@ int __cdecl yylex()
 			break;
 		}                                           // while(2)
 	}
+}
+
+// The engine's untyped pair node (the decompile shows node1 with the first
+// value's Enum_t slot): both cells hold a whole parse value. Passing a node
+// pointer through node1's Enum_t kept only its low 32 bits at 64-bit.
+static sval_u node2_(sval_u val1, sval_u val2)
+{
+	sval_u result;
+
+	result.node = Scr_AllocNode(2);
+	result.node[0] = val1;
+	result.node[1] = val2;
+	return result;
 }
 
 #define YYINITDEPTH 200 + sizeof(stype_t)
@@ -1080,7 +1118,11 @@ int yyparse()
 	yyssp = yyss;
 	yyvsp = yyvs;
 
-//	goto yysetstate;
+	// The first state goes in yyss[0], level with the wasted yyvs[0], so both
+	// cursors share an index. The port pre-incremented here instead, leaving
+	// yyss[0] unwritten and the value cursor one slot behind, which the growth
+	// relocation and the error-recovery pop then got wrong (#225).
+	goto yysetstate;
 
 	while (1)
 	{
@@ -1090,13 +1132,14 @@ int yyparse()
 yynewstate:
 		/* In all cases, when you get here, the value and location stacks
 		have just been pushed.  So pushing a state here evens the stacks.  */
-		//yyssp++; // LWSS CHANGE - move ++ below
+		++yyssp;
 
-//	yysetstate:
-		*++yyssp = yystate;
+yysetstate:
+		*yyssp = yystate;
 
 		if (yyssp >= &yyss[yystacksize - 1])
 		{
+			int yy_stack_overflow;
 			yyvs1 = yyvs;
 			yyss1 = yyss;
 
@@ -1104,7 +1147,46 @@ yynewstate:
 			yysize = yyssp - yyss + 1;
 
 			/* Extend the stack our own way.  */
-			if (yystacksize >= 10000) // YYMAXDEPTH
+			yy_stack_overflow = (yystacksize >= 10000); // YYMAXDEPTH
+			if (!yy_stack_overflow)
+			{
+				yystacksize *= 2;
+				if (yystacksize > 10000) // YYMAXDEPTH
+				{
+					yystacksize = 10000; // YYMAXDEPTH
+				}
+
+				//iassert(needs_free == false);
+				//needs_free = true;
+
+				// YYSTACK_RELOCATE (yyss_alloc, yyss);
+				yyss = (short *)alloca(sizeof(short) * yystacksize);
+				//yyss = (short *)malloc(sizeof(short) * yystacksize);
+				free1addr = yyss;
+				// Move only the yysize live state slots the old yyss1 storage
+				// holds; the destination was sized for the doubled capacity.
+				for (int yyi = 0; yyi < yysize; ++yyi)
+				{
+					yyss[yyi] = yyss1[yyi];
+				}
+
+				// YYSTACK_RELOCATE (yyvs_alloc, yyvs);
+				yyvs = (stype_t *)alloca(sizeof(stype_t) * yystacksize);
+				//yyvs = (stype_t *)malloc(sizeof(stype_t) * yystacksize);
+				free2addr = yyvs;
+				// The value cursor tracks the state cursor at this growth
+				// check, so the old yyvs1 storage holds the same yysize live
+				// slots.
+				for (int yyi = 0; yyi < yysize; ++yyi)
+				{
+					yyvs[yyi] = yyvs1[yyi];
+				}
+
+				yyvsp = &yyvs[yysize - 1];
+				yyssp = &yyss[yysize - 1];
+			}
+
+			if (yy_stack_overflow)
 			{
 				if (!yychar) // yyerror yyexhaustedlab
 				{
@@ -1124,32 +1206,6 @@ yynewstate:
 
 				return 2;
 			}
-
-			yystacksize *= 2;
-			if (yystacksize > 10000) // YYMAXDEPTH
-			{
-				yystacksize = 10000; // YYMAXDEPTH
-			}
-
-			//iassert(needs_free == false);
-			//needs_free = true;
-
-			// YYSTACK_RELOCATE (yyss_alloc, yyss);
-			yyss = (short *)alloca(sizeof(short) * yystacksize);
-			//yyss = (short *)malloc(sizeof(short) * yystacksize);
-			free1addr = yyss;
-			//memcpy(yyss, yyss1, sizeof(short) * yystacksize);
-			memcpy(yyss, yyss1, sizeof(short) * yysize); // LWSS CHANGE
-
-			// YYSTACK_RELOCATE (yyvs_alloc, yyvs);
-			yyvs = (stype_t *)alloca(sizeof(stype_t) * yystacksize);
-			//yyvs = (stype_t *)malloc(sizeof(stype_t) * yystacksize);
-			free2addr = yyvs;
-			//memcpy(yyss, yyvs1, sizeof(stype_t) * yystacksize);
-			memcpy(yyvs, yyvs1, sizeof(stype_t) * yysize); // LWSS CHANGE
-
-			yyvsp = &yyvs[yysize - 1];
-			yyssp = &yyss[yysize - 1];
 
 			// YYDPRINTF ((stderr, "Stack size increased to %lu\n", (unsigned long int) yystacksize));
 
@@ -1282,7 +1338,7 @@ yynewstate:
 			switch (yyn)
 			{
 			case 1:
-				yaccResult = node1(yyvsp[-1].val.type, yyvsp->val);// node2_
+				yaccResult = node2_(yyvsp[-1].val, yyvsp->val);
 				break;
 			case 2:
 				yaccResult = node1(ENUM_expression, yyvsp->val);// node1
@@ -1819,13 +1875,13 @@ yynewstate:
 				break;
 			case 111:
 				valstack[4].sourcePosValue = yyvsp->pos;
-				valstack[5] = node1(yyvsp->val.type, valstack[4]);
+				valstack[5] = node2_(yyvsp->val, valstack[4]);
 				yyval.val = prepend_node(valstack[5], yyvsp[-2].val);
 				break;
 			case 112:
 				valstack[3].sourcePosValue = yyvsp->pos;
 				valstack[5] = node0(ENUM_NOP);
-				valstack[4] = node1(yyvsp->val.type, valstack[3]);
+				valstack[4] = node2_(yyvsp->val, valstack[3]);
 				yyval.val = prepend_node(valstack[4], valstack[5]);
 				break;
 			case 114:
@@ -1835,13 +1891,13 @@ yynewstate:
 				valstack[5].sourcePosValue = yyvsp->pos;
 				valstack[4].stringValue = LowerCase(yyvsp->val.stringValue);
 				yyvsp->val = valstack[4];
-				valstack[3] = node1(valstack[4].type, valstack[5]);
+				valstack[3] = node2_(valstack[4], valstack[5]);
 				yyval.val = append_node(yyvsp[-2].val, valstack[3]);
 				break;
 			case 116:
 				yyvsp->val.stringValue = LowerCase(yyvsp->val.stringValue);
 				valstack[5].sourcePosValue = yyvsp->pos;
-				valstack[4] = node1(yyvsp->val.type, valstack[5]);
+				valstack[4] = node2_(yyvsp->val, valstack[5]);
 				valstack[3] = node0(ENUM_NOP);
 				valstack[2] = linked_list_end(valstack[3]);
 				yyval.val = append_node(valstack[2], valstack[4]);
@@ -1854,13 +1910,13 @@ yynewstate:
 				valstack[5].sourcePosValue = yyvsp->pos;
 				valstack[4].stringValue = LowerCase(yyvsp->val.stringValue);
 				yyvsp->val = valstack[4];
-				valstack[3] = node1(valstack[4].type, valstack[5]);
+				valstack[3] = node2_(valstack[4], valstack[5]);
 				yyval.val = append_node(yyvsp[-2].val, valstack[3]);
 				break;
 			case 120:
 				valstack[5].sourcePosValue = yyvsp->pos;
 				valstack[4] = yyvsp->val;
-				valstack[3] = node1(valstack[4].type, valstack[5]);
+				valstack[3] = node2_(valstack[4], valstack[5]);
 				valstack[2] = node0(ENUM_NOP);
 				valstack[1] = linked_list_end(valstack[2]);
 				yyval.val = append_node(valstack[1], valstack[3]);
@@ -1868,26 +1924,26 @@ yynewstate:
 			case 121:
 				valstack[5].sourcePosValue = yyvsp->pos;
 				valstack[4] = yyvsp->val;
-				valstack[3] = node1(valstack[4].type, valstack[5]);
+				valstack[3] = node2_(valstack[4], valstack[5]);
 				yyval.val = append_node(yyvsp[-2].val, valstack[3]);
 				break;
 			case 122:
 				valstack[5].sourcePosValue = yyvsp->pos;
 				valstack[4] = yyvsp->val;
-				valstack[3] = node1(valstack[4].type, valstack[5]);
+				valstack[3] = node2_(valstack[4], valstack[5]);
 				valstack[2] = node0(ENUM_NOP);
 				valstack[1] = linked_list_end(valstack[2]);
 				yyval.val = append_node(valstack[1], valstack[3]);
 				break;
 			case 123:
 				valstack[4].sourcePosValue = yyvsp->pos;
-				valstack[5] = node1(yyvsp->val.type, valstack[4]);
+				valstack[5] = node2_(yyvsp->val, valstack[4]);
 				yyval.val = prepend_node(valstack[5], yyvsp[-2].val);
 				break;
 			case 124:
 				valstack[3].sourcePosValue = yyvsp->pos;
 				valstack[5] = node0(ENUM_NOP);
-				valstack[4] = node1(yyvsp->val.type, valstack[3]);
+				valstack[4] = node2_(yyvsp->val, valstack[3]);
 				yyval.val = prepend_node(valstack[4], valstack[5]);
 				break;
 			case 125:
@@ -2049,8 +2105,8 @@ yyerrlab1:
 			goto yyerrpop;
 		}
 
-		//if (++yyn < 0 || yyn > 0x543 || yycheck[yyn] != 1) // 0x59B on t5
-		if (++yyn >= 0x544 || yycheck[yyn] != 1) // LWSS CHANGE
+		// yypact goes down to -50: keep bison's lower bound (0x59B on t5).
+		if (++yyn < 0 || yyn >= 0x544 || yycheck[yyn] != 1)
 		{
 			goto yyerrpop;
 		}

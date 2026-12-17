@@ -75,6 +75,7 @@ bool __cdecl R_GetT4LightingAtPoint(
     const GfxLightGrid *lightGrid,
     const float *samplePos,
     uint8_t sunPrimaryLightIndex,
+    uint8_t nonSunPrimaryLightIndex,
     uint8_t *sampledPrimaryLightIndex,
     uint16_t dest,
     GfxModelLightExtrapolation extrapolateBehavior);

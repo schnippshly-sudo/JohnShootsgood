@@ -5,36 +5,40 @@
 #include "actor_script_compat.h"
 #include <universal/assertive.h>
 #include <universal/q_shared.h>
+#include <cstddef>
 #include <script/scr_vm.h>
 #include "sentient.h"
 #include "../game_mp/g_spawn_mp.h"
 #include <game_mp/g_public_mp.h>
 #include <database/db_t4_oat_adapter.h>
 
+#define SENTIENT_FIELD_OFFSET(member) static_cast<int>(offsetof(sentient_s, member))
+
 const sentient_fields_s fields_2[20] =
 {
-  { "aiteam", 4, { 4 }, SF_INT, SentientScr_SetTeam, SentientScr_GetTeam },
-  { "script_owner", 8, { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
-  { "threatbias", 12, { 4 }, SF_INT, NULL, NULL },
-  { "threatbiasgroup", 16, { 4 }, SF_INT, &SentientScr_ReadOnly, NULL },
-  { "attacker", 48, { 4 }, SF_ENTHANDLE, &SentientScr_SetAttacker, NULL },
-  { "node", 96, { 4 }, SF_PATHNODE, &SentientScr_ReadOnly, &SentientScr_GetPathNode },
-  { "prevnode", 100, { 4 }, SF_PATHNODE, &SentientScr_ReadOnly, &SentientScr_GetPrevPathNode },
-  { "enemy", 56, { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
-  { "scriptenemy", 60, { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
-  { "scriptenemytag", 64, { 2 }, SF_STRING, &SentientScr_ReadOnly, NULL },
-  { "syncedmeleetarget", 52, { 4 }, SF_ENTHANDLE, NULL, NULL },
-  { "ignoreme", 20, { 1 }, SF_BYTE, NULL, NULL },
-  { "ignoreall", 21, { 1 }, SF_BYTE, NULL, NULL },
-  { "ignoreforfriendlyfire", 22, { 1 }, SF_BYTE, NULL, NULL },
-  { "maxvisibledist", 36, { 4 }, SF_FLOAT, NULL, NULL },
-  { "attackeraccuracy", 88, { 4 }, SF_FLOAT, NULL, NULL },
-  { "ignorerandombulletdamage", 92, { 1 }, SF_BYTE, NULL, NULL },
-  { "turretinvulnerability", 93, { 1 }, SF_BYTE, NULL, NULL },
-  { "inmeleecharge", 140, { 1 }, SF_BYTE, NULL, NULL },
+  { "aiteam", SENTIENT_FIELD_OFFSET(eTeam), { 4 }, SF_INT, SentientScr_SetTeam, SentientScr_GetTeam },
+  { "script_owner", SENTIENT_FIELD_OFFSET(scriptOwner), { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
+  { "threatbias", SENTIENT_FIELD_OFFSET(iThreatBias), { 4 }, SF_INT, NULL, NULL },
+  { "threatbiasgroup", SENTIENT_FIELD_OFFSET(iThreatBiasGroupIndex), { 4 }, SF_INT, &SentientScr_ReadOnly, NULL },
+  { "attacker", SENTIENT_FIELD_OFFSET(lastAttacker), { 4 }, SF_ENTHANDLE, &SentientScr_SetAttacker, NULL },
+  { "node", SENTIENT_FIELD_OFFSET(pClaimedNode), { 4 }, SF_PATHNODE, &SentientScr_ReadOnly, &SentientScr_GetPathNode },
+  { "prevnode", SENTIENT_FIELD_OFFSET(pPrevClaimedNode), { 4 }, SF_PATHNODE, &SentientScr_ReadOnly, &SentientScr_GetPrevPathNode },
+  { "enemy", SENTIENT_FIELD_OFFSET(targetEnt), { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
+  { "scriptenemy", SENTIENT_FIELD_OFFSET(scriptTargetEnt), { 4 }, SF_ENTHANDLE, &SentientScr_ReadOnly, NULL },
+  { "scriptenemytag", SENTIENT_FIELD_OFFSET(scriptTargetTag), { 2 }, SF_STRING, &SentientScr_ReadOnly, NULL },
+  { "syncedmeleetarget", SENTIENT_FIELD_OFFSET(syncedMeleeEnt), { 4 }, SF_ENTHANDLE, NULL, NULL },
+  { "ignoreme", SENTIENT_FIELD_OFFSET(bIgnoreMe), { 1 }, SF_BYTE, NULL, NULL },
+  { "ignoreall", SENTIENT_FIELD_OFFSET(bIgnoreAll), { 1 }, SF_BYTE, NULL, NULL },
+  { "ignoreforfriendlyfire", SENTIENT_FIELD_OFFSET(bIgnoreForFriendlyFire), { 1 }, SF_BYTE, NULL, NULL },
+  { "maxvisibledist", SENTIENT_FIELD_OFFSET(maxVisibleDist), { 4 }, SF_FLOAT, NULL, NULL },
+  { "attackeraccuracy", SENTIENT_FIELD_OFFSET(attackerAccuracy), { 4 }, SF_FLOAT, NULL, NULL },
+  { "ignorerandombulletdamage", SENTIENT_FIELD_OFFSET(ignoreRandomBulletDamage), { 1 }, SF_BYTE, NULL, NULL },
+  { "turretinvulnerability", SENTIENT_FIELD_OFFSET(turretInvulnerability), { 1 }, SF_BYTE, NULL, NULL },
+  { "inmeleecharge", SENTIENT_FIELD_OFFSET(bInMeleeCharge), { 1 }, SF_BYTE, NULL, NULL },
   { NULL, 0, { 0 }, SF_INT, NULL, NULL }
 };
 
+#undef SENTIENT_FIELD_OFFSET
 
 
 // Match BO1 GScr_GetGenericField(F_PATHNODE) and KisakCOD SP: an unset

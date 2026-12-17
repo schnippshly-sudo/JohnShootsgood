@@ -49,9 +49,12 @@ static char __cdecl SCR_ShouldSkipUpdateScreen()
     // binding local animation/render state. Rendering the active primary
     // CGame re-entrantly here can run PMove while shared background state is
     // bound to the secondary context.
-    if (clientUIActives[1].connectionState == CA_LOADING
-        && !clientUIActives[1].cgameInitialized)
-        return 1;
+    for (int localClientNum = 1; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
+    {
+        if (clientUIActives[localClientNum].connectionState == CA_LOADING
+            && !clientUIActives[localClientNum].cgameInitialized)
+            return 1;
+    }
 
     clcState = clientUIActives[0].connectionState;
     if (clientUIActives[0].connectionState >= CA_ACTIVE)
@@ -104,65 +107,123 @@ void SCR_UpdateFrame()
     int screenHeight = 0;
     float screenAspect = 0.0f;
     CL_GetScreenDimensions(&screenWidth, &screenHeight, &screenAspect);
-    const bool splitScreen = CL_IsCampaignBotViewActive(1);
+
+    int activeClients[CLIENT_OBSERVER_CONTEXT_COUNT] = { 0 };
+    int activeClientCount = 1;
+    for (int localClientNum = 1; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
+    {
+        if (CL_IsCampaignBotViewActive(localClientNum) || CL_IsCampaignLocalHumanViewActive(localClientNum))
+            activeClients[activeClientCount++] = localClientNum;
+    }
+    const bool splitScreen = activeClientCount > 1;
+    const bool fourViewLayout = activeClientCount >= 3;
+
     if (screenWidth > 0 && screenHeight > 0)
     {
-        const int primaryHeight = splitScreen ? (screenHeight + 1) / 2 : screenHeight;
-        cgs_t *primaryCgs = CG_GetLocalClientStaticGlobals(0);
-        primaryCgs->viewX = 0;
-        primaryCgs->viewY = 0;
-        primaryCgs->viewWidth = screenWidth;
-        primaryCgs->viewHeight = primaryHeight;
-        primaryCgs->viewAspect = screenAspect * (float)screenHeight / primaryHeight;
-        ScrPlace_SetupViewport(&scrPlaceView[0], 0, 0, screenWidth, primaryHeight);
-
-        if (splitScreen)
+        for (int viewIndex = 0; viewIndex < activeClientCount; ++viewIndex)
         {
-            const int secondaryHeight = screenHeight - primaryHeight;
-            cgs_t *secondaryCgs = CG_GetLocalClientStaticGlobals(1);
-            secondaryCgs->viewX = 0;
-            secondaryCgs->viewY = primaryHeight;
-            secondaryCgs->viewWidth = screenWidth;
-            secondaryCgs->viewHeight = secondaryHeight;
-            secondaryCgs->viewAspect = screenAspect * (float)screenHeight / secondaryHeight;
-            ScrPlace_SetupViewport(&scrPlaceView[1], 0, primaryHeight, screenWidth, secondaryHeight);
+            const int localClientNum = activeClients[viewIndex];
+            int viewX = 0;
+            int viewY = 0;
+            int viewWidth = screenWidth;
+            int viewHeight = screenHeight;
+            if (fourViewLayout)
+            {
+                const int halfWidth = (screenWidth + 1) / 2;
+                const int halfHeight = (screenHeight + 1) / 2;
+                const bool rightColumn = (localClientNum & 1) != 0;
+                const bool bottomRow = (localClientNum & 2) != 0;
+                viewX = rightColumn ? halfWidth : 0;
+                viewY = bottomRow ? halfHeight : 0;
+                viewWidth = rightColumn ? screenWidth - halfWidth : halfWidth;
+                viewHeight = bottomRow ? screenHeight - halfHeight : halfHeight;
+            }
+            else if (splitScreen)
+            {
+                const int topHeight = (screenHeight + 1) / 2;
+                viewY = viewIndex == 0 ? 0 : topHeight;
+                viewHeight = viewIndex == 0 ? topHeight : screenHeight - topHeight;
+            }
+
+            cgs_t *localCgs = CG_GetLocalClientStaticGlobals(localClientNum);
+            localCgs->viewX = viewX;
+            localCgs->viewY = viewY;
+            localCgs->viewWidth = viewWidth;
+            localCgs->viewHeight = viewHeight;
+            localCgs->viewAspect = (float)viewWidth / (float)viewHeight;
+            ScrPlace_SetupViewport(&scrPlaceView[localClientNum], viewX, viewY, viewWidth, viewHeight);
         }
     }
 
     SND_InitFXSounds();
+    const bool reverseRenderOrder = splitScreen && !fourViewLayout
+        && Dvar_GetBool("iw3_campaign_splitScreenReverseRenderOrder");
     if (splitScreen)
     {
-        // Each local player owns a complete renderer frame. IW3's GfxBackEndData
-        // double buffer then gives the two views separate draw-surface, skinned
-        // model and command storage. The first frame draws normally but keeps the
-        // current D3D9 back buffer; only the second frame presents the composition.
-        R_BeginFrame();
-        refreshedPrimaryUI = CL_CGameRendering(0);
-        if (Sys_IsMainThread() && !refreshedPrimaryUI)
-            CL_UpdateSound();
-        SCR_DrawScreenField(0, refreshedPrimaryUI);
-        CL_DrawScreen(0);
-        R_EndFrame();
-        R_IssueRenderCommands(7); // Begin + execute, suppress only this frame's Present.
-
-        // The scene scratch and DObj skin-cache metadata are global to IW3. Drain
-        // any submitted backend work before R_ClearScene(1) and the next frame can
-        // recycle them. The frontend worker wait remains in R_IssueRenderCommands.
+        // Each local player owns a complete renderer frame. Drain the previous
+        // backend work before the shared scene and DObj scratch are reused, then
+        // drain between views before submitting the next local client's scene.
         R_SyncRenderThread();
-
-        R_BeginFrame();
-        const int refreshedSecondaryUI = CL_CGameRendering(1);
-        SCR_DrawScreenField(1, refreshedSecondaryUI);
-        CL_DrawScreen(1);
     }
-    else
+
+    for (int viewIndex = 0; viewIndex < activeClientCount; ++viewIndex)
     {
+        int renderIndex = viewIndex;
+        if (reverseRenderOrder)
+            renderIndex = 1 - viewIndex;
+        const int localClientNum = activeClients[renderIndex];
         R_BeginFrame();
-        refreshedPrimaryUI = CL_CGameRendering(0);
-        if (Sys_IsMainThread() && !refreshedPrimaryUI)
-            CL_UpdateSound();
-        SCR_DrawScreenField(0, refreshedPrimaryUI);
-        CL_DrawScreen(0);
+        const int refreshedUI = CL_CGameRendering(localClientNum);
+        if (localClientNum == 0)
+        {
+            refreshedPrimaryUI = refreshedUI;
+            if (Sys_IsMainThread() && !refreshedUI)
+                CL_UpdateSound();
+        }
+        SCR_DrawScreenField(localClientNum, refreshedUI);
+        CL_DrawScreen(localClientNum);
+
+        if (viewIndex + 1 < activeClientCount && splitScreen)
+        {
+            R_EndFrame();
+            R_IssueRenderCommands(RENDER_DRAW_SPLIT_FRAME_NO_PRESENT);
+            R_SyncRenderThread();
+        }
+    }
+
+    if (splitScreen && Sys_IsMainThread() && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+    {
+        static int nextSampleTime;
+        const int now = Sys_Milliseconds();
+        if (now >= nextSampleTime)
+        {
+            nextSampleTime = now + 1000;
+            for (int viewIndex = 0; viewIndex < activeClientCount; ++viewIndex)
+            {
+                const int localClientNum = activeClients[viewIndex];
+                const clientActive_t &client = *CL_GetLocalClientGlobals(localClientNum);
+                const cg_s &view = *CG_GetLocalClientGlobals(localClientNum);
+                const playerState_s &state = view.predictedPlayerState;
+                const int weaponIndex = state.weapon >= 0 && state.weapon < 128 ? state.weapon : 0;
+                const cgs_t &viewConfig = *CG_GetLocalClientStaticGlobals(localClientNum);
+                CameraShakeDiagnostic shakeDiagnostic;
+                CG_GetCameraShakeDiagnostic(localClientNum, &shakeDiagnostic);
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 split view: local=%d serverClient=%d snap=%d time=%d psClient=%d "
+                    "origin=[%.1f %.1f %.1f] aim=[%.1f %.1f] camera=[%.1f %.1f] weapon=%d ammo=%d clip=%d "
+                    "cameraDelta=[%.2f %.2f] shake=[%d strength=%.3f nearest=%.1f/%.1f remaining=%dms] "
+                    "rect=[%d,%d %dx%d].\n",
+                    localClientNum, CL_GetLocalClientConnection(localClientNum)->clientNum, client.snap.messageNum,
+                    client.snap.serverTime, state.clientNum,
+                    state.origin[0], state.origin[1], state.origin[2], state.viewangles[0], state.viewangles[1],
+                    view.refdefViewAngles[0], view.refdefViewAngles[1], state.weapon,
+                    state.ammo[weaponIndex], state.ammoclip[weaponIndex],
+                    view.refdefViewAngles[0] - state.viewangles[0], view.refdefViewAngles[1] - state.viewangles[1],
+                    shakeDiagnostic.activeCount, shakeDiagnostic.strength,
+                    shakeDiagnostic.nearestDistance, shakeDiagnostic.nearestRadius, shakeDiagnostic.remainingMs,
+                    viewConfig.viewX, viewConfig.viewY, viewConfig.viewWidth, viewConfig.viewHeight);
+            }
+        }
     }
 
     R_EndFrame();
@@ -188,7 +249,7 @@ int __cdecl CL_CGameRendering(int localClientNum)
     if (CG_DrawActiveFrame(localClientNum, LocalClientGlobals->serverTime, (DemoType)demType, CUBEMAPSHOT_NONE, 0, v3))
     {
         clientUIActive_t *clUI = CL_GetLocalClientUIGlobals(localClientNum);
-        const bool hybridScriptPopup = DB_IsT4WorldWithIW3Gameplay()
+        const bool hybridScriptPopup = (DB_IsT4WorldWithIW3Gameplay() || DB_IsIW4WorldSession())
             && UI_GetActiveMenu(localClientNum) == UIMENU_SCRIPT_POPUP;
 
         if ((clUI->keyCatchers & KEYCATCH_UI) != 0)
@@ -304,11 +365,13 @@ void __cdecl SCR_DrawScreenField(int localClientNum, int refreshedUI)
         Com_Error(ERR_FATAL, "SCR_DrawScreenField: bad clcState");
     }
 LABEL_26:
-    if (DB_IsT4WorldWithIW3Gameplay()
+    if ((DB_IsT4WorldWithIW3Gameplay() || DB_IsIW4WorldSession())
         && clcState == CA_ACTIVE
         && UI_GetActiveMenu(localClientNum) == UIMENU_SCRIPT_POPUP
         && Key_IsCatcherActive(localClientNum, KEYCATCH_UI))
+    {
         UI_Refresh(localClientNum);
+    }
     else if (!refreshedUI && Key_IsCatcherActive(localClientNum, KEYCATCH_UI))
         UI_Refresh(localClientNum);
     if (net_showprofile->current.integer)

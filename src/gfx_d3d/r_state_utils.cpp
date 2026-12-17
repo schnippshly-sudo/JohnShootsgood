@@ -1,3 +1,4 @@
+#include <qcommon/jsg_trace_origin.h>
 #include <universal/q_shared.h>
 #include "r_utils.h"
 #include <universal/com_memory.h>
@@ -104,7 +105,7 @@ int __cdecl R_PickMaterial(
     int i; // [esp+A0h] [ebp-4h]
 
     Vec3Mad(org, 262144.0, dir, end);
-    CM_BoxTrace(&trace, org, end, vec3_origin, vec3_origin, 0, traceMask);
+    JSG_TRACE_SITE(CM_BoxTrace(&trace, org, end, vec3_origin, vec3_origin, 0, traceMask));
     if (trace.startsolid || trace.allsolid || trace.fraction == 1.0 || !trace.material)
         return 0;
     material = trace.material;

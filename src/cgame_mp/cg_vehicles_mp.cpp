@@ -11,6 +11,7 @@
 #include <xanim/dobj_utils.h>
 #include <EffectsCore/fx_system.h>
 #include <game_mp/g_public_mp.h>
+#include <database/db_t4_oat_adapter.h>
 
 //struct vehicleEffects(*)[8] vehEffects 8284e650     cg_vehicles_mp.obj
 
@@ -75,16 +76,58 @@ void __cdecl CG_VehRegisterDvars()
 DObj_s *__cdecl GetVehicleEntDObj(int32_t localClientNum, centity_s *centVeh)
 {
     cgs_t *cgs;
+    DObj_s *clientObj;
 
     iassert(centVeh->nextValid);
 
     cgs = CG_GetLocalClientStaticGlobals(localClientNum);
 
-    return CG_PreProcess_GetDObj(
-        localClientNum,
-        centVeh->nextState.number,
-        centVeh->nextState.eType,
-        cgs->gameModels[centVeh->nextState.un2.hintString]);
+    XModel *const vehicleModel = cgs->gameModels[centVeh->nextState.un2.hintString];
+    clientObj = DB_IsIW3CampaignSession()
+        ? CG_CampaignScriptModelDObj(localClientNum, centVeh, vehicleModel)
+        : CG_PreProcess_GetDObj(
+            localClientNum,
+            centVeh->nextState.number,
+            centVeh->nextState.eType,
+            vehicleModel);
+
+    // A campaign script_vehicle's server DObj can contain authored destructible
+    // wheel submodels. Record the server/client model lists once per entity so
+    // the SP-to-MP reconstruction boundary can be verified in the live map.
+    if (DB_IsIW3CampaignSession() && com_sv_running && com_sv_running->current.enabled
+        && centVeh->nextState.number < MAX_GENTITIES)
+    {
+        static bool tracedVehicleModels[MAX_LOCAL_CLIENTS][MAX_GENTITIES]{};
+        const unsigned int entnum = centVeh->nextState.number;
+        if (!tracedVehicleModels[localClientNum][entnum])
+        {
+            const DObj_s *serverObj = Com_GetServerDObj(entnum);
+            const unsigned int serverModels = serverObj ? DObjGetNumModels(serverObj) : 0;
+            const unsigned int clientModels = clientObj ? DObjGetNumModels(clientObj) : 0;
+            if (serverModels > 1 || clientModels > 1)
+            {
+                tracedVehicleModels[localClientNum][entnum] = true;
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "Campaign vehicle DObj attachments: ent=%u localClient=%d type=%d serverModels=%u clientModels=%u serverTree=%d clientTree=%d.\n",
+                    entnum, localClientNum, centVeh->nextState.eType, serverModels, clientModels,
+                    serverObj && DObjGetTree(serverObj) ? 1 : 0,
+                    clientObj && DObjGetTree(clientObj) ? 1 : 0);
+                for (unsigned int modelIndex = 0; modelIndex < serverModels && modelIndex < 16; ++modelIndex)
+                {
+                    const XModel *model = DObjGetModel(serverObj, modelIndex);
+                    Com_Printf(CON_CHANNEL_CLIENT, "  server DObj model[%u]=%s\n",
+                        modelIndex, model ? XModelGetName(model) : "<null>");
+                }
+                for (unsigned int modelIndex = 0; modelIndex < clientModels && modelIndex < 16; ++modelIndex)
+                {
+                    const XModel *model = DObjGetModel(clientObj, modelIndex);
+                    Com_Printf(CON_CHANNEL_CLIENT, "  client DObj model[%u]=%s\n",
+                        modelIndex, model ? XModelGetName(model) : "<null>");
+                }
+            }
+        }
+    }
+    return clientObj;
 }
 
 void __cdecl CG_VehGunnerPOV(int32_t localClientNum, float *resultOrigin, float *resultAngles)
@@ -621,7 +664,11 @@ void __cdecl VehicleFXTest(int32_t localClientNum, const DObj_s *obj, centity_s 
                 }
             }
         }
-        if (fxInfo->soundEnabled)
+        // WaW campaign vehicle loops are authored through the entity sound
+        // path (for example, mak sets boat_idle with PlayLoopSound).
+        const bool t4CampaignVehicle = DB_IsT4CoopSession()
+            && !DB_IsT4CoopSession("nazi_zombie_prototype");
+        if (fxInfo->soundEnabled && !t4CampaignVehicle)
             result = CG_ShouldPlaySoundOnLocalClient();
         else
             result = 0;
@@ -772,7 +819,7 @@ void __cdecl CG_VehSphereCoordsToPos(float sphereDistance, float sphereYaw, floa
 
 void __cdecl CG_Veh_Init(int32_t localClientNum)
 {
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
     memset(vehEffects[localClientNum], 0, sizeof(vehEffects[localClientNum]));
 }
 

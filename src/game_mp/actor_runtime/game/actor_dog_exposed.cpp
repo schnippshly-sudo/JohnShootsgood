@@ -1,4 +1,5 @@
 #include "actor_dog_exposed.h"
+#include "actor_animapi.h"
 #include <game_mp/g_main_mp.h>
 #include "actor_state.h"
 #include "../game_mp/actor_mp.h"
@@ -8,7 +9,7 @@
 #include "actor_exposed.h"
 #include "actor_navigation.h"
 #include <qcommon/qcommon.h>
-#include "g_debug.h"
+#include <client/client.h>
 
 bool __fastcall Actor_Dog_Exposed_Start(actor_s *self, ai_state_t ePrevState)
 {
@@ -98,7 +99,7 @@ actor_think_result_t __fastcall Actor_Dog_Exposed_Think(actor_s *self)
     self->pszDebugInfo = "exposed";
     Actor_PreThink(self);
     enemy = Actor_GetTargetSentient(self);
-    v5 = (AnimScriptList *)self->pAnimScriptFunc == &g_scr_data.dogAnim
+    v5 = self->pAnimScriptFunc == &g_animScriptTable[self->species]->combat
         && Actor_IsAnimScriptAlive(self)
         && !self->safeToChangeScript;
     attackScriptRunning = v5;
@@ -169,10 +170,10 @@ actor_think_result_t __fastcall Actor_Dog_Exposed_Think(actor_s *self)
                 Actor_SetOrientMode(self, AI_ORIENT_TO_MOTION);
                 Actor_SetAnimScript(self, &g_animScriptTable[self->species]->turn, AI_MOVE_RUN, AI_ANIM_MOVE_CODE, AI_ANIM_FUNCTION_MOVE);
             }
-            else if ( (self->pAnimScriptFunc != &g_scr_data.dogAnim.jump
+            else if ( (self->pAnimScriptFunc != &g_animScriptTable[self->species]->jump
                             || !Actor_IsAnimScriptAlive(self)
                             || self->safeToChangeScript)
-                         && (self->pAnimScriptFunc != &g_scr_data.dogAnim.turn
+                         && (self->pAnimScriptFunc != &g_animScriptTable[self->species]->turn
                             || !Actor_IsAnimScriptAlive(self)
                             || self->safeToChangeScript) )
             {
@@ -219,7 +220,7 @@ void __cdecl Actor_Dog_Attack(actor_s *self)
     //if ( EntHandle::isDefined(&self->sentient->targetEnt) )
     if ( self->sentient->targetEnt.isDefined() )
     {
-        if ( (AnimScriptList *)self->pAnimScriptFunc == &g_scr_data.dogAnim && !Actor_IsAnimScriptAlive(self) )
+        if ( self->pAnimScriptFunc == &g_animScriptTable[self->species]->combat && !Actor_IsAnimScriptAlive(self) )
             Actor_KillAnimScript(self);
         Actor_SetAnimScript(self, &g_animScriptTable[self->species]->combat, AI_MOVE_STOP, AI_ANIM_MOVE_CODE, AI_ANIM_FUNCTION_STOP);
     }
@@ -311,19 +312,18 @@ bool __fastcall Actor_Dog_ShouldTurn(actor_s *self)
 {
     float angle; // [esp+8h] [ebp-4h]
 
-    if ( self->pAnimScriptFunc == &g_scr_data.dogAnim.turn && Actor_IsAnimScriptAlive(self) && !self->safeToChangeScript )
+    if ( self->pAnimScriptFunc == &g_animScriptTable[self->species]->turn && Actor_IsAnimScriptAlive(self) && !self->safeToChangeScript )
         return 0;
-    if ( dog_turn_min_goal_dist->current.value > self->Path.fLookaheadDist )
+    if ( Dvar_RegisterFloat("dog_turn_min_goal_dist", 40.0f, 0.0f, 1024.0f, DVAR_CHEAT, "Minimum goal distance for a dog turn animation")->current.value > self->Path.fLookaheadDist )
         return 0;
     angle = Actor_Dog_GetDeltaTurnYaw(self);
-    return fabs(angle) > dog_turn90_angle->current.value;
+    return fabs(angle) > Dvar_RegisterFloat("dog_turn90_angle", 70.0f, 0.0f, 360.0f, DVAR_CHEAT, "Minimum heading change for the dog turn animation")->current.value;
 }
 
 int __cdecl Actor_Dog_IsEnemyInAttackRange(actor_s *self, sentient_s *enemy, int *goalPosSet)
 {
     bool v3; // al
     float *currentOrigin; // eax
-    col_context_t context; // [esp+24h] [ebp-A4h] BYREF
     float mins[3]; // [esp+4Ch] [ebp-7Ch] BYREF
     float enemyToMe[2]; // [esp+94h] [ebp-34h] BYREF
     float cos45; // [esp+9Ch] [ebp-2Ch]
@@ -381,19 +381,17 @@ int __cdecl Actor_Dog_IsEnemyInAttackRange(actor_s *self, sentient_s *enemy, int
     else if ( enemyInAttackRange )
     {
         trace_t trace; // [esp+58h] [ebp-70h] BYREF
-        mins[0] = actorMins[0];
+        mins[0] = self->ent->r.mins[0];
         mins[1] = -15.0;
         mins[2] = 18.0f;
-        //col_context_t::col_context_t(&context);
         G_TraceCapsule(
             &trace,
             self->ent->r.currentOrigin,
             mins,
-            actorMaxs,
+            self->ent->r.maxs,
             enemyPos,
             enemy->ent->s.number,
-            0x2820011,
-            &context);
+            0x2820011);
         if ( trace.hitType == TRACE_HITTYPE_ENTITY && trace.hitId == enemy->ent->s.number )
             return 1;
         if ( trace.fraction < 1.0 || trace.startsolid || trace.allsolid )
@@ -415,7 +413,6 @@ char __fastcall Actor_SetMeleeAttackSpot(actor_s *self, const float *enemyPositi
     float *currentOrigin; // [esp+50h] [ebp-E8h]
     float dropPosition[3]; // [esp+54h] [ebp-E4h] BYREF
     float endPos[3]; // [esp+60h] [ebp-D8h] BYREF
-    col_context_t context; // [esp+6Ch] [ebp-CCh] BYREF
     int currentOccupier; // [esp+94h] [ebp-A4h]
     float currentValue; // [esp+98h] [ebp-A0h]
     int currentIndex; // [esp+9Ch] [ebp-9Ch]
@@ -475,12 +472,12 @@ char __fastcall Actor_SetMeleeAttackSpot(actor_s *self, const float *enemyPositi
         }
     }
     attackPosition[2] = enemyPosition[2];
-    mins[0] = actorMins[0];
+    mins[0] = self->ent->r.mins[0];
     mins[1] = -15.0;
     mins[2] = 18.0f;
-    maxs[0] = actorMaxs[0];
+    maxs[0] = self->ent->r.maxs[0];
     maxs[1] = 15.0;
-    maxs[2] = 48.0;
+    maxs[2] = self->ent->r.maxs[2];
     for ( i = 0; i < 4; ++i )
     {
         currentOccupier = enemy->meleeAttackerSpot[indices[i]];
@@ -517,14 +514,13 @@ char __fastcall Actor_SetMeleeAttackSpot(actor_s *self, const float *enemyPositi
         if ( (float)((float)(v7 * v7) + (float)(v8 * v8)) < (float)((float)(v9 * v9) + (float)(v10 * v10)) )
         {
 LABEL_33:
-            //col_context_t::col_context_t(&context);
-            G_TraceCapsule(&trace, attackPosition, mins, maxs, attackPosition, enemy->ent->s.number, 0x20000, &context);
+            G_TraceCapsule(&trace, attackPosition, mins, maxs, attackPosition, enemy->ent->s.number, 0x20000);
             if ( !trace.startsolid && !trace.allsolid )
-                G_TraceCapsule(&trace, attackPosition, mins, maxs, enemyPosition, enemy->ent->s.number, 41943057, &context);
-            if ( trace.fraction < 1.0 && ai_debugMeleeAttackSpots->current.enabled )
+                G_TraceCapsule(&trace, attackPosition, mins, maxs, enemyPosition, enemy->ent->s.number, 41943057);
+            if ( trace.fraction < 1.0 && Dvar_RegisterBool("ai_debugMeleeAttackSpots", false, DVAR_CHEAT, "Show AI melee attack positions")->current.enabled )
             {
                 Vec3Lerp(attackPosition, enemyPosition, trace.fraction, endPos);
-                G_DebugStar(endPos, colorYellow, 1);
+                CL_AddDebugStar(endPos, colorYellow, 1, 1);
             }
             if ( trace.fraction != 1.0 || trace.startsolid || trace.allsolid )
             {
@@ -535,7 +531,7 @@ LABEL_33:
                     bestPosition[1] = attackPosition[1];
                     bestPosition[2] = attackPosition[2];
                 }
-                if ( ai_debugMeleeAttackSpots->current.enabled )
+                if ( Dvar_RegisterBool("ai_debugMeleeAttackSpots", false, DVAR_CHEAT, "Show AI melee attack positions")->current.enabled )
                     G_DebugLine(attackPosition, enemyPosition, colorRed, 0);
             }
             else
@@ -544,14 +540,15 @@ LABEL_33:
                 dropPosition[1] = attackPosition[1];
                 dropPosition[2] = attackPosition[2];
                 dropPosition[2] = dropPosition[2] - DROP_AMOUNT;
-                G_TraceCapsule(&trace, attackPosition, mins, actorMaxs, dropPosition, enemy->ent->s.number, 41943057, &context);
+                G_TraceCapsule(&trace, attackPosition, mins, self->ent->r.maxs,
+                    dropPosition, enemy->ent->s.number, 41943057);
                 if ( trace.fraction < 1.0 && !trace.allsolid && !trace.startsolid )
                 {
                     attackPosition[2] = (float)(attackPosition[2] - (float)(DROP_AMOUNT * trace.fraction)) + 1.0;
                     enemy->meleeAttackerSpot[indices[i]] = self->ent->s.number;
                     break;
                 }
-                if ( ai_debugMeleeAttackSpots->current.enabled )
+                if ( Dvar_RegisterBool("ai_debugMeleeAttackSpots", false, DVAR_CHEAT, "Show AI melee attack positions")->current.enabled )
                     G_DebugLine(attackPosition, dropPosition, colorRed, 0);
             }
         }
@@ -564,7 +561,7 @@ LABEL_33:
         attackPosition[1] = bestPosition[1];
         attackPosition[2] = bestPosition[2];
     }
-    if ( ai_debugMeleeAttackSpots->current.enabled && enemy )
+    if ( Dvar_RegisterBool("ai_debugMeleeAttackSpots", false, DVAR_CHEAT, "Show AI melee attack positions")->current.enabled && enemy )
     {
         G_DebugCircle(attackPosition, 15.0, colorYellow, 0, 1, 0);
         v4 = va("%i", self->ent->s.number);

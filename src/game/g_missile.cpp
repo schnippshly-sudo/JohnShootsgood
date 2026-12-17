@@ -3439,3 +3439,58 @@ void Missile_SaveAttractors(MemoryFile *memFile)
     } while (v3);
 }
 #endif
+
+#ifdef KISAK_MP
+// The SP save code writes the 24-byte SP AttractorRepulsor_t layout as a raw
+// record. MP widens entnum and has a different structure layout, so keep the
+// same sparse table contract but archive each field explicitly. Entity numbers
+// are stable slots in the campaign world image and are restored with that
+// image; no native pointer is persisted here.
+void Missile_LoadAttractors(MemoryFile *memFile)
+{
+    memset(&attrGlob, 0, sizeof(attrGlob));
+    for (AttractorRepulsor_t &attractor : attrGlob.attractors)
+    {
+        uint8_t present = 0;
+        MemFile_ReadData(memFile, sizeof(present), &present);
+        if (present > 1)
+            Com_Error(ERR_DROP, "Invalid campaign missile-attractor presence flag");
+        if (!present)
+            continue;
+
+        uint8_t isAttractor = 0;
+        MemFile_ReadData(memFile, sizeof(isAttractor), &isAttractor);
+        MemFile_ReadData(memFile, sizeof(attractor.entnum), reinterpret_cast<uint8_t *>(&attractor.entnum));
+        MemFile_ReadData(memFile, sizeof(attractor.origin), reinterpret_cast<uint8_t *>(attractor.origin));
+        MemFile_ReadData(memFile, sizeof(attractor.strength), reinterpret_cast<uint8_t *>(&attractor.strength));
+        MemFile_ReadData(memFile, sizeof(attractor.maxDist), reinterpret_cast<uint8_t *>(&attractor.maxDist));
+
+        if (isAttractor > 1
+            || (attractor.entnum != ENTITYNUM_NONE
+                && (attractor.entnum < 0 || attractor.entnum >= MAX_GENTITIES))
+            || attractor.maxDist <= 0.0f)
+            Com_Error(ERR_DROP, "Invalid campaign missile-attractor record");
+
+        attractor.inUse = true;
+        attractor.isAttractor = isAttractor != 0;
+    }
+}
+
+void Missile_SaveAttractors(MemoryFile *memFile)
+{
+    for (const AttractorRepulsor_t &attractor : attrGlob.attractors)
+    {
+        const uint8_t present = attractor.inUse ? 1 : 0;
+        MemFile_WriteData(memFile, sizeof(present), &present);
+        if (!present)
+            continue;
+
+        const uint8_t isAttractor = attractor.isAttractor ? 1 : 0;
+        MemFile_WriteData(memFile, sizeof(isAttractor), &isAttractor);
+        MemFile_WriteData(memFile, sizeof(attractor.entnum), &attractor.entnum);
+        MemFile_WriteData(memFile, sizeof(attractor.origin), attractor.origin);
+        MemFile_WriteData(memFile, sizeof(attractor.strength), &attractor.strength);
+        MemFile_WriteData(memFile, sizeof(attractor.maxDist), &attractor.maxDist);
+    }
+}
+#endif

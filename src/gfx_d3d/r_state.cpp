@@ -14,6 +14,49 @@
 #include "r_t4_preview.h"
 #endif
 
+#ifdef KISAK_MP
+void R_SplitScreenRecordBackendModelDraw(
+    const void *backEndData, uint32_t objectId, const XSurface *xsurf, const char *materialName,
+    const void *vertexBuffer, uint32_t vertexOffset, uint32_t vertexStride, const void *indexBuffer,
+    uint32_t baseIndex, uint32_t vertexCount, uint32_t triCount, const float *worldOrigin);
+
+namespace
+{
+    struct SplitScreenModelDrawContext
+    {
+        const void *backEndData;
+        const XSurface *xsurf;
+        const char *materialName;
+        float worldOrigin[3];
+        uint32_t objectId;
+        bool active;
+    };
+
+    SplitScreenModelDrawContext s_splitScreenModelDrawContext{};
+}
+
+void R_SetSplitScreenModelDrawContext(
+    const void *backEndData, uint32_t objectId, const XSurface *xsurf,
+    const char *materialName, const float *worldOrigin)
+{
+    const dvar_s *capture = Dvar_FindVar("iw3_campaign_splitScreenFrameCapture");
+    s_splitScreenModelDrawContext.active = capture && capture->type == DVAR_TYPE_BOOL
+        && capture->current.enabled && backEndData && xsurf && worldOrigin;
+    if (!s_splitScreenModelDrawContext.active)
+        return;
+    s_splitScreenModelDrawContext.backEndData = backEndData;
+    s_splitScreenModelDrawContext.objectId = objectId;
+    s_splitScreenModelDrawContext.xsurf = xsurf;
+    s_splitScreenModelDrawContext.materialName = materialName;
+    Vec3Copy(worldOrigin, s_splitScreenModelDrawContext.worldOrigin);
+}
+
+void R_ClearSplitScreenModelDrawContext()
+{
+    s_splitScreenModelDrawContext.active = false;
+}
+#endif
+
 //float const *const shadowmapClearColor 820ebb50     gfx_d3d : r_state.obj
 //BOOL g_renderTargetIsOverridden 85b5dd38     gfx_d3d : r_state.obj
 //uint32_t *s_decodeSamplerFilterState 85b5dcb8     gfx_d3d : r_state.obj
@@ -666,11 +709,14 @@ void __cdecl R_SetLightmap(GfxCmdBufContext context, uint32_t lmapIndex)
 
 void __cdecl R_SetReflectionProbe(GfxCmdBufContext context, uint32_t reflectionProbeIndex)
 {
-    if (DB_IsT4WorldSession())
+    const bool t4World = DB_IsT4WorldSession();
+    if (t4World || DB_IsIW4WorldSession())
     {
-        // The T4 lighting provider is not wired to IW3 probe indices yet.
         if ((context.state->pass->customSamplerFlags & 1) != 0)
-            R_SetSampler(context, 1u, 0x72u, rgp.blackImageCube);
+        {
+            const GfxImage *probeImage = t4World ? R_T4Preview_GetReflectionProbeImage(reflectionProbeIndex) : nullptr;
+            R_SetSampler(context, 1u, 0x72u, probeImage ? const_cast<GfxImage *>(probeImage) : rgp.blackImageCube);
+        }
         return;
     }
     iassert( rgp.world );
@@ -824,6 +870,24 @@ void __cdecl R_DrawIndexedPrimitive(GfxCmdBufPrimState *state, const GfxDrawPrim
                         v2);
                 } while (alwaysfails);
             }
+#ifdef KISAK_MP
+            if (s_splitScreenModelDrawContext.active)
+            {
+                R_SplitScreenRecordBackendModelDraw(
+                    s_splitScreenModelDrawContext.backEndData,
+                    s_splitScreenModelDrawContext.objectId,
+                    s_splitScreenModelDrawContext.xsurf,
+                    s_splitScreenModelDrawContext.materialName,
+                    state->streams[0].vb,
+                    state->streams[0].offset,
+                    state->streams[0].stride,
+                    state->indexBuffer,
+                    args->baseIndex,
+                    args->vertexCount,
+                    triCount,
+                    s_splitScreenModelDrawContext.worldOrigin);
+            }
+#endif
         } while (alwaysfails);
     }
 }

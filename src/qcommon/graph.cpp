@@ -66,14 +66,15 @@ void __cdecl GraphFloat_CreateDevGui(GraphFloat *graph, const char *devguiPath)
     graph->devguiGraph.knotCountMax = 32;
     graph->devguiGraph.knots = graph->knots;
     graph->devguiGraph.knotCount = &graph->knotCount;
-    graph->devguiGraph.eventCallback = (void(__cdecl *)(const DevGraph *, DevEventType, int))GraphFloat_DevGuiCB_Event;
-    graph->devguiGraph.textCallback = (void(__cdecl *)(const DevGraph *, const float, const float, char *, const int))GraphFloat_DevGuiCB_Text;
+    graph->devguiGraph.eventCallback = GraphFloat_DevGuiCB_Event;
+    graph->devguiGraph.textCallback = GraphFloat_DevGuiCB_Text;
     graph->devguiGraph.data = graph;
     DevGui_AddGraph(devguiPath, &graph->devguiGraph);
 }
 
-void __cdecl GraphFloat_DevGuiCB_Event(const DevGraph *graph, DevEventType event)
+void __cdecl GraphFloat_DevGuiCB_Event(const DevGraph *graph, DevEventType event, int localClientNum)
 {
+    (void)localClientNum;
     iassert( graph );
     iassert( graph->data );
     if (event == EVENT_SAVE)
@@ -111,11 +112,13 @@ void __cdecl GraphFloat_SaveToFile(const GraphFloat *graph)
     }
 }
 
-void __cdecl GraphFloat_DevGuiCB_Text(const DevGraph *devGuiGraph, float inputX, float inputY, char *text)
+void __cdecl GraphFloat_DevGuiCB_Text(
+    const DevGraph *devGuiGraph,
+    float inputX,
+    float inputY,
+    char *text,
+    int textCapacity)
 {
-    float inputYa; // [esp+24h] [ebp+10h]
-
-    inputYa = inputY * *((float *)devGuiGraph->data + 81);
-    sprintf(text, "Fraction: %.3f, Value: %.3f", inputX, inputYa);
+    GraphFloat_FormatDevGuiText((const GraphFloat *)devGuiGraph->data, inputX, inputY, text, textCapacity);
 }
 

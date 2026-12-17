@@ -3,6 +3,7 @@
 #include <qcommon/mem_track.h>
 
 #include <qcommon/cmd.h>
+#include <qcommon/hudicon.h>
 #include <stringed/stringed_hooks.h>
 #include <win32/win_local.h>
 #include <gfx_d3d/r_rendercmds.h>
@@ -21,8 +22,8 @@
 enum {
     COLOR_FIRST = 48,
     COLOR_LAST = 57,
-    CONTXTCMD_LEN_HUDICON = 7,
-    CONTXTCMD_ARG_HUDICON_MATERIAL = 3,
+    CONTXTCMD_LEN_HUDICON = hudicon::kRecordBytes,
+    CONTXTCMD_ARG_HUDICON_MATERIAL = hudicon::kHandleOffset,
     CON_MSG_TIME_DRIFT_BUFFER = 1000,
     GAMEMSG_WINDOW_COUNT = 4
 };
@@ -109,7 +110,7 @@ void __cdecl Con_ToggleConsole()
     g_consoleField.charHeight = g_console_char_height;
     g_consoleField.fixedSize = 1;
     con.outputVisible = 0;
-    for (localClientNum = 0; localClientNum < 1; ++localClientNum)
+    for (localClientNum = 0; localClientNum < static_cast<int32_t>(ARRAYSIZE(con.messageBuffer)); ++localClientNum)
         clientUIActives[localClientNum].keyCatchers ^= KEYCATCH_CONSOLE;
 }
 
@@ -223,8 +224,8 @@ void __cdecl Con_TimeNudged(int32_t localClientNum, int32_t serverTimeNudge)
         Con_NudgeMessageWindowTimes(&con.messageBuffer[localClientNum].gamemsgWindows[gameWindowIndex], serverTimeNudge, serverTime);
     }
 
-    Con_NudgeMessageWindowTimes((MessageWindow *)&con.color[4630 * localClientNum - 1122], serverTimeNudge, serverTime);
-    Con_NudgeMessageWindowTimes((MessageWindow *)&con.color[4630 * localClientNum - 53], serverTimeNudge, serverTime);
+    Con_NudgeMessageWindowTimes(&con.messageBuffer[localClientNum].miniconWindow, serverTimeNudge, serverTime);
+    Con_NudgeMessageWindowTimes(&con.messageBuffer[localClientNum].errorWindow, serverTimeNudge, serverTime);
 }
 #endif
 
@@ -413,7 +414,9 @@ void __cdecl Con_InitMessageBuffer()
     MessageBuffer *msgBuf; // [esp+40h] [ebp-Ch]
     uint32_t gameWindowIndex; // [esp+48h] [ebp-4h]
 
-    for (localClientNum = 0; localClientNum < 1; ++localClientNum)
+    for (localClientNum = 0;
+         localClientNum < static_cast<int32_t>(ARRAYSIZE(con.messageBuffer));
+         ++localClientNum)
     {
         msgBuf = &con.messageBuffer[localClientNum];
         for (gameWindowIndex = 0; gameWindowIndex < 4; ++gameWindowIndex)
@@ -804,8 +807,6 @@ char __cdecl CL_ConsolePrint_AddLine(
     int32_t flags)
 {
     const char *v8; // eax
-    char *v9; // edx
-    const char *v10; // eax
     char *v13; // [esp+18h] [ebp-44h]
     const char *v14; // [esp+1Ch] [ebp-40h]
     const char *v15; // [esp+28h] [ebp-34h]
@@ -901,16 +902,11 @@ char __cdecl CL_ConsolePrint_AddLine(
                     goto LABEL_70;
                 }
                 bcassert(con.lineOffset, sizeof(con.textTempLine) - CONTXTCMD_LEN_HUDICON); // 0x1F9
-                // Kisak: I screwed this up, and can't figure it out.
-                // iassert(IsValidMaterialHandle(*reinterpret_cast<Material*>(&text[CONTXTCMD_ARG_HUDICON_MATERIAL]))); // IsValidMaterialHandle( *reinterpret_cast< const MaterialHandle * >( &text[CONTXTCMD_ARG_HUDICON_MATERIAL] )
                 con.textTempLine[con.lineOffset++] = 94;
-                v9 = &con.textTempLine[con.lineOffset];
-                v10 = text;
-                *(uint32_t *)v9 = *(uint32_t *)text;
-                *((_WORD *)v9 + 2) = *((_WORD *)v10 + 2);
-                v9[6] = v10[6];
-                con.lineOffset += 7;
-                text += 7;
+                for (int i = 0; i < CONTXTCMD_LEN_HUDICON; ++i)
+                    con.textTempLine[con.lineOffset + i] = text[i];
+                con.lineOffset += CONTXTCMD_LEN_HUDICON;
+                text += CONTXTCMD_LEN_HUDICON;
                 bcassert(con.lineOffset, sizeof(con.textTempLine) + 1); // 0x201
                 atStartOfBrokenLine = 0;
             }
@@ -1454,8 +1450,8 @@ uint32_t __cdecl CL_AddDeathMessageIcon(
 
     iassert(deathMsgLend + sizeof(iconShader) <= deathMsgMaxLen);
 
-    *(uint32_t *)&deathMsg[deathMsgLend] = (uint32_t)iconShader;
-    deathMsgLene = deathMsgLend + 4;
+    hudicon::WriteHandle(&deathMsg[deathMsgLend], iconShader);
+    deathMsgLene = deathMsgLend + hudicon::kHandleBytes;
 
     iassert(deathMsgLene - deathMsgLen == CONTXTCMD_LEN_HUDICON + 1);
 
@@ -1489,8 +1485,8 @@ uint32_t __cdecl CL_AddDeathMessageIcon(
     deathMsg[deathMsgLen++] = (char)(horzFlipIcon + 1);
     deathMsg[deathMsgLen++] = encodedWidth;
     deathMsg[deathMsgLen++] = encodedHeight;
-    *(uint32_t*)&deathMsg[deathMsgLen] = (uint32_t)iconShader;
-    deathMsgLen += 4;
+    hudicon::WriteHandle(&deathMsg[deathMsgLen], iconShader);
+    deathMsgLen += hudicon::kHandleBytes;
 
     iassert(deathMsgLen - startLen == CONTXTCMD_LEN_HUDICON + 1);
 
@@ -2701,7 +2697,7 @@ void __cdecl ConDrawInput_AutoCompleteArg(const char **stringList, int32_t strin
         }
         if (matchCount)
         {
-            qsort(matches, matchCount, 4u, (int(__cdecl *)(const void *, const void *))ConDrawInput_CompareStrings);
+            qsort(matches, matchCount, sizeof(matches[0]), (int(__cdecl *)(const void *, const void *))ConDrawInput_CompareStrings);
             consoleFont = cls.consoleFont;
             ArgChar = ConDrawInput_TextFieldFirstArgChar();
             x = (double)R_TextWidth(g_consoleField.buffer, ArgChar, consoleFont) + conDrawInputGlob.leftX - 6.0;
@@ -3139,7 +3135,10 @@ void __cdecl Con_Bottom()
 
 void __cdecl Con_Close(int32_t localClientNum)
 {
-    iassert(localClientNum == 0);
+    // The console and its message windows belong to the primary client.
+    // Secondary gamestates must never index the single console buffer.
+    if (localClientNum != 0)
+        return;
     if (clientUIActives[0].isRunning)
     {
         Field_Clear(&g_consoleField);

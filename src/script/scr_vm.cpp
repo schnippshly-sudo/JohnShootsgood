@@ -1,6 +1,7 @@
 #include <universal/q_shared.h>
 #include "scr_vm.h"
 
+#include "scr_bytecode.hpp"
 #include "scr_animtree.h"
 #include "scr_debugger.h"
 #include "scr_parser.h"
@@ -120,7 +121,7 @@ Scr_StringNode_s* __cdecl Scr_GetStringList(const char* filename, char** pBuf)
         LABEL_10:
             if (*end == 10)
                 ++end;
-            v3 = (Scr_StringNode_s*)Hunk_AllocDebugMem(8);
+            v3 = (Scr_StringNode_s*)Hunk_AllocDebugMem(sizeof(Scr_StringNode_s));
             *pTail = v3;
             v3->text = text;
             v3->next = 0;
@@ -181,10 +182,9 @@ int __cdecl Scr_GetFunctionHandle(const char* filename, const char* name)
             0,
             "%s",
             "pos.type == VAR_CODE::pos || pos.type == VAR_DEVELOPER_CODE::pos");
-    if (!Scr_IsInOpcodeMemory(v3.u.codePosValue))
+    if (!Scr_TryEncodeCodePos(v3.u.codePosValue, result) || result < 0)
         return 0;
-    result = v3.u.intValue - (uint32_t)scrVarPub.programBuffer;
-    if ((const char*)v3.u.intValue == scrVarPub.programBuffer)
+    if (!result)
         MyAssertHandler(".\\script\\scr_main.cpp", 106, 0, "%s", "result");
     return result;
 }
@@ -228,6 +228,16 @@ void __cdecl Scr_Init()
     scrCompilePub.builtinMeth = 0;
     scrCompilePub.builtinFunc = 0;
     scrVarPub.bInited = 1;
+}
+
+bool Scr_IsCheckpointQuiescent()
+{
+    return scrVmPub.function_count == 0
+        && scrVmPub.function_frame == scrVmPub.function_frame_start
+        && scrVmPub.top == scrVmPub.stack
+        && scrVmPub.inparamcount == 0
+        && scrVmPub.outparamcount == 0
+        && scrVmPub.breakpointOutparamcount == 0;
 }
 
 const dvar_s* Scr_VM_Init()
@@ -373,7 +383,7 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
                 if (scrVmPub.function_count >= 32)
                     goto LABEL_19;
                 *localId = 0;
-                result = *(char**)pos;
+                result = Scr_ReadBytecodeValue<char*>(pos);
                 break;
             case 'S':
             case 'W':
@@ -383,7 +393,7 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
                 if (top->type != VAR_FUNCTION || scrVmPub.function_count >= 32)
                     goto LABEL_19;
                 *localId = 0;
-                result = (char*)top->u.intValue;
+                result = (char*)top->u.codePosValue;
                 break;
             default:
                 goto LABEL_19;
@@ -499,12 +509,14 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
             case 8:
             case 19:
             case 21:
+                pos += 4;
+                goto LABEL_67;
             case 79:
             case 80:
             case 82:
             case 85:
             case 87:
-                pos += 4;
+                pos += sizeof(uintptr_t);
                 goto LABEL_67;
             case 9:
                 pos += 4;
@@ -540,16 +552,16 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
             case 84:
             case 86:
             case 129:
-                pos += 8;
+                pos += 2 * sizeof(uintptr_t);
                 goto LABEL_67;
             case 94:
             case 96:
                 type = top->type;
-                value.u.intValue = top->u.intValue;
+                value.u = top->u;
                 value.type = (Vartype_t)type;
                 AddRefToValue(type, value.u);
                 Scr_CastBool(&value);
-                v14 = *(_WORD*)pos;
+                v14 = Scr_ReadBytecodeValue<uint16_t>(pos);
                 pos += 2;
                 if (scrVarPub.error_message)
                     goto LABEL_67;
@@ -562,11 +574,11 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
             case 95:
             case 97:
                 v7 = top->type;
-                value.u.intValue = top->u.intValue;
+                value.u = top->u;
                 value.type = (Vartype_t)v7;
                 AddRefToValue(v7, value.u);
                 Scr_CastBool(&value);
-                v13 = *(_WORD*)pos;
+                v13 = Scr_ReadBytecodeValue<uint16_t>(pos);
                 pos += 2;
                 if (scrVarPub.error_message)
                     goto LABEL_67;
@@ -577,12 +589,12 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
                 else
                     return (char*)pos;
             case 98:
-                return (char*)&pos[*(_DWORD*)pos + 4];
+                return (char*)&pos[Scr_ReadBytecodeValue<int32_t>(pos) + sizeof(uintptr_t)];
             case 99:
-                return (char*)&pos[-*(uint16_t*)pos + 2];
+                return (char*)&pos[-Scr_ReadBytecodeValue<uint16_t>(pos) + 2];
             case 124:
-                posb = &pos[*(_DWORD*)pos + 4];
-                v12 = *(_WORD*)posb;
+                posb = &pos[Scr_ReadBytecodeValue<uintptr_t>(pos) + sizeof(uintptr_t)];
+                v12 = Scr_ReadBytecodeValue<unsigned short>(posb);
                 posa = posb + 2;
                 caseCount = v12;
                 v9 = top->type;
@@ -593,9 +605,9 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
                 else
                 {
                     if (v9 != VAR_INTEGER)
-                        return (char*)&posa[8 * v12];
+                        return (char*)&posa[sizeof(ScrSwitchCase) * v12];
                     if (!IsValidArrayIndex(top->u.intValue))
-                        return (char*)&posa[8 * v12];
+                        return (char*)&posa[sizeof(ScrSwitchCase) * v12];
                     caseValue = GetInternalVariableIndex(top->u.intValue);
                 }
                 if (!v12)
@@ -604,7 +616,7 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
                     MyAssertHandler(".\\script\\scr_vm.cpp", 2516, 0, "%s", "caseValue");
                 break;
             case 125:
-                return (char*)&pos[8 * *(uint16_t*)pos + 2];
+                return (char*)&pos[sizeof(ScrSwitchCase) * Scr_ReadBytecodeValue<uint16_t>(pos) + 2];
             default:
                 if (!alwaysfails)
                 {
@@ -620,10 +632,10 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
             }
             do
             {
-                v11 = *(_DWORD*)posa;
-                posc = posa + 4;
-                v10 = *(const char**)posc;
-                posa = posc + 4;
+                v11 = static_cast<uint32_t>(Scr_ReadBytecodeValue<uintptr_t>(posa));
+                posc = posa + sizeof(uintptr_t);
+                v10 = Scr_ReadBytecodeValue<const char*>(posc);
+                posa += sizeof(ScrSwitchCase);
                 if (v11 == caseValue)
                 {
                     if (!v10)
@@ -641,6 +653,43 @@ char* __cdecl Scr_GetNextCodepos(VariableValue* top, const char* pos, int opcode
             return (char*)posa;
         }
         return result;
+    }
+}
+
+// Own the notification name and owner references supplied by the caller.
+static void VM_AddEndon(uint32_t localId, uint32_t notifyOwner, uint32_t name)
+{
+    AddRefToObject(localId);
+    const uint32_t endonId = AllocThread(localId);
+    const uint32_t notifyList = GetArray(GetVariable(notifyOwner, 0x18000));
+    GetObjectVariable(GetArray(GetVariable(notifyList, name)), endonId);
+    RemoveRefToObject(endonId);
+
+    const uint32_t pauseList = GetArray(GetObjectVariable(scrVarPub.pauseArrayId, localId));
+    VariableValue ownerValue{};
+    ownerValue.type = VAR_POINTER;
+    ownerValue.u.pointerValue = notifyOwner;
+    SetNewVariableValue(GetNewObjectVariable(pauseList, endonId), &ownerValue);
+    Scr_SetThreadNotifyName(endonId, name);
+}
+
+static void VM_InheritEndons(uint32_t parent, uint32_t child)
+{
+    for (uint32_t localId = parent; localId; localId = GetSafeParentLocalId(localId))
+    {
+        const uint32_t pauseEntry = FindObjectVariable(scrVarPub.pauseArrayId, localId);
+        if (!pauseEntry)
+            continue;
+        const uint32_t pauseList = FindObject(pauseEntry);
+        for (uint32_t entry = FindFirstSibling(pauseList); entry; entry = FindNextSibling(entry))
+        {
+            const uint32_t endonId = GetVariableName(entry) - SL_MAX_STRING_INDEX;
+            const uint32_t name = Scr_GetThreadNotifyName(endonId);
+            const uint32_t notifyOwner = GetVariableValueAddress(entry)->u.pointerValue;
+            SL_AddRefToString(name);
+            AddRefToObject(notifyOwner);
+            VM_AddEndon(child, notifyOwner, name);
+        }
     }
 }
 
@@ -815,11 +864,10 @@ const char* __cdecl Scr_GetStackThreadPos(uint32_t endLocalId, VariableStackBuff
     const char* pos; // [esp+0h] [ebp-20h]
     uint32_t startLocalId; // [esp+4h] [ebp-1Ch]
     uint32_t localId; // [esp+8h] [ebp-18h]
-    const char* buf; // [esp+Ch] [ebp-14h]
-    const char* bufa; // [esp+Ch] [ebp-14h]
     int size; // [esp+10h] [ebp-10h]
     uint32_t parentLocalId; // [esp+14h] [ebp-Ch]
     VariableUnion u; // [esp+18h] [ebp-8h]
+    Vartype_t type;
 
     if (!scrVarPub.developer)
         MyAssertHandler(".\\script\\scr_vm.cpp", 3009, 0, "%s", "scrVarPub.developer");
@@ -828,15 +876,12 @@ const char* __cdecl Scr_GetStackThreadPos(uint32_t endLocalId, VariableStackBuff
         MyAssertHandler(".\\script\\scr_vm.cpp", 3012, 0, "%s", "startLocalId");
     size = stackValue->size;
     localId = stackValue->localId;
-    buf = &stackValue->buf[5 * size];
     pos = stackValue->pos;
     while (size)
     {
-        bufa = buf - 4;
-        u.intValue = *(int*)bufa;
-        buf = bufa - 1;
         --size;
-        if (*buf == VAR_CODEPOS)
+        Scr_ReadVariableStackRecord(stackValue, size, type, u);
+        if (type == VAR_CODEPOS)
         {
             parentLocalId = GetParentLocalId(localId);
             if (localId == endLocalId)
@@ -850,7 +895,7 @@ const char* __cdecl Scr_GetStackThreadPos(uint32_t endLocalId, VariableStackBuff
             localId = parentLocalId;
             if (!u.codePosValue)
                 MyAssertHandler(".\\script\\scr_vm.cpp", 3039, 0, "%s", "u.codePosValue");
-            pos = (const char*)u.intValue;
+            pos = u.codePosValue;
         }
     }
 #ifndef DEDICATED
@@ -871,8 +916,8 @@ const char* __cdecl Scr_GetRunningThreadPos(uint32_t localId)
     for (function_count = scrVmPub.function_count; function_count; --function_count)
     {
         if (scrVmPub.function_frame_start[function_count].fs.localId == localId)
-            return &g_EndPos != (char*)scrVmPub.stack[3 * function_count - 96].u.intValue
-            ? (const char*)scrVmPub.stack[3 * function_count - 96].u.intValue
+            return &g_EndPos != scrVmPub.function_frame_start[function_count].fs.pos
+            ? scrVmPub.function_frame_start[function_count].fs.pos
             : 0;
     }
     if (!alwaysfails)
@@ -966,14 +1011,14 @@ void __cdecl VM_Notify(uint32_t notifyListOwnerId, uint32_t stringValue, Variabl
     VariableStackBuffer* newStackValue; // [esp+20h] [ebp-40h]
     VariableValue tempValue5; // [esp+24h] [ebp-3Ch] BYREF
     VariableValue* currentValue; // [esp+2Ch] [ebp-34h]
-    char* buf; // [esp+30h] [ebp-30h]
     uint32_t selfNameId; // [esp+34h] [ebp-2Ch]
     int size; // [esp+38h] [ebp-28h]
-    int len; // [esp+3Ch] [ebp-24h]
+    size_t len; // [esp+3Ch] [ebp-24h]
     uint32_t notifyListId; // [esp+40h] [ebp-20h]
     uint32_t notifyNameListId; // [esp+44h] [ebp-1Ch]
     int newSize; // [esp+48h] [ebp-18h]
-    int bufLen; // [esp+4Ch] [ebp-14h]
+    uint16_t bufLen; // [esp+4Ch] [ebp-14h]
+    uint16_t recordIndex;
     bool bNoStack; // [esp+53h] [ebp-Dh]
     VariableValueInternal_u* tempValue; // [esp+54h] [ebp-Ch]
     uint32_t selfId; // [esp+58h] [ebp-8h]
@@ -1016,7 +1061,7 @@ void __cdecl VM_Notify(uint32_t notifyListOwnerId, uint32_t stringValue, Variabl
                         size = *stackValue->pos;
                         iassert(size >= 0);
                         iassert(size <= stackValue->size);
-                        buf = &stackValue->buf[5 * (stackValue->size - size)];
+                        recordIndex = stackValue->size - size;
 
                         for (currentValue = top; size; --currentValue)
                         {
@@ -1028,15 +1073,12 @@ LABEL_30:
                                 goto next;
                             }
                             --size;
-                            tempValue3.type = (Vartype_t)*(unsigned char*)buf;
-                            buf += 1;
+                            Scr_ReadVariableStackRecord(stackValue, recordIndex++,
+                                                        tempValue3.type, tempValue3.u);
                             iassert(tempValue3.type != VAR_CODEPOS);
 
                             if (tempValue3.type == VAR_PRECODEPOS)
                                 break;
-
-                            tempValue3.u.codePosValue = *(const char**)buf;
-                            buf += 4;
 
                             AddRefToValue(tempValue3.type, tempValue3.u);
                             type = currentValue->type;
@@ -1103,9 +1145,12 @@ LABEL_30:
 
                         iassert(newSize >= 0 && newSize < (1 << 16));
 
-                        len = 5 * size;
-                        //bufLen = 5 * newSize + 11;
-                        bufLen = 5 * newSize + (sizeof(VariableStackBuffer)-1);
+                        len = size_t(size) * SCR_VARIABLE_STACK_RECORD_SIZE;
+                        if (!Scr_TryGetVariableStackBufferBytes(newSize, bufLen))
+                        {
+                            Com_Error(ERR_DROP, "VM_Notify: wait stack exceeds its native allocation limit");
+                            return;
+                        }
 
                         if (!MT_Realloc(stackValue->bufLen, bufLen))
                         {
@@ -1113,6 +1158,7 @@ LABEL_30:
                             newStackValue->bufLen = bufLen;
                             newStackValue->pos = stackValue->pos;
                             newStackValue->localId = stackValue->localId;
+                            newStackValue->time = stackValue->time;
                             memcpy(newStackValue->buf, stackValue->buf, len);
                             MT_Free((unsigned char*)stackValue, stackValue->bufLen);
                             stackValue = newStackValue;
@@ -1120,7 +1166,7 @@ LABEL_30:
                         }
 
                         stackValue->size = newSize;
-                        buf = &stackValue->buf[len];
+                        recordIndex = static_cast<uint16_t>(size);
                         newSize -= size;
 
                         iassert(newSize);
@@ -1130,13 +1176,13 @@ LABEL_30:
                             ++currentValue;
                             AddRefToValue(currentValue->type, currentValue->u);
                             iassert((unsigned)currentValue->type < VAR_COUNT);
-                            *buf++ = currentValue->type;
-                            *(const char**)buf = currentValue->u.codePosValue;
-                            buf += 4;
+                            Scr_WriteVariableStackRecord(stackValue, recordIndex++,
+                                                         currentValue->type, currentValue->u);
                             --newSize;
                         } while (newSize);
 
-                        iassert(buf - (const char *)stackValue == bufLen);
+                        iassert(offsetof(VariableStackBuffer, buf)
+                                + size_t(recordIndex) * SCR_VARIABLE_STACK_RECORD_SIZE == bufLen);
                         notifyListEntry = notifyNameListId;
                     }
                 }
@@ -1252,26 +1298,22 @@ void __cdecl VM_TerminateStack(uint32_t endLocalId, uint32_t startLocalId, Varia
     VariableValueInternal_u Array; // eax
     uint32_t stackId; // [esp+0h] [ebp-24h]
     uint32_t localId; // [esp+4h] [ebp-20h]
-    char* buf; // [esp+8h] [ebp-1Ch]
-    const char* bufa; // [esp+8h] [ebp-1Ch]
     int size; // [esp+Ch] [ebp-18h]
     int sizea; // [esp+Ch] [ebp-18h]
     uint32_t parentLocalId; // [esp+10h] [ebp-14h]
-    const char* u; // [esp+14h] [ebp-10h]
+    VariableUnion u;
+    Vartype_t type;
     VariableValue tempValue; // [esp+1Ch] [ebp-8h] BYREF
 
     if (!startLocalId)
         MyAssertHandler(".\\script\\scr_vm.cpp", 2932, 0, "%s", "startLocalId");
     size = stackValue->size;
     localId = stackValue->localId;
-    buf = &stackValue->buf[5 * size];
     while (size)
     {
-        bufa = buf - 4;
-        u = *(const char**)bufa;
-        buf = (char*)bufa - 1;
         --size;
-        if (*buf == 7)
+        Scr_ReadVariableStackRecord(stackValue, size, type, u);
+        if (type == VAR_CODEPOS)
         {
             parentLocalId = GetParentLocalId(localId);
             Scr_KillThread(localId);
@@ -1281,13 +1323,13 @@ void __cdecl VM_TerminateStack(uint32_t endLocalId, uint32_t startLocalId, Varia
                 if (startLocalId == localId)
                     MyAssertHandler(".\\script\\scr_vm.cpp", 2963, 0, "%s", "startLocalId != localId");
                 sizea = size + 1;
-                *buf = 0;
+                Scr_VariableStackRecord(stackValue, size)[0] = VAR_UNDEFINED;
                 if (stackValue->size < sizea)
                     MyAssertHandler(".\\script\\scr_vm.cpp", 2968, 0, "%s", "stackValue->size >= size");
                 Scr_SetThreadWaitTime(startLocalId, scrVarPub.time);
-                if (!u)
+                if (!u.codePosValue)
                     MyAssertHandler(".\\script\\scr_vm.cpp", 2971, 0, "%s", "u.codePosValue");
-                stackValue->pos = u;
+                stackValue->pos = u.codePosValue;
                 stackValue->localId = parentLocalId;
                 stackValue->size = sizea;
                 tempValue.type = VAR_STACK;
@@ -1302,7 +1344,7 @@ void __cdecl VM_TerminateStack(uint32_t endLocalId, uint32_t startLocalId, Varia
         }
         else
         {
-            RemoveRefToValue(*(uint8_t*)buf, (VariableUnion)u);
+            RemoveRefToValue(type, u);
         }
     }
     if (localId != endLocalId)
@@ -1350,7 +1392,7 @@ void __cdecl Scr_TerminateWaittillThread(uint32_t localId, uint32_t startLocalId
             MyAssertHandler(".\\script\\scr_vm.cpp", 3276, 0, "%s", "stackId");
         if (GetValueType(stackId) != VAR_STACK)
             MyAssertHandler(".\\script\\scr_vm.cpp", 3277, 0, "%s", "GetValueType( stackId ) == VAR_STACK");
-        stackValue = (VariableStackBuffer*)GetVariableValueAddress(stackId)->u.intValue;
+        stackValue = GetVariableValueAddress(stackId)->u.stackValue;
         if (scrVarPub.developer)
             Scr_GetStackThreadPos(localId, stackValue, 1);
         VM_CancelNotifyInternal(notifyListOwnerId.stringValue, startLocalId, notifyListId, notifyNameListId, stringValue);
@@ -1365,7 +1407,7 @@ void __cdecl Scr_TerminateWaittillThread(uint32_t localId, uint32_t startLocalId
             MyAssertHandler(".\\script\\scr_vm.cpp", 3293, 0, "%s", "stackId");
         if (GetValueType(stackIda) != VAR_STACK)
             MyAssertHandler(".\\script\\scr_vm.cpp", 3294, 0, "%s", "GetValueType( stackId ) == VAR_STACK");
-        stackValue = (VariableStackBuffer*)GetVariableValueAddress(stackIda)->u.intValue;
+        stackValue = GetVariableValueAddress(stackIda)->u.stackValue;
         if (scrVarPub.developer)
             Scr_GetStackThreadPos(localId, stackValue, 1);
         RemoveVariable(startLocalId, 0x18001u);
@@ -1403,7 +1445,7 @@ void __cdecl Scr_CancelNotifyList(uint32_t notifyListOwnerId)
         iassert(startLocalId);
         if (GetValueType(stackId) == VAR_STACK)
         {
-            stackValue = (VariableStackBuffer*)GetVariableValueAddress(stackId)->u.intValue;
+            stackValue = GetVariableValueAddress(stackId)->u.stackValue;
             Scr_CancelWaittill(startLocalId);
             VM_TrimStack(startLocalId, stackValue, 0);
         }
@@ -1419,7 +1461,7 @@ void __cdecl Scr_CancelNotifyList(uint32_t notifyListOwnerId)
                 iassert(!Scr_GetThreadNotifyName(selfStartLocalId));
                 iassert(GetValueType(stackId) == VAR_STACK);
                 VariableValueAddress = GetVariableValueAddress(stackId);
-                stackValue = (VariableStackBuffer*)VariableValueAddress->u.intValue;
+                stackValue = VariableValueAddress->u.stackValue;
                 iassert(!stackValue->pos);
                 VM_TrimStack(selfStartLocalId, stackValue, 1);
             }
@@ -1433,25 +1475,21 @@ void __cdecl VM_TrimStack(uint32_t startLocalId, VariableStackBuffer* stackValue
 {
     uint32_t NewVariable; // eax
     uint32_t localId; // [esp+0h] [ebp-20h]
-    const char* buf; // [esp+4h] [ebp-1Ch]
-    const char* bufa; // [esp+4h] [ebp-1Ch]
     int size; // [esp+8h] [ebp-18h]
     uint32_t parentLocalId; // [esp+Ch] [ebp-14h]
     VariableUnion u; // [esp+10h] [ebp-10h]
+    Vartype_t type;
     VariableValue tempValue; // [esp+18h] [ebp-8h] BYREF
 
     iassert(startLocalId);
 
     size = stackValue->size;
     localId = stackValue->localId;
-    buf = &stackValue->buf[5 * size];
     while (size)
     {
-        bufa = buf - 4;
-        u.intValue = *(int*)bufa;
-        buf = bufa - 1;
         --size;
-        if (*buf == 7)
+        Scr_ReadVariableStackRecord(stackValue, size, type, u);
+        if (type == VAR_CODEPOS)
         {
             if (FindObjectVariable(scrVarPub.pauseArrayId, localId))
             {
@@ -1464,7 +1502,7 @@ void __cdecl VM_TrimStack(uint32_t startLocalId, VariableStackBuffer* stackValue
                     Scr_SetThreadNotifyName(startLocalId, 0);
                     stackValue->pos = 0;
                     tempValue.type = VAR_STACK;
-                    tempValue.u.intValue = (int)stackValue;
+                    tempValue.u.stackValue = stackValue;
                     NewVariable = GetNewVariable(startLocalId, 0x18001u);
                     SetNewVariableValue(NewVariable, &tempValue);
                 }
@@ -1477,7 +1515,7 @@ void __cdecl VM_TrimStack(uint32_t startLocalId, VariableStackBuffer* stackValue
         }
         else
         {
-            RemoveRefToValue(*(uint8_t*)buf, u);
+            RemoveRefToValue(type, u);
         }
     }
     iassert(startLocalId == localId);
@@ -1532,18 +1570,20 @@ VariableStackBuffer *__cdecl VM_ArchiveStack()
 {
     VariableStackBuffer *stackValue; // [esp+0h] [ebp-18h]
     VariableValue *top; // [esp+4h] [ebp-14h]
-    char *buf; // [esp+8h] [ebp-10h]
     uint32_t localId; // [esp+Ch] [ebp-Ch]
     int size; // [esp+10h] [ebp-8h]
-    int bufLen; // [esp+14h] [ebp-4h]
+    uint16_t bufLen;
+    VariableUnion value;
 
     top = fs.top;
     size = fs.top - fs.startTop;
     if (size != (uint16_t)size)
         MyAssertHandler(".\\script\\scr_vm.cpp", 2768, 0, "%s", "size == (unsigned short)size");
-    bufLen = 5 * size + 11;
-    if (bufLen != (uint16_t)bufLen)
-        MyAssertHandler(".\\script\\scr_vm.cpp", 2770, 0, "%s", "bufLen == (unsigned short)bufLen");
+    if (!Scr_TryGetVariableStackBufferBytes(size, bufLen))
+    {
+        Com_Error(ERR_DROP, "VM_ArchiveStack: wait stack exceeds its native allocation limit");
+        return nullptr;
+    }
     stackValue = (VariableStackBuffer*) MT_Alloc(bufLen, MT_TYPE_THREAD);
     ++scrVarPub.numScriptThreads;
     localId = fs.localId;
@@ -1553,29 +1593,25 @@ VariableStackBuffer *__cdecl VM_ArchiveStack()
     stackValue->pos = fs.pos;
     stackValue->time = scrVarPub.time;
     scrVmPub.localVars -= fs.localVarCount;
-    buf = &stackValue->buf[5 * size];
     while (size)
     {
-        buf -= 4;
+        --size;
         if (top->type == VAR_CODEPOS)
         {
             --scrVmPub.function_count;
             --scrVmPub.function_frame;
-            //*bufa = scrVmPub.function_frame->fs.pos;
-            *(uintptr_t *)buf = (uintptr_t)scrVmPub.function_frame->fs.pos;
+            value.codePosValue = scrVmPub.function_frame->fs.pos;
             scrVmPub.localVars -= scrVmPub.function_frame->fs.localVarCount;
             localId = GetParentLocalId(localId);
         }
         else
         {
-            *(uintptr_t*)buf = top->u.pointerValue;
+            value = top->u;
         }
-        --buf;
         if (top->type >= 0x100u)
             MyAssertHandler(".\\script\\scr_vm.cpp", 2805, 0, "%s", "top->type >= 0 && top->type < (1 << 8)");
-        *buf = top->type;
+        Scr_WriteVariableStackRecord(stackValue, size, top->type, value);
         --top;
-        --size;
     }
     --scrVmPub.function_count;
     --scrVmPub.function_frame;
@@ -1637,28 +1673,28 @@ uint32_t __cdecl GetDummyFieldValue()
 
 const char *Scr_ReadCodePos(const char **pos)
 {
-    const char *value = *(reinterpret_cast<const char **>(const_cast<char *>(*pos)));
+    const char *value = Scr_ReadBytecodeValue<const char *>(*pos);
     *pos += sizeof(const char *);
     return value;
 }
 
 uintptr_t Scr_ReadUnsigned(const char **pos)
 {
-    uintptr_t value = *(reinterpret_cast<const uintptr_t *>(*pos));
+    uintptr_t value = Scr_ReadBytecodeValue<uintptr_t>(*pos);
     *pos += sizeof(uintptr_t);
     return value;
 }
 
 int Scr_ReadInt(const char **pos)
 {
-    int value = *(int *)*pos;
-    *pos += sizeof(int);
+    int value = Scr_ReadBytecodeValue<int>(*pos);
+    *pos += sizeof(uintptr_t);
     return value;
 }
 
 unsigned short Scr_ReadUnsignedShort(const char **pos)
 {
-    unsigned short value = *(reinterpret_cast<const unsigned short *>(*pos));
+    unsigned short value = Scr_ReadBytecodeValue<unsigned short>(*pos);
     *pos += sizeof(unsigned short);
     return value;
 }
@@ -1674,7 +1710,7 @@ const uint32_t *Scr_ReadIntArray(const char **pos, int count)
 
 float Scr_ReadFloat(const char **pos)
 {
-    float value = *(reinterpret_cast<const float *>(*pos));
+    float value = Scr_ReadBytecodeValue<float>(*pos);
     *pos += sizeof(float);
     return value;
 }
@@ -1694,16 +1730,16 @@ uint32_t Scr_GetLocalVar(const char *pos)
 VariableStackBuffer *VM_ArchiveStack2(int size, const char *codePos, VariableValue *top, uint32_t localVarCount, uint32_t *localId)
 {
     uint32_t id;
-    char *buf;
-    char *pos;
     VariableStackBuffer *stackBuf;
-    int bufLen;
-
-    //bufLen = 5 * size + 11;
-    bufLen = 5 * size + sizeof(VariableStackBuffer);
+    uint16_t bufLen;
+    VariableUnion value;
 
     iassert(size == (unsigned short)size);
-    iassert(bufLen == (unsigned short)bufLen);
+    if (!Scr_TryGetVariableStackBufferBytes(size, bufLen))
+    {
+        Com_Error(ERR_DROP, "VM_ArchiveStack2: wait stack exceeds its native allocation limit");
+        return nullptr;
+    }
 
     stackBuf = (VariableStackBuffer *)MT_Alloc(bufLen, MT_TYPE_THREAD);
     ++scrVarPub.numScriptThreads;
@@ -1714,30 +1750,26 @@ VariableStackBuffer *VM_ArchiveStack2(int size, const char *codePos, VariableVal
     stackBuf->pos = codePos;
     stackBuf->time = scrVarPub.time;
     scrVmPub.localVars -= localVarCount;
-    buf = &stackBuf->buf[5 * size];
-
     while (size)
     {
-        pos = buf - 4;
+        --size;
 
         if (top->type == VAR_CODEPOS)
         {
             --scrVmPub.function_count;
             --scrVmPub.function_frame;
-            *(intptr_t *)pos = (intptr_t)scrVmPub.function_frame->fs.pos;
+            value.codePosValue = scrVmPub.function_frame->fs.pos;
             scrVmPub.localVars -= scrVmPub.function_frame->fs.localVarCount;
             id = GetParentLocalId(id);
         }
         else
         {
-            *(intptr_t *)pos = (intptr_t)top->u.codePosValue;
+            value = top->u;
         }
 
-        buf = pos - 1;
         iassert(top->type >= 0 && top->type < (1 << 8));
-        *buf = top->type;
+        Scr_WriteVariableStackRecord(stackBuf, size, top->type, value);
         --top;
-        --size;
     }
 
     --scrVmPub.function_count;
@@ -1782,6 +1814,7 @@ uint32_t VM_ExecuteInternal()
     int timeSpent;
     uint32_t parentLocalId;
     uint32_t builtinIndex;
+    uint16_t callbackBuiltinIndex;
     VariableValue stackValue;
     int jumpOffset;
     uint32_t waitTime;
@@ -1809,6 +1842,19 @@ uint32_t VM_ExecuteInternal()
 
     uint32_t profileEnable[33];
     uint32_t *profileEnablePos;
+    bool traceIW4PointerDispatch = false;
+    uint32_t iw4PointerDispatchTraceBudget = 96;
+    uint32_t scriptCallTraceBudget = 128;
+    struct VmOpcodeTraceEntry
+    {
+        const char *pos;
+        unsigned char opcode;
+        int functionCount;
+        uint32_t localId;
+    };
+    VmOpcodeTraceEntry vmOpcodeTrace[64]{};
+    uint32_t vmOpcodeTraceWrite = 0;
+    uint32_t vmOpcodeTraceCount = 0;
     profileEnable[0] = scrVmDebugPub.profileEnable[fs.localId];
     if (profileEnable[0])
         Profile_BeginScripts(profileEnable[0]);
@@ -2005,7 +2051,7 @@ methodcallpointer:
         case OP_ScriptThreadCallPointer:
         case OP_ScriptMethodThreadCallPointer:
 scriptmethodthreadcallpointer:
-            for (outparamcount = Scr_ReadUnsigned(&fs.pos); outparamcount; --outparamcount)
+            for (outparamcount = Scr_ReadUnsigned(&fs.pos) & ~SCR_CHILD_THREAD_FLAG; outparamcount; --outparamcount)
                 RemoveRefToValue(fs.top--);
             ++fs.top;
             fs.top->type = VAR_UNDEFINED;
@@ -2118,6 +2164,14 @@ endon:
         iassert(!scrVmPub.inparamcount);
 
         opcode = *(unsigned char *)fs.pos++;
+        if (traceIW4PointerDispatch)
+        {
+            vmOpcodeTrace[vmOpcodeTraceWrite] = {fs.pos - 1, static_cast<unsigned char>(opcode),
+                scrVmPub.function_count, fs.localId};
+            vmOpcodeTraceWrite = (vmOpcodeTraceWrite + 1) % ARRAY_COUNT(vmOpcodeTrace);
+            if (vmOpcodeTraceCount < ARRAY_COUNT(vmOpcodeTrace))
+                ++vmOpcodeTraceCount;
+        }
         // Log("0x%x\n", opcode);
 interrupt_return:
         scrVarPub.varUsagePos = fs.pos;
@@ -2626,6 +2680,40 @@ CallBuiltIn:
             iassert(!scrVmPub.inparamcount);
             builtinIndex = Scr_ReadUnsignedShort(&fs.pos);
             scrVmPub.function_frame->fs.pos = fs.pos;
+            if (builtinIndex >= scrCompilePub.func_table_size || !scrCompilePub.func_table[builtinIndex])
+            {
+                char *fileName = nullptr;
+                int lineNumber = 0;
+                Scr_GetFileAndLine(fs.pos, &fileName, &lineNumber);
+                Com_PrintError(CON_CHANNEL_SCRIPT,
+                    "JSG VM refused invalid global builtin dispatch: opcode=%u index=%u tableSize=%u source=%s:%d callsite=%p bytes=%02x %02x %02x %02x\n",
+                    static_cast<unsigned int>(opcode), builtinIndex, scrCompilePub.func_table_size,
+                    fileName ? fileName : "<unknown>", lineNumber, static_cast<const void *>(fs.pos - 3),
+                    static_cast<unsigned char>(fs.pos[-3]), static_cast<unsigned char>(fs.pos[-2]),
+                    static_cast<unsigned char>(fs.pos[-1]), static_cast<unsigned char>(fs.pos[0]));
+                if (traceIW4PointerDispatch)
+                {
+                    const uint32_t first = (vmOpcodeTraceWrite + ARRAY_COUNT(vmOpcodeTrace)
+                        - vmOpcodeTraceCount) % ARRAY_COUNT(vmOpcodeTrace);
+                    for (uint32_t traceIndex = 0; traceIndex < vmOpcodeTraceCount; ++traceIndex)
+                    {
+                        const VmOpcodeTraceEntry &entry = vmOpcodeTrace[
+                            (first + traceIndex) % ARRAY_COUNT(vmOpcodeTrace)];
+                        char *traceFile = nullptr;
+                        int traceLine = 0;
+                        Scr_GetFileAndLine(entry.pos, &traceFile, &traceLine);
+                        const unsigned char *bytes = reinterpret_cast<const unsigned char *>(entry.pos);
+                        Com_Printf(CON_CHANNEL_SCRIPT,
+                            "  VM trace: frame=%d local=%u op=%u pos=%p source=%s:%d next=%02x %02x %02x %02x\n",
+                            entry.functionCount, entry.localId, static_cast<unsigned int>(entry.opcode),
+                            static_cast<const void *>(entry.pos), traceFile ? traceFile : "<unknown>", traceLine,
+                            bytes[0], bytes[1], bytes[2], bytes[3]);
+                    }
+                }
+                Scr_PrintPrevCodePos(CON_CHANNEL_SCRIPT, const_cast<char *>(fs.pos), 0);
+                scrVarPub.error_index = -1;
+                Scr_Error(va("invalid compiled global builtin index %u", builtinIndex));
+            }
             if (scrVmDebugPub.func_table[builtinIndex].breakpointCount)
             {
                 outparamcount = scrVmPub.outparamcount;
@@ -2635,7 +2723,7 @@ CallBuiltIn:
             scrVmPub.top = fs.top;
             builtInTime = scrVmDebugPub.builtInTime;
             time = __rdtsc();
-            ((void (*)(void))scrCompilePub.func_table[builtinIndex])();
+            reinterpret_cast<void (*)(void)>(scrCompilePub.func_table[builtinIndex])();
             timeSpent = __rdtsc() - time;
             scrVmDebugPub.builtInTime = timeSpent + builtInTime;
             scrVmDebugPub.func_table[builtinIndex].prof += timeSpent;
@@ -2658,6 +2746,40 @@ CallBuiltinMethod:
             iassert(!scrVmPub.inparamcount);
             scrVmPub.top = fs.top - 1;
             builtinIndex = Scr_ReadUnsignedShort(&fs.pos);
+            if (builtinIndex >= scrCompilePub.func_table_size || !scrCompilePub.func_table[builtinIndex])
+            {
+                char *fileName = nullptr;
+                int lineNumber = 0;
+                Scr_GetFileAndLine(fs.pos, &fileName, &lineNumber);
+                Com_PrintError(CON_CHANNEL_SCRIPT,
+                    "JSG VM refused invalid method builtin dispatch: opcode=%u index=%u tableSize=%u source=%s:%d callsite=%p bytes=%02x %02x %02x %02x\n",
+                    static_cast<unsigned int>(opcode), builtinIndex, scrCompilePub.func_table_size,
+                    fileName ? fileName : "<unknown>", lineNumber, static_cast<const void *>(fs.pos - 3),
+                    static_cast<unsigned char>(fs.pos[-3]), static_cast<unsigned char>(fs.pos[-2]),
+                    static_cast<unsigned char>(fs.pos[-1]), static_cast<unsigned char>(fs.pos[0]));
+                if (traceIW4PointerDispatch)
+                {
+                    const uint32_t first = (vmOpcodeTraceWrite + ARRAY_COUNT(vmOpcodeTrace)
+                        - vmOpcodeTraceCount) % ARRAY_COUNT(vmOpcodeTrace);
+                    for (uint32_t traceIndex = 0; traceIndex < vmOpcodeTraceCount; ++traceIndex)
+                    {
+                        const VmOpcodeTraceEntry &entry = vmOpcodeTrace[
+                            (first + traceIndex) % ARRAY_COUNT(vmOpcodeTrace)];
+                        char *traceFile = nullptr;
+                        int traceLine = 0;
+                        if (Scr_IsInOpcodeMemory(entry.pos))
+                            Scr_GetFileAndLine(entry.pos, &traceFile, &traceLine);
+                        const unsigned char *bytes = reinterpret_cast<const unsigned char *>(entry.pos);
+                        Com_Printf(CON_CHANNEL_SCRIPT,
+                            "  VM trace: frame=%d local=%u op=%u pos=%p source=%s:%d next=%02x %02x %02x %02x\n",
+                            entry.functionCount, entry.localId, static_cast<unsigned int>(entry.opcode),
+                            static_cast<const void *>(entry.pos), traceFile ? traceFile : "<unknown>", traceLine,
+                            bytes[0], bytes[1], bytes[2], bytes[3]);
+                    }
+                }
+                scrVarPub.error_index = -1;
+                Scr_Error(va("invalid compiled method builtin index %u", builtinIndex));
+            }
             if (fs.top->type != VAR_POINTER)
             {
                 RemoveRefToValue(fs.top->type, fs.top->u);
@@ -2683,7 +2805,7 @@ CallBuiltinMethod:
                 }
                 builtInTime = scrVmDebugPub.builtInTime;
                 time = __rdtsc();
-                ((void (*)(scr_entref_t))scrCompilePub.func_table[builtinIndex])(entref);
+                reinterpret_cast<void (*)(scr_entref_t)>(scrCompilePub.func_table[builtinIndex])(entref);
                 timeSpent = __rdtsc() - time;
                 scrVmDebugPub.builtInTime = timeSpent + builtInTime;
                 scrVmDebugPub.func_table[builtinIndex].prof += timeSpent;
@@ -2791,11 +2913,42 @@ post_builtin:
 ScriptFunctionCall:
             if (scrVmPub.function_count < 31)
             {
+                const char *returnPos = fs.pos;
+                const char *callee = Scr_ReadCodePos(&returnPos);
+                if (traceIW4PointerDispatch && scriptCallTraceBudget)
+                {
+                    char *callFile = nullptr;
+                    int callLine = 0;
+                    char *calleeFile = nullptr;
+                    int calleeLine = 0;
+                    const bool calleeInOpcodeMemory = callee && Scr_IsInOpcodeMemory(callee);
+                    Scr_GetFileAndLine(fs.pos - 1, &callFile, &callLine);
+                    if (callFile && !I_stricmp(callFile, "maps/_load.gsc"))
+                    {
+                        if (calleeInOpcodeMemory)
+                            Scr_GetFileAndLine(callee, &calleeFile, &calleeLine);
+                        Com_Printf(CON_CHANNEL_SCRIPT,
+                            "JSG VM direct script call: op=%u frame=%d call=%s:%d site=%p target=%p targetOpcode=%u target=%s:%d return=%p\n",
+                            static_cast<unsigned int>(opcode), scrVmPub.function_count,
+                            callFile, callLine,
+                            static_cast<const void *>(fs.pos - 1), static_cast<const void *>(callee),
+                            calleeInOpcodeMemory ? static_cast<unsigned int>(static_cast<unsigned char>(*callee)) : 0u,
+                            calleeFile ? calleeFile : "<outside-script>", calleeLine,
+                            static_cast<const void *>(returnPos));
+                        --scriptCallTraceBudget;
+                    }
+                }
+                if (!callee || !Scr_IsInOpcodeMemory(callee))
+                {
+                    Com_PrintError(CON_CHANNEL_SCRIPT, "Invalid direct script call target %p.\n", callee);
+                    Scr_PrintPrevCodePos(CON_CHANNEL_SCRIPT, const_cast<char *>(fs.pos), 0);
+                    Scr_Error("invalid direct script call target");
+                }
                 selfId = Scr_GetSelf(fs.localId);
                 AddRefToObject(selfId);
                 fs.localId = AllocChildThread(selfId, fs.localId);
-                scrVmPub.function_frame->fs.pos = fs.pos;
-                fs.pos = Scr_ReadCodePos(&scrVmPub.function_frame->fs.pos);
+                scrVmPub.function_frame->fs.pos = returnPos;
+                fs.pos = callee;
                 goto function_call;
             }
             Scr_Error("script stack overflow (too many embedded function calls)");
@@ -2805,13 +2958,66 @@ ScriptFunctionCall:
             {
                 Scr_Error(va("%s is not a function pointer", var_typename[fs.top->type]));
             }
+            tempCodePos = fs.top->u.codePosValue;
+            if (traceIW4PointerDispatch && iw4PointerDispatchTraceBudget)
+            {
+                Scr_GetFileAndLine(fs.pos, &scrVmGlob.lastFileName, &scrVmGlob.lastLine);
+                Com_Printf(CON_CHANNEL_SCRIPT,
+                    "JSG VM pointer dispatch: opcode=%u frame=%d site=%s:%d callsite=%p target=%p global=%d method=%d script=%d top=%p\n",
+                    static_cast<unsigned int>(OP_ScriptFunctionCallPointer), scrVmPub.function_count,
+                    scrVmGlob.lastFileName ? scrVmGlob.lastFileName : "<unknown>", scrVmGlob.lastLine,
+                    static_cast<const void *>(fs.pos - 1), static_cast<const void *>(tempCodePos),
+                    Scr_GetBuiltinFunctionCallback(tempCodePos, nullptr) ? 1 : 0,
+                    Scr_GetBuiltinMethodCallback(tempCodePos, nullptr) ? 1 : 0,
+                    tempCodePos && Scr_IsInOpcodeMemory(tempCodePos) ? 1 : 0,
+                    static_cast<void *>(fs.top));
+                --iw4PointerDispatchTraceBudget;
+            }
+            if (Scr_GetBuiltinFunctionCallback(tempCodePos, &callbackBuiltinIndex))
+            {
+                uint32_t callbackParamCount = 0;
+                if (!Scr_GetScriptFunctionPointerCallParamCount(fs.pos - 1, &callbackParamCount))
+                {
+                    scrVarPub.error_index = 1;
+                    Scr_Error("native function callback is missing call-site parameter metadata");
+                }
+
+                builtinIndex = callbackBuiltinIndex;
+                --fs.top; // discard the VM function token; arguments remain on top
+                scrVmPub.top = fs.top;
+                scrVmPub.outparamcount = callbackParamCount;
+                scrVmPub.function_frame->fs.pos = fs.pos;
+                if (scrVmGlob.recordPlace)
+                    Scr_GetFileAndLine(fs.pos, &scrVmGlob.lastFileName, &scrVmGlob.lastLine);
+                if (scrVmDebugPub.func_table[builtinIndex].breakpointCount)
+                {
+                    const uint32_t savedOutparamCount = scrVmPub.outparamcount;
+                    Scr_HitBuiltinBreakpoint(fs.top, fs.pos, fs.localId, OP_CallBuiltin, builtinIndex,
+                        savedOutparamCount);
+                    scrVmPub.outparamcount = savedOutparamCount;
+                    scrVmPub.top = fs.top;
+                }
+                builtInTime = scrVmDebugPub.builtInTime;
+                time = __rdtsc();
+                reinterpret_cast<void (*)(void)>(scrCompilePub.func_table[builtinIndex])();
+                timeSpent = __rdtsc() - time;
+                scrVmDebugPub.builtInTime = timeSpent + builtInTime;
+                scrVmDebugPub.func_table[builtinIndex].prof += timeSpent;
+                ++scrVmDebugPub.func_table[builtinIndex].usage;
+                goto post_builtin;
+            }
+            if (Scr_GetBuiltinMethodCallback(tempCodePos, nullptr))
+            {
+                scrVarPub.error_index = 1;
+                Scr_Error("native method callback requires an entity method call");
+            }
             if (scrVmPub.function_count < 31)
             {
                 selfId = Scr_GetSelf(fs.localId);
                 AddRefToObject(selfId);
                 fs.localId = AllocChildThread(selfId, fs.localId);
                 scrVmPub.function_frame->fs.pos = fs.pos;
-                fs.pos = fs.top->u.codePosValue;
+                fs.pos = tempCodePos;
                 --fs.top;
                 goto function_call;
             }
@@ -2844,6 +3050,65 @@ ScriptFunctionCall:
                     scrVarPub.error_index = 2;
                     Scr_Error(va("%s is not an object", var_typename[fs.top->type]));
                 }
+                if (traceIW4PointerDispatch && iw4PointerDispatchTraceBudget)
+                {
+                    Scr_GetFileAndLine(fs.pos, &scrVmGlob.lastFileName, &scrVmGlob.lastLine);
+                    Com_Printf(CON_CHANNEL_SCRIPT,
+                        "JSG VM pointer dispatch: opcode=%u frame=%d site=%s:%d callsite=%p target=%p global=%d method=%d script=%d receiver=%u\n",
+                        static_cast<unsigned int>(OP_ScriptMethodCallPointer), scrVmPub.function_count,
+                        scrVmGlob.lastFileName ? scrVmGlob.lastFileName : "<unknown>", scrVmGlob.lastLine,
+                        static_cast<const void *>(fs.pos - 1), static_cast<const void *>(tempCodePos),
+                        Scr_GetBuiltinFunctionCallback(tempCodePos, nullptr) ? 1 : 0,
+                        Scr_GetBuiltinMethodCallback(tempCodePos, nullptr) ? 1 : 0,
+                        tempCodePos && Scr_IsInOpcodeMemory(tempCodePos) ? 1 : 0,
+                        fs.top->u.pointerValue);
+                    --iw4PointerDispatchTraceBudget;
+                }
+                if (Scr_GetBuiltinMethodCallback(tempCodePos, &callbackBuiltinIndex))
+                {
+                    builtinIndex = callbackBuiltinIndex;
+                    objectId = fs.top->u.pointerValue;
+                    classnum = GetObjectType(objectId);
+                    if (classnum != VAR_ENTITY)
+                    {
+                        RemoveRefToObject(objectId);
+                        scrVarPub.error_index = -1;
+                        Scr_Error(va("%s is not an entity", var_typename[classnum]));
+                    }
+                    uint32_t callbackParamCount = 0;
+                    if (!Scr_GetScriptFunctionPointerCallParamCount(fs.pos - 1, &callbackParamCount))
+                    {
+                        scrVarPub.error_index = 1;
+                        Scr_Error("native method callback is missing call-site parameter metadata");
+                    }
+                    entref = Scr_GetEntityIdRef(objectId);
+                    RemoveRefToObject(objectId);
+                    scrVmPub.top = fs.top - 1;
+                    scrVmPub.outparamcount = callbackParamCount;
+                    scrVmPub.function_frame->fs.pos = fs.pos;
+                    if (scrVmGlob.recordPlace)
+                        Scr_GetFileAndLine(fs.pos, &scrVmGlob.lastFileName, &scrVmGlob.lastLine);
+                    if (scrVmDebugPub.func_table[builtinIndex].breakpointCount)
+                    {
+                        uint32_t savedOutparamCount = scrVmPub.outparamcount;
+                        Scr_HitBuiltinBreakpoint(fs.top, fs.pos, fs.localId, OP_CallBuiltinMethod, builtinIndex, savedOutparamCount + 1);
+                        scrVmPub.outparamcount = savedOutparamCount;
+                        scrVmPub.top = fs.top - 1;
+                    }
+                    builtInTime = scrVmDebugPub.builtInTime;
+                    time = __rdtsc();
+                    reinterpret_cast<void (*)(scr_entref_t)>(scrCompilePub.func_table[builtinIndex])(entref);
+                    timeSpent = __rdtsc() - time;
+                    scrVmDebugPub.builtInTime = timeSpent + builtInTime;
+                    scrVmDebugPub.func_table[builtinIndex].prof += timeSpent;
+                    ++scrVmDebugPub.func_table[builtinIndex].usage;
+                    goto post_builtin;
+                }
+                if (Scr_GetBuiltinFunctionCallback(tempCodePos, nullptr))
+                {
+                    scrVarPub.error_index = 1;
+                    Scr_Error("native global callback cannot be invoked with an entity receiver");
+                }
                 if (scrVmPub.function_count < 31)
                 {
                     fs.localId = AllocChildThread(fs.top->u.stringValue, fs.localId);
@@ -2867,7 +3132,6 @@ ScriptFunctionCall:
                 scrVmPub.function_frame->fs.pos = fs.pos;
                 scrVmPub.function_frame->fs.startTop = fs.startTop;
                 fs.pos = Scr_ReadCodePos(&scrVmPub.function_frame->fs.pos);
-                fs.startTop = &fs.top[-Scr_ReadUnsigned(&scrVmPub.function_frame->fs.pos)];
                 goto thread_call;
             }
             scrVarPub.error_index = 1;
@@ -2876,9 +3140,28 @@ ScriptFunctionCall:
         case OP_ScriptThreadCallPointer:
             if (fs.top->type == VAR_FUNCTION)
             {
+                tempCodePos = fs.top->u.codePosValue;
+                if (traceIW4PointerDispatch && iw4PointerDispatchTraceBudget)
+                {
+                    Scr_GetFileAndLine(fs.pos, &scrVmGlob.lastFileName, &scrVmGlob.lastLine);
+                    Com_Printf(CON_CHANNEL_SCRIPT,
+                        "JSG VM pointer dispatch: opcode=%u frame=%d site=%s:%d callsite=%p target=%p global=%d method=%d script=%d\n",
+                        static_cast<unsigned int>(OP_ScriptThreadCallPointer), scrVmPub.function_count,
+                        scrVmGlob.lastFileName ? scrVmGlob.lastFileName : "<unknown>", scrVmGlob.lastLine,
+                        static_cast<const void *>(fs.pos - 1), static_cast<const void *>(tempCodePos),
+                        Scr_GetBuiltinFunctionCallback(tempCodePos, nullptr) ? 1 : 0,
+                        Scr_GetBuiltinMethodCallback(tempCodePos, nullptr) ? 1 : 0,
+                        tempCodePos && Scr_IsInOpcodeMemory(tempCodePos) ? 1 : 0);
+                    --iw4PointerDispatchTraceBudget;
+                }
+                if (Scr_GetBuiltinFunctionCallback(tempCodePos, nullptr)
+                    || Scr_GetBuiltinMethodCallback(tempCodePos, nullptr))
+                {
+                    scrVarPub.error_index = 1;
+                    Scr_Error("native callback cannot be invoked as a script thread");
+                }
                 if (scrVmPub.function_count < 31)
                 {
-                    tempCodePos = fs.top->u.codePosValue;
                     --fs.top;
                     selfId = Scr_GetSelf(fs.localId);
                     AddRefToObject(selfId);
@@ -2886,7 +3169,6 @@ ScriptFunctionCall:
                     scrVmPub.function_frame->fs.pos = fs.pos;
                     scrVmPub.function_frame->fs.startTop = fs.startTop;
                     fs.pos = tempCodePos;
-                    fs.startTop = &fs.top[-Scr_ReadUnsigned(&scrVmPub.function_frame->fs.pos)];
                     goto thread_call;
                 }
                 scrVarPub.error_index = 1;
@@ -2910,7 +3192,6 @@ ScriptFunctionCall:
             scrVmPub.function_frame->fs.pos = fs.pos;
             scrVmPub.function_frame->fs.startTop = fs.startTop;
             fs.pos = Scr_ReadCodePos(&scrVmPub.function_frame->fs.pos);
-            fs.startTop = &fs.top[-Scr_ReadUnsigned(&scrVmPub.function_frame->fs.pos)];
             goto thread_call;
 
         case OP_ScriptMethodThreadCallPointer:
@@ -2927,6 +3208,26 @@ ScriptFunctionCall:
                 scrVarPub.error_index = 2;
                 Scr_Error(va("%s is not an object", var_typename[fs.top->type]));
             }
+            if (traceIW4PointerDispatch && iw4PointerDispatchTraceBudget)
+            {
+                Scr_GetFileAndLine(fs.pos, &scrVmGlob.lastFileName, &scrVmGlob.lastLine);
+                Com_Printf(CON_CHANNEL_SCRIPT,
+                    "JSG VM pointer dispatch: opcode=%u frame=%d site=%s:%d callsite=%p target=%p global=%d method=%d script=%d receiver=%u\n",
+                    static_cast<unsigned int>(OP_ScriptMethodThreadCallPointer), scrVmPub.function_count,
+                    scrVmGlob.lastFileName ? scrVmGlob.lastFileName : "<unknown>", scrVmGlob.lastLine,
+                    static_cast<const void *>(fs.pos - 1), static_cast<const void *>(tempCodePos),
+                    Scr_GetBuiltinFunctionCallback(tempCodePos, nullptr) ? 1 : 0,
+                    Scr_GetBuiltinMethodCallback(tempCodePos, nullptr) ? 1 : 0,
+                    tempCodePos && Scr_IsInOpcodeMemory(tempCodePos) ? 1 : 0,
+                    fs.top->u.pointerValue);
+                --iw4PointerDispatchTraceBudget;
+            }
+            if (Scr_GetBuiltinFunctionCallback(tempCodePos, nullptr)
+                || Scr_GetBuiltinMethodCallback(tempCodePos, nullptr))
+            {
+                scrVarPub.error_index = 1;
+                Scr_Error("native callback cannot be invoked as a script method thread");
+            }
             if (scrVmPub.function_count > 30)
             {
                 scrVarPub.error_index = 1;
@@ -2937,8 +3238,11 @@ ScriptFunctionCall:
             scrVmPub.function_frame->fs.pos = fs.pos;
             scrVmPub.function_frame->fs.startTop = fs.startTop;
             fs.pos = tempCodePos;
-            fs.startTop = &fs.top[-Scr_ReadUnsigned(&scrVmPub.function_frame->fs.pos)];
 thread_call:
+            outparamcount = Scr_ReadUnsigned(&scrVmPub.function_frame->fs.pos);
+            fs.startTop = fs.top - static_cast<ptrdiff_t>(outparamcount & ~SCR_CHILD_THREAD_FLAG);
+            if (outparamcount & SCR_CHILD_THREAD_FLAG)
+                VM_InheritEndons(scrVmPub.function_frame->fs.localId, fs.localId);
             scrVmPub.function_frame->fs.top = fs.startTop;
             scrVmPub.function_frame->topType = fs.startTop->type;
             fs.startTop->type = VAR_PRECODEPOS;
@@ -3322,19 +3626,12 @@ function_call:
             if (fs.top[-1].type == VAR_STRING)
             {
                 stringValue = fs.top[-1].u.stringValue;
-                AddRefToObject(fs.localId);
-                threadId = AllocThread(fs.localId);
                 iassert(GetObjectType(fs.top->u.pointerValue) != VAR_THREAD);
                 iassert(GetObjectType(fs.top->u.pointerValue) != VAR_NOTIFY_THREAD);
                 iassert(GetObjectType(fs.top->u.pointerValue) != VAR_TIME_THREAD);
                 iassert(GetObjectType(fs.top->u.pointerValue) != VAR_CHILD_THREAD);
                 iassert(GetObjectType(fs.top->u.pointerValue) != VAR_DEAD_THREAD);
-                GetObjectVariable(GetArray(GetVariable(GetArray(GetVariable(fs.top->u.stringValue, 0x18000)), stringValue)), threadId);
-                RemoveRefToObject(threadId);
-                tempValue.type = VAR_POINTER;
-                tempValue.u = fs.top->u;
-                SetNewVariableValue(GetNewObjectVariable(GetArray(GetObjectVariable(scrVarPub.pauseArrayId, fs.localId)), threadId), &tempValue);
-                Scr_SetThreadNotifyName(threadId, stringValue);
+                VM_AddEndon(fs.localId, fs.top->u.pointerValue, stringValue);
                 fs.top -= 2;
                 continue;
             }
@@ -3398,7 +3695,7 @@ function_call:
 
         case OP_endswitch:
             caseCount = Scr_ReadUnsignedShort(&fs.pos);
-            Scr_ReadIntArray(&fs.pos, 2 * caseCount);
+            Scr_SkipSwitchCases(&fs.pos, caseCount);
             continue;
 
         case OP_vector:
@@ -3483,6 +3780,36 @@ function_call:
             opcode = Scr_HitAssignmentBreakpoint(fs.top, (char*)fs.pos, fs.localId, 1);
             goto interrupt_return;
         default:
+            if (static_cast<unsigned int>(opcode) >= OP_count)
+            {
+                const unsigned char *code = reinterpret_cast<const unsigned char *>(fs.pos - 1);
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "JSG VM unknown opcode %u: pos=%p bytes=%02x %02x %02x %02x %02x %02x %02x %02x frame=%d top=%p type=%u\n",
+                    static_cast<unsigned int>(opcode),
+                    static_cast<const void *>(fs.pos - 1), code[0], code[1], code[2], code[3], code[4], code[5],
+                    code[6], code[7], scrVmPub.function_count, static_cast<void *>(fs.top),
+                    static_cast<unsigned int>(fs.top->type));
+                if (traceIW4PointerDispatch)
+                {
+                    const uint32_t first = (vmOpcodeTraceWrite + ARRAY_COUNT(vmOpcodeTrace)
+                        - vmOpcodeTraceCount) % ARRAY_COUNT(vmOpcodeTrace);
+                    for (uint32_t traceIndex = 0; traceIndex < vmOpcodeTraceCount; ++traceIndex)
+                    {
+                        const VmOpcodeTraceEntry &entry = vmOpcodeTrace[
+                            (first + traceIndex) % ARRAY_COUNT(vmOpcodeTrace)];
+                        char *traceFile = nullptr;
+                        int traceLine = 0;
+                        if (Scr_IsInOpcodeMemory(entry.pos))
+                            Scr_GetFileAndLine(entry.pos, &traceFile, &traceLine);
+                        const unsigned char *bytes = reinterpret_cast<const unsigned char *>(entry.pos);
+                        Com_Printf(CON_CHANNEL_SCRIPT,
+                            "  VM trace: frame=%d local=%u op=%u pos=%p source=%s:%d next=%02x %02x %02x %02x\n",
+                            entry.functionCount, entry.localId, static_cast<unsigned int>(entry.opcode),
+                            static_cast<const void *>(entry.pos), traceFile ? traceFile : "<unknown>", traceLine,
+                            bytes[0], bytes[1], bytes[2], bytes[3]);
+                    }
+                }
+            }
             scrVmPub.terminal_error = 1;
             RuntimeErrorInternal(CON_CHANNEL_DONT_FILTER, (char*)fs.pos, 0, va("CODE ERROR: unknown opcode %d", opcode));
             continue;
@@ -3502,7 +3829,9 @@ uint32_t __cdecl VM_Execute(uint32_t localId, const char *pos, uint32_t paramcou
 
     iassert(paramcount <= scrVmPub.inparamcount);
     Scr_ClearOutParams();
-    startTop = &scrVmPub.top[-paramcount];
+    // The parameters sit below the top. paramcount is unsigned: negating it
+    // as an index wrapped mod 2^32, far past the stack at 64-bit.
+    startTop = scrVmPub.top - static_cast<ptrdiff_t>(paramcount);
     paramcounta = scrVmPub.inparamcount - paramcount;
     if (scrVmPub.function_count >= 30)
     {
@@ -3601,37 +3930,37 @@ uint16_t __cdecl Scr_ExecEntThreadNum(
         MyAssertHandler(".\\script\\scr_vm.cpp", 4100, 0, "%s", "Scr_IsInOpcodeMemory( pos )");
     varUsagePos = scrVarPub.varUsagePos;
     scrVarPub.varUsagePos = pos + 1;
-    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: resolving script entity.\n", entnum);
+    if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: resolving script entity.\n", entnum);
     objId = Scr_GetEntityId(entnum, classnum);
-    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: object id %u.\n", entnum, objId);
+    if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: object id %u.\n", entnum, objId);
     AddRefToObject(objId);
-    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: allocating thread.\n", entnum);
+    if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: allocating thread.\n", entnum);
     v4 = AllocThread(objId);
-    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: thread id %u, executing bytecode.\n", entnum, v4);
+    if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: thread id %u, executing bytecode.\n", entnum, v4);
     id = VM_Execute(v4, pos, paramcount);
-    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: bytecode returned thread id %u.\n", entnum, id);
+    if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: bytecode returned thread id %u.\n", entnum, id);
     scrVarPub.varUsagePos = varUsagePos;
-    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: usage position restored.\n", entnum);
+    if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: usage position restored.\n", entnum);
     if (scrVarDebugPub)
     {
-        if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-            Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: incrementing external ref count.\n", entnum);
+        if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+            Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: incrementing external ref count.\n", entnum);
         ++scrVarDebugPub->extRefCount[id];
     }
-    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: removing return value type %d.\n", entnum, scrVmPub.top->type);
+    if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: removing return value type %d.\n", entnum, scrVmPub.top->type);
     RemoveRefToValue(scrVmPub.top->type, scrVmPub.top->u);
     scrVmPub.top->type = VAR_UNDEFINED;
     --scrVmPub.top;
     --scrVmPub.inparamcount;
-    if (entnum == 103 || (entnum >= 588 && entnum <= 610))
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM ent-thread %u: stack/result cleanup complete.\n", entnum);
+    if ((entnum == 103 || (entnum >= 588 && entnum <= 610)) && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM ent-thread %u: stack/result cleanup complete.\n", entnum);
     if (!scrVmPub.function_count)
     {
         //Profile_EndInternal(0);
@@ -3681,23 +4010,23 @@ void __cdecl Scr_AddExecThread(int handle, uint32_t paramcount)
 
 void __cdecl Scr_FreeThread(uint16_t handle)
 {
-    if (handle >= 4870 && handle <= 4880)
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM free-thread %u: entered.\n", handle);
+    if (handle >= 4870 && handle <= 4880 && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM free-thread %u: entered.\n", handle);
     if (!scrVarPub.timeArrayId)
         MyAssertHandler(".\\script\\scr_vm.cpp", 4236, 0, "%s", "scrVarPub.timeArrayId");
     if (!handle)
         MyAssertHandler(".\\script\\scr_vm.cpp", 4237, 0, "%s", "handle");
     if (scrVarDebugPub)
     {
-        if (handle >= 4870 && handle <= 4880)
-            Com_Printf(CON_CHANNEL_SERVER, "T4 VM free-thread %u: ext refs before %d.\n", handle, scrVarDebugPub->extRefCount[handle]);
+        if (handle >= 4870 && handle <= 4880 && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+            Com_Printf(CON_CHANNEL_SERVER, "Script VM free-thread %u: ext refs before %d.\n", handle, scrVarDebugPub->extRefCount[handle]);
         --scrVarDebugPub->extRefCount[handle];
     }
-    if (handle >= 4870 && handle <= 4880)
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM free-thread %u: removing object ref.\n", handle);
+    if (handle >= 4870 && handle <= 4880 && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM free-thread %u: removing object ref.\n", handle);
     RemoveRefToObject(handle);
-    if (handle >= 4870 && handle <= 4880)
-        Com_Printf(CON_CHANNEL_SERVER, "T4 VM free-thread %u: object ref removed.\n", handle);
+    if (handle >= 4870 && handle <= 4880 && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER, "Script VM free-thread %u: object ref removed.\n", handle);
     --scrVarPub.ext_threadcount;
 }
 
@@ -3900,7 +4229,7 @@ void __cdecl VM_TerminateTime(uint32_t timeId)
             MyAssertHandler(".\\script\\scr_vm.cpp", 3803, 0, "%s", "startLocalId");
         if (GetValueType(stackId) != VAR_STACK)
             MyAssertHandler(".\\script\\scr_vm.cpp", 3805, 0, "%s", "GetValueType( stackId ) == VAR_STACK");
-        stackValue = (VariableStackBuffer*)GetVariableValueAddress(stackId)->u.intValue;
+        stackValue = GetVariableValueAddress(stackId)->u.stackValue;
         RemoveObjectVariable(timeId, startLocalId);
         Scr_ClearWaitTime(startLocalId);
         VM_TerminateStack(startLocalId, startLocalId, stackValue);
@@ -4355,6 +4684,20 @@ void __cdecl Scr_AddObject(uint32_t id)
     AddRefToObject(id);
 }
 
+void __cdecl Scr_AddThreadObject(uint32_t id)
+{
+    if (!id)
+        MyAssertHandler(".\\script\\scr_vm.cpp", 4909, 0, "%s", "id");
+    const uint32_t objectType = GetObjectType(id);
+    if (objectType < VAR_THREAD || objectType > VAR_CHILD_THREAD)
+        MyAssertHandler(".\\script\\scr_vm.cpp", 4911, 0, "%s", "thread object type");
+
+    IncInParam();
+    scrVmPub.top->type = VAR_POINTER;
+    scrVmPub.top->u.intValue = id;
+    AddRefToObject(id);
+}
+
 void __cdecl Scr_AddEntityNum(uint32_t entnum, uint32_t classnum)
 {
     uint32_t EntityId; // eax
@@ -4409,7 +4752,7 @@ void __cdecl Scr_AddVector(const float* value)
 {
     IncInParam();
     scrVmPub.top->type = VAR_VECTOR;
-    scrVmPub.top->u.intValue = (int)Scr_AllocVector(value);
+    scrVmPub.top->u.vectorValue = Scr_AllocVector(value);
 }
 
 void __cdecl Scr_MakeArray()
@@ -4731,10 +5074,12 @@ void __cdecl VM_Resume(uint32_t timeId)
 void __cdecl VM_UnarchiveStack(uint32_t startLocalId, VariableStackBuffer* stackValue)
 {
     VariableValue* top; // [esp+0h] [ebp-14h]
-    char* buf; // [esp+4h] [ebp-10h]
     uint32_t localId; // [esp+8h] [ebp-Ch]
     int function_count; // [esp+Ch] [ebp-8h]
     int size; // [esp+10h] [ebp-4h]
+    int recordIndex;
+    Vartype_t type;
+    VariableUnion value;
 
     iassert(!scrVmPub.function_count);
     iassert(stackValue->pos);
@@ -4744,30 +5089,28 @@ void __cdecl VM_UnarchiveStack(uint32_t startLocalId, VariableStackBuffer* stack
     ++scrVmPub.function_count;
     ++scrVmPub.function_frame;
     size = stackValue->size;
-    buf = stackValue->buf;
     top = scrVmPub.stack;
+    recordIndex = 0;
 
     while (size)
     {
         ++top;
         --size;
-        top->type = (Vartype_t)*(unsigned char*)buf;
-        buf += 1;
+        Scr_ReadVariableStackRecord(stackValue, recordIndex++, type, value);
+        top->type = type;
 
         if (top->type == VAR_CODEPOS)
         {
             iassert(scrVmPub.function_count < 32 /*MAX_VM_STACK_DEPTH*/);
 
-            scrVmPub.function_frame->fs.pos = *(const char**)buf;
+            scrVmPub.function_frame->fs.pos = value.codePosValue;
             ++scrVmPub.function_count;
             ++scrVmPub.function_frame;
         }
         else
         {
-            top->u.codePosValue = *(const char**)buf;
+            top->u = value;
         }
-
-        buf += 4;
     }
     fs.pos = stackValue->pos;
     fs.top = top;
@@ -4812,8 +5155,9 @@ void VM_UnarchiveStack2(uint32_t startLocalId, function_stack_t *stack, Variable
     uint32_t localId;
     VariableValue *startTop;
     int size;
-    const char *buf;
-    const char *pos;
+    int recordIndex;
+    Vartype_t type;
+    VariableUnion value;
 
     iassert(!scrVmPub.function_count);
     iassert(stackValue->pos);
@@ -4823,29 +5167,27 @@ void VM_UnarchiveStack2(uint32_t startLocalId, function_stack_t *stack, Variable
     ++scrVmPub.function_count;
     ++scrVmPub.function_frame;
     size = stackValue->size;
-    buf = stackValue->buf;
     startTop = stack->startTop;
+    recordIndex = 0;
 
     while (size)
     {
         ++startTop;
         --size;
-        startTop->type = (Vartype_t)*(unsigned char *)buf;
-        pos = buf + 1;
+        Scr_ReadVariableStackRecord(stackValue, recordIndex++, type, value);
+        startTop->type = type;
 
         if (startTop->type == VAR_CODEPOS)
         {
             iassert(scrVmPub.function_count < 32/*MAX_VM_STACK_DEPTH*/);
-            scrVmPub.function_frame->fs.pos = *(const char **)pos;
+            scrVmPub.function_frame->fs.pos = value.codePosValue;
             ++scrVmPub.function_count;
             ++scrVmPub.function_frame;
         }
         else
         {
-            startTop->u.intValue = *(int *)pos;
+            startTop->u = value;
         }
-
-        buf = (pos + 4);
     }
 
     stack->pos = stackValue->pos;
@@ -5141,14 +5483,11 @@ uint32_t Scr_GetFunc(uint32_t index)
         value = &scrVmPub.top[-index];
         if (value->type == VAR_FUNCTION)
         {
-            if (!Scr_IsInOpcodeMemory(value->u.codePosValue))
-                MyAssertHandler(
-                    "c:\\trees\\cod3\\cod3src\\src\\script\\scr_vm.cpp",
-                    4746,
-                    0,
-                    "%s",
-                    "Scr_IsInOpcodeMemory( value->u.codePosValue )");
-            return value->u.intValue - (uint32_t)scrVarPub.programBuffer;
+            int32_t offset;
+            if (Scr_TryEncodeCodePos(value->u.codePosValue, offset) && offset >= 0)
+                return static_cast<uint32_t>(offset);
+            Scr_Error("invalid function code position");
+            return 0;
         }
         scrVarPub.error_index = index + 1;
         Scr_Error(va("type %s is not a function", var_typename[value->type]));

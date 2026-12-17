@@ -3,8 +3,10 @@
 #endif
 
 #include <universal/q_shared.h>
+#include <cstdlib>
 #include "server_mp.h"
 #include <game_mp/g_public_mp.h>
+#include <game_mp/g_utils_mp.h>
 #include <server/sv_game.h>
 #include <win32/win_local.h>
 #include <universal/com_files.h>
@@ -12,6 +14,10 @@
 #include <universal/profile.h>
 #include <database/db_t4_oat_adapter.h>
 #include <game_mp/iw3_campaign_coop.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include "t5_local_visibility.h"
+#include "t5_snapshot_probe.h"
+#endif
 
 serverStaticHeader_t svsHeader;
 //struct dvar_s const *const sv_clientArchive 84ff2600     sv_snapshot_mp.obj
@@ -66,7 +72,17 @@ void __cdecl SV_WriteSnapshotToClient(client_t *client, msg_t *msg)
     frame = remoteFrame;
     if (!remoteFrame)
         MyAssertHandler(".\\server_mp\\sv_snapshot_mp.cpp", 523, 0, "%s", "frame");
-    if (client->header.deltaMessage > 0 && client->header.state == CS_ACTIVE)
+    // The campaign split-screen observer mirrors the live bot downlink into an
+    // independent client snapshot store. It does not acknowledge the bot's
+    // netchan packets, so the bot's normal delta base is absent from that
+    // observer and CL_ParseSnapshot rejects every delta as an invalid frame.
+    // Send full snapshots to the mirrored campaign bot while the observer is
+    // enabled so both the bot and observer decode the same authoritative state.
+    const bool campaignObserverNeedsFullSnapshot = DB_IsIW3CampaignSession()
+        && client->header.netchan.remoteAddress.type == NA_BOT
+        && Dvar_GetBool("iw3_campaign_splitScreen");
+    if (!campaignObserverNeedsFullSnapshot
+        && client->header.deltaMessage > 0 && client->header.state == CS_ACTIVE)
     {
         if (client->header.netchan.outgoingSequence - client->header.deltaMessage < 29)
         {
@@ -765,18 +781,18 @@ cachedSnapshot_t *__cdecl SV_GetCachedSnapshotInternal(int archivedFrame)
     }
     v2 = svs.archivedSnapshotFrames[archivedFrame % 1200].start % 0x2000000;
     partSize = 0x2000000 - v2;
-    if (*(_DWORD *)&svs.archivedSnapshotBuffer[8 * (archivedFrame % 1200) - 9596] > 0x2000000 - v2)
+    if ((_DWORD)svs.archivedSnapshotFrames[archivedFrame % 1200].size > 0x2000000 - v2)
         MSG_InitReadOnlySplit(
             &msg,
             &svs.archivedSnapshotBuffer[v2],
             partSize,
             svs.archivedSnapshotBuffer,
-            *(_DWORD *)&svs.archivedSnapshotBuffer[8 * (archivedFrame % 1200) - 9596] - partSize);
+            svs.archivedSnapshotFrames[archivedFrame % 1200].size - partSize);
     else
         MSG_InitReadOnly(
             &msg,
             &svs.archivedSnapshotBuffer[v2],
-            *(_DWORD *)&svs.archivedSnapshotBuffer[8 * (archivedFrame % 1200) - 9596]);
+            svs.archivedSnapshotFrames[archivedFrame % 1200].size);
     MSG_BeginReading(&msg);
     if (MSG_ReadBit(&msg))
     {
@@ -1111,6 +1127,50 @@ void __cdecl SV_BuildClientSnapshot(client_t *client)
                 else
                 {
                     SV_AddEntitiesVisibleFromPoint(position, clientNum, &eNums);
+                    if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics")
+                        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+                    {
+                        static int lastAbramsSnapshotLog[2] = { -1, -1 };
+                        const int recipient = client - svs.clients;
+                        if (recipient >= 0 && recipient < 2
+                            && svs.time - lastAbramsSnapshotLog[recipient] >= 1000)
+                        {
+                            int abramsEntNum = -1;
+                            gentity_s *abrams = nullptr;
+                            for (int candidateNum = 0; candidateNum < sv.num_entities; ++candidateNum)
+                            {
+                                gentity_s *candidate = SV_GentityNum(candidateNum);
+                                if (candidate->r.inuse && candidate->scr_vehicle && candidate->targetname
+                                    && !I_stricmp(SL_ConvertToString(candidate->targetname), "abrams"))
+                                {
+                                    abramsEntNum = candidateNum;
+                                    abrams = candidate;
+                                    break;
+                                }
+                            }
+                            if (abrams)
+                            {
+                                bool selected = false;
+                                for (int entityIndex = 0; entityIndex < eNums.numSnapshotEntities; ++entityIndex)
+                                    selected |= eNums.snapshotEntities[entityIndex] == abramsEntNum;
+                                Com_Printf(CON_CHANNEL_SERVER,
+                                    "IW3 split Abrams server snapshot: ent=%d recipient=%d clientNum=%d time=%d included=%u type=%d model=%s modelIndex=%u vehicleInfo=%d origin=[%.3f %.3f %.3f] angles=[%.3f %.3f %.3f] trType=%d trTime=%d trBase=[%.3f %.3f %.3f] trDelta=[%.3f %.3f %.3f] aposType=%d aposTime=%d aposBase=[%.3f %.3f %.3f] aposDelta=[%.3f %.3f %.3f].\n",
+                                    abramsEntNum, recipient, clientNum, svs.time, selected ? 1u : 0u,
+                                    abrams->s.eType, abrams->model ? SL_ConvertToString(G_ModelName(abrams->model)) : "<none>",
+                                    abrams->s.un2.hintString,
+                                    abrams->scr_vehicle->infoIdx,
+                                    abrams->r.currentOrigin[0], abrams->r.currentOrigin[1], abrams->r.currentOrigin[2],
+                                    abrams->r.currentAngles[0], abrams->r.currentAngles[1], abrams->r.currentAngles[2],
+                                    abrams->s.lerp.pos.trType, abrams->s.lerp.pos.trTime,
+                                    abrams->s.lerp.pos.trBase[0], abrams->s.lerp.pos.trBase[1], abrams->s.lerp.pos.trBase[2],
+                                    abrams->s.lerp.pos.trDelta[0], abrams->s.lerp.pos.trDelta[1], abrams->s.lerp.pos.trDelta[2],
+                                    abrams->s.lerp.apos.trType, abrams->s.lerp.apos.trTime,
+                                    abrams->s.lerp.apos.trBase[0], abrams->s.lerp.apos.trBase[1], abrams->s.lerp.apos.trBase[2],
+                                    abrams->s.lerp.apos.trDelta[0], abrams->s.lerp.apos.trDelta[1], abrams->s.lerp.apos.trDelta[2]);
+                                lastAbramsSnapshotLog[recipient] = svs.time;
+                            }
+                        }
+                    }
                     if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
                         && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
                     {
@@ -1138,10 +1198,39 @@ void __cdecl SV_BuildClientSnapshot(client_t *client)
                     for (i = 0; i < eNums.numSnapshotEntities; ++i)
                     {
                         v15 = SV_GentityNum(eNums.snapshotEntities[i]);
-                        memcpy(
-                            &svs.snapshotEntities[svs.nextSnapshotEntities++ % svs.numSnapshotEntities],
-                            v15,
-                            sizeof(svs.snapshotEntities[svs.nextSnapshotEntities++ % svs.numSnapshotEntities]));
+                        if (DB_IsIW3CampaignSession() && v15->s.eType == ET_VEHICLE_CORPSE)
+                        {
+                            static int campaignVehicleCorpseTraceCount = 0;
+                            if (campaignVehicleCorpseTraceCount < 8)
+                            {
+                                ++campaignVehicleCorpseTraceCount;
+                                Com_Printf(CON_CHANNEL_SERVER,
+                                    "IW3 campaign snapshot ET_VEHICLE_CORPSE: entity=%d classname=%s actor=%p model=%u solid=0x%x flags=0x%x origin=[%.1f %.1f %.1f].\n",
+                                    v15->s.number, v15->classname ? SL_ConvertToString(v15->classname) : "<null>", v15->actor,
+                                    v15->s.index.xmodel, v15->s.solid, v15->s.lerp.eFlags,
+                                    v15->r.currentOrigin[0], v15->r.currentOrigin[1], v15->r.currentOrigin[2]);
+                            }
+                        }
+                        entityState_s &state = svs.snapshotEntities[svs.nextSnapshotEntities++ % svs.numSnapshotEntities];
+                        state = v15->s;
+                        if (state.eType == ET_T4_ACTOR && DB_IsIW3CampaignSession())
+                        {
+                            state.lerp.u.actor.campaignLinkTag = 0;
+                            const tagInfo_s *link = v15->tagInfo;
+                            // TR_INTERPOLATE evaluates its base. Carry the precise
+                            // local translation in the unused snapshot delta.
+                            if (link && link->index >= 0 && link->index < 256
+                                && state.lerp.pos.trType == TR_INTERPOLATE && link->parent
+                                && link->parent->s.eType == ET_SCRIPTMOVER && !link->parent->tagInfo)
+                            {
+                                state.lerp.u.actor.campaignLinkTag = IW3_CAMPAIGN_ACTOR_LINK
+                                    | (static_cast<uint32_t>(link->parent->s.number) << 8)
+                                    | static_cast<uint32_t>(link->index);
+                                Vec3Copy(link->axis[3], state.lerp.pos.trDelta);
+                                if (state.lerp.apos.trType == TR_INTERPOLATE)
+                                    Vec3Copy(link->axis[0], state.lerp.apos.trDelta);
+                            }
+                        }
                         if (svs.nextSnapshotEntities >= 2147483646)
                             Com_Error(ERR_FATAL, "svs.nextSnapshotEntities wrapped");
                         ++v5->num_entities;
@@ -1187,6 +1276,70 @@ void __cdecl SV_BuildClientSnapshot(client_t *client)
 
 void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotEntityNumbers_t *eNums)
 {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(SV_T5LocalVisibilityActive())
+    {
+        const bool localTestClient=clientNum==1 && sv_maxclients && sv_maxclients->current.integer==2 &&
+            svs.clients[1].bIsTestClient && svs.clients[1].header.netchan.remoteAddress.type==NA_BOT;
+        if((clientNum!=0 && !localTestClient) || !sv_maxclients || sv_maxclients->current.integer<1 ||
+           sv_maxclients->current.integer>2 ||
+           sv.num_entities<0 || sv.num_entities>MAX_GENTITIES)
+            Com_Error(ERR_DROP,"Invalid T5 local snapshot bounds");
+        static const bool profile=std::getenv("JSG_T5_PROFILE_SNAPSHOT")!=nullptr;
+        static const bool probe=std::getenv("JSG_T5_SNAPSHOT_TEST")!=nullptr;
+        static int lastProbeSerial=-1;
+        int linked=0,added=0,filtered=0,broadcast=0,own=0,other=0;
+        const int before=eNums->numSnapshotEntities;
+        for(int e=0;e<sv.num_entities;++e)
+        {
+            const auto *ent=SV_GentityNum(e);
+            if(!ent->r.linked) continue;
+            const int priorCount=eNums->numSnapshotEntities;
+            if(ent->s.number!=e) Com_Error(ERR_DROP,"Invalid linked T5 entity number");
+            if(profile) ++linked;
+            const bool eligible=T5LocalSnapshotIncludes(e,clientNum,ent->r.svFlags,ent->r.clientMask[0],ent->r.broadcastTime,svs.time);
+            if(eligible)
+            {
+                const int previous=eNums->numSnapshotEntities;
+                SV_AddArchivedEntToSnapshot(e,eNums);
+                if(profile && eNums->numSnapshotEntities>previous)
+                {
+                    ++added;
+                    if(e==clientNum) ++own; else ++other;
+                    if(ent->r.broadcastTime && (ent->r.broadcastTime<0 || ent->r.broadcastTime>=svs.time)) ++broadcast;
+                }
+            }
+            else if(profile) ++filtered;
+            if(probe && e==T5SnapshotProbe::entity && lastProbeSerial!=T5SnapshotProbe::serial)
+            {
+                Com_Printf(CON_CHANNEL_SERVER,"T5 snapshot live stage=%d entity=%d time=%d flags=%d mask=%u broadcastUntil=%d eligible=%d included=%d capacity=%d size=%d.\n",
+                    T5SnapshotProbe::stage,e,svs.time,ent->r.svFlags,ent->r.clientMask[0],ent->r.broadcastTime,
+                    eligible,eNums->numSnapshotEntities>priorCount,MAX_GENTITIES,eNums->numSnapshotEntities);
+                lastProbeSerial=T5SnapshotProbe::serial;
+            }
+        }
+        if(probe && T5SnapshotProbe::stage==5 && lastProbeSerial!=T5SnapshotProbe::serial)
+        {
+            const int e=T5SnapshotProbe::removed;
+            Com_Printf(CON_CHANNEL_SERVER,"T5 snapshot live removal entity=%d linked=%d size=%d capacity=%d.\n",
+                e,e>=0 && e<sv.num_entities?SV_GentityNum(e)->r.linked:0,eNums->numSnapshotEntities,MAX_GENTITIES);
+            lastProbeSerial=T5SnapshotProbe::serial;
+        }
+        if(profile)
+        {
+            static int lastTime=-2000;
+            if(svs.time<lastTime || svs.time-lastTime>=2000)
+            {
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "T5 snapshot profile time=%d linked=%d added=%d own=%d other=%d filtered=%d broadcast=%d "
+                    "size=%d capacity=%d.\n",svs.time,linked,added,own,other,filtered,broadcast,
+                    eNums->numSnapshotEntities-before,MAX_GENTITIES);
+                lastTime=svs.time;
+            }
+        }
+        return;
+    }
+#endif
     const char *v3; // eax
     int e; // [esp+18h] [ebp-28h]
     int clientcluster; // [esp+1Ch] [ebp-24h]
@@ -1197,7 +1350,12 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
     gentity_s *ent; // [esp+30h] [ebp-10h]
     int i; // [esp+34h] [ebp-Ch]
     uint8_t *clientpvs; // [esp+3Ch] [ebp-4h]
-    const bool campaignCoopMap = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    // Both the original CoD4 campaign maps and the IW4 campaign provider run
+    // through this MP snapshot builder. IW4 maps may have no usable server
+    // visibility cluster at the player origin, so keep linked campaign
+    // entities eligible for snapshots through the same bounded fallback.
+    const bool campaignCoopMap = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || DB_IsIW4CampaignSession();
     bool campaignPvsUnavailable;
     static char lastCampaignPvsFallbackMap[MAX_QPATH] = "";
 
@@ -1217,7 +1375,7 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
         {
             I_strncpyz(lastCampaignPvsFallbackMap, mapName, sizeof(lastCampaignPvsFallbackMap));
             Com_Printf(CON_CHANNEL_SERVER,
-                "CoD4 campaign map '%s' has no usable server PVS at observer cluster %d (map clusters %d, leaf %u); sending linked entities without PVS culling.\n",
+                "Campaign map '%s' has no usable server PVS at observer cluster %d (map clusters %d, leaf %u); sending linked entities without PVS culling.\n",
                 mapName, clientcluster, cm.numClusters, leafnum);
         }
     }
@@ -1232,7 +1390,7 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
             {
                 I_strncpyz(lastCampaignPvsFallbackMap, mapName, sizeof(lastCampaignPvsFallbackMap));
                 Com_Printf(CON_CHANNEL_DONT_FILTER,
-                    "CoD4 campaign map '%s' has no observer PVS at cluster %d; sending linked entities without PVS culling.\n",
+                    "Campaign map '%s' has no observer PVS at cluster %d; sending linked entities without PVS culling.\n",
                     mapName, clientcluster);
             }
         }
@@ -1360,6 +1518,20 @@ void __cdecl SV_AddCachedEntitiesVisibleFromPoint(
     int clientNum,
     snapshotEntityNumbers_t *eNums)
 {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(SV_T5LocalVisibilityActive())
+    {
+        if(clientNum!=0 || from_num_entities<0 || from_num_entities>MAX_GENTITIES)
+            Com_Error(ERR_DROP,"Invalid T5 local cached snapshot bounds");
+        for(int e=0;e<from_num_entities;++e)
+        {
+            const auto &ent=svs.cachedSnapshotEntities[(e+from_first_entity)%0x4000];
+            if(T5LocalSnapshotIncludes(ent.s.number,clientNum,ent.r.svFlags,ent.r.clientMask[0],0,svs.time))
+                SV_AddArchivedEntToSnapshot(e,eNums);
+        }
+        return;
+    }
+#endif
     int e; // [esp+4h] [ebp-1130h]
     int cluster; // [esp+8h] [ebp-112Ch]
     int lastLeaf; // [esp+Ch] [ebp-1128h] BYREF
@@ -1443,8 +1615,7 @@ void __cdecl SV_SendMessageToClient(msg_t *msg, client_t *client)
 
     if (client->header.netchan.remoteAddress.type == NA_BOT)
     {
-        const dvar_s *observerProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
-        if (observerProbe && observerProbe->type == DVAR_TYPE_BOOL && observerProbe->current.enabled)
+        if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
         {
             static unsigned int botMirrorMessageCount = 0;
             ++botMirrorMessageCount;
@@ -1483,7 +1654,16 @@ void __cdecl SV_SendMessageToClient(msg_t *msg, client_t *client)
     client->frames[client->header.netchan.outgoingSequence & 0x1F].messageAcked = -1;
     lastFrame = client->header.netchan.outgoingSequence - client->header.deltaMessage;
     SV_Netchan_Transmit(client, svCompressedBuf, compressedSize);
-    if (client->header.state == CS_ACTIVE && client->header.deltaMessage >= 0 && lastFrame >= 29)
+    if (client->header.netchan.remoteAddress.type == NA_BOT
+        && DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaign_splitScreen"))
+    {
+        // This downlink is mirrored to an in-process queue. Remote rate and
+        // acknowledgement backoff do not describe the observer's transport.
+        client->snapshotBackoffCount = 0;
+        client->header.rateDelayed = 0;
+        client->nextSnapshotTime = svs.time;
+    }
+    else if (client->header.state == CS_ACTIVE && client->header.deltaMessage >= 0 && lastFrame >= 29)
     {
         if (client->snapshotBackoffCount < 0)
             MyAssertHandler(".\\server_mp\\sv_snapshot_mp.cpp", 1951, 0, "%s", "client->snapshotBackoffCount >= 0");
@@ -2057,8 +2237,14 @@ void __cdecl SV_SendClientMessages()
             ++numclients;
             if (c->header.netchan.unsentFragments)
             {
-                c->nextSnapshotTime = svs.time
-                    + SV_RateMsec(c, c->header.netchan.unsentLength - c->header.netchan.unsentFragmentStart);
+                const bool localCampaignBot = c->header.netchan.remoteAddress.type == NA_BOT
+                    && DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaign_splitScreen");
+                const bool localCampaignClient = c->header.netchan.remoteAddress.type == NA_LOOPBACK
+                    && DB_IsIW3CampaignSession();
+                c->nextSnapshotTime = svs.time;
+                if (!localCampaignBot && !localCampaignClient)
+                    c->nextSnapshotTime += SV_RateMsec(c,
+                        c->header.netchan.unsentLength - c->header.netchan.unsentFragmentStart);
                 SV_Netchan_TransmitNextFragment(c, &c->header.netchan);
             }
             else

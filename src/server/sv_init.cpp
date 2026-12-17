@@ -173,21 +173,20 @@ int __cdecl SV_SaveImmediately(const char *levelName)
 void __cdecl SV_LoadLevelAssets(const char *mapname)
 {
     XZoneInfo zoneInfo; // [sp+50h] [-20h] BYREF
-    const MapSessionDescriptor *t4Session = nullptr;
+    const MapSessionDescriptor *externalWorldSession = nullptr;
     const char *assetZoneName = mapname;
 
-    if (DB_IsT4WorldSession(mapname))
+    if (DB_IsT4WorldSession(mapname) || DB_IsIW2WorldSession(mapname))
     {
-        t4Session = &DB_GetMapSessionDescriptor();
-        if (t4Session->gameplayAssetZone.empty())
+        externalWorldSession = &DB_GetMapSessionDescriptor();
+        if (externalWorldSession->gameplayAssetZone.empty())
         {
-            Com_Error(ERR_DROP, "SV_LoadLevelAssets: T4 session '%s' has no SP support asset zone", mapname);
+            Com_Error(ERR_DROP, "SV_LoadLevelAssets: external-world session '%s' has no gameplay support asset zone", mapname);
             return;
         }
-        assetZoneName = t4Session->gameplayAssetZone.c_str();
-        Com_Printf(CON_CHANNEL_SYSTEM,
-            "SP T4 session: loading gameplay support zone '%s'; WaW OAT Zone remains the world provider.\n",
-            assetZoneName);
+        assetZoneName = externalWorldSession->gameplayAssetZone.c_str();
+        Com_Printf(CON_CHANNEL_SYSTEM, "External-world session '%s': loading IW3 gameplay support zone '%s'.\n",
+            mapname, assetZoneName);
     }
 
     zoneInfo.name = assetZoneName;
@@ -199,7 +198,7 @@ void __cdecl SV_LoadLevelAssets(const char *mapname)
     zoneInfo.allocFlags = DB_ZONE_GAME;
     zoneInfo.freeFlags = DB_ZONE_GAME;
     DB_LoadXAssets(&zoneInfo, 1, 0);
-    if (t4Session)
+    if (externalWorldSession)
     {
         DB_SyncXAssets();
         DB_UpdateDebugZone();

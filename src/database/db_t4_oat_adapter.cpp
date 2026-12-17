@@ -1,10 +1,16 @@
 #include "db_t4_oat_adapter.h"
 
+// OAT's zone loader and the engine both define an unrelated global XBlock.
+// Keep OAT's private zone-storage type local to these adapter includes so the
+// engine animation headers can expose their native XBlock unchanged.
+#define XBlock T4OatZoneBlock
 #include "Game/T4/T4.h"
 #include "Pool/AssetPool.h"
 #include "Zone/Zone.h"
 #include "Zone/ZoneRegistry.h"
 #include "ZoneLoading.h"
+#undef XBlock
+
 #include <qcommon/qcommon.h>
 #include <qcommon/cmd.h>
 #include <script/scr_stringlist.h>
@@ -13,7 +19,9 @@
 #include <xanim/xmodel.h>
 #include <xanim/xmodel_surface.h>
 #include <gfx_d3d/r_gfx.h>
+#include <gfx_d3d/r_primarylights.h>
 #include <gfx_d3d/r_t4_preview.h>
+#include <xanim/xanim.h>
 
 #include <exception>
 #include <filesystem>
@@ -1074,16 +1082,23 @@ namespace
             view.hasSelectedSpawnPoint = true;
             view.selectedSpawnIndex = static_cast<uint32_t>(std::distance(view.spawnPoints.begin(), selected));
 
-            if (view.clipMap && view.clipMap->cmodels && view.clipMap->numSubModels > 0)
+        }
+
+        // The world clip model exists independently of MP spawn entities.
+        // Campaign maps can let their scripts place the player.
+        if (view.clipMap && view.clipMap->cmodels && view.clipMap->numSubModels > 0)
+        {
+            const T4::cmodel_t &worldModel = view.clipMap->cmodels[0];
+            view.hasWorldBounds = true;
+            view.selectedSpawnInsideWorldBounds = view.hasSelectedSpawnPoint;
+            for (int axis = 0; axis < 3; ++axis)
             {
-                const T4::cmodel_t &worldModel = view.clipMap->cmodels[0];
-                view.hasWorldBounds = true;
-                view.selectedSpawnInsideWorldBounds = true;
-                for (int axis = 0; axis < 3; ++axis)
+                view.worldMins[axis] = worldModel.mins[axis];
+                view.worldMaxs[axis] = worldModel.maxs[axis];
+                if (view.hasSelectedSpawnPoint)
                 {
-                    view.worldMins[axis] = worldModel.mins[axis];
-                    view.worldMaxs[axis] = worldModel.maxs[axis];
-                    if (selected->origin[axis] < worldModel.mins[axis] || selected->origin[axis] > worldModel.maxs[axis])
+                    const float origin = view.spawnPoints[view.selectedSpawnIndex].origin[axis];
+                    if (origin < worldModel.mins[axis] || origin > worldModel.maxs[axis])
                         view.selectedSpawnInsideWorldBounds = false;
                 }
             }
@@ -1094,6 +1109,157 @@ namespace
     bool HasInvalidCount(const T4::GfxWorld &world)
     {
         return world.indexCount < 0 || world.surfaceCount < 0 || world.planeCount < 0 || world.nodeCount < 0;
+    }
+
+    struct T4ComWorldSelection
+    {
+        const T4::ComWorld *world = nullptr;
+        bool ambiguous = false;
+    };
+
+    T4ComWorldSelection FindActiveT4ComWorld()
+    {
+        T4ComWorldSelection selection{};
+        if (!DB_IsT4CoopSession() || !ActiveT4Zone())
+            return selection;
+
+        const T4::ComWorld *fallback = nullptr;
+        const T4::ComWorld *matchingWorld = nullptr;
+        const std::string &mapName = s_mapSession.mapName;
+        for (const auto *assetInfo : ActiveT4Zone()->m_pools.PoolAssets<T4::AssetComWorld>())
+        {
+            const T4::ComWorld *world = assetInfo ? assetInfo->Asset() : nullptr;
+            if (!world)
+                continue;
+            if (!fallback)
+                fallback = world;
+
+            const bool assetNameMatches = !mapName.empty()
+                && !I_stricmp(assetInfo->m_name.c_str(), mapName.c_str());
+            const bool worldNameMatches = !mapName.empty() && world->name
+                && !I_stricmp(world->name, mapName.c_str());
+            if (assetNameMatches || worldNameMatches)
+            {
+                if (matchingWorld && matchingWorld != world)
+                    selection.ambiguous = true;
+                matchingWorld = world;
+            }
+        }
+        selection.world = matchingWorld ? matchingWorld : fallback;
+        return selection;
+    }
+
+    template <typename CullHull>
+    bool T4LightRegionIntersectsShape(
+        const T4::GfxLightRegion &region,
+        CullHull &&cullHull)
+    {
+        if (!region.hullCount)
+            return true;
+        if (!region.hulls || region.hullCount > 4096)
+            return false;
+
+        for (uint32_t hullIndex = 0; hullIndex < region.hullCount; ++hullIndex)
+        {
+            const T4::GfxLightRegionHull &sourceHull = region.hulls[hullIndex];
+            if (sourceHull.axisCount > 4096 || (sourceHull.axisCount && !sourceHull.axis))
+                return false;
+
+            GfxLightRegionHull runtimeHull{};
+            std::copy(std::begin(sourceHull.kdopMidPoint), std::end(sourceHull.kdopMidPoint),
+                runtimeHull.kdopMidPoint);
+            std::copy(std::begin(sourceHull.kdopHalfSize), std::end(sourceHull.kdopHalfSize),
+                runtimeHull.kdopHalfSize);
+            runtimeHull.axisCount = sourceHull.axisCount;
+
+            std::vector<GfxLightRegionAxis> axes(sourceHull.axisCount);
+            for (uint32_t axisIndex = 0; axisIndex < sourceHull.axisCount; ++axisIndex)
+            {
+                const T4::GfxLightRegionAxis &sourceAxis = sourceHull.axis[axisIndex];
+                std::copy(std::begin(sourceAxis.dir), std::end(sourceAxis.dir), axes[axisIndex].dir);
+                axes[axisIndex].midPoint = sourceAxis.midPoint;
+                axes[axisIndex].halfSize = sourceAxis.halfSize;
+            }
+            runtimeHull.axis = axes.data();
+
+            if (!cullHull(runtimeHull))
+                return true;
+        }
+        return false;
+    }
+
+    uint8_t FindT4PrimaryLightForShape(
+        const float *center,
+        const float *halfSize,
+        float radius,
+        bool sphere)
+    {
+        if (!center || (!sphere && !halfSize) || (sphere && (!std::isfinite(radius) || radius < 0.0f)))
+            return 0;
+
+        const T4::GfxWorld *gfxWorld = s_activeWorldView.world;
+        const T4ComWorldSelection selection = FindActiveT4ComWorld();
+        const T4::ComWorld *comWorld = selection.world;
+        if (selection.ambiguous || !gfxWorld || !comWorld || !gfxWorld->lightRegion
+            || comWorld->primaryLightCount > UINT8_MAX || !comWorld->primaryLights
+            || gfxWorld->primaryLightCount != comWorld->primaryLightCount
+            || gfxWorld->sunPrimaryLightIndex >= comWorld->primaryLightCount)
+            return 0;
+
+        for (uint32_t axis = 0; axis < 3; ++axis)
+        {
+            if (!std::isfinite(center[axis]) || (!sphere && (!std::isfinite(halfSize[axis]) || halfSize[axis] < 0.0f)))
+                return 0;
+        }
+
+        float lightRelativeOrigin[3];
+        for (uint32_t lightIndex = gfxWorld->sunPrimaryLightIndex + 1;
+            lightIndex < comWorld->primaryLightCount; ++lightIndex)
+        {
+            const T4::ComPrimaryLight &sourceLight = comWorld->primaryLights[lightIndex];
+            if (sourceLight.type != GFX_LIGHT_TYPE_SPOT && sourceLight.type != GFX_LIGHT_TYPE_OMNI)
+                continue;
+
+            bool validLight = std::isfinite(sourceLight.radius) && sourceLight.radius >= 0.0f
+                && std::isfinite(sourceLight.cosHalfFovExpanded)
+                && std::isfinite(sourceLight.rotationLimit);
+            for (uint32_t axis = 0; axis < 3; ++axis)
+                validLight = validLight && std::isfinite(sourceLight.origin[axis])
+                    && std::isfinite(sourceLight.dir[axis]);
+            if (!validLight)
+                continue;
+
+            ComPrimaryLight runtimeLight{};
+            runtimeLight.type = sourceLight.type;
+            std::copy(std::begin(sourceLight.color), std::end(sourceLight.color), runtimeLight.color);
+            std::copy(std::begin(sourceLight.dir), std::end(sourceLight.dir), runtimeLight.dir);
+            std::copy(std::begin(sourceLight.origin), std::end(sourceLight.origin), runtimeLight.origin);
+            runtimeLight.radius = sourceLight.radius;
+            runtimeLight.cosHalfFovOuter = sourceLight.cosHalfFovOuter;
+            runtimeLight.cosHalfFovInner = sourceLight.cosHalfFovInner;
+            runtimeLight.cosHalfFovExpanded = sourceLight.cosHalfFovExpanded;
+            runtimeLight.rotationLimit = sourceLight.rotationLimit;
+            runtimeLight.translationLimit = sourceLight.translationLimit;
+
+            if (sphere
+                ? Com_CullSphereFromPrimaryLight(&runtimeLight, center, radius)
+                : Com_CullBoxFromPrimaryLight(&runtimeLight, center, halfSize))
+                continue;
+
+            for (uint32_t axis = 0; axis < 3; ++axis)
+                lightRelativeOrigin[axis] = center[axis] - sourceLight.origin[axis];
+            const T4::GfxLightRegion &region = gfxWorld->lightRegion[lightIndex];
+            const bool intersects = T4LightRegionIntersectsShape(region,
+                [&](const GfxLightRegionHull &hull)
+                {
+                    return sphere
+                        ? R_CullSphereFromLightRegionHull(&hull, lightRelativeOrigin, radius) != 0
+                        : R_CullBoxFromLightRegionHull(&hull, lightRelativeOrigin, halfSize) != 0;
+                });
+            if (intersects)
+                return static_cast<uint8_t>(lightIndex);
+        }
+        return 0;
     }
 }
 
@@ -1183,6 +1349,31 @@ bool DB_T4OatLoadZone(const std::string &fastfilePath, const std::string &worldA
         candidateView.planeCount = static_cast<uint32_t>(world.planeCount);
         candidateView.nodeCount = static_cast<uint32_t>(world.nodeCount);
         candidateView.assetCount = candidateZone->m_pools.GetTotalAssetCount();
+        const auto *comWorldInfo =
+            candidateZone->m_pools.GetAsset<T4::AssetComWorld>(resolvedWorldName);
+        if (const T4::ComWorld *comWorld = comWorldInfo ? comWorldInfo->Asset() : nullptr;
+            comWorld && comWorld->waterCells && comWorld->numWaterCells)
+        {
+            const auto &bounds = comWorld->waterHeader;
+            const int64_t width = int64_t(bounds.maxx) - bounds.minx;
+            const int64_t height = int64_t(bounds.maxy) - bounds.miny;
+            if (width > 0 && height > 0 && width <= comWorld->numWaterCells
+                && comWorld->numWaterCells % width == 0
+                && comWorld->numWaterCells / width == height)
+            {
+                candidateView.waterCells = comWorld->waterCells;
+                candidateView.waterMinX = bounds.minx;
+                candidateView.waterMinY = bounds.miny;
+                candidateView.waterWidth = static_cast<uint32_t>(width);
+                candidateView.waterHeight = static_cast<uint32_t>(height);
+            }
+            else
+            {
+                Com_PrintWarning(CON_CHANNEL_SYSTEM,
+                    "T4 ComWorld '%s' has inconsistent water bounds and cell count.\n",
+                    resolvedWorldName.c_str());
+            }
+        }
         T4OatMapProviderView candidateMapProviderView = BuildMapProviderView(candidateZone->m_pools, resolvedWorldName);
 
         // Map zones contain references to materials owned by the stock MP
@@ -1229,6 +1420,18 @@ bool DB_T4OatLoadZone(const std::string &fastfilePath, const std::string &worldA
             Cmd_AddCommandInternal("wawmodelcheck", T4_CheckSkeletalModel_f, &s_t4ModelCheckCommand);
         s_activeWorldView = candidateView;
         s_activeMapProviderView = std::move(candidateMapProviderView);
+        for (const auto *assetInfo : ActiveT4Zone()->m_pools.PoolAssets<T4::AssetComWorld>())
+        {
+            const T4::ComWorld *world = assetInfo ? assetInfo->Asset() : nullptr;
+            if (!world)
+                continue;
+            const auto &bounds = world->waterHeader;
+            Com_Printf(CON_CHANNEL_SYSTEM,
+                "T4 ComWorld water '%s': bounds (%d, %d) to (%d, %d), %u cells (%s).\n",
+                world->name ? world->name : "<unnamed>", bounds.minx, bounds.miny,
+                bounds.maxx, bounds.maxy, world->numWaterCells,
+                world->waterCells ? "present" : "null");
+        }
         Com_Printf(CON_CHANNEL_SYSTEM,
             "T4 OAT zone load '%s': %u map assets and dependencies prepared in %.2f ms.\n",
             resolvedWorldName.c_str(), candidateView.assetCount,
@@ -1391,7 +1594,8 @@ const T4::MenuList *DB_T4OatFindFrontendMenuList(const char *name)
     const T4FrontendZones &zones = ActiveT4FrontendZones();
     // World at War's multiplayer HUD list is stored in common_mp.ff rather
     // than ui_mp.ff. Both zones are loaded by the shared frontend asset path.
-    const Zone *candidates[] = { zones.uiMp.get(), zones.commonMp.get(), zones.ui.get() };
+    const Zone *candidates[] = { zones.uiMp.get(), zones.commonMp.get(), zones.ui.get(),
+        zones.common.get(), zones.localizedCommon.get() };
     for (const Zone *zone : candidates)
     {
         const auto *asset = zone ? zone->m_pools.GetAsset<T4::AssetMenuList>(name) : nullptr;
@@ -1486,6 +1690,34 @@ const void *DB_T4OatFindFrontendRawFile(const char *name, size_t *length)
         return file->buffer;
     }
     return nullptr;
+}
+
+bool T4OatGfxWorldView::GetWaterCellNeighbors(int sampleX, int sampleY,
+    const T4::ComWaterCell *(&cells)[4]) const
+{
+    for (auto &cell : cells)
+        cell = nullptr;
+    if (!waterCells)
+        return false;
+
+    constexpr int samplesPerCell = 16;
+    const int64_t localX = int64_t(sampleX) - int64_t(waterMinX) * samplesPerCell;
+    const int64_t localY = int64_t(sampleY) - int64_t(waterMinY) * samplesPerCell;
+    if (localX < 0 || localY < 0)
+        return false;
+    const auto x = static_cast<uint32_t>(localX / samplesPerCell);
+    const auto y = static_cast<uint32_t>(localY / samplesPerCell);
+    if (x >= waterWidth || y >= waterHeight)
+        return false;
+
+    const size_t index = size_t(y) * waterWidth + x;
+    const size_t east = x + 1 < waterWidth ? 1 : 0;
+    const size_t north = y + 1 < waterHeight ? waterWidth : 0;
+    cells[0] = waterCells + index;
+    cells[1] = cells[0] + east;
+    cells[2] = cells[0] + north;
+    cells[3] = east && north ? cells[2] + east : cells[0];
+    return true;
 }
 
 const T4OatGfxWorldView *DB_T4OatGetWorldView()
@@ -1691,9 +1923,11 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
         return false;
 
     const T4::WeaponDef *weapon = DB_T4OatFindWeapon(name);
-    const bool turretWeapon = weapon && weapon->weapClass == T4::WEAPCLASS_TURRET;
+    // Authored scripted artillery can use a non-player weapon with no ammo pool.
+    const bool requiresAmmoPool = weapon && weapon->weapClass != T4::WEAPCLASS_TURRET
+        && weapon->weapClass != T4::WEAPCLASS_NON_PLAYER;
     if (!weapon || !weapon->szInternalName || !*weapon->szInternalName
-        || (!turretWeapon && (!weapon->szAmmoName || !*weapon->szAmmoName
+        || (requiresAmmoPool && (!weapon->szAmmoName || !*weapon->szAmmoName
             || !weapon->szClipName || !*weapon->szClipName))
         || I_stricmp(weapon->szInternalName, name))
     {
@@ -1719,6 +1953,29 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
     }
 
     data.internalName = weapon->szInternalName;
+    data.accuracyGraphNames[0] = weapon->aiVsAiAccuracyGraphName;
+    data.accuracyGraphNames[1] = weapon->aiVsPlayerAccuracyGraphName;
+    const T4::vec2_t *graphs[] = {weapon->aiVsAiAccuracyGraphKnots, weapon->aiVsPlayerAccuracyGraphKnots};
+    const int knotCounts[] = {weapon->aiVsAiAccuracyGraphKnotCount, weapon->aiVsPlayerAccuracyGraphKnotCount};
+    for (size_t graph = 0; graph < std::size(graphs); ++graph)
+    {
+        if (!graphs[graph] || knotCounts[graph] < 2 || knotCounts[graph] > 16)
+            continue;
+        auto &knots = data.accuracyGraphs[graph];
+        for (int i = 0; i < knotCounts[graph]; ++i)
+        {
+            const auto &point = graphs[graph][i];
+            if (!std::isfinite(point.x) || !std::isfinite(point.y) || point.x < 0.0f || point.x > 1.0f
+                || point.y < 0.0f || point.y > 1.0f || (!knots.empty() && point.x <= knots.back()[0]))
+            {
+                knots.clear();
+                break;
+            }
+            knots.push_back({point.x, point.y});
+        }
+        if (!knots.empty() && (knots.front()[0] != 0.0f || knots.back()[0] != 1.0f))
+            knots.clear();
+    }
     data.displayName = weapon->szDisplayName ? weapon->szDisplayName : weapon->szInternalName;
     // Fixed WaW turret weapon definitions have no player ammo pool or clip.
     // Represent those absent names as stable empty strings for IW3 indexing.
@@ -1746,6 +2003,41 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
         // Both alternatives begin with the alias name pointer. OAT may retain
         // either the resolved list or its unresolved name wrapper here.
         return canonicalAssetName(alias.sound ? alias.sound->aliasName : nullptr);
+    };
+    auto copyFlameTable = [&](const T4::FlameTable *table, T4OatFlameTableData &out)
+    {
+        out = {};
+        if (!table) return;
+        out.source = table;
+        out.name = table->name ? table->name : "";
+        const T4::Material *materials[] = {
+            table->fire, table->smoke, table->heat, table->drips,
+            table->streamFuel, table->streamFuel2, table->streamFlame, table->streamFlame2
+        };
+        for (size_t i = 0; i < std::size(materials); ++i)
+        {
+            out.materialAssets[i] = materials[i];
+            out.materials[i] = materials[i] && materials[i]->info.name ? materials[i]->info.name : "";
+        }
+        out.sounds[0] = soundName(table->flameOffLoopSound);
+        out.sounds[1] = soundName(table->flameIgniteSound);
+        out.sounds[2] = soundName(table->flameOnLoopSound);
+        out.sounds[3] = soundName(table->flameCooldownSound);
+        out.streamChunkMaxSize = table->flameVar_streamChunkMaxSize;
+        out.streamChunkSpeed = table->flameVar_streamChunkSpeed;
+        out.streamChunkDuration = table->flameVar_streamChunkDuration;
+        out.streamFuelLength = table->flameVar_streamFuelLength;
+        out.streamFuelNumSegments = table->flameVar_streamFuelNumSegments;
+        out.streamFuelSizeStart = table->flameVar_streamFuelSizeStart;
+        out.streamFuelSizeEnd = table->flameVar_streamFuelSizeEnd;
+        out.streamFuelAnimLoopTime = table->flameVar_streamFuelAnimLoopTime;
+        out.streamFlameLength = table->flameVar_streamFlameLength;
+        out.streamFlameNumSegments = table->flameVar_streamFlameNumSegments;
+        out.streamFlameSizeStart = table->flameVar_streamFlameSizeStart;
+        out.streamFlameSizeEnd = table->flameVar_streamFlameSizeEnd;
+        out.streamFlameAnimLoopTime = table->flameVar_streamFlameAnimLoopTime;
+        out.collisionSpeedScale = table->flameVar_collisionSpeedScale;
+        out.collisionVolumeScale = table->flameVar_collisionVolumeScale;
     };
     data.viewModelNames.reserve(std::size(weapon->gunXModel));
     data.worldModelNames.reserve(std::size(weapon->worldModel));
@@ -1791,6 +2083,8 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
         ? weapon->reticleCenter->info.name : "";
     data.reticleSideMaterialName = weapon->reticleSide && weapon->reticleSide->info.name
         ? weapon->reticleSide->info.name : "";
+    copyFlameTable(weapon->flameTableFirstPersonPtr, data.flameTableFirstPerson);
+    copyFlameTable(weapon->flameTableThirdPersonPtr, data.flameTableThirdPerson);
     data.animationNames.assign(std::begin(weapon->szXAnims), std::end(weapon->szXAnims));
     data.locationDamageMultipliers.assign(std::begin(weapon->locationDamageMultipliers),
         std::end(weapon->locationDamageMultipliers));
@@ -1802,9 +2096,27 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
     data.sharedAmmoCap = weapon->iSharedAmmoCap;
     data.shotCount = weapon->shotCount;
     data.damage = weapon->damage;
+    data.unlimitedAmmo = weapon->unlimitedAmmo != 0;
     data.playerDamage = weapon->playerDamage;
     data.meleeDamage = weapon->iMeleeDamage;
     data.damageType = weapon->iDamageType;
+    // The T4 field table and retail pel1a definition encode these two
+    // four-byte fields as floats (the authentic value 300.0 is 0x43960000),
+    // although the legacy OAT C++ WeaponDef declares them as int. Decode at
+    // the T4 boundary so gameplay receives milliseconds rather than the
+    // float's integer bit pattern.
+    auto decodeDamageTime = [](int raw) -> int
+    {
+        if (raw >= 0 && raw <= 60000) return raw;
+        float authored = 0.0f;
+        static_assert(sizeof(authored) == sizeof(raw));
+        std::memcpy(&authored, &raw, sizeof(authored));
+        if (std::isfinite(authored) && authored >= 0.0f && authored <= 60000.0f)
+            return static_cast<int>(std::lround(authored));
+        return raw;
+    };
+    data.damageDuration = decodeDamageTime(weapon->damageDuration);
+    data.damageInterval = decodeDamageTime(weapon->damageInterval);
     data.fireDelay = weapon->iFireDelay;
     data.meleeDelay = weapon->iMeleeDelay;
     data.meleeChargeDelay = weapon->meleeChargeDelay;
@@ -1880,6 +2192,21 @@ bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &da
     return true;
 }
 
+bool DB_T4OatWeaponHasUnlimitedAmmo(const char *name)
+{
+    const T4::WeaponDef *weapon = name && *name ? DB_T4OatFindWeapon(name) : nullptr;
+    return weapon && weapon->unlimitedAmmo != 0;
+}
+
+uint8_t DB_T4OatFindPrimaryLightForBox(const float *boxMidPoint, const float *boxHalfSize)
+{
+    return FindT4PrimaryLightForShape(boxMidPoint, boxHalfSize, 0.0f, false);
+}
+
+uint8_t DB_T4OatFindPrimaryLightForSphere(const float *origin, const float radius)
+{
+    return FindT4PrimaryLightForShape(origin, nullptr, radius, true);
+}
 
 
 T4OatPrimaryLightStatus DB_T4OatGetPrimaryLight(const uint32_t index, T4OatPrimaryLight &light,
@@ -1887,33 +2214,11 @@ T4OatPrimaryLightStatus DB_T4OatGetPrimaryLight(const uint32_t index, T4OatPrima
 {
     light = {};
     if (primaryLightCount) *primaryLightCount = 0;
-    if (!DB_IsT4CoopSession() || !ActiveT4Zone())
-        return T4OatPrimaryLightStatus::NOT_FOUND;
-
-    const Zone *zone = ActiveT4Zone().get();
-    const T4::ComWorld *fallback = nullptr;
-    const T4::ComWorld *matchingWorld = nullptr;
-    bool ambiguousMatch = false;
-    for (const auto *assetInfo : zone->m_pools.PoolAssets<T4::AssetComWorld>())
-    {
-        const T4::ComWorld *world = assetInfo ? assetInfo->Asset() : nullptr;
-        if (!world) continue;
-        if (!fallback) fallback = world;
-
-        const std::string &mapName = s_mapSession.mapName;
-        const bool assetNameMatches = !mapName.empty() && !I_stricmp(assetInfo->m_name.c_str(), mapName.c_str());
-        const bool worldNameMatches = !mapName.empty() && world->name && !I_stricmp(world->name, mapName.c_str());
-        if (assetNameMatches || worldNameMatches)
-        {
-            if (matchingWorld && matchingWorld != world) ambiguousMatch = true;
-            matchingWorld = world;
-        }
-    }
-
-    const T4::ComWorld *world = matchingWorld ? matchingWorld : fallback;
+    const T4ComWorldSelection selection = FindActiveT4ComWorld();
+    const T4::ComWorld *world = selection.world;
     if (!world)
         return T4OatPrimaryLightStatus::NOT_FOUND;
-    if (ambiguousMatch || world->primaryLightCount > 255
+    if (selection.ambiguous || world->primaryLightCount > UINT8_MAX
         || (world->primaryLightCount && !world->primaryLights))
         return T4OatPrimaryLightStatus::INVALID;
     if (primaryLightCount) *primaryLightCount = world->primaryLightCount;
@@ -2548,7 +2853,10 @@ bool DB_T4OatReadEffectPlacements(std::vector<T4OatEffectPlacement> &placements,
     std::unordered_map<std::string, std::string> aliases;
     for (std::sregex_iterator i(mapping.begin(), mapping.end(), aliasPattern), end; i != end; ++i)
         aliases[Lowercase((*i)[1].str())] = (*i)[2].str();
-    const std::regex beginPattern(R"fx(create(Loop|Oneshot)Effect\s*\(\s*"([^"]+)"\s*\))fx", std::regex::icase);
+    const std::regex beginPattern(R"fx(create(LoopEffect|OneshotEffect|Exploder)\s*\(\s*"([^"]+)"\s*\))fx", std::regex::icase);
+    const std::regex exploderPattern(R"fx(ent\.v\s*\[\s*"exploder"\s*\]\s*=\s*([0-9]+)\s*;)fx", std::regex::icase);
+    std::unordered_map<std::string, int> exploderIds;
+    bool isExploder = false;
     const std::regex vecPattern(R"fx(ent\.v\s*\[\s*"(origin|angles)"\s*\]\s*=\s*\(\s*([^,]+),\s*([^,]+),\s*([^\)]+)\))fx", std::regex::icase);
     const std::regex delayPattern(R"fx(ent\.v\s*\[\s*"delay"\s*\]\s*=\s*([^;]+))fx", std::regex::icase);
     std::istringstream lines(script);
@@ -2558,7 +2866,8 @@ bool DB_T4OatReadEffectPlacements(std::vector<T4OatEffectPlacement> &placements,
     auto finish = [&]() -> bool
     {
         if (!active) return true;
-        if (!hasOrigin || !hasAngles || !hasDelay) { error = "incomplete CreateFX placement"; return false; }
+        if (isExploder && (!current.exploderId || current.assetName.empty())) return true;
+        if (!hasOrigin || !hasAngles || (!hasDelay && !isExploder)) { error = "incomplete CreateFX placement"; return false; }
         placements.push_back(current);
         return true;
     };
@@ -2569,11 +2878,17 @@ bool DB_T4OatReadEffectPlacements(std::vector<T4OatEffectPlacement> &placements,
         {
             if (!finish()) { placements.clear(); return false; }
             const auto alias = aliases.find(Lowercase(match[2].str()));
-            if (alias == aliases.end()) { error = "missing effect alias: " + match[2].str(); placements.clear(); return false; }
+            isExploder = Lowercase(match[1].str()) == "exploder";
+            if (alias == aliases.end() && !isExploder) { error = "missing effect alias: " + match[2].str(); placements.clear(); return false; }
             current = {};
-            current.loop = Lowercase(match[1].str()) == "loop";
-            current.assetName = alias->second;
+            current.loop = Lowercase(match[1].str()) == "loopeffect";
+            if (alias != aliases.end()) current.assetName = alias->second;
             active = true; hasOrigin = hasAngles = hasDelay = false;
+        }
+        else if (active && isExploder && std::regex_search(line, match, exploderPattern))
+        {
+            current.exploderId = exploderIds.try_emplace(match[1].str(),
+                static_cast<int>(exploderIds.size()) + 1).first->second;
         }
         else if (active && std::regex_search(line, match, vecPattern))
         {
@@ -3097,7 +3412,8 @@ void DB_SelectIW3GameplaySession(const std::string &mapName, bool campaign, cons
 {
     s_mapSession = {};
     s_mapSession.active = true;
-    s_mapSession.worldProvider = MapWorldProvider::IW3;
+    const bool iw2Toujane = !campaign && I_stricmp(mapName.c_str(), "mp_toujane") == 0;
+    s_mapSession.worldProvider = iw2Toujane ? MapWorldProvider::IW2 : MapWorldProvider::IW3;
     s_mapSession.gameplayProvider = MapGameplayProvider::IW3;
     s_mapSession.ruleSet = campaign ? MapRuleSet::IW3Campaign : MapRuleSet::IW3Multiplayer;
     s_mapSession.scriptDialect = campaign ? MapScriptDialect::IW3Campaign : MapScriptDialect::IW3Multiplayer;
@@ -3114,7 +3430,10 @@ void DB_SelectIW3GameplaySession(const std::string &mapName, bool campaign, cons
         | ((campaign || humanActorScenario) ? MAP_INIT_NAVIGATION : MAP_INIT_NONE)
         | (campaign ? MAP_INIT_CAMPAIGN_STATE : MAP_INIT_NONE);
     s_mapSession.contentProfile = campaign ? "iw3_campaign"
+        : iw2Toujane ? "iw2_toujane_iw3_multiplayer"
         : humanActorScenario ? "iw3_multiplayer_human_actors" : "iw3_multiplayer";
+    if (iw2Toujane)
+        s_mapSession.gameplayAssetZone = "mp_crash";
     s_mapSession.mapName = Lowercase(mapName);
     s_mapSession.savedGameplayGametype = savedGametype;
 }
@@ -3127,7 +3446,7 @@ bool DB_T4OatSelectIW3GameplaySession(const std::string &mapName, const std::str
     if (mapName.empty() || !s_activeWorldView.world || !mapView || !mapView->clipMap || !mapView->mapEnts
         || !mapView->mapEnts->entityString || mapView->mapEnts->numEntityChars <= 0)
     {
-        error = "a T4 GfxWorld, clipMap, and MapEnts entity string must be loaded before selecting CoD4 gameplay";
+        error = "a T4 GfxWorld, clipMap, and MapEnts entity string must be loaded before selecting IW4 gameplay";
         return false;
     }
     if (s_mapSession.active && s_mapSession.worldProvider == MapWorldProvider::T4
@@ -3158,7 +3477,46 @@ bool DB_T4OatSelectIW3GameplaySession(const std::string &mapName, const std::str
     return true;
 }
 
-bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error)
+bool DB_IW4OatSelectIW3GameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error)
+{
+    error.clear();
+    const IW4OatMapView *mapView = DB_IW4OatGetMapView();
+    const bool campaign = DB_IsIW4CampaignMap(mapName.c_str());
+    if (mapName.empty() || !mapView || !mapView->world || !mapView->clipMap || !mapView->mapEnts
+        || !mapView->entityStringSize || (campaign ? mapView->iw4CampaignEntityText.empty() : mapView->iw3TdmEntityText.empty()))
+    {
+        error = "an IW4MS GfxWorld, clipMap, and MapEnts entity string must be loaded before selecting IW4 gameplay";
+        return false;
+    }
+    if (s_mapSession.active && s_mapSession.worldProvider == MapWorldProvider::IW4
+        && s_mapSession.mapName != Lowercase(mapName))
+    {
+        error = "end the active IW4 map session before selecting a different IW4 map";
+        return false;
+    }
+
+    const bool enteringIW4 = !s_mapSession.active || s_mapSession.worldProvider != MapWorldProvider::IW4;
+    s_mapSession.active = true;
+    s_mapSession.worldProvider = MapWorldProvider::IW4;
+    s_mapSession.gameplayProvider = MapGameplayProvider::IW3;
+    s_mapSession.ruleSet = campaign ? MapRuleSet::IW4Campaign : MapRuleSet::IW3Multiplayer;
+    s_mapSession.scriptDialect = campaign ? MapScriptDialect::IW4Campaign : MapScriptDialect::IW3Multiplayer;
+    s_mapSession.wireProfile = campaign ? MapWireProfile::ExtendedEntityIds : MapWireProfile::StockIW3;
+    s_mapSession.gameplayCapabilities = (campaign ? MAP_CAPABILITY_CAMPAIGN | MAP_CAPABILITY_HUMAN_ACTORS : MAP_CAPABILITY_MULTIPLAYER)
+        | MAP_CAPABILITY_VEHICLES | MAP_CAPABILITY_HELICOPTERS | MAP_CAPABILITY_TURRETS;
+    s_mapSession.requiredInitializationResources = MAP_INIT_WORLD_ASSETS | MAP_INIT_GAMEPLAY_ASSETS
+        | MAP_INIT_MAP_SCRIPTS | MAP_INIT_ANIMATION | MAP_INIT_NAVIGATION;
+    if (campaign)
+        s_mapSession.requiredInitializationResources |= MAP_INIT_CAMPAIGN_STATE;
+    s_mapSession.contentProfile = campaign ? "iw4ms_campaign" : "iw4ms_world_iw3_multiplayer";
+    s_mapSession.mapName = Lowercase(mapName);
+    s_mapSession.gameplayAssetZone = campaign ? "" : "mp_crash";
+    if (enteringIW4 || s_mapSession.savedGameplayGametype.empty())
+        s_mapSession.savedGameplayGametype = savedGametype;
+    return true;
+}
+
+bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::string &savedGametype, bool campaignMap, std::string &error)
 {
     error.clear();
     const bool enteringT4 = !s_mapSession.active || s_mapSession.worldProvider != MapWorldProvider::T4;
@@ -3179,16 +3537,19 @@ bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::st
     s_mapSession.active = true;
     s_mapSession.worldProvider = MapWorldProvider::T4;
     s_mapSession.gameplayProvider = MapGameplayProvider::T4Coop;
-    s_mapSession.ruleSet = MapRuleSet::T4Zombies;
+    s_mapSession.ruleSet = campaignMap ? MapRuleSet::T4Campaign : MapRuleSet::T4Zombies;
     s_mapSession.scriptDialect = MapScriptDialect::T4Coop;
     // T4 Zombies can allocate persistent actor entities above IW3's 10-bit
     // stock entity range. Use the explicit 12-bit session profile so actor
     // references remain intact in snapshots.
     s_mapSession.wireProfile = MapWireProfile::ExtendedEntityIds;
-    s_mapSession.gameplayCapabilities = MAP_CAPABILITY_ZOMBIE_ACTORS;
+    s_mapSession.gameplayCapabilities = campaignMap
+        ? MAP_CAPABILITY_CAMPAIGN | MAP_CAPABILITY_HUMAN_ACTORS
+        : MAP_CAPABILITY_ZOMBIE_ACTORS;
     s_mapSession.requiredInitializationResources = MAP_INIT_WORLD_ASSETS | MAP_INIT_MAP_SCRIPTS
-        | MAP_INIT_ANIMATION | MAP_INIT_NAVIGATION;
-    s_mapSession.contentProfile = "t4_zombies";
+        | MAP_INIT_ANIMATION | MAP_INIT_NAVIGATION
+        | (campaignMap ? MAP_INIT_CAMPAIGN_STATE : MAP_INIT_NONE);
+    s_mapSession.contentProfile = campaignMap ? "t4_campaign" : "t4_zombies";
     s_mapSession.mapName = Lowercase(mapName);
 #ifdef KISAK_SP
     // The SP game owns Nacht gameplay; this baseline zone supplies compatible
@@ -3238,6 +3599,34 @@ bool DB_IsT4WorldSession(const char *mapName)
     return s_mapSession.mapName == Lowercase(MapTokenFromAssetName(mapName));
 }
 
+bool DB_IsIW2WorldSession(const char *mapName)
+{
+    if (!s_mapSession.active || s_mapSession.worldProvider != MapWorldProvider::IW2)
+        return false;
+    if (!mapName || !mapName[0])
+        return true;
+    return s_mapSession.mapName == Lowercase(MapTokenFromAssetName(mapName));
+}
+
+bool DB_IsIW4CampaignMap(const char *mapName)
+{
+    return mapName && !I_stricmp(mapName, "roadkill");
+}
+
+bool DB_IsIW4CampaignSession(const char *mapName)
+{
+    return DB_IsIW4WorldSession(mapName) && s_mapSession.ruleSet == MapRuleSet::IW4Campaign;
+}
+
+bool DB_IsIW4WorldSession(const char *mapName)
+{
+    if (!s_mapSession.active || s_mapSession.worldProvider != MapWorldProvider::IW4)
+        return false;
+    if (!mapName || !mapName[0])
+        return true;
+    return s_mapSession.mapName == Lowercase(MapTokenFromAssetName(mapName));
+}
+
 bool DB_IsT4WorldWithIW3Gameplay(const char *mapName)
 {
     return DB_IsT4WorldSession(mapName) && s_mapSession.gameplayProvider == MapGameplayProvider::IW3;
@@ -3248,6 +3637,11 @@ bool DB_IsT4CoopSession(const char *mapName)
     return DB_IsT4WorldSession(mapName) && s_mapSession.gameplayProvider == MapGameplayProvider::T4Coop;
 }
 
+bool DB_IsT4CampaignSession(const char *mapName)
+{
+    return DB_IsT4CoopSession(mapName) && s_mapSession.ruleSet == MapRuleSet::T4Campaign;
+}
+
 void DB_ClearMapSessionDescriptor()
 {
     s_mapSession = {};
@@ -3255,6 +3649,7 @@ void DB_ClearMapSessionDescriptor()
 
 void DB_T4OatShutdown()
 {
+    DB_IW4OatShutdown();
     DB_ClearMapSessionDescriptor();
     s_activeWorldView = {};
     s_activeMapProviderView = {};

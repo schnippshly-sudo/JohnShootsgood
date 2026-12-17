@@ -319,7 +319,7 @@ struct MaterialPixelShaderProgram // sizeof=0xC
     IDirect3DPixelShader9 *ps;
     GfxPixelShaderLoadDef loadDef;
 };
-static_assert(sizeof(MaterialPixelShaderProgram) == 12);
+static_assert(sizeof(MaterialPixelShaderProgram) == (sizeof(void *) == 8 ? 24 : 12));
 
 struct MaterialPixelShader // sizeof=0x10
 {                                       // ...
@@ -356,6 +356,11 @@ struct MaterialPass // sizeof=0x14
     uint8_t customSamplerFlags;
     MaterialShaderArgument *args;
 };
+static_assert(sizeof(MaterialPass) == (sizeof(void *) == 8 ? 0x28 : 0x14));
+static_assert(offsetof(MaterialPass, vertexDecl) == 0);
+static_assert(offsetof(MaterialPass, vertexShader) == sizeof(void *));
+static_assert(offsetof(MaterialPass, pixelShader) == sizeof(void *) * 2);
+static_assert(offsetof(MaterialPass, args) == (sizeof(void *) == 8 ? 0x20 : 0x10));
 
 struct MaterialTechnique // sizeof=0x1C
 {
@@ -364,6 +369,11 @@ struct MaterialTechnique // sizeof=0x1C
     uint16_t passCount;
     MaterialPass passArray[1];
 };
+static_assert(sizeof(MaterialTechnique) == (sizeof(void *) == 8 ? 0x38 : 0x1C));
+static_assert(offsetof(MaterialTechnique, name) == 0);
+static_assert(offsetof(MaterialTechnique, flags) == (sizeof(void *) == 8 ? 8 : 4));
+static_assert(offsetof(MaterialTechnique, passCount) == (sizeof(void *) == 8 ? 10 : 6));
+static_assert(offsetof(MaterialTechnique, passArray) == (sizeof(void *) == 8 ? 16 : 8));
 struct WaterWritable // sizeof=0x4
 {                                       // ...
     float floatTime;
@@ -510,7 +520,7 @@ struct MaterialTechniqueSet // sizeof=0x94
     MaterialTechniqueSet *remappedTechniqueSet;
     MaterialTechnique *techniques[TECHNIQUE_COUNT];
 };
-static_assert(sizeof(MaterialTechniqueSet) == 148);
+static_assert(sizeof(MaterialTechniqueSet) == (sizeof(void *) == 8 ? 296 : 148));
 
 struct Material // sizeof=0x50
 {                                       // ...
@@ -553,9 +563,9 @@ struct Material // sizeof=0x50
 // surfaceFlags lands at offset 80 (right after stateBitsTable@76), editorUsage@84,
 // editorLocale@88; sizeof rounds to 96 because GfxDrawSurf (in MaterialInfo) forces
 // 8-byte alignment. The pad is harmless — the fields are read/written by name.
-static_assert(sizeof(Material) == 96);
+static_assert(sizeof(Material) == (sizeof(void *) == 8 ? 120 : 96));
 #else
-static_assert(sizeof(Material) == 80);
+static_assert(sizeof(Material) == (sizeof(void *) == 8 ? 104 : 80));
 #endif
 
 struct MaterialMemory // sizeof=0x8

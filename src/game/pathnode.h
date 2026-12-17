@@ -184,12 +184,15 @@ struct pathnode_transient_t // sizeof=0x1C
     float costFactor;
 };
 
-struct pathnode_t // sizeof=0x80 (SP/MP Same)
+struct pathnode_t // MP native layout: x86 0x80, x64 0xA0
 {
     pathnode_constant_t constant;
     pathnode_dynamic_t dynamic;
     pathnode_transient_t transient;
 };
+#if defined(KISAK_MP)
+static_assert(sizeof(pathnode_t) == (sizeof(void *) == 8 ? 0xA0 : 0x80));
+#endif
 
 // Available to both the SP runtime and unified MP campaign actor runtime.
 void __cdecl TurretNode_GetAngles(const pathnode_t *node, float *angleMin, float *angleMax);
@@ -207,7 +210,7 @@ struct pathnode_tree_nodes_t // sizeof=0x8
     int nodeCount;
     uint16_t *nodes;
 };
-static_assert(sizeof(pathnode_tree_nodes_t) == 8);
+static_assert(sizeof(pathnode_tree_nodes_t) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
 struct pathnode_tree_t;
 union pathnode_tree_info_t // sizeof=0x8
@@ -215,6 +218,7 @@ union pathnode_tree_info_t // sizeof=0x8
     pathnode_tree_t *child[2];
     pathnode_tree_nodes_t s;
 };
+static_assert(sizeof(pathnode_tree_info_t) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
 struct pathnode_tree_t // sizeof=0x10
 {
@@ -222,7 +226,8 @@ struct pathnode_tree_t // sizeof=0x10
     float dist;
     pathnode_tree_info_t u;
 };
-struct PathData // sizeof=0x28
+static_assert(sizeof(pathnode_tree_t) == (sizeof(void *) == 8 ? 0x18 : 0x10));
+struct PathData // x86 sizeof=0x28; x64 grows with native pointers
 {                                       // ...
     PathData()
     {
@@ -239,6 +244,7 @@ struct PathData // sizeof=0x28
     int nodeTreeCount;
     pathnode_tree_t *nodeTree;
 };
+static_assert(sizeof(PathData) == (sizeof(void *) == 8 ? 0x50 : 0x28));
 
 
 #ifdef KISAK_SP

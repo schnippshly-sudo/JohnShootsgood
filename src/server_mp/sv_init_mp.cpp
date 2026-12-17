@@ -7,10 +7,12 @@
 #include <unified/unified_runtime_internal.h>
 #endif
 #include "server_mp.h"
+#include "checkpoint_probe_mp.h"
 #include <qcommon/qcommon.h>
 #include <server/sv_game.h>
 #include <database/database.h>
 #include <database/db_t4_collision.h>
+#include <database/db_iw4_collision.h>
 #include <database/db_t4_oat_adapter.h>
 #include <game_mp/g_public_mp.h>
 #include <game_mp/iw3_campaign_coop.h>
@@ -26,6 +28,42 @@
 #include <stringed/stringed_hooks.h>
 #include <client/client.h>
 #include <universal/profile.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_gameplay_session.h>
+#include <gfx_d3d/t5_gameplay_world.h>
+#include <gfx_d3d/t5_native_draw.h>
+#include "t5_local_visibility.h"
+#include <atomic>
+#endif
+
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+namespace { std::atomic<bool> t5LocalVisibility{false}; }
+
+bool SV_T5LocalVisibilityActive() { return t5LocalVisibility.load(); }
+
+bool SV_T5ConfigureLocalVisibility(std::string &error)
+{
+    if(!T5GameplaySession::Active()) { error="No native T5 world is bound"; return false; }
+    if(!Dvar_GetBool("jsg_t5_local_visibility"))
+    { error="Set jsg_t5_local_visibility 1 to opt into local visibility"; return false; }
+    if(!UnifiedRuntime_IsLocalDevelopmentSession() || !com_dedicated || com_dedicated->current.integer)
+    { error="T5 local visibility requires a non-dedicated local development session"; return false; }
+    if(!sv_maxclients || sv_maxclients->current.integer<1 || sv_maxclients->current.integer>2 ||
+       sv_maxclients->latched.integer!=sv_maxclients->current.integer)
+    { error="T5 local visibility requires one local client and at most one server test client"; return false; }
+    if(svs.clients && svs.clients[0].header.state>=CS_CONNECTED &&
+       svs.clients[0].header.netchan.remoteAddress.type!=NA_LOOPBACK)
+    { error="T5 local visibility cannot retain a non-loopback client"; return false; }
+    if(svs.clients && sv_maxclients->current.integer==2 && svs.clients[1].header.state>=CS_CONNECTED &&
+       (!svs.clients[1].bIsTestClient || svs.clients[1].header.netchan.remoteAddress.type!=NA_BOT))
+    { error="T5 local visibility cannot retain a second human client"; return false; }
+    t5LocalVisibility.store(true);
+    error.clear();
+    return true;
+}
+
+void SV_T5ClearLocalVisibility() { t5LocalVisibility.store(false); }
+#endif
 
 
 //Line 53332:  0006 : 00cf4d5c       int sv_serverId_value    834a4d5c     sv_init_mp.obj
@@ -57,6 +95,25 @@ namespace
 {
     char s_iw3CampaignCoopRestoreGametype[64]{};
     bool s_iw3CampaignCoopRestoreGametypeValid = false;
+
+    bool SV_IsCampaignXModelAvailable(const char *modelName, const char *const *requiredBones, size_t requiredBoneCount)
+    {
+        if (DB_IsXAssetDefault(ASSET_TYPE_XMODEL, modelName))
+            return false;
+
+        const XModel *model = DB_FindXAssetHeader(ASSET_TYPE_XMODEL, modelName).model;
+        if (!model || model->bad)
+            return false;
+
+        for (size_t i = 0; i < requiredBoneCount; ++i)
+        {
+            const uint16_t boneName = SL_FindString(requiredBones[i]);
+            unsigned __int8 boneIndex = 0;
+            if (!boneName || !XModelGetBoneIndex(model, boneName, 0, &boneIndex))
+                return false;
+        }
+        return true;
+    }
 }
 
 const char *SV_GetIW3CampaignCoopRestoreGametype()
@@ -78,7 +135,7 @@ void __cdecl SV_SetConfigstring(int index, const char *val)
     int i; // [esp+45Ch] [ebp-8h]
     char cmd; // [esp+463h] [ebp-1h]
 
-    if ((uint32_t)index >= 0x98A)
+    if ((uint32_t)index >= MAX_CONFIGSTRINGS)
         Com_Error(ERR_DROP, "SV_SetConfigstring: bad index %i", index);
 
     if (index == CS_SYSTEMINFO && val && sv_iw3CampaignProtocolVerbose
@@ -259,7 +316,7 @@ void __cdecl SV_CreateBaseline()
         if (svent->r.linked && !(iw3Campaign && (svent->r.svFlags & 1u)))
         {
             svent->s.number = entnum;
-            memcpy(&sv.svEntities[entnum].baseline, svent, 0xF4u);
+            memcpy(&sv.svEntities[entnum].baseline, svent, sizeof(entityState_s));
             sv.svEntities[entnum].baseline.r.svFlags = svent->r.svFlags;
             sv.svEntities[entnum].baseline.r.clientMask[0] = svent->r.clientMask[0];
             sv.svEntities[entnum].baseline.r.clientMask[1] = svent->r.clientMask[1];
@@ -315,7 +372,7 @@ void __cdecl SV_ClearServer()
 {
     int i; // [esp+0h] [ebp-4h]
 
-    for (i = 0; i < 2442; ++i)
+    for (i = 0; i < MAX_CONFIGSTRINGS; ++i)
     {
         if (sv.configstrings[i])
             SL_RemoveRefToString(sv.configstrings[i]);
@@ -435,12 +492,23 @@ void __cdecl SV_SpawnServer(char *mapname)
     int i; // [esp+BCh] [ebp-Ch]
     bool mapIsPreloaded; // [esp+C3h] [ebp-5h]
     bool t4WorldSession;
-    bool endingT4WorldSession;
+    bool iw4WorldSession;
+    bool externalWorldSession;
     const char *p; // [esp+C4h] [ebp-4h]
 
     Com_SyncThreads();
     Sys_BeginLoadThreadPriorities();
     t4WorldSession = DB_IsT4WorldSession(mapname);
+    iw4WorldSession = DB_IsIW4WorldSession(mapname);
+    externalWorldSession = t4WorldSession || iw4WorldSession;
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    T5GameplaySession::Descriptor t5Profile;
+    std::string t5Error;
+    const bool t5WorldSession=T5GameplaySession::Describe(mapname,t5Profile,t5Error);
+    if(t5WorldSession && !IsFastFileLoad())
+        Com_Error(ERR_DROP,"Native T5 sessions require fastfile loading");
+    externalWorldSession=externalWorldSession || t5WorldSession;
+#endif
     const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(mapname);
     if (iw3CampaignCoop)
     {
@@ -461,41 +529,52 @@ void __cdecl SV_SpawnServer(char *mapname)
     }
     else if (s_iw3CampaignCoopRestoreGametypeValid)
     {
-        if (sv_gametype)
-            Dvar_SetString((dvar_s *)sv_gametype, s_iw3CampaignCoopRestoreGametype);
-        Com_Printf(CON_CHANNEL_SYSTEM,
-            "Leaving CoD4 campaign co-op; restoring IW3 game mode '%s'.\n",
-            s_iw3CampaignCoopRestoreGametype);
+        if (!iw4WorldSession)
+        {
+            if (sv_gametype)
+                Dvar_SetString((dvar_s *)sv_gametype, s_iw3CampaignCoopRestoreGametype);
+            Com_Printf(CON_CHANNEL_SYSTEM,
+                "Leaving CoD4 campaign co-op; restoring IW3 game mode '%s'.\n",
+                s_iw3CampaignCoopRestoreGametype);
+        }
         s_iw3CampaignCoopRestoreGametype[0] = '\0';
         s_iw3CampaignCoopRestoreGametypeValid = false;
     }
-    const char *mapGameDirectory = t4WorldSession ? "" : iw3CampaignCoop ? "mods/iw3_campaign_coop" : "mods/iw3_bot_warfare_kisak";
+    const bool t4CoopSession = DB_IsT4CoopSession(mapname);
+    const bool iw4Campaign = DB_IsIW4CampaignSession(mapname);
+    const char *mapGameDirectory = (t4CoopSession || iw4Campaign
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        || t5WorldSession
+#endif
+        ) ? "" : iw3CampaignCoop ? "mods/iw3_campaign_coop" : "mods/iw3_bot_warfare_kisak";
+    const char *botProvider = iw4Campaign ? "IW4 campaign" : t4CoopSession ? "T4SP" : iw3CampaignCoop ? "IW3 campaign" : "IW3";
     if (I_stricmp(fs_gameDirVar->current.string, mapGameDirectory))
     {
         Dvar_SetString((dvar_s *)fs_gameDirVar, (char *)mapGameDirectory);
         Com_Printf(CON_CHANNEL_SYSTEM,
             "Selecting %s bot mod directory for MP map %s (fs_game='%s').\n",
-            t4WorldSession ? "T4SP" : iw3CampaignCoop ? "IW3 campaign" : "IW3", mapname,
+            botProvider, mapname,
             mapGameDirectory[0] ? mapGameDirectory : "(base game)");
     }
     else
     {
         Com_Printf(CON_CHANNEL_SYSTEM,
             "MP map %s already uses the %s bot mod directory (fs_game='%s').\n",
-            mapname, t4WorldSession ? "T4SP" : iw3CampaignCoop ? "IW3 campaign" : "IW3",
+            mapname, botProvider,
             mapGameDirectory[0] ? mapGameDirectory : "(base game)");
     }
-    endingT4WorldSession = DB_IsT4WorldSession() && !t4WorldSession;
-    if (endingT4WorldSession)
+    const bool previousIW4WorldSession = DB_IsIW4WorldSession();
+    const bool endingExternalWorldSession = (DB_IsT4WorldSession() || previousIW4WorldSession) && !externalWorldSession;
+    if (endingExternalWorldSession)
     {
         const std::string savedGametype = DB_GetMapSessionDescriptor().savedGameplayGametype;
         if (!savedGametype.empty())
             Dvar_SetStringByName("g_gametype", savedGametype.c_str());
         Com_Printf(CON_CHANNEL_SYSTEM,
-            "Leaving T4 world session; restoring the previous IW3 gametype '%s'.\n",
-            savedGametype.empty() ? "(current)" : savedGametype.c_str());
+            "Leaving %s world session; restoring the previous IW3 gametype '%s'.\n",
+            previousIW4WorldSession ? "IW4" : "T4", savedGametype.empty() ? "(current)" : savedGametype.c_str());
     }
-    if (!t4WorldSession)
+    if (!externalWorldSession)
     {
         const std::string sessionGametype = iw3CampaignCoop && s_iw3CampaignCoopRestoreGametypeValid
             ? s_iw3CampaignCoopRestoreGametype
@@ -511,20 +590,26 @@ void __cdecl SV_SpawnServer(char *mapname)
             DB_GetMapSessionDescriptor().requiredInitializationResources);
     }
     mapIsPreloaded = 0;
-    if (IsFastFileLoad() && !com_dedicated->current.integer && !t4WorldSession)
+    if (IsFastFileLoad() && !com_dedicated->current.integer && !externalWorldSession)
     {
         DB_ResetZoneSize(0);
         // Retail IW3 campaign maps ship without the MP loading-screen zone.
         if (!iw3CampaignCoop)
         {
-            Com_sprintf(zoneName, 0x40u, "%s_load", mapname);
-            zoneInfo.name = zoneName;
-            zoneInfo.allocFlags = DB_ZONE_LOAD;
-            zoneInfo.freeFlags = DB_ZONE_LOAD | DB_ZONE_DEV;
-            DB_LoadXAssets(&zoneInfo, 1, 0);
+            std::string loadZoneBase = mapname;
+            if (DB_IsIW2WorldSession(mapname))
+                loadZoneBase = DB_GetMapSessionDescriptor().gameplayAssetZone;
+            if (!loadZoneBase.empty())
+            {
+                Com_sprintf(zoneName, 0x40u, "%s_load", loadZoneBase.c_str());
+                zoneInfo.name = zoneName;
+                zoneInfo.allocFlags = DB_ZONE_LOAD;
+                zoneInfo.freeFlags = DB_ZONE_LOAD | DB_ZONE_DEV;
+                DB_LoadXAssets(&zoneInfo, 1, 0);
+            }
         }
     }
-    if (!DB_IsT4CoopSession(mapname) && !iw3CampaignCoop)
+    if (!t4CoopSession && !iw3CampaignCoop && !iw4Campaign)
     {
         Scr_ParseGameTypeList();
         SV_SetGametype();
@@ -536,10 +621,10 @@ void __cdecl SV_SpawnServer(char *mapname)
             mapname);
     }
 
-    if (!mapIsPreloaded && !t4WorldSession)
+    if (!mapIsPreloaded && !externalWorldSession)
         CL_InitLoad(mapname, sv_gametype->current.string);
 
-    if (IsFastFileLoad() && !mapIsPreloaded && !t4WorldSession)
+    if (IsFastFileLoad() && !mapIsPreloaded && !externalWorldSession)
     {
         DB_SyncXAssets();
         DB_UpdateDebugZone();
@@ -590,6 +675,20 @@ void __cdecl SV_SpawnServer(char *mapname)
         }
 
         SV_ShutdownGameProgs();
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        if (T5GameplaySession::Active())
+        {
+            R_SyncRenderThread();
+            R_T5ReleaseGameplay();
+            SV_T5ClearLocalVisibility();
+            T5GameplaySession::End();
+        }
+#endif
+        // Deferred commands belong to the departing game state. They have
+        // not received reliable sequence numbers yet and must not be sent
+        // after the next map's full gamestate.
+        for (int clientNum = 0; clientNum < sv_maxclients->current.integer; ++clientNum)
+            SV_ClearDeferredServerCommands(&svs.clients[clientNum]);
         Com_Printf(CON_CHANNEL_SERVER, "------ Server Initialization ------\n");
         Com_Printf(CON_CHANNEL_SERVER, "Server: %s\n", mapname);
         SV_ClearServer();
@@ -605,14 +704,15 @@ void __cdecl SV_SpawnServer(char *mapname)
         }
         if (!mapIsPreloaded)
             Com_Restart();
-        if (endingT4WorldSession)
+        if (endingExternalWorldSession)
         {
             R_SyncRenderThread();
             R_T4Preview_Shutdown();
             DB_T4OatReleaseNativeCollision();
+            DB_IW4OatReleaseNativeCollision();
             DB_T4OatShutdown();
-            Com_Printf(CON_CHANNEL_SYSTEM,
-                "T4 map, collision, gameplay-view strings, and renderer preview released after server/client shutdown.\n");
+            Com_Printf(CON_CHANNEL_SYSTEM, "%s map, collision and renderer resources released after server/client shutdown.\n",
+                previousIW4WorldSession ? "IW4" : "T4");
         }
         if (com_sv_running->current.enabled)
             SV_ChangeMaxClients();
@@ -621,11 +721,38 @@ void __cdecl SV_SpawnServer(char *mapname)
     }
 
 
-    I_strncpyz(sv.gametype, (char *)sv_gametype->current.integer, 64);
+    I_strncpyz(sv.gametype, sv_gametype->current.string, 64);
 
     srand(Sys_MillisecondsRaw());
     sv.checksumFeed = Sys_Milliseconds() ^ (rand() ^ (rand() << 16));
     FS_Restart(0, sv.checksumFeed);
+
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(t5WorldSession)
+    {
+        T5GameplaySession::Descriptor profile;
+        if(!T5GameplaySession::Describe(mapname,profile,t5Error) ||
+           !sv_gametype || strcmp(sv_gametype->current.string,profile.gameType))
+            Com_Error(ERR_DROP,"T5 gameplay requires the war gametype");
+        if(!T5GameplaySession::Begin(mapname,t5Error))
+            Com_Error(ERR_DROP,"Native T5 world load failed: %s",t5Error.c_str());
+        if(!SV_T5ConfigureLocalVisibility(t5Error))
+        {
+            T5GameplaySession::End();
+            Com_Error(ERR_DROP,"T5 local session rejected for %s: %s",mapname,t5Error.c_str());
+        }
+        auto world=T5GameplaySession::Snapshot();
+        const bool ready=world && world->ValidateGameplayStartup(t5Error);
+        world.reset();
+        if(!ready)
+        {
+            SV_T5ClearLocalVisibility();
+            T5GameplaySession::End();
+            Com_Error(ERR_DROP,"T5 gameplay startup blocked for %s: %s",mapname,t5Error.c_str());
+        }
+        Com_Printf(CON_CHANNEL_SERVER,"Selected native T5 world %s with IW3 multiplayer rules.\n",mapname);
+    }
+#endif
 
     if (!IsFastFileLoad())
     {
@@ -649,63 +776,192 @@ void __cdecl SV_SpawnServer(char *mapname)
             // Cargo uses a retail SP Mark body not present in its own fastfile.
             // Keep that model support zone scoped to this campaign map.
             const bool cargoShip = !I_stricmp(mapname, "cargoship");
+            const bool blackout = !I_stricmp(mapname, "blackout");
+            const bool killhouse = !I_stricmp(mapname, "killhouse");
             const bool bogB = !I_stricmp(mapname, "bog_b");
             XZoneInfo commonCampaignZones[] = {
                 {"common", DB_ZONE_GAME, campaignReplaceFlags},
                 // CoD4's MP character assets are map dependencies rather than
                 // common_mp assets. Load a model-only support zone from the
                 // isolated campaign mod directory; the active world remains mapname.
-                {"iw3_campaign_mp_models", DB_ZONE_COMMON, DB_ZONE_GAME},
+                // The CoD4 common zone above is deliberately held in the
+                // game slot so it can override MP bootstrap assets. Do not
+                // free that slot while adding common-scope campaign support
+                // zones; it owns campaign weapon definitions used during
+                // authored entity spawning.
+                {"iw3_campaign_mp_models", DB_ZONE_COMMON, 0},
                 // CoD4 SP campaign-only actor bodies stay separate from MP's
                 // reusable human actor model support zone.
-                {"iw3_campaign_sp_actor_models", DB_ZONE_COMMON, DB_ZONE_GAME},
+                {"iw3_campaign_sp_actor_models", DB_ZONE_COMMON, 0},
+                // Village Assault's retail AI data references Russian Loyalist D,
+                // but its map fastfile omits that XModel; keep the authentic
+                // retail model available through the campaign map sequence.
+                {"iw3_campaign_sp_russian_loyalist_d", DB_ZONE_COMMON, 0},
                 // CoD4 campaign shellshock definitions are content dependencies;
                 // keep them out of ordinary MP startup.
-                {"iw3_campaign_mp_models_shocks", DB_ZONE_COMMON, DB_ZONE_GAME},
+                {"iw3_campaign_mp_models_shocks", DB_ZONE_COMMON, 0},
+                // The shared campaign/player trees reference CoD4 dog hit and
+                // knockdown reactions even on maps without dog entities.
+                {"iw3_campaign_dog_reactions", DB_ZONE_COMMON, 0},
+                // Campaign Bot Warfare uses the converted MP-rig compatibility
+                // character on maps without a mission-specific authored pool.
+                {"iw3_xmodel_compatibility", DB_ZONE_COMMON, 0},
             };
+            XZoneInfo campaignZones[ARRAY_COUNT(commonCampaignZones)]{};
+            uint32_t campaignZoneCount = 0;
+            campaignZones[campaignZoneCount++] = commonCampaignZones[0];
+            for (uint32_t i = 1; i < ARRAY_COUNT(commonCampaignZones); ++i)
+            {
+                if (!DB_IsXZoneLoaded(commonCampaignZones[i].name))
+                    campaignZones[campaignZoneCount++] = commonCampaignZones[i];
+            }
+            DB_LoadXAssets(campaignZones, campaignZoneCount, 0);
+            if (blackout)
+            {
+                // Blackout's converted authored character pool is map-local.
+                XZoneInfo sasCharacterZones[] = {
+                    {"iw3_blackout_char_sas_hugh", DB_ZONE_COMMON, 0},
+                    {"iw3_blackout_char_sas_mac", DB_ZONE_COMMON, 0},
+                    {"iw3_blackout_char_sas_peter", DB_ZONE_COMMON, 0},
+                    {"iw3_blackout_char_sas_todd", DB_ZONE_COMMON, 0},
+                    {"iw3_blackout_char_sas_zied", DB_ZONE_COMMON, 0},
+                    {"iw3_hands_sas_woodland", DB_ZONE_COMMON, 0},
+                    {"iw3_hands_sas_black_kit", DB_ZONE_COMMON, 0},
+                };
+                XZoneInfo missingSasCharacterZones[ARRAY_COUNT(sasCharacterZones)]{};
+                uint32_t sasCharacterZoneCount = 0;
+                for (const XZoneInfo &zone : sasCharacterZones)
+                {
+                    if (!DB_IsXZoneLoaded(zone.name))
+                        missingSasCharacterZones[sasCharacterZoneCount++] = zone;
+                }
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Loading %u Blackout SAS character and hand fastfiles.\n", sasCharacterZoneCount);
+                if (sasCharacterZoneCount)
+                    DB_LoadXAssets(missingSasCharacterZones, sasCharacterZoneCount, 0);
+            }
+            else if (killhouse)
+            {
+                // The retail MP Killhouse fastfile owns F.N.G.'s five SAS
+                // player XModels; load only their model supplement and the
+                // authored black-kit viewhands for this campaign map.
+                constexpr XZoneInfo killhouseCharacterZones[] = {
+                    {"iw3_killhouse_sas_player_models", DB_ZONE_COMMON, 0},
+                    {"iw3_hands_sas_black_kit", DB_ZONE_COMMON, 0},
+                };
+                XZoneInfo missingKillhouseCharacterZones[ARRAY_COUNT(killhouseCharacterZones)]{};
+                uint32_t killhouseCharacterZoneCount = 0;
+                for (const XZoneInfo &zone : killhouseCharacterZones)
+                {
+                    if (!DB_IsXZoneLoaded(zone.name))
+                        missingKillhouseCharacterZones[killhouseCharacterZoneCount++] = zone;
+                }
+                if (killhouseCharacterZoneCount)
+                    DB_LoadXAssets(missingKillhouseCharacterZones, killhouseCharacterZoneCount, 0);
+            }
+            else if (bogB)
+            {
+                // Bog B's randomized generic USMC player models are isolated
+                // from the shared campaign support zone and loaded only for
+                // the mission that uses them.
+                constexpr XZoneInfo bogBCharacterZones[] = {
+                    {"iw3_bog_b_usmc_players", DB_ZONE_COMMON, 0},
+                };
+                XZoneInfo missingBogBCharacterZones[ARRAY_COUNT(bogBCharacterZones)]{};
+                uint32_t bogBCharacterZoneCount = 0;
+                for (const XZoneInfo &zone : bogBCharacterZones)
+                {
+                    if (!DB_IsXZoneLoaded(zone.name))
+                        missingBogBCharacterZones[bogBCharacterZoneCount++] = zone;
+                }
+                if (bogBCharacterZoneCount)
+                {
+                    DB_LoadXAssets(missingBogBCharacterZones, bogBCharacterZoneCount, 0);
+                    // This mission-only package is an explicit prerequisite of
+                    // roster validation and script precache; wait for its
+                    // asynchronous DB load to finish before querying XModels.
+                    DB_SyncXAssets();
+                }
+
+                constexpr const char *weaponAttachmentBones[] = {
+                    "tag_inhand", "tag_stowed_back", "tag_stowed_hip_rear",
+                    "tag_weapon_chest", "tag_weapon_left", "tag_weapon_right"};
+                constexpr const char *separatedHeadModels[] = {
+                    "jsg_bog_b_usmc_james_head", "jsg_bog_b_usmc_ryan_head", "jsg_bog_b_usmc_sami_head"};
+                constexpr const char *separatedBodyModels[] = {
+                    "jsg_bog_b_usmc_james_body", "jsg_bog_b_usmc_ryan_body"};
+                bool rosterAssetsAvailable = DB_IsXZoneLoaded("iw3_bog_b_usmc_players");
+                for (const char *modelName : separatedBodyModels)
+                {
+                    const bool available = SV_IsCampaignXModelAvailable(
+                        modelName, weaponAttachmentBones, ARRAY_COUNT(weaponAttachmentBones));
+                    Com_Printf(CON_CHANNEL_SERVER, "Bog B roster asset %s: %s (weapon attachment tags checked).\n",
+                        modelName, available ? "available" : "missing or incomplete");
+                    rosterAssetsAvailable = rosterAssetsAvailable && available;
+                }
+                constexpr const char *headAttachmentBones[] = {"j_spine4"};
+                for (const char *modelName : separatedHeadModels)
+                {
+                    const bool available = SV_IsCampaignXModelAvailable(
+                        modelName, headAttachmentBones, ARRAY_COUNT(headAttachmentBones));
+                    Com_Printf(CON_CHANNEL_SERVER, "Bog B roster asset %s: %s (j_spine4 attachment checked).\n",
+                        modelName, available ? "available" : "missing or incomplete");
+                    rosterAssetsAvailable = rosterAssetsAvailable && available;
+                }
+                const bool zachAvailable = SV_IsCampaignXModelAvailable(
+                    "body_complete_sp_usmc_zach_as_mp_hitbox",
+                    weaponAttachmentBones, ARRAY_COUNT(weaponAttachmentBones));
+                Com_Printf(CON_CHANNEL_SERVER, "Bog B fallback asset body_complete_sp_usmc_zach_as_mp_hitbox: %s.\n",
+                    zachAvailable ? "available" : "missing or incomplete");
+                Dvar_SetInt((dvar_s *)Dvar_RegisterInt(
+                    "iw3_bog_b_usmc_roster_assets_loaded", 0, 0, 1, DVAR_NOFLAG,
+                    "All Bog B converted USMC body/head models and attachment tags are registered"),
+                    rosterAssetsAvailable ? 1 : 0);
+                Dvar_SetInt((dvar_s *)Dvar_RegisterInt(
+                    "iw3_bog_b_usmc_zach_available", 0, 0, 1, DVAR_NOFLAG,
+                    "The verified Bog B Zach campaign fallback model and attachment tags are registered"),
+                    zachAvailable ? 1 : 0);
+                Com_Printf(CON_CHANNEL_SERVER, "Bog B USMC roster gate: zone=%s roster=%s fallback=%s.\n",
+                    DB_IsXZoneLoaded("iw3_bog_b_usmc_players") ? "loaded" : "missing",
+                    rosterAssetsAvailable ? "complete" : "incomplete",
+                    zachAvailable ? "available" : "missing");
+            }
+            if (blackout)
+            {
+                XZoneInfo loyalistCharacterZones[] = {
+                    {"iw3_blackout_char_russian_loyalist_a", DB_ZONE_COMMON, 0},
+                    {"iw3_blackout_char_russian_loyalist_b", DB_ZONE_COMMON, 0},
+                    {"iw3_blackout_char_russian_loyalist_c", DB_ZONE_COMMON, 0},
+                };
+                XZoneInfo missingLoyalistCharacterZones[ARRAY_COUNT(loyalistCharacterZones)]{};
+                uint32_t loyalistCharacterZoneCount = 0;
+                for (const XZoneInfo &zone : loyalistCharacterZones)
+                {
+                    if (!DB_IsXZoneLoaded(zone.name))
+                        missingLoyalistCharacterZones[loyalistCharacterZoneCount++] = zone;
+                }
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Loading %u Blackout Loyalist character fastfiles.\n", loyalistCharacterZoneCount);
+                if (loyalistCharacterZoneCount)
+                    DB_LoadXAssets(missingLoyalistCharacterZones, loyalistCharacterZoneCount, 0);
+            }
             if (cargoShip)
             {
-                XZoneInfo campaignZones[] = {
-                    commonCampaignZones[0],
-                    commonCampaignZones[1],
-                    commonCampaignZones[2],
-                    commonCampaignZones[3],
-                    {"iw3_campaign_sp_cargoship_mark", DB_ZONE_COMMON, DB_ZONE_GAME},
-                    {"iw3_campaign_sp_cargoship_boris", DB_ZONE_COMMON, DB_ZONE_GAME},
-                    {mapname, DB_ZONE_GAME, 0},
-                };
-                DB_LoadXAssets(campaignZones, ARRAY_COUNT(campaignZones), 0);
+                XZoneInfo cargoShipZones[2]{};
+                uint32_t cargoShipZoneCount = 0;
+                if (!DB_IsXZoneLoaded("iw3_campaign_sp_cargoship_mark"))
+                    cargoShipZones[cargoShipZoneCount++] = {"iw3_campaign_sp_cargoship_mark", DB_ZONE_COMMON, 0};
+                if (!DB_IsXZoneLoaded("iw3_campaign_sp_cargoship_boris"))
+                    cargoShipZones[cargoShipZoneCount++] = {"iw3_campaign_sp_cargoship_boris", DB_ZONE_COMMON, 0};
+                if (cargoShipZoneCount)
+                    DB_LoadXAssets(cargoShipZones, cargoShipZoneCount, 0);
             }
-            else
-            {
-                if (bogB)
-                {
-                    XZoneInfo campaignZones[] = {
-                        commonCampaignZones[0],
-                        commonCampaignZones[1],
-                        commonCampaignZones[2],
-                        commonCampaignZones[3],
-                        {"iw3_xmodel_compatibility", DB_ZONE_COMMON, DB_ZONE_GAME},
-                        {mapname, DB_ZONE_GAME, 0},
-                    };
-                    DB_LoadXAssets(campaignZones, ARRAY_COUNT(campaignZones), 0);
-                }
-                else
-                {
-                    XZoneInfo campaignZones[] = {
-                        commonCampaignZones[0],
-                        commonCampaignZones[1],
-                        commonCampaignZones[2],
-                        commonCampaignZones[3],
-                        {mapname, DB_ZONE_GAME, 0},
-                    };
-                    DB_LoadXAssets(campaignZones, ARRAY_COUNT(campaignZones), 0);
-                }
-            }
+            XZoneInfo missionZone[] = {{mapname, DB_ZONE_GAME, 0}};
+            DB_LoadXAssets(missionZone, ARRAY_COUNT(missionZone), 0);
             DB_SyncXAssets();
             DB_UpdateDebugZone();
         }
-        else if (IsFastFileLoad() && !t4WorldSession)
+        else if (IsFastFileLoad() && !externalWorldSession && !DB_IsIW2WorldSession(mapname))
         {
             const MapSessionDescriptor &session = DB_GetMapSessionDescriptor();
             if (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
@@ -740,10 +996,19 @@ void __cdecl SV_SpawnServer(char *mapname)
                 Cbuf_ExecuteBuffer(0, CL_ControllerIndexFromClientNum(0), "loadzone mychanges\n");
             }
         }
-        else if (IsFastFileLoad() && t4WorldSession && !DB_GetMapSessionDescriptor().gameplayAssetZone.empty())
+        else if (IsFastFileLoad() && (externalWorldSession || DB_IsIW2WorldSession(mapname))
+            && (
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+                t5WorldSession ||
+#endif
+                !DB_GetMapSessionDescriptor().gameplayAssetZone.empty()))
         {
             PROF_SCOPED("Load IW3 gameplay support zone");
-            const std::string &gameplayZone = DB_GetMapSessionDescriptor().gameplayAssetZone;
+            const std::string gameplayZone =
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+                t5WorldSession ? t5Profile.gameplayZone :
+#endif
+                DB_GetMapSessionDescriptor().gameplayAssetZone;
             I_strncpyz(zoneName, gameplayZone.c_str(), sizeof(zoneName));
             zoneInfo.name = zoneName;
             zoneInfo.allocFlags = DB_ZONE_GAME;
@@ -752,7 +1017,8 @@ void __cdecl SV_SpawnServer(char *mapname)
             DB_SyncXAssets();
             DB_UpdateDebugZone();
             Com_Printf(CON_CHANNEL_SERVER,
-                "Loaded original IW3 gameplay support zone '%s'; map/world provider remains T4.\n", gameplayZone.c_str());
+                "Loaded original IW3 gameplay support zone '%s'; map/world provider remains external.\n",
+                gameplayZone.c_str());
         }
     }
 
@@ -779,7 +1045,7 @@ void __cdecl SV_SpawnServer(char *mapname)
 
     Com_GetBspFilename(filename, 0x40u, mapname);
 
-    if (!IsFastFileLoad())
+    if (!IsFastFileLoad() || DB_IsIW2WorldSession(mapname))
         Com_LoadBsp(filename);
 
     {
@@ -787,9 +1053,9 @@ void __cdecl SV_SpawnServer(char *mapname)
         CM_LoadMap(filename, &checksum);
     }
 
-    if (!t4WorldSession)
+    if (!externalWorldSession)
         Com_LoadWorld(filename);
-    if (!IsFastFileLoad())
+    if (!IsFastFileLoad() || DB_IsIW2WorldSession(mapname))
         Com_UnloadBsp();
     CM_LinkWorld();
     if (DB_IsT4CoopSession(mapname))
@@ -800,6 +1066,8 @@ void __cdecl SV_SpawnServer(char *mapname)
         if (!DB_T4OatSelectAndInstallIW3GameplaySpawn(spawnError))
             Com_Error(ERR_DROP, "T4 CoD4 deathmatch spawn setup failed: %s", spawnError.c_str());
     }
+    else if (iw4WorldSession && !iw4Campaign)
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 collision adapter installed the provider-owned CoD4 TDM MapEnts entity string.\n");
     sv_serverId_value = (uint8_t)(sv_serverId_value + 16);
     if ((sv_serverId_value & 0xF0) == 0)
         sv_serverId_value += 16;
@@ -931,6 +1199,7 @@ void __cdecl SV_Init()
     DvarLimits mina; // [esp+4h] [ebp-18h]
 
     SV_AddOperatorCommands();
+    SV_RegisterCheckpointProbeCommand();
 #ifdef KISAK_UNIFIED_RUNTIME
     Unified_RuntimeReassertMapCommands();
 #endif
@@ -940,6 +1209,10 @@ void __cdecl SV_Init()
     sv_mapname = Dvar_RegisterString("mapname", (char *)"", DVAR_SERVERINFO | DVAR_ROM, "Current map name");
     Dvar_RegisterBool("kisak_mp_human_actors", false, DVAR_ARCHIVE,
         "Opt ordinary IW3 multiplayer maps into the CoD4 human actor service and its content profile");
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    Dvar_RegisterBool("jsg_t5_local_visibility", false, DVAR_NOFLAG,
+        "Opt native T5 maps into local development single-client visibility");
+#endif
     sv_privateClients = Dvar_RegisterInt(
         "sv_privateClients",
         0,
@@ -1145,6 +1418,15 @@ void __cdecl SV_Shutdown(const char *finalmsg)
             if (CL_IsLocalClientActive(client))
                 CL_Disconnect(client);
         }
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        if (T5GameplaySession::Active())
+        {
+            R_SyncRenderThread();
+            R_T5ReleaseGameplay();
+            SV_T5ClearLocalVisibility();
+            T5GameplaySession::End();
+        }
+#endif
         memset(&svs, 0, sizeof(svs));
         bgs = 0;
         Com_Printf(CON_CHANNEL_SERVER, "---------------------------\n");

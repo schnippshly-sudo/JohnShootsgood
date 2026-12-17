@@ -6,7 +6,11 @@
 #include "cg_local_mp.h"
 #include "cg_public_mp.h"
 #include <qcommon/cmd.h>
+#include <gfx_d3d/r_scene.h>
+#include <xanim/dobj.h>
+#include <xanim/dobj_utils.h>
 #include <xanim/xanim.h>
+#include <database/db_t4_oat_adapter.h>
 
 
 void __cdecl CG_ScoresUp(int32_t localClientNum)
@@ -68,6 +72,64 @@ cmd_function_s VisionSetNaked_VAR;
 cmd_function_s VisionSetNight_VAR;
 cmd_function_s JSG_ClientActorAnimDump_VAR;
 cmd_function_s JSG_ClientActorAnimList_VAR;
+cmd_function_s JSG_SplitScreenCaptureMark_VAR;
+cmd_function_s JSG_SplitScreenCaptureDump_VAR;
+
+void __cdecl CG_PrintCampaignWeaponSnapshot(int localClientNum)
+{
+    if (!DB_IsIW3CampaignSession() || localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
+        return;
+
+    const cg_s *cg = CG_GetLocalClientGlobals(localClientNum);
+    const clientActive_t *cl = CL_GetLocalClientGlobals(localClientNum);
+    if (!cg || !cl || !cg->snap)
+    {
+        Com_Printf(CON_CHANNEL_CLIENT, "Campaign weapon snapshot: client state unavailable.\n");
+        return;
+    }
+
+    const playerState_s &snapshotPs = cg->snap->ps;
+    const playerState_s &predictedPs = cg->predictedPlayerState;
+    const WeaponDef *selectedDef = cg->weaponSelect > 0 && cg->weaponSelect < BG_GetNumWeapons()
+        ? BG_GetWeaponDef(cg->weaponSelect) : nullptr;
+    Com_Printf(CON_CHANNEL_CLIENT,
+        "Campaign client weapon snapshot: map=%s client=%d mapRestart=%d selection=%u/%s selectTime=%d "
+        "snapshot=%u predicted=%u lastUsercmdWeapon=%d offhandCmd=%d snapshotState=%d/%d "
+        "predictedState=%d/%d viewmodel=%d snapshotFlags=0x%x predictedFlags=0x%x.\n",
+        cl->mapname, localClientNum, cg->mapRestart, cg->weaponSelect,
+        selectedDef ? selectedDef->szInternalName : "none", cg->weaponSelectTime,
+        snapshotPs.weapon, predictedPs.weapon, cl->cgameUserCmdWeapon, cl->cgameUserCmdOffHandIndex,
+        snapshotPs.weaponstate, snapshotPs.weaponTime, predictedPs.weaponstate, predictedPs.weaponTime,
+        predictedPs.viewmodelIndex, snapshotPs.weapFlags, predictedPs.weapFlags);
+
+    for (uint32_t weaponIndex = 1; weaponIndex < BG_GetNumWeapons() && weaponIndex < 256; ++weaponIndex)
+    {
+        const bool snapshotOwned = Com_BitCheckAssert(snapshotPs.weapons, weaponIndex, 16);
+        const bool predictedOwned = Com_BitCheckAssert(predictedPs.weapons, weaponIndex, 16);
+        if (!snapshotOwned && !predictedOwned)
+            continue;
+        const WeaponDef *def = BG_GetWeaponDef(weaponIndex);
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "Campaign client owned weapon: index=%u name=%s snapshot=%d predicted=%d "
+            "snapshotClip=%d snapshotReserve=%d predictedClip=%d predictedReserve=%d.\n",
+            weaponIndex, def && def->szInternalName ? def->szInternalName : "unknown",
+            snapshotOwned, predictedOwned,
+            def ? snapshotPs.ammoclip[def->iClipIndex] : -1,
+            def ? snapshotPs.ammo[def->iAmmoIndex] : -1,
+            def ? predictedPs.ammoclip[def->iClipIndex] : -1,
+            def ? predictedPs.ammo[def->iAmmoIndex] : -1);
+    }
+}
+
+static void __cdecl CG_JSGSplitScreenCaptureMark_f()
+{
+    R_SplitScreenCaptureMarkRecent();
+}
+
+static void __cdecl CG_JSGSplitScreenCaptureDump_f()
+{
+    R_SplitScreenCaptureDumpRecent();
+}
 
 static void __cdecl CG_JSGClientActorAnimList_f()
 {
@@ -79,6 +141,8 @@ static void __cdecl CG_JSGClientActorAnimList_f()
     }
 
     unsigned int actorCount = 0;
+    unsigned int corpseCount = 0;
+    unsigned int vehicleCount = 0;
     Com_Printf(CON_CHANNEL_ANIM,
         "JSG client actor animation list: snapshot=%d frame=%d ms entities=%d.\n",
         cgameGlob->nextSnap->serverTime, cgameGlob->frametime, cgameGlob->nextSnap->numEntities);
@@ -86,19 +150,57 @@ static void __cdecl CG_JSGClientActorAnimList_f()
     {
         const int entnum = cgameGlob->nextSnap->entities[i].number;
         centity_s *cent = CG_GetEntity(0, entnum);
-        if (!cent->nextValid
-            || (cent->nextState.eType != ET_T4_ACTOR && cent->nextState.eType != ET_T4_ACTOR_CORPSE))
+        if (!cent->nextValid)
             continue;
 
-        const DObj_s *obj = Com_GetClientDObj(entnum, 0);
-        Com_Printf(CON_CHANNEL_ANIM,
-            "JSG client actor entity=%d type=%d origin=(%.1f %.1f %.1f) clientDObj=%d tree=%d models=%d.\n",
-            entnum, cent->nextState.eType,
-            cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2],
-            obj != nullptr, obj && DObjGetTree(obj) != nullptr, obj ? obj->numModels : 0);
-        ++actorCount;
+        if (cent->nextState.eType == ET_T4_ACTOR || cent->nextState.eType == ET_T4_ACTOR_CORPSE)
+        {
+            const DObj_s *obj = Com_GetClientDObj(entnum, 0);
+            const DObj_s *serverObj = com_sv_running && com_sv_running->current.enabled
+                ? Com_GetServerDObj(entnum) : nullptr;
+            const XModel *model = obj && DObjGetNumModels(obj) ? DObjGetModel(obj, 0) : nullptr;
+            Com_Printf(CON_CHANNEL_ANIM,
+                "JSG client actor entity=%d type=%d actorIndex=%u team=%u origin=(%.1f %.1f %.1f) stateModel=%u model='%s' hidden=%d eFlags=0x%x solid=0x%x clientDObj=%d clientModels=%u clientBones=%u clientTree=%d serverDObj=%d serverModels=%u serverBones=%u.\n",
+                entnum, cent->nextState.eType, cent->nextState.lerp.u.actor.actorNum,
+                cent->nextState.lerp.u.actor.team,
+                cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2],
+                cent->nextState.index.xmodel, model && model->name ? model->name : "<none>",
+                (cent->nextState.lerp.eFlags & 0x20) != 0, cent->nextState.lerp.eFlags,
+                cent->nextState.solid, obj != nullptr, obj ? DObjGetNumModels(obj) : 0,
+                obj ? DObjNumBones(obj) : 0, obj && DObjGetTree(obj) != nullptr,
+                serverObj != nullptr, serverObj ? DObjGetNumModels(serverObj) : 0,
+                serverObj ? DObjNumBones(serverObj) : 0);
+            if (cent->nextState.eType == ET_T4_ACTOR)
+                ++actorCount;
+            else
+                ++corpseCount;
+        }
+        else if (cent->nextState.eType == ET_VEHICLE || cent->nextState.eType == ET_HELICOPTER)
+        {
+            const DObj_s *obj = Com_GetClientDObj(entnum, 0);
+            const DObj_s *serverObj = com_sv_running && com_sv_running->current.enabled
+                ? Com_GetServerDObj(entnum) : nullptr;
+            const XModel *model = obj && DObjGetNumModels(obj) ? DObjGetModel(obj, 0) : nullptr;
+            const char *configModel = cent->nextState.eType == ET_VEHICLE
+                ? CL_GetConfigString(0, cent->nextState.un2.hintString + CS_MODELS)
+                : "<helicopter-model-path>";
+            Com_Printf(CON_CHANNEL_ANIM,
+                "JSG client vehicle entity=%d type=%d modelConfig=%u model='%s' origin=(%.1f %.1f %.1f) angles=(%.1f %.1f %.1f) hidden=%d eFlags=0x%x solid=0x%x clientDObj=%d clientModels=%u clientBones=%u clientTree=%d serverDObj=%d serverModels=%u serverBones=%u.\n",
+                entnum, cent->nextState.eType, cent->nextState.un2.hintString,
+                model && model->name ? model->name : configModel,
+                cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2],
+                cent->pose.angles[0], cent->pose.angles[1], cent->pose.angles[2],
+                (cent->nextState.lerp.eFlags & 0x20) != 0, cent->nextState.lerp.eFlags,
+                cent->nextState.solid, obj != nullptr, obj ? DObjGetNumModels(obj) : 0,
+                obj ? DObjNumBones(obj) : 0, obj && DObjGetTree(obj) != nullptr,
+                serverObj != nullptr, serverObj ? DObjGetNumModels(serverObj) : 0,
+                serverObj ? DObjNumBones(serverObj) : 0);
+            ++vehicleCount;
+        }
     }
-    Com_Printf(CON_CHANNEL_ANIM, "JSG client actor animation list end: actors/corpses=%u.\n", actorCount);
+    Com_Printf(CON_CHANNEL_ANIM,
+        "JSG client actor animation list end: actors=%u corpses=%u vehicles=%u.\n",
+        actorCount, corpseCount, vehicleCount);
 }
 
 static void __cdecl CG_JSGClientActorAnimDump_f()
@@ -147,6 +249,8 @@ static void __cdecl CG_JSGClientActorAnimDump_f()
 
 void __cdecl CG_InitConsoleCommands()
 {
+    Cmd_AddCommandInternal("splitcap_mark", CG_JSGSplitScreenCaptureMark_f, &JSG_SplitScreenCaptureMark_VAR);
+    Cmd_AddCommandInternal("splitcap_dump", CG_JSGSplitScreenCaptureDump_f, &JSG_SplitScreenCaptureDump_VAR);
     Cmd_AddCommandInternal("viewpos", CG_Viewpos_f, &CG_Viewpos_f_VAR);
     Cmd_AddCommandInternal("+scores", CG_ScoresDown_f, &CG_ScoresDown_f_VAR);
     Cmd_AddCommandInternal("-scores", CG_ScoresUp_f, &CG_ScoresUp_f_VAR);
@@ -425,6 +529,8 @@ void __cdecl UpdateFilmTweaks_f()
 
 void __cdecl CG_ShutdownConsoleCommands()
 {
+    Cmd_RemoveCommand("splitcap_mark");
+    Cmd_RemoveCommand("splitcap_dump");
     Cmd_RemoveCommand("viewpos");
     Cmd_RemoveCommand("+scores");
     Cmd_RemoveCommand("-scores");
@@ -443,5 +549,7 @@ void __cdecl CG_ShutdownConsoleCommands()
     Cmd_RemoveCommand("restartsmokegrenades");
     Cmd_RemoveCommand("updateGlowTweaks");
     Cmd_RemoveCommand("updateFilmTweaks");
+    Cmd_RemoveCommand("jsg_client_actor_anim_dump");
+    Cmd_RemoveCommand("jsg_client_actor_anim_list");
 }
 

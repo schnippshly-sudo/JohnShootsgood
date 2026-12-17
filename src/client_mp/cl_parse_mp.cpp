@@ -31,6 +31,17 @@ const char* svc_strings[256] = {
     "svc_snapshot",
     "svc_EOF"
 };
+
+static bool CL_IsCampaignAbramsState(int localClientNum, const entityState_s &state)
+{
+    if (state.eType != ET_VEHICLE)
+        return false;
+    // Vehicle models use un2.hintString as their gameModels/configstring
+    // index; index.xmodel belongs to other entity types.
+    const char *modelName = CL_GetConfigString(localClientNum, state.un2.hintString + CS_MODELS);
+    return modelName && !I_stricmp(modelName, "vehicle_m1a1_abrams");
+}
+
 int autoupdateStarted;
 char autoupdateFilename[64];
 int cl_connectedToPureServer;
@@ -649,6 +660,35 @@ void __cdecl CL_ParseSnapshot(int localClientNum, msg_t *msg)
     MSG_ClearLastReferencedEntity(msg);
     SHOWNET(msg, (char *)"packet entities");
     CL_ParsePacketEntities(LocalClientGlobals, msg, newSnap.serverTime, old, &newSnap);
+    if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics")
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        for (int entityIndex = 0; entityIndex < newSnap.numEntities; ++entityIndex)
+        {
+            const entityState_s &decoded = LocalClientGlobals->parseEntities[
+                (newSnap.parseEntitiesNum + entityIndex) & (MAX_PARSE_ENTITIES - 1)];
+            if (CL_IsCampaignAbramsState(localClientNum, decoded))
+            {
+                static int lastAbramsDecodedLog[CLIENT_OBSERVER_CONTEXT_COUNT] = { -1000, -1000, -1000, -1000 };
+                const int now = Sys_Milliseconds();
+                if (now - lastAbramsDecodedLog[localClientNum] < 1000)
+                    break;
+                lastAbramsDecodedLog[localClientNum] = now;
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 split Abrams decoded snapshot: ent=%d localClient=%d message=%d serverTime=%d entityIndex=%d/%d type=%d model=%s posType=%d posTime=%d posBase=[%.3f %.3f %.3f] posDelta=[%.3f %.3f %.3f] anglesType=%d anglesTime=%d anglesBase=[%.3f %.3f %.3f] anglesDelta=[%.3f %.3f %.3f] vehicleTime=%d pitch=%.3f roll=%.3f gunPitch=%.3f gunYaw=%.3f.\n",
+                    decoded.number, localClientNum, newSnap.messageNum, newSnap.serverTime, entityIndex, newSnap.numEntities,
+                    decoded.eType, CL_GetConfigString(localClientNum, decoded.un2.hintString + CS_MODELS), decoded.lerp.pos.trType, decoded.lerp.pos.trTime,
+                    decoded.lerp.pos.trBase[0], decoded.lerp.pos.trBase[1], decoded.lerp.pos.trBase[2],
+                    decoded.lerp.pos.trDelta[0], decoded.lerp.pos.trDelta[1], decoded.lerp.pos.trDelta[2],
+                    decoded.lerp.apos.trType, decoded.lerp.apos.trTime,
+                    decoded.lerp.apos.trBase[0], decoded.lerp.apos.trBase[1], decoded.lerp.apos.trBase[2],
+                    decoded.lerp.apos.trDelta[0], decoded.lerp.apos.trDelta[1], decoded.lerp.apos.trDelta[2],
+                    decoded.time2, decoded.lerp.u.vehicle.bodyPitch, decoded.lerp.u.vehicle.bodyRoll,
+                    decoded.lerp.u.vehicle.gunPitch, decoded.lerp.u.vehicle.gunYaw);
+                break;
+            }
+        }
+    }
     MSG_ClearLastReferencedEntity(msg);
     SHOWNET(msg, (char*)"packet clients");
     CL_ParsePacketClients(LocalClientGlobals, msg, newSnap.serverTime, old, &newSnap);
@@ -688,28 +728,26 @@ void __cdecl CL_ParseSnapshot(int localClientNum, msg_t *msg)
                 LocalClientGlobals->snap.ping);
         LocalClientGlobals->newSnapshots = 1;
 
-        if (localClientNum == 1 && clientUIActives[localClientNum].cgameInitialized
+        if (localClientNum > 0 && clientUIActives[localClientNum].cgameInitialized
             && CL_GetLocalClientConnectionState(localClientNum) == CA_PRIMED)
             CL_FirstSnapshot(localClientNum);
 
-        if (localClientNum == 1)
+        if (localClientNum > 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT)
         {
-            const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
-            if (campaignObserverProbe && campaignObserverProbe->type == DVAR_TYPE_BOOL
-                && campaignObserverProbe->current.enabled)
+            if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
             {
-                static int lastObserverMessage = -1;
-                static int nextObserverSnapshotLogTime = 0;
-                if (LocalClientGlobals->snap.messageNum != lastObserverMessage
-                    && Sys_Milliseconds() >= nextObserverSnapshotLogTime)
+                static int lastObserverMessage[CLIENT_OBSERVER_CONTEXT_COUNT] = { -1, -1, -1, -1 };
+                static int nextObserverSnapshotLogTime[CLIENT_OBSERVER_CONTEXT_COUNT] = {};
+                if (LocalClientGlobals->snap.messageNum != lastObserverMessage[localClientNum]
+                    && Sys_Milliseconds() >= nextObserverSnapshotLogTime[localClientNum])
                 {
-                    lastObserverMessage = LocalClientGlobals->snap.messageNum;
-                    nextObserverSnapshotLogTime = Sys_Milliseconds() + 1000;
+                    lastObserverMessage[localClientNum] = LocalClientGlobals->snap.messageNum;
+                    nextObserverSnapshotLogTime[localClientNum] = Sys_Milliseconds() + 1000;
                     const playerState_s &primaryPs = clients[0].snap.ps;
                     const playerState_s &observerPs = LocalClientGlobals->snap.ps;
                     Com_Printf(CON_CHANNEL_CLIENT,
-                        "IW3 campaign observer snapshot: serverClient=%d psClient=%d message=%d serverTime=%d weapon=%d entities=%d origin=[%.1f %.1f %.1f]; primaryPsClient=%d primaryWeapon=%d primaryOrigin=[%.1f %.1f %.1f]\n",
-                        CL_GetLocalClientConnection(localClientNum)->clientNum, observerPs.clientNum,
+                        "IW3 campaign observer snapshot: serverClient=%d localClient=%d psClient=%d message=%d serverTime=%d weapon=%d entities=%d origin=[%.1f %.1f %.1f]; primaryPsClient=%d primaryWeapon=%d primaryOrigin=[%.1f %.1f %.1f]\n",
+                        CL_GetLocalClientConnection(localClientNum)->clientNum, localClientNum, observerPs.clientNum,
                         LocalClientGlobals->snap.messageNum, LocalClientGlobals->snap.serverTime,
                         observerPs.weapon, LocalClientGlobals->snap.numEntities,
                         observerPs.origin[0], observerPs.origin[1], observerPs.origin[2],
@@ -1051,7 +1089,7 @@ void __cdecl CL_InitDownloads(int localClientNum)
     {
         if (strlen(cl_updatefiles->current.string) > 4)
         {
-            I_strncpyz(autoupdateFilename, (char *)cl_updatefiles->current.integer, 64);
+            I_strncpyz(autoupdateFilename, cl_updatefiles->current.string, 64);
             v1 = va("@%s/%s@%s/%s", dir, cl_updatefiles->current.string, dir, cl_updatefiles->current.string);
             I_strncpyz(cls.downloadList, v1, 1024);
             clientUIActives[localClientNum].connectionState = CA_CONNECTED;
@@ -1116,6 +1154,9 @@ void __cdecl CL_ParseGamestate(int localClientNum, msg_t *msg)
     MSG_ClearLastReferencedEntity(msg);
     Vec3Clear(cls.mapCenter);
     clc->serverCommandSequence = MSG_ReadLong(msg);
+    // The gamestate supersedes earlier map commands. Start this CGame at
+    // the sequence represented by its full configstring snapshot.
+    clc->lastExecutedServerCommand = clc->serverCommandSequence;
 
     clientActive_t *cl = CL_GetLocalClientGlobals(localClientNum);
     cl->gameState.dataCount = 1;
@@ -1249,9 +1290,15 @@ END_LOOP:
     const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
     const bool observerProbeEnabled = campaignObserverProbe
         && campaignObserverProbe->type == DVAR_TYPE_BOOL && campaignObserverProbe->current.enabled;
-    const bool campaignObserverActive = localClientNum == 1
+    const bool campaignObserverActive = localClientNum > 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT
         && (observerProbeEnabled || CL_IsCampaignSplitScreenEnabled());
-    if (campaignObserverActive)
+    if (CL_IsCampaignLocalHuman(localClientNum))
+    {
+        CL_InitCGame(localClientNum);
+        Com_Printf(CON_CHANNEL_CLIENT, "Campaign local client %d initialized from server slot %d.\n",
+            localClientNum, clc->clientNum);
+    }
+    else if (campaignObserverActive)
     {
         const dvar_s *cgameProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
         if (CL_IsCampaignSplitScreenEnabled()
@@ -1287,7 +1334,7 @@ void __cdecl CL_ParseCommandString(int localClientNum, msg_t *msg)
     if (clc->serverCommandSequence < seq)
     {
         clc->serverCommandSequence = seq;
-        I_strncpyz(clc->serverCommands[seq & (MAX_RELIABLE_COMMANDS - 1)], s, 1024);
+        I_strncpyz(clc->serverCommands[seq & clientConnection_t::SERVER_COMMAND_HISTORY_MASK], s, 1024);
     }
 }
 

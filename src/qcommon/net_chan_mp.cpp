@@ -12,6 +12,7 @@
 #include <server_mp/server_mp.h>
 #include <win32/win_net.h>
 #include <cgame_mp/cg_local_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #include <universal/profile.h>
 
 
@@ -37,7 +38,7 @@ const dvar_t *msg_hudelemspew;
 uint8_t tempNetchanPacketBuf[131072];
 // One queue per client/server direction plus a reserved observer queue for the
 // optional campaign Bot Warfare snapshot probe.
-loopback_t loopbacks[3];
+loopback_t loopbacks[NS_LOOPBACK_COUNT];
 fakedLatencyPackets_t laggedPackets[512];
 bool fakelagInitialized;
 
@@ -47,10 +48,14 @@ int net_iProfilingOn;
 
 int g_qport;
 
-const char *netsrcString[2] =
+const char *netsrcString[NS_LOOPBACK_COUNT] =
 {
     "client1",
-    "server"
+    "server",
+    "observer",
+    "local client2",
+    "local client3",
+    "local client4",
 };
 
 const char *NET_AdrToString(netadr_t a)
@@ -332,6 +337,9 @@ uint32_t __cdecl FakeLag_SendPacket(netsrc_t sock, int length, uint8_t *data, ne
 
     iassert( length > 0 );
     iassert( data != NULL );
+    if (NET_IsSecondaryLocalSocket(sock)
+        || (to.type == NA_LOOPBACK && NET_IsSecondaryLocalSocket(static_cast<netsrc_t>(to.port))))
+        return NET_SendPacket(sock, length, data, to) ? length : 0;
     now = Sys_Milliseconds();
     if (fakelag_jitter->current.integer + fakelag_target->current.integer != fakelag_current->current.integer)
     {
@@ -762,7 +770,7 @@ bool __cdecl Netchan_TransmitNextFragment(netchan_t *chan)
     NetProf_PrepProfiling(&chan->prof);
     MSG_Init(&send, send_buf, 1400);
     MSG_WriteLong(&send, chan->outgoingSequence | 0x80000000);
-    if (chan->sock < NS_SERVER)
+    if (chan->sock == NS_CLIENT1 || NET_IsSecondaryLocalSocket(chan->sock))
         MSG_WriteShort(&send, chan->qport);
     fragmentLength = 1300;
     if (chan->unsentFragmentStart + 1300 > chan->unsentLength)
@@ -807,7 +815,7 @@ void BADPACKET(void *buffer, uint32_t len)
 bool __cdecl Netchan_Transmit(netchan_t *chan, int length, char *data)
 {
     msg_t send; // [esp+50h] [ebp-5A8h] BYREF
-    uint8_t send_buf[1400]; // [esp+78h] [ebp-580h] BYREF
+    uint8_t send_buf[sizeof(loopmsg_t::data)];
     int res; // [esp+5F4h] [ebp-4h]
 
     PROF_SCOPED("SendPacket");
@@ -819,13 +827,24 @@ bool __cdecl Netchan_Transmit(netchan_t *chan, int length, char *data)
     }
 
     chan->unsentFragmentStart = 0;
-    if (length < 1300)
+    // Mirrored server-to-bot messages stay in this process. A complete message
+    // can use the full loopback slot while keeping normal netchan sequencing.
+    const bool localBotMessage = chan->sock == NS_SERVER && chan->remoteAddress.type == NA_BOT
+        && CL_IsCampaignSplitScreenEnabled()
+        && length <= sizeof(send_buf) - sizeof(uint32_t);
+    // Campaign snapshots are delivered to local views through the same
+    // in-process queue. Preserve sequencing while using its actual slot size;
+    // splitting a local message over network-sized fragments adds tick delays.
+    const bool localCampaignMessage = chan->sock == NS_SERVER
+        && chan->remoteAddress.type == NA_LOOPBACK && DB_IsIW3CampaignSession()
+        && length <= sizeof(send_buf) - sizeof(uint32_t);
+    if (length < 1300 || localBotMessage || localCampaignMessage)
     {
         NetProf_PrepProfiling(&chan->prof);
-        MSG_Init(&send, send_buf, 1400);
+        MSG_Init(&send, send_buf, localBotMessage || localCampaignMessage ? sizeof(send_buf) : 1400);
         MSG_WriteLong(&send, chan->outgoingSequence);
         ++chan->outgoingSequence;
-        if (chan->sock < NS_SERVER)
+        if (chan->sock == NS_CLIENT1 || NET_IsSecondaryLocalSocket(chan->sock))
             MSG_WriteShort(&send, chan->qport);
         if (packetDebug->current.enabled)
             Com_Printf(CON_CHANNEL_SYSTEM, "Adding %i byte payload to packet\n", length);
@@ -1028,6 +1047,9 @@ int __cdecl NET_CompareAdrSigned(netadr_t *a, netadr_t *b)
     switch (a->type)
     {
     case NA_LOOPBACK:
+        if (NET_IsSecondaryLocalSocket(static_cast<netsrc_t>(a->port))
+            || NET_IsSecondaryLocalSocket(static_cast<netsrc_t>(b->port)))
+            return a->port - b->port;
         return 0;
     case NA_IP:
         if (a->port == b->port)
@@ -1073,6 +1095,8 @@ int __cdecl NET_GetLoopPacket_Real(netsrc_t sock, netadr_t *net_from, msg_t *net
     loopback_t *loop; // [esp+0h] [ebp-8h]
     int i; // [esp+4h] [ebp-4h]
 
+    if (sock < NS_CLIENT1 || sock >= NS_LOOPBACK_COUNT)
+        return 0;
     loop = &loopbacks[sock];
     if (loop->send - loop->get > 16)
         loop->get = loop->send - 16;
@@ -1094,6 +1118,8 @@ int __cdecl NET_GetLoopPacket_Real(netsrc_t sock, netadr_t *net_from, msg_t *net
 
 int __cdecl NET_GetLoopPacket(netsrc_t sock, netadr_t *net_from, msg_t *net_message)
 {
+    if (NET_IsSecondaryLocalSocket(sock))
+        return NET_GetLoopPacket_Real(sock, net_from, net_message);
     if (fakelagInitialized && fakelag_current->current.integer)
         return FakeLag_GetPacket(1, sock, net_from, net_message);
     else
@@ -1106,20 +1132,25 @@ void __cdecl NET_SendLoopPacket(netsrc_t sock, uint32_t length, uint8_t *data, n
     loopback_t *loop; // [esp+0h] [ebp-10h]
     int i; // [esp+4h] [ebp-Ch]
     netsrc_t port; // [esp+8h] [ebp-8h]
-    const bool campaignObserverPacket = sock == NS_SERVER && to.port == NS_PACKET;
+    const bool campaignObserverPacket = sock == NS_SERVER && to.type == NA_LOOPBACK && to.port == NS_PACKET;
     const uint16_t campaignObserverSourcePort = (uint16_t)(to.ip[0] | (to.ip[1] << 8));
+    const netsrc_t serverDestinationSocket = sock == NS_SERVER && to.type == NA_LOOPBACK
+        ? (to.port == NS_PACKET ? NS_PACKET
+            : NET_IsSecondaryLocalSocket(static_cast<netsrc_t>(to.port))
+                ? static_cast<netsrc_t>(to.port) : NS_CLIENT1)
+        : NS_CLIENT1;
+    const bool secondaryHumanPacket = NET_IsSecondaryLocalSocket(serverDestinationSocket);
 
     port = NS_CLIENT1;
-    if (sock >= NS_SERVER)
-    {
-        if (sock == NS_SERVER)
-            sock = (netsrc_t)to.port;
-    }
-    else
+    if (sock == NS_SERVER)
+        sock = serverDestinationSocket;
+    else if (sock == NS_CLIENT1 || NET_IsSecondaryLocalSocket(sock))
     {
         port = sock;
         sock = NS_SERVER;
     }
+    if (sock < NS_CLIENT1 || sock >= NS_LOOPBACK_COUNT)
+        return;
     loop = &loopbacks[sock];
     i = loop->send & 0xF;
     // KISAK: OOB voice/print packets can exceed the loopback slot size
@@ -1130,7 +1161,8 @@ void __cdecl NET_SendLoopPacket(netsrc_t sock, uint32_t length, uint8_t *data, n
     }
     memcpy(loop->msgs[i].data, data, length);
     loop->msgs[i].datalen = length;
-    loop->msgs[i].port = campaignObserverPacket ? campaignObserverSourcePort : port;
+    loop->msgs[i].port = campaignObserverPacket ? campaignObserverSourcePort
+        : secondaryHumanPacket ? NS_CLIENT1 : port == NS_CLIENT1 ? to.port : port;
     InterlockedIncrement(&loop->send);
 }
 
@@ -1138,12 +1170,15 @@ char __cdecl NET_SendPacket(netsrc_t sock, int length, uint8_t *data, netadr_t t
 {
     netadr_t v5; // [esp-14h] [ebp-18h]
 
-    if (showpackets->current.integer && *(uint32_t *)data == -1)
+    if (sock < NS_CLIENT1 || sock >= NS_LOOPBACK_COUNT
+        || (NET_IsSecondaryLocalSocket(sock) && to.type != NA_LOOPBACK))
+        return 0;
+    if (showpackets->current.integer && length >= 4 && *(uint32_t *)data == -1)
         Com_Printf(CON_CHANNEL_SYSTEM, "[%s] send packet %4i\n", netsrcString[sock], length);
     if (to.type == NA_LOOPBACK)
     {
         //*(_QWORD *)&v5.type = __PAIR64__(*(uint32_t *)to.ip, 2);
-        v5.type = NA_LOOPBACK;
+        v5 = to;
         //*(uint32_t *)&v5.port = *(uint32_t *)&to.port;
         v5.port = to.port;
         //*(_QWORD *)&v5.ipx[2] = *(_QWORD *)&to.ipx[2];
@@ -1165,7 +1200,8 @@ char __cdecl NET_SendPacket(netsrc_t sock, int length, uint8_t *data, netadr_t t
         {
             static unsigned int botMirrorPacketCount = 0;
             ++botMirrorPacketCount;
-            if (botMirrorPacketCount == 1 || (botMirrorPacketCount % 30) == 0)
+            if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics")
+                && (botMirrorPacketCount == 1 || (botMirrorPacketCount % 30) == 0))
                 Com_Printf(CON_CHANNEL_SYSTEM,
                     "IW3 campaign bot mirror packet: packet=%u bytes=%d serverSeq=0x%08x botPort=%u.\n",
                     botMirrorPacketCount, length, length >= 4 ? *(uint32_t *)data : 0, to.port);

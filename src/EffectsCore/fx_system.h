@@ -62,7 +62,7 @@ void __cdecl FX_InitSystem(int32_t localClientNum);
 void __cdecl FX_ResetSystem(FxSystem *system);
 int32_t __cdecl FX_EffectToHandle(FxSystem *system, FxEffect *effect);
 void __cdecl FX_ShutdownSystem(int32_t localClientNum);
-void __cdecl FX_RelocateSystem(FxSystem *system, int32_t relocationDistance);
+void __cdecl FX_RelocateSystem(FxSystem *system, intptr_t relocationDistance);
 void __cdecl FX_EffectNoLongerReferenced(FxSystem *system, FxEffect *remoteEffect);
 void __cdecl FX_DelRefToEffect(FxSystem *system, FxEffect *effect);
 void __cdecl FX_RunGarbageCollection(FxSystem *system);
@@ -123,6 +123,11 @@ void __cdecl FX_PlayBoltedEffect(
     int32_t localClientNum,
     const FxEffectDef *def,
     int32_t startMsec,
+    uint32_t dobjHandle,
+    uint32_t boneIndex);
+void __cdecl FX_StopBoltedEffects(
+    int32_t localClientNum,
+    const FxEffectDef *def,
     uint32_t dobjHandle,
     uint32_t boneIndex);
 void __cdecl FX_RetriggerEffect(int32_t localClientNum, FxEffect *effect, int32_t msecBegin);
@@ -244,7 +249,7 @@ struct FxMarkTri // sizeof=0xC
 };
 static_assert(sizeof(FxMarkTri) == 0xC);
 
-struct MarkInfoCollidedDObj // sizeof=0xC
+struct MarkInfoCollidedDObj // sizeof=0xC on Win32, 0x18 on native x64
 {                                       // ...
     DObj_s *dObj;
     cpose_t *pose;
@@ -252,9 +257,9 @@ struct MarkInfoCollidedDObj // sizeof=0xC
     // padding byte
     // padding byte
 };
-static_assert(sizeof(MarkInfoCollidedDObj) == 0xC);
+static_assert(sizeof(MarkInfoCollidedDObj) == (sizeof(void *) == 8 ? 0x18 : 0xC));
 
-struct MarkInfoCollidedBModel // sizeof=0xC
+struct MarkInfoCollidedBModel // sizeof=0xC on Win32, 0x18 on native x64
 {                                       // ...
     GfxBrushModel *brushModel;
     cpose_t *pose;
@@ -262,9 +267,9 @@ struct MarkInfoCollidedBModel // sizeof=0xC
     // padding byte
     // padding byte
 };
-static_assert(sizeof(MarkInfoCollidedBModel) == 0xC);
+static_assert(sizeof(MarkInfoCollidedBModel) == (sizeof(void *) == 8 ? 0x18 : 0xC));
 
-struct MarkInfo // sizeof=0x448
+struct MarkInfo // sizeof=0x448 on Win32, 0x770 on native x64
 {                                       // ...
     float origin[3];
     float localOrigin[3];
@@ -296,21 +301,22 @@ struct MarkInfo // sizeof=0x448
     void(__cdecl *callback)(void *, int32_t, FxMarkTri *, int32_t, FxMarkPoint *, const float *, const float *);
     void *callbackContext;
 };
-static_assert(sizeof(MarkInfo) == 0x448);
+static_assert(sizeof(MarkInfo) == (sizeof(void *) == 8 ? 0x770 : 0x448));
 
-struct MarkModelCoreContext // sizeof=0x1C
+struct MarkModelCoreContext // sizeof=0x1C on Win32, 0x38 on native x64
 {                                       // ...
     MarkInfo *markInfo;                 // ...
     GfxMarkContext *markContext;        // ...
     const float *markOrigin;            // ...
+    const float *callbackTexCoordAxis;  // ...
     const float *markDir;               // ...
     const float (*clipPlanes)[4];       // ...
     const float (*transformMatrix)[3];  // ...
     const float (*transformNormalMatrix)[3]; // ...
 };
-static_assert(sizeof(MarkModelCoreContext) == 0x1C);
+static_assert(sizeof(MarkModelCoreContext) == (sizeof(void *) == 8 ? 0x40 : 0x20));
 
-struct FxMarkDObjUpdateContext // sizeof=0x108
+struct FxMarkDObjUpdateContext // sizeof=0x108 on Win32, 0x208 on native x64
 {                                       // ...
     XModel *models[32];
     const char *modelParentBones[32];
@@ -319,9 +325,9 @@ struct FxMarkDObjUpdateContext // sizeof=0x108
     // padding byte
     uint16_t brushIndex;
 };
-static_assert(sizeof(FxMarkDObjUpdateContext) == 0x108);
+static_assert(sizeof(FxMarkDObjUpdateContext) == (sizeof(void *) == 8 ? 0x208 : 0x108));
 
-struct FxActiveMarkSurf // sizeof=0x14
+struct FxActiveMarkSurf // sizeof=0x14 on Win32, 0x20 on native x64
 {                                       // ...
     Material *material;
     GfxMarkContext context;
@@ -330,7 +336,7 @@ struct FxActiveMarkSurf // sizeof=0x14
     int32_t indexCount;
     uint16_t *indices;
 };
-static_assert(sizeof(FxActiveMarkSurf) == 0x14);
+static_assert(sizeof(FxActiveMarkSurf) == (sizeof(void *) == 8 ? 0x20 : 0x14));
 
 void __cdecl TRACK_fx_marks();
 void __cdecl FX_InitMarksSystem(FxMarksSystem *marksSystem);
@@ -428,7 +434,7 @@ enum FxRandKey : int32_t
     FXRAND_COUNT = 0x1D,
 };
 
-struct FxDrawState // sizeof=0xA8
+struct FxDrawState // sizeof=0xA8 on Win32, 0xC8 on native x64
 {                                       // ...
     FxSystem *system;             // ...
     const FxEffect *effect;             // ...
@@ -447,9 +453,9 @@ struct FxDrawState // sizeof=0xA8
     float physicsLerpFrac;
     int32_t msecDraw;                       // ...
 };
-static_assert(sizeof(FxDrawState) == 0xA8);
+static_assert(sizeof(FxDrawState) == (sizeof(void *) == 8 ? 0xC8 : 0xA8));
 
-struct FxTrailSegmentDrawState // sizeof=0x3C
+struct FxTrailSegmentDrawState // sizeof=0x3C on Win32, 0x40 on native x64
 {                                       // ...
     FxTrailDef *trailDef;
     float posWorld[3];                  // ...
@@ -459,9 +465,9 @@ struct FxTrailSegmentDrawState // sizeof=0x3C
     float uCoord;                       // ...
     uint8_t color[4];           // ...
 };
-static_assert(sizeof(FxTrailSegmentDrawState) == 0x3C);
+static_assert(sizeof(FxTrailSegmentDrawState) == (sizeof(void *) == 8 ? 0x40 : 0x3C));
 
-struct FxBeam // sizeof=0x34
+struct FxBeam // sizeof=0x34 on Win32, 0x38 on native x64
 {                                       // ...
     float begin[3];                     // ...
     float end[3];                       // ...
@@ -473,16 +479,16 @@ struct FxBeam // sizeof=0x34
     int32_t segmentCount;                   // ...
     float wiggleDist;                   // ...
 };
-static_assert(sizeof(FxBeam) == 0x34);
+static_assert(sizeof(FxBeam) == (sizeof(void *) == 8 ? 0x38 : 0x34));
 
-struct FxBeamInfo // sizeof=0x1384
+struct FxBeamInfo // sizeof=0x1384 on Win32, 0x1508 on native x64
 {                                       // ...
     FxBeam beams[96];
     int32_t beamCount;                      // ...
 };
-static_assert(sizeof(FxBeamInfo) == 0x1384);
+static_assert(sizeof(FxBeamInfo) == (sizeof(void *) == 8 ? 0x1508 : 0x1384));
 
-struct FxPostLight // sizeof=0x24
+struct FxPostLight // sizeof=0x24 on Win32, 0x28 on native x64
 {                                       // ...
     float begin[3];                     // ...
     float end[3];                       // ...
@@ -490,16 +496,16 @@ struct FxPostLight // sizeof=0x24
     GfxColor color;                     // ...
     Material *material;                 // ...
 };
-static_assert(sizeof(FxPostLight) == 0x24);
+static_assert(sizeof(FxPostLight) == (sizeof(void *) == 8 ? 0x28 : 0x24));
 
-struct FxPostLightInfo // sizeof=0xD84
+struct FxPostLightInfo // sizeof=0xD84 on Win32, 0xF08 on native x64
 {                                       // ...
     FxPostLight postLights[96];
     int32_t postLightCount;                 // ...
 };
-static_assert(sizeof(FxPostLightInfo) == 0xD84);
+static_assert(sizeof(FxPostLightInfo) == (sizeof(void *) == 8 ? 0xF08 : 0xD84));
 
-struct FxGenerateVertsCmd // sizeof=0x60
+struct FxGenerateVertsCmd // sizeof=0x60 on Win32, 0x70 on native x64
 {                                       // ...
     FxSystem *system;
     FxBeamInfo *beamInfo;
@@ -514,7 +520,7 @@ struct FxGenerateVertsCmd // sizeof=0x60
     float tanHalfFovY;
     float zfar;
 };
-static_assert(sizeof(FxGenerateVertsCmd) == 0x60);
+static_assert(sizeof(FxGenerateVertsCmd) == (sizeof(void *) == 8 ? 0x70 : 0x60));
 
 void __cdecl FX_EvaluateVisAlpha(FxElemPreVisualState *preVisState, FxElemVisualState *visState);
 uint8_t __cdecl FX_InterpolateColor(
@@ -740,26 +746,26 @@ bool __cdecl FX_ExistingElemSortsBeforeNewElem(
 
 
 // fx_archive
-struct FxEffectDefTableEntry // sizeof=0x8
+struct FxEffectDefTableEntry // sizeof=0x8 on Win32, 0x10 on native x64
 {                                       // ...
-    uint32_t key;
+    uintptr_t key;
     const FxEffectDef *effectDef;
 };
-static_assert(sizeof(FxEffectDefTableEntry) == 0x8);
+static_assert(sizeof(FxEffectDefTableEntry) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
-struct FxEffectDefTable // sizeof=0x2004
+struct FxEffectDefTable // sizeof=0x2004 on Win32, 0x4008 on native x64
 {                                       // ...
     int32_t count;
     FxEffectDefTableEntry entries[1024];
 };
-static_assert(sizeof(FxEffectDefTable) == 0x2004);
+static_assert(sizeof(FxEffectDefTable) == (sizeof(void *) == 8 ? 0x4008 : 0x2004));
 
 void __cdecl FX_Restore(int32_t clientIndex, MemoryFile *memFile);
 void __cdecl FX_RestoreEffectDefTable(MemoryFile *memFile, FxEffectDefTable *table);
-void __cdecl FX_AddEffectDefTableEntry(FxEffectDefTable *table, uint32_t key, const FxEffectDef *effectDef);
+void __cdecl FX_AddEffectDefTableEntry(FxEffectDefTable *table, uintptr_t key, const FxEffectDef *effectDef);
 void __cdecl FX_FixupEffectDefHandles(FxSystem *system, FxEffectDefTable *table);
 FxEffect *__cdecl FX_EffectFromHandle(FxSystem *system, uint16_t handle);
-const FxEffectDef *__cdecl FX_FindEffectDefInTable(const FxEffectDefTable *table, uint32_t key);
+const FxEffectDef *__cdecl FX_FindEffectDefInTable(const FxEffectDefTable *table, uintptr_t key);
 void __cdecl FX_RestorePhysicsData(FxSystem *system, MemoryFile *memFile);
 FxElemVisuals __cdecl FX_GetElemVisuals(const FxElemDef *elemDef, int32_t randomSeed);
 void __cdecl FX_Save(int32_t clientIndex, MemoryFile *memFile);
@@ -785,7 +791,7 @@ FxPostLightInfo *__cdecl FX_PostLight_GetInfo();
 
 
 // fx_profile
-struct FxProfileEntry // sizeof=0x1C
+struct FxProfileEntry // sizeof=0x1C on Win32, 0x20 on native x64
 {                                       // ...
     const FxEffectDef *effectDef;
     int32_t effectCount;
@@ -795,7 +801,7 @@ struct FxProfileEntry // sizeof=0x1C
     int32_t activeTrailElemCount;
     int32_t pendingTrailElemCount;
 };
-static_assert(sizeof(FxProfileEntry) == 0x1C);
+static_assert(sizeof(FxProfileEntry) == (sizeof(void *) == 8 ? 0x20 : 0x1C));
 
 void __cdecl FX_DrawProfile(int32_t clientIndex, void(__cdecl *drawFunc)(char *), float *profilePos);
 FxProfileEntry *__cdecl FX_GetProfileEntry(const FxEffectDef *effectDef, FxProfileEntry *entryPool, int32_t *entryCount);
@@ -814,7 +820,7 @@ void __cdecl FX_DrawMarkProfile_MarkPrint(
 
 
 // fx_sprite
-struct FxSprite // sizeof=0x20
+struct FxSprite // sizeof=0x20 on Win32, 0x28 on native x64
 {                                       // ...
     Material *material;
     float pos[3];
@@ -823,7 +829,7 @@ struct FxSprite // sizeof=0x20
     float minScreenRadius;
     int32_t flags;
 };
-static_assert(sizeof(FxSprite) == 0x20);
+static_assert(sizeof(FxSprite) == (sizeof(void *) == 8 ? 0x28 : 0x20));
 
 void __cdecl FX_SpriteGenerateVerts(FxGenerateVertsCmd *cmd);
 void __cdecl FX_GenerateSpriteCodeMeshVerts(FxSprite *sprite, FxGenerateVertsCmd *cmd);
@@ -1132,12 +1138,12 @@ struct FxCurve // sizeof=0xC
 };
 static_assert(sizeof(FxCurve) == 0xC);
 
-struct FxCurveIterator // sizeof=0x8
+struct FxCurveIterator // sizeof=0x8 on Win32, 0x10 on native x64
 {                                       // ...
     const FxCurve *master;
     int32_t currentKeyIndex;
 };
-static_assert(sizeof(FxCurveIterator) == 0x8);
+static_assert(sizeof(FxCurveIterator) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
 double __cdecl FxCurve_Interpolate1d(const float *key, float intermediateTime);
 void __cdecl FxCurve_Interpolate3d(const float *key, float intermediateTime, float *result);
@@ -1230,37 +1236,37 @@ struct FxEditorElemDef // sizeof=0x858
     float trailScrollTime;
     FxEditorTrailDef trailDef;
 };
-static_assert(sizeof(FxEditorElemDef) == 0x858);
+static_assert(sizeof(FxEditorElemDef) == (sizeof(void *) == 8 ? 0x958 : 0x858));
 
-struct FxEditorEffectDef // sizeof=0x10B44
+struct FxEditorEffectDef // sizeof=0x10B44 on Win32, 0x12B48 on native x64
 {                                       // ...
     char name[64];
     int32_t elemCount;
     FxEditorElemDef elems[32];
 };
-static_assert(sizeof(FxEditorEffectDef) == 0x10B44);
+static_assert(sizeof(FxEditorEffectDef) == (sizeof(void *) == 8 ? 0x12B48 : 0x10B44));
 
-struct FxElemField // sizeof=0x8
+struct FxElemField // sizeof=0x8 on Win32, 0x10 on native x64
 {                                       // ...
     const char *keyName;                // ...
     bool(__cdecl *handler)(const char **, FxEditorElemDef *); // ...
 };
-static_assert(sizeof(FxElemField) == 0x8);
+static_assert(sizeof(FxElemField) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
-struct FxFlagOutputSet // sizeof=0xC
+struct FxFlagOutputSet // sizeof=0xC on Win32, 0x18 on native x64
 {                                       // ...
     int32_t *flags[3];                      // ...
 };
-static_assert(sizeof(FxFlagOutputSet) == 0xC);
+static_assert(sizeof(FxFlagOutputSet) == (sizeof(void *) == 8 ? 0x18 : 0xC));
 
-struct FxFlagDef // sizeof=0x10
+struct FxFlagDef // sizeof=0x10 on Win32, 0x18 on native x64
 {
     const char *name;
     int32_t flagType;
     int32_t mask;
     int32_t value;
 };
-static_assert(sizeof(FxFlagDef) == 0x10);
+static_assert(sizeof(FxFlagDef) == (sizeof(void *) == 8 ? 0x18 : 0x10));
 
 enum FxSampleChannel : int32_t
 {                                       // ...

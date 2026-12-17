@@ -4,11 +4,15 @@
 #include <server/sv_world.h>
 #include <DynEntity/DynEntity_client.h>
 #include <script/scr_const.h>
+#include <database/db_t4_oat_adapter.h>
+#include <qcommon/t5_world_dispatch.h>
 #include <server/sv_game.h>
 #include "bullet.h"
 
 #ifdef KISAK_MP
 #include <game_mp/g_utils_mp.h>
+#include <game_mp/g_main_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <server_mp/server_mp.h>
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include <game_mp/actor_runtime/game/sentient.h>
@@ -395,7 +399,9 @@ gentity_s *__cdecl Weapon_GrenadeLauncher_Fire(
     m = G_FireGrenade(ent, wp->muzzleTrace, vTossVel, grenType, grenModel, 0, 0);
     m->flags |= FL_STABLE_MISSILES;
     Vec3Normalize(vTossVel);
-    fAddVel = Vec3Dot(ent->client->ps.velocity, vTossVel);
+    // MagicBullet creates scripted projectiles with ENTITYNUM_WORLD as the
+    // parent. Such entities have no client velocity to inherit.
+    fAddVel = ent->client ? Vec3Dot(ent->client->ps.velocity, vTossVel) : 0.0f;
     Vec3Mad(m->s.lerp.pos.trDelta, fAddVel, vTossVel, m->s.lerp.pos.trDelta);
     if ((COERCE_UNSIGNED_INT(m->s.lerp.pos.trDelta[0]) & 0x7F800000) == 0x7F800000
         || (COERCE_UNSIGNED_INT(m->s.lerp.pos.trDelta[1]) & 0x7F800000) == 0x7F800000
@@ -517,7 +523,13 @@ void __cdecl FireWeapon(gentity_s *ent, int gametime)
         else
             fAimSpreadAmount = (maxSpread - minSpread) * aimSpreadScale + minSpread;
 
-        if (wp.weapDef->weapType != WEAPTYPE_BULLET)
+        if (wp.weapDef->weapType == WEAPTYPE_GAS)
+        {
+            // WaW gas weapons are a continuous flame stream with persistent
+            // burn damage; they do not enter Bullet_Fire or missile code.
+            G_T4FlameWeaponFire(ent, &wp);
+        }
+        else if (wp.weapDef->weapType != WEAPTYPE_BULLET)
         {
             if (wp.weapDef->weapType == WEAPTYPE_GRENADE)
             {
@@ -579,6 +591,86 @@ void __cdecl CalcMuzzlePoints(const gentity_s *ent, weaponParms *wp)
     }
     AngleVectors(viewang, wp->forward, wp->right, wp->up);
     G_GetPlayerViewOrigin(&ent->client->ps, wp->muzzleTrace);
+#ifdef KISAK_MP
+    if (DB_IsIW3CampaignSession()
+        && wp->weapDef
+        && wp->weapDef->weapType == WEAPTYPE_BULLET
+        && ent->client->ps.pm_type < PM_DEAD
+        && ent->client->ps.fWeaponPosFrac < 1.0f)
+    {
+        const dvar_s *campaignThirdPerson = Dvar_FindVar("iw3_campaign_thirdPerson");
+        const bool thirdPerson = campaignThirdPerson && campaignThirdPerson->current.enabled;
+        if (thirdPerson)
+        {
+            const dvar_s *normalOffset = Dvar_FindVar("camera_thirdPersonOffset");
+            const dvar_s *adsOffset = Dvar_FindVar("camera_thirdPersonOffsetAds");
+            const dvar_s *turretAdsOffset = Dvar_FindVar("camera_thirdPersonOffsetTurretAds");
+            if (normalOffset && adsOffset && turretAdsOffset)
+            {
+                float fraction = ent->client->ps.fWeaponPosFrac;
+                if (fraction < 0.0f) fraction = 0.0f;
+                if (fraction > 1.0f) fraction = 1.0f;
+                const float *ads = (ent->client->ps.eFlags & 0x300) != 0
+                    ? turretAdsOffset->current.vector : adsOffset->current.vector;
+                float offset[3];
+                for (int i = 0; i < 3; ++i)
+                    offset[i] = normalOffset->current.vector[i]
+                        + (ads[i] - normalOffset->current.vector[i]) * fraction;
+                if ((ent->client->ps.eFlags & 0x300) == 0)
+                {
+                    offset[1] *= ent->client->ps.thirdPersonShoulderLateral;
+                }
+
+                // Reconstruct the native camera offset and collision shortening,
+                // then aim from the player view origin toward its forward trace.
+                // Bullet origin, spread, penetration and hit authority stay on
+                // the ordinary player weapon path.
+                static const float cameraMins[3] = { -4.0f, -4.0f, -4.0f };
+                static const float cameraMaxs[3] = { 4.0f, 4.0f, 4.0f };
+                static const float zero[3] = { 0.0f, 0.0f, 0.0f };
+                const float playerOrigin[3] = { wp->muzzleTrace[0], wp->muzzleTrace[1], wp->muzzleTrace[2] };
+                float forward[3], right[3], up[3];
+                AngleVectors(viewang, forward, right, up);
+                float shoulder[3];
+                Vec3Mad(playerOrigin, offset[1], right, shoulder);
+                shoulder[2] += offset[2];
+                trace_t trace;
+                G_TraceCapsule(&trace, playerOrigin, cameraMins, cameraMaxs, shoulder, ent->s.number, 2065);
+                if (trace.fraction < 1.0f)
+                {
+                    const float fractionToShoulder = trace.fraction > 0.0f ? trace.fraction : 0.0f;
+                    Vec3Lerp(playerOrigin, shoulder, fractionToShoulder, shoulder);
+                }
+                float cameraEnd[3];
+                Vec3Mad(shoulder, offset[0], forward, cameraEnd);
+                G_TraceCapsule(&trace, shoulder, cameraMins, cameraMaxs, cameraEnd, ent->s.number, 2065);
+                float camera[3];
+                Vec3Lerp(shoulder, cameraEnd, trace.fraction, camera);
+
+                float aimEnd[3];
+                Vec3Mad(camera, 8192.0f, forward, aimEnd);
+                G_TraceCapsule(&trace, camera, zero, zero, aimEnd, ent->s.number, MASK_SHOT);
+                const float traceDistance = 8192.0f * trace.fraction;
+                Vec3Mad(camera, traceDistance, forward, aimEnd);
+                float aimDirection[3];
+                Vec3Sub(aimEnd, playerOrigin, aimDirection);
+                if (Vec3Normalize(aimDirection) > 0.001f)
+                {
+                    float correctedAngles[3];
+                    vectoangles(aimDirection, correctedAngles);
+                    for (int i = 0; i < 2; ++i)
+                    {
+                        float delta = AngleSubtract(correctedAngles[i], viewang[i]);
+                        if (delta < -30.0f) delta = -30.0f;
+                        if (delta > 30.0f) delta = 30.0f;
+                        viewang[i] = AngleNormalize180(viewang[i] + delta);
+                    }
+                    AngleVectors(viewang, wp->forward, wp->right, wp->up);
+                }
+            }
+        }
+    }
+#endif
 #ifdef KISAK_SP
     wp->muzzleTrace[0] = ent->client->fGunXOfs + wp->muzzleTrace[0];
     wp->muzzleTrace[1] = ent->client->fGunYOfs + wp->muzzleTrace[1];
@@ -719,7 +811,10 @@ void __cdecl G_SetupWeaponDef()
         ClearRegisteredItems();
         BG_ClearWeaponDef();
 #ifdef KISAK_MP
-        G_GetWeaponIndexForName("defaultweapon_mp");
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            G_GetWeaponIndexForName("defaultweapon");
+        else
+            G_GetWeaponIndexForName("defaultweapon_mp");
 #elif KISAK_SP
         if (level.initializing)
             BG_GetWeaponIndexForName("defaultweapon", G_RegisterWeapon);
@@ -733,7 +828,15 @@ void __cdecl G_SetupWeaponDef()
 uint32_t __cdecl G_GetWeaponIndexForName(const char *name)
 {
     if (level.initializing)
-        return BG_GetWeaponIndexForName(name, G_RegisterWeapon);
+    {
+        const bool traceIw4Weapon = DB_IsIW4WorldSession();
+        if (traceIw4Weapon)
+            Com_Printf(CON_CHANNEL_SERVER, "IW4 weapon index: resolving '%s' with registration.\n", name);
+        const uint32_t index = BG_GetWeaponIndexForName(name, G_RegisterWeapon);
+        if (traceIw4Weapon)
+            Com_Printf(CON_CHANNEL_SERVER, "IW4 weapon index: '%s' resolved to %u.\n", name, index);
+        return index;
+    }
     else
         return BG_FindWeaponIndexForName(name);
 }
@@ -741,11 +844,27 @@ uint32_t __cdecl G_GetWeaponIndexForName(const char *name)
 void __cdecl G_SelectWeaponIndex(int clientNum, int iWeaponIndex)
 {
 #ifdef KISAK_MP
+    if(JSG_T5IsGameplayWorld())
+        Com_Printf(CON_CHANNEL_SERVER,"JSG equipment selection client=%d index=%d owner=IW3/compatibility.\n",clientNum,iWeaponIndex);
+    if (iWeaponIndex == 0 && clientNum >= 0 && clientNum < MAX_CLIENTS
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && SV_IsCampaignPlayerBotModeSlotEnabled(clientNum))
+    {
+        const playerState_s *ps = SV_GameClientNum(clientNum);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign Bot Mode selected no weapon: slot=%d time=%d current=%u ownedLoadoutBits=0x%08x\n",
+            clientNum, level.time, ps ? ps->weapon : 0, ps ? ps->weapons[0] : 0);
+    }
     // A test client has no remote client process to receive the reliable
     // weapon-selection command. Route its selection through the synthesized
     // usercmd path so the normal server-side player-think code equips it.
-    if (SV_BotSetUsercmdWeapon(clientNum, iWeaponIndex))
+    if (SV_BotSetUsercmdWeapon(clientNum, iWeaponIndex)
+        && !SV_IsCampaignPlayerBotModeSlotEnabled(clientNum))
         return;
+    // Player Bot Mode owns server movement/fire input but the local campaign
+    // client still needs the authored reliable selection for its viewmodel and
+    // HUD. Its synthetic usercmd path is queued above and consumes this same
+    // selection request when ordinary campaign weapon rules allow it.
     SV_GameSendServerCommand(clientNum, SV_CMD_RELIABLE, va("%c %i", 97, iWeaponIndex));
 #elif KISAK_SP
     SV_GameSendServerCommand(clientNum, va("sw %i", iWeaponIndex));

@@ -46,7 +46,13 @@ XModel *__cdecl XModelPrecache(char *name, void *(__cdecl *Alloc)(int), void *(_
 
 XModel *__cdecl XModelPrecache_FastFile(const char *name)
 {
-    return DB_FindXAssetHeader(ASSET_TYPE_XMODEL, name).model;
+    const bool traceIw4WeaponModel = name && !I_stricmp(name, "weapon_rpg7_stow");
+    if (traceIw4WeaponModel)
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 model lookup: entering CoD4 XModel asset lookup for '%s'.\n", name);
+    XModel *model = DB_FindXAssetHeader(ASSET_TYPE_XMODEL, name).model;
+    if (traceIw4WeaponModel)
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 model lookup: CoD4 XModel asset lookup returned %p.\n", model);
+    return model;
 }
 
 double __cdecl XModelGetRadius(const XModel *model)
@@ -196,7 +202,7 @@ int __cdecl XModelTraceLineAnimated(
     int globalBoneIndex; // [esp+158h] [ebp-94h]
     float hit[3]; // [esp+15Ch] [ebp-90h] BYREF
     float mat[4][3];
-    uint32_t hidePartBits[4]; // [esp+198h] [ebp-54h] BYREF
+    uint32_t hidePartBits[DOBJ_MAX_PART_BITS];
     const DObjAnimMat *baseMat; // [esp+1A8h] [ebp-44h]
     float s; // [esp+1ACh] [ebp-40h]
     uint32_t i; // [esp+1B0h] [ebp-3Ch]
@@ -209,7 +215,7 @@ int __cdecl XModelTraceLineAnimated(
         return -1;
     partIndex = -1;
     baseMatList = XModelGetBasePose(model);
-    DObjGetHidePartBits(obj, hidePartBits);
+    DObjGetHidePartBitsWide(obj, hidePartBits);
     for (i = 0; i < model->numCollSurfs; ++i)
     {
         csurf = &model->collSurfs[i];
@@ -306,14 +312,14 @@ void __cdecl XModelTraceLineAnimatedPartBits(
 {
     const XModel *model; // [esp+0h] [ebp-24h]
     const XModelCollSurf_s *csurf; // [esp+4h] [ebp-20h]
-    uint32_t hidePartBits[4]; // [esp+Ch] [ebp-18h] BYREF
+    uint32_t hidePartBits[DOBJ_MAX_PART_BITS];
     uint32_t i; // [esp+1Ch] [ebp-8h]
     int boneIdx; // [esp+20h] [ebp-4h]
 
     model = obj->models[modelIndex];
     if (model->collLod >= 0)
     {
-        DObjGetHidePartBits(obj, hidePartBits);
+        DObjGetHidePartBitsWide(obj, hidePartBits);
         for (i = 0; i < model->numCollSurfs; ++i)
         {
             csurf = &model->collSurfs[i];
@@ -593,7 +599,7 @@ int __cdecl XModelGetBoneIndex(const XModel *model, uint32_t name, uint32_t offs
     boneNames = model->boneNames;
     numBones = model->numBones;
 
-    iassert(numBones < DOBJ_MAX_PARTS);
+    iassert(numBones <= DOBJ_MAX_MODEL_PARTS);
 
     for (localBoneIndex = 0; ; ++localBoneIndex)
     {

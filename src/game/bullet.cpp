@@ -13,8 +13,10 @@
 #include <server_mp/server_mp.h>
 #include <game_mp/g_utils_mp.h>
 #if defined(KISAK_T4_ACTOR_RUNTIME)
+#include <database/db_t4_oat_adapter.h>
 #include <game_mp/iw3_campaign_coop.h>
 #include <game_mp/actor_runtime/game/actor_events.h>
+#include <game_mp/actor_runtime/game/actor_aim.h>
 #endif
 #elif KISAK_SP
 #include "g_local.h"
@@ -420,7 +422,7 @@ bool __cdecl Bullet_IgnoreHitEntity(const BulletFireParams *bp, const BulletTrac
 }
 
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-static void Bullet_NotifyIW3CampaignActors(
+static void Bullet_NotifyCampaignActors(
     const BulletFireParams *bp,
     const BulletTraceResults *br,
     gentity_s *attacker,
@@ -428,7 +430,13 @@ static void Bullet_NotifyIW3CampaignActors(
     const float *end,
     const WeaponDef *weapDef)
 {
-    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || !attacker->sentient)
+    // The MP compatibility path originally admitted only CoD4 campaign maps,
+    // although SP broadcasts these perception events for every sentient
+    // shooter. WaW campaign maps retain the T4 co-op provider but use campaign
+    // actor perception; keep native T4 Zombies on its separate event path.
+    if ((!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            && !DB_IsT4CampaignSession())
+        || !attacker->sentient)
         return;
 
     const team_t enemyTeam = Sentient_EnemyTeam(attacker->sentient->eTeam);
@@ -553,7 +561,16 @@ void __cdecl Bullet_Process(
     if (attacker->sentient)
         Bullet_NofifyActor(bp, attacker, bp->start, br->hitPos, weapDef);
 #elif defined(KISAK_T4_ACTOR_RUNTIME)
-    Bullet_NotifyIW3CampaignActors(bp, br, attacker, bp->start, br->hitPos, weapDef);
+    Bullet_NotifyCampaignActors(bp, br, attacker, bp->start, br->hitPos, weapDef);
+#endif
+#if defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
+    if (iw3TracedActorShot == attacker)
+        Com_Printf(CON_CHANNEL_AI,
+            "IW3 actor shot impact: time=%d shooter=%d hit=%d ignored=%d hitloc=%u traceType=%u fraction=%.5f contents=0x%08x surface=0x%08x pos=[%.1f %.1f %.1f]\n",
+            level.time, attacker->s.number, br->hitEnt ? br->hitEnt->s.number : -1,
+            br->ignoreHitEnt, br->trace.partGroup, br->trace.hitType, br->trace.fraction,
+            br->trace.contents, br->trace.surfaceFlags,
+            br->hitPos[0], br->hitPos[1], br->hitPos[2]);
 #endif
     damage = Bullet_GetDamage(bp, br, weapDef, attacker);
     G_CheckHitTriggerDamage(attacker, (float*)bp->start, br->hitPos, damage, bp->methodOfDeath);
@@ -644,6 +661,18 @@ int32_t __cdecl Bullet_GetDamage(
         MyAssertHandler(".\\game\\bullet.cpp", 158, 0, "%s", "attacker");
     baseDamage = weapDef->damage;
     minDamage = weapDef->minDamage;
+#if defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
+    // IW3 weapon definitions provide a separate player damage curve. The
+    // campaign runs in the MP host, so use that curve only when a retail
+    // CoD4 campaign bullet hits a participating player; actor damage and
+    // ordinary multiplayer retain the existing NPC/MP curve.
+    if (br->hitEnt && br->hitEnt->client
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        baseDamage = weapDef->playerDamage;
+        minDamage = weapDef->minPlayerDamage;
+    }
+#endif
     damage = baseDamage;
     range = weapDef->fMinDamageRange - weapDef->fMaxDamageRange;
     if (baseDamage != minDamage && range != 0.0)

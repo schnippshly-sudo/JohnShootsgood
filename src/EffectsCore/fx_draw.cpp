@@ -368,11 +368,6 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
             sprite->indices = baseIndices;
         }
         sprite->indexCount += 6;
-        if (frontEndDataOut->frameCount == 2000)
-            Com_Printf(CON_CHANNEL_GFX, "T4 sprite reservation effect %s element %d material %s baseVertex %u indices %p batchStart %p batchCount %u atlas %u bits %u/%u.\n",
-                draw->effect->def->name, int(draw->elemDef - draw->effect->def->elemDefs), visuals.material->info.name,
-                unsigned(baseVertex), baseIndices, sprite->indices, unsigned(sprite->indexCount),
-                unsigned(draw->elemDef->atlas.entryCount), unsigned(draw->elemDef->atlas.colIndexBits), unsigned(draw->elemDef->atlas.rowIndexBits));
         {
             PROF_SCOPED("FX_EvalVisState");
             FX_EvaluateVisualState(&draw->preVisState, draw->msecLifeSpan, &draw->visState);
@@ -388,7 +383,8 @@ void __cdecl FX_GenSpriteVerts(FxDrawState *draw, const float *tangent, const fl
         Vec3Sub(draw->posWorld, left, leftSide);
         Vec3Add(draw->posWorld, left, rightSide);
         FX_GetSpriteTexCoords(draw, (float *)&s0, &v40, (float *)&t0, &dt);
-        if (frontEndDataOut->frameCount >= 2500 && frontEndDataOut->frameCount <= 2510
+        if (Com_IsRuntimeDiagnosticsEnabled()
+            && frontEndDataOut->frameCount >= 2500 && frontEndDataOut->frameCount <= 2510
             && draw->effect && draw->effect->def
             && draw->effect->def->name && strstr(draw->effect->def->name, "fire"))
         {
@@ -564,24 +560,6 @@ void __cdecl FX_GetSpriteTexCoords(const FxDrawState *draw, float *s0, float *ds
     if (!elemDef)
         MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 217, 0, "%s", "elemDef");
     atlasCount = elemDef->atlas.entryCount;
-    if (draw->effect && draw->effect->def && draw->effect->def->name
-        && strstr(draw->effect->def->name, "fire"))
-    {
-        static const FxElemDef *seen[128]{};
-        static unsigned seenCount = 0;
-        bool known = false;
-        for (unsigned i = 0; i < seenCount; ++i) known |= seen[i] == elemDef;
-        if (!known && seenCount < 128)
-        {
-            seen[seenCount++] = elemDef;
-            Com_Printf(CON_CHANNEL_GFX,
-                "T4 atlas provenance effect %s element %d type %u count %u bits %u/%u behavior %u fps %u position %g %g %g.\n",
-                draw->effect->def->name, int(elemDef - draw->effect->def->elemDefs),
-                unsigned(elemDef->elemType), unsigned(atlasCount), unsigned(elemDef->atlas.colIndexBits),
-                unsigned(elemDef->atlas.rowIndexBits), unsigned(elemDef->atlas.behavior), unsigned(elemDef->atlas.fps),
-                draw->posWorld[0], draw->posWorld[1], draw->posWorld[2]);
-        }
-    }
     if (atlasCount == 1)
     {
         *s0 = 0.0;
@@ -1062,17 +1040,6 @@ void __cdecl FX_DrawNonSpriteElems(FxSystem *system, const FxCamera *camera)
     PROF_SCOPED("FX_DrawElems");
     if (!system)
         MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 1370, 0, "%s", "system");
-    static unsigned cameraTraceCount = 0;
-    if (cameraTraceCount < 8)
-    {
-        Com_Printf(CON_CHANNEL_GFX,
-            "FX non-sprite camera snapshot valid %u sameAsSystem %u drawTime %d origin %.3f %.3f %.3f planes %u.\n",
-            camera ? unsigned(camera->isValid) : 0u,
-            unsigned(camera == &system->camera), system->msecDraw,
-            camera ? camera->origin[0] : 0.0f, camera ? camera->origin[1] : 0.0f,
-            camera ? camera->origin[2] : 0.0f, camera ? camera->frustumPlaneCount : 0u);
-        ++cameraTraceCount;
-    }
     if (!camera || !camera->isValid)
         MyAssertHandler(".\\EffectsCore\\fx_draw.cpp", 1371, 0, "%s", "camera && camera->isValid");
     FX_BeginIteratingOverEffects_Cooperative(system);

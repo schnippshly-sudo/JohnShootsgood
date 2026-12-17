@@ -2087,6 +2087,12 @@ void __cdecl Actor_GrenadeBounced(gentity_s *pGrenade, gentity_s *pHitEnt)
 {
     actor_s *i; // r31
 
+    // Multiplayer maps without the T4 actor capability never initialize the
+    // actor pool. Grenade impacts still reach this shared callback, so avoid
+    // walking a null level.actors pointer when there are no campaign actors.
+    if (!level.actors)
+        return;
+
     if ((pHitEnt->r.contents & MASK_CHARACTER) != 0)
     {
         pGrenade->mover.decelTime = 0.0;

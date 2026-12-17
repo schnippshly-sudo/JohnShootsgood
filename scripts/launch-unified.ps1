@@ -1,14 +1,14 @@
 param(
     [Parameter(Mandatory)]
-    [ValidateSet('bog_b', 'mp_crash', 'mp_castle', 'nazi_zombie_prototype')]
+    [ValidateSet('bog_b', 'mp_crash', 'mp_castle', 'nazi_zombie_prototype', 'blackout')]
     [string] $Map,
     [switch] $IsolatedHome
 )
 
 $ErrorActionPreference = 'Stop'
-$runtime = 'C:\CODmashup\Build\JohnShootsgood\unified\mp-only-20261122'
-$app = Join-Path (Join-Path $runtime 'app') 'Release'
-$runtimeHome = Join-Path $runtime $(if ($IsolatedHome) { 'test-home' } else { 'home' })
+$runtime = 'C:\CODmashup\Build\JohnShootsgood\unified\native-x64-20261202'
+$app = Join-Path (Join-Path $runtime 'app-x64') 'Release'
+$runtimeHome = Join-Path 'C:\CODmashup\Runtime\JohnShootsgood' $(if ($IsolatedHome) { 'test-home' } else { 'home' })
 $cod4 = 'D:\SteamLibrary\steamapps\common\Call of Duty 4'
 $waw = 'D:\SteamLibrary\steamapps\common\Call of Duty World at War'
 $exe = Join-Path $app 'KisakCOD-Unified.exe'
@@ -30,13 +30,13 @@ $logDir = Join-Path $runtimeHome 'launch-logs'
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $settings = Join-Path $runtimeHome 'shared_settings.cfg'
 $existing = if (Test-Path -LiteralPath $settings) { Get-Content -LiteralPath $settings }
-$preserved = $existing | Where-Object { $_ -notmatch '^\s*(r_fullscreen|r_mode|r_noborder)\s*=' }
+$preserved = $existing | Where-Object { $_ -notmatch '^\s*(r_fullscreen|r_mode|r_noborder|com_maxfps)\s*=' }
 @($preserved | Where-Object { $null -ne $_ }) + @(
-    'r_fullscreen=0', 'r_mode=1280x720', 'r_noborder=0'
+    'r_fullscreen=0', 'r_mode=1280x720', 'r_noborder=0', 'com_maxfps=60'
 ) | Set-Content -LiteralPath $settings -Encoding ascii
 
 $log = Join-Path $logDir ("{0:yyyyMMdd-HHmmss-fff}-{1}.log" -f (Get-Date), $Map)
-$arguments = '--basepath "{0}" --wawpath "{1}" --homepath "{2}" --map {3}' -f $cod4, $waw, $runtimeHome, $Map
+$arguments = '--basepath "{0}" --wawpath "{1}" --homepath "{2}" --resolution 1280x720 --map {3}' -f $cod4, $waw, $runtimeHome, $Map
 @("Command: `"$exe`" $arguments", "Working directory: $cod4", "Settings: $settings") |
     Set-Content -LiteralPath $log -Encoding utf8
 $game = Start-Process -FilePath $exe -ArgumentList $arguments -WorkingDirectory $cod4 -PassThru

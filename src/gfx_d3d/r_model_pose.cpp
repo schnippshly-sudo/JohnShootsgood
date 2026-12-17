@@ -4,9 +4,11 @@
 #include "r_dobj_skin.h"
 #include <universal/profile.h>
 #include "r_dpvs.h"
+#include <cmath>
 
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #elif KISAK_SP
 #include <cgame/cg_pose.h>
 #elif defined(KISAK_RADIANT)
@@ -20,58 +22,15 @@ DObjAnimMat *R_UpdateSceneEntBounds(
     const DObj_s **pObj,
     int waitForCullState)
 {
-    int v8; // [esp+40h] [ebp-314h]
-    int v9; // [esp+40h] [ebp-314h]
-    int v10; // [esp+40h] [ebp-314h]
-    int v11; // [esp+40h] [ebp-314h]
-    int v12; // [esp+40h] [ebp-314h]
-    int v13; // [esp+40h] [ebp-314h]
-    int v14; // [esp+40h] [ebp-314h]
-    int v15; // [esp+40h] [ebp-314h]
-    int v16; // [esp+40h] [ebp-314h]
-    float v17; // [esp+44h] [ebp-310h]
-    float v18; // [esp+44h] [ebp-310h]
-    float v19; // [esp+44h] [ebp-310h]
-    float v20; // [esp+44h] [ebp-310h]
-    float v21; // [esp+44h] [ebp-310h]
-    float v22; // [esp+44h] [ebp-310h]
-    float v23; // [esp+44h] [ebp-310h]
-    float v24; // [esp+44h] [ebp-310h]
-    float v25; // [esp+44h] [ebp-310h]
-    float v26; // [esp+48h] [ebp-30Ch]
-    float v27; // [esp+48h] [ebp-30Ch]
-    float v28; // [esp+48h] [ebp-30Ch]
-    float v29; // [esp+48h] [ebp-30Ch]
-    float v30; // [esp+48h] [ebp-30Ch]
-    float v31; // [esp+48h] [ebp-30Ch]
-    float v32; // [esp+48h] [ebp-30Ch]
-    float v33; // [esp+48h] [ebp-30Ch]
-    float v34; // [esp+48h] [ebp-30Ch]
-    XBoneInfo *v35; // [esp+4Ch] [ebp-308h]
-    float boneInfo; // [esp+58h] [ebp-2FCh]
-    float v37; // [esp+5Ch] [ebp-2F8h]
-    float v38; // [esp+60h] [ebp-2F4h]
-    DObjSkelMat boneAxis; // [esp+64h] [ebp-2F0h] BYREF
-    float zw; // [esp+A4h] [ebp-2B0h]
-    float zz; // [esp+A8h] [ebp-2ACh]
-    float yw; // [esp+ACh] [ebp-2A8h]
-    float yz; // [esp+B0h] [ebp-2A4h]
-    float yy; // [esp+B4h] [ebp-2A0h]
-    float xw; // [esp+B8h] [ebp-29Ch]
-    float xz; // [esp+BCh] [ebp-298h]
-    float xy; // [esp+C0h] [ebp-294h]
-    float xx; // [esp+C4h] [ebp-290h]
-    float v49[3]; // [esp+C8h] [ebp-28Ch] BYREF
-    DObjAnimMat *mat; // [esp+E8h] [ebp-26Ch]
     int boneIndex; // [esp+ECh] [ebp-268h]
     uint32_t animPartBit; // [esp+F0h] [ebp-264h]
     int boneCount; // [esp+F4h] [ebp-260h]
-    XBoneInfo *boneInfoArray[128]; // [esp+F8h] [ebp-25Ch] BYREF
+    XBoneInfo *boneInfoArray[DOBJ_MAX_PARTS]; // [esp+F8h] [ebp-25Ch] BYREF
     float4 minWorld; // [esp+300h] [ebp-54h]
     float4 maxWorld; // [esp+310h] [ebp-44h] BYREF
     DObjAnimMat *boneMatrix; // [esp+320h] [ebp-34h]
     int surfCount; // [esp+324h] [ebp-30h]
-    int partBits[4]; // [esp+328h] [ebp-2Ch] BYREF
+    int partBits[DOBJ_MAX_PART_BITS];
     const DObj_s *obj; // [esp+338h] [ebp-1Ch]
     GfxSceneEntity *localSceneEnt; // [esp+33Ch] [ebp-18h]
     uint32_t state; // [esp+340h] [ebp-14h]
@@ -139,88 +98,79 @@ DObjAnimMat *R_UpdateSceneEntBounds(
                 boneCount = DObjNumBones(obj);
                 animPartBit = 0x80000000;
                 boneIndex = 0;
+        bool hasAnimatedBoneBounds = false;
 
                 while (boneIndex < boneCount)
                 {
                     if ((animPartBit & partBits[boneIndex >> 5]) != 0)
                     {
-                        mat = &boneMatrix[boneIndex];
+                hasAnimatedBoneBounds = true;
+                        DObjSkelMat boneTransform;
+                        ConvertQuatToSkelMat(&boneMatrix[boneIndex], &boneTransform);
+                        // The skinning matrices are camera-relative. DPVS tests world bounds.
+                        Vec3Add(boneTransform.origin, scene.def.viewOffset, boneTransform.origin);
 
-                        iassert(!IS_NAN((mat->quat)[0]) && !IS_NAN((mat->quat)[1]) && !IS_NAN((mat->quat)[2]) && !IS_NAN((mat->quat)[3]));
-                        iassert(!IS_NAN(mat->transWeight));
-
-                        Vec3Scale(mat->quat, mat->transWeight, v49);
-                        xx = v49[0] * mat->quat[0];
-                        xy = v49[0] * mat->quat[1];
-                        xz = v49[0] * mat->quat[2];
-                        xw = v49[0] * mat->quat[3];
-                        yy = v49[1] * mat->quat[1];
-                        yz = v49[1] * mat->quat[2];
-                        yw = v49[1] * mat->quat[3];
-                        zz = v49[2] * mat->quat[2];
-                        zw = v49[2] * mat->quat[3];
-                        boneInfo = 1.0 - (yy + zz);
-                        v37 = xy + zw;
-                        v38 = xz - yw;
-                        boneAxis.axis[0][1] = xy - zw;
-                        boneAxis.axis[0][2] = 1.0 - (xx + zz);
-                        boneAxis.axis[0][3] = yz + xw;
-                        boneAxis.axis[1][1] = xz + yw;
-                        boneAxis.axis[1][2] = yz - xw;
-                        boneAxis.axis[1][3] = 1.0 - (xx + yy);
-                        boneAxis.axis[2][1] = mat->trans[0];
-                        boneAxis.axis[2][2] = mat->trans[1];
-                        boneAxis.axis[2][3] = mat->trans[2];
-                        boneAxis.origin[0] = 1.0;
-
-                        Vec3Add(
-                            &boneAxis.axis[2][1],
-                            scene.def.viewOffset,
-                            &boneAxis.axis[2][1]);
-                        v35 = boneInfoArray[boneIndex];
-                        v8 = boneInfo >= 0.0 ? 0 : 12;
-                        v26 = *(float *)((char *)v35->bounds[0] + v8) * boneInfo + boneAxis.axis[2][1];
-                        v17 = *(float *)((char *)v35->bounds[1] - v8) * boneInfo + boneAxis.axis[2][1];
-                        v9 = boneAxis.axis[0][1] >= 0.0 ? 0 : 12;
-                        v27 = *(float *)((char *)&v35->bounds[0][1] + v9) * boneAxis.axis[0][1] + v26;
-                        v18 = *(float *)((char *)&v35->bounds[1][1] - v9) * boneAxis.axis[0][1] + v17;
-                        v10 = boneAxis.axis[1][1] >= 0.0 ? 0 : 12;
-                        v28 = *(float *)((char *)&v35->bounds[0][2] + v10) * boneAxis.axis[1][1] + v27;
-                        v19 = *(float *)((char *)&v35->bounds[1][2] - v10) * boneAxis.axis[1][1] + v18;
-                        if (v28 < (double)minWorld.v[0])
-                            minWorld.v[0] = v28;
-                        if (v19 > (double)maxWorld.v[0])
-                            maxWorld.v[0] = v19;
-                        v11 = v37 >= 0.0 ? 0 : 12;
-                        v29 = *(float *)((char *)v35->bounds[0] + v11) * v37 + boneAxis.axis[2][2];
-                        v20 = *(float *)((char *)v35->bounds[1] - v11) * v37 + boneAxis.axis[2][2];
-                        v12 = boneAxis.axis[0][2] >= 0.0 ? 0 : 12;
-                        v30 = *(float *)((char *)&v35->bounds[0][1] + v12) * boneAxis.axis[0][2] + v29;
-                        v21 = *(float *)((char *)&v35->bounds[1][1] - v12) * boneAxis.axis[0][2] + v20;
-                        v13 = boneAxis.axis[1][2] >= 0.0 ? 0 : 12;
-                        v31 = *(float *)((char *)&v35->bounds[0][2] + v13) * boneAxis.axis[1][2] + v30;
-                        v22 = *(float *)((char *)&v35->bounds[1][2] - v13) * boneAxis.axis[1][2] + v21;
-                        if (v31 < (double)minWorld.v[1])
-                            minWorld.v[1] = v31;
-                        if (v22 > (double)maxWorld.v[1])
-                            maxWorld.v[1] = v22;
-                        v14 = v38 >= 0.0 ? 0 : 12;
-                        v32 = *(float *)((char *)v35->bounds[0] + v14) * v38 + boneAxis.axis[2][3];
-                        v23 = *(float *)((char *)v35->bounds[1] - v14) * v38 + boneAxis.axis[2][3];
-                        v15 = boneAxis.axis[0][3] >= 0.0 ? 0 : 0xC;
-                        v33 = *(float *)((char *)&v35->bounds[0][1] + v15) * boneAxis.axis[0][3] + v32;
-                        v24 = *(float *)((char *)&v35->bounds[1][1] - v15) * boneAxis.axis[0][3] + v23;
-                        v16 = boneAxis.axis[1][3] >= 0.0 ? 0 : 0xC;
-                        v34 = *(float *)((char *)&v35->bounds[0][2] + v16) * boneAxis.axis[1][3] + v33;
-                        v25 = *(float *)((char *)&v35->bounds[1][2] - v16) * boneAxis.axis[1][3] + v24;
-                        if (v34 < (double)minWorld.v[2])
-                            minWorld.v[2] = v34;
-                        if (v25 > (double)maxWorld.v[2])
-                            maxWorld.v[2] = v25;
+                        const XBoneInfo &bone = *boneInfoArray[boneIndex];
+                        for (int worldAxis = 0; worldAxis < 3; ++worldAxis)
+                        {
+                            float minimum = boneTransform.origin[worldAxis];
+                            float maximum = minimum;
+                            for (int boneAxis = 0; boneAxis < 3; ++boneAxis)
+                            {
+                                const float scale = boneTransform.axis[boneAxis][worldAxis];
+                                const float first = scale * bone.bounds[0][boneAxis];
+                                const float second = scale * bone.bounds[1][boneAxis];
+                                minimum += (std::min)(first, second);
+                                maximum += (std::max)(first, second);
+                            }
+                            minWorld.v[worldAxis] = (std::min)(minWorld.v[worldAxis], minimum);
+                            maxWorld.v[worldAxis] = (std::max)(maxWorld.v[worldAxis], maximum);
+                        }
                     }
                     ++boneIndex;
                     animPartBit = (animPartBit << 31) | (animPartBit >> 1);
                 }
+
+        // An IW4 model can have renderable LOD surfaces but an empty part-bit
+        // union in the CoD4 DObj adapter. In that case the loop above leaves
+        // the min/max sentinels behind. DPVS treats those as a real box and
+        // rejects the model before the camera visibility fallback can test
+        // it. Keep the authored DObj radius as a conservative world bound.
+        const bool invalidBoneBounds = !hasAnimatedBoneBounds
+            || !std::isfinite(minWorld.v[0]) || !std::isfinite(minWorld.v[1]) || !std::isfinite(minWorld.v[2])
+            || !std::isfinite(maxWorld.v[0]) || !std::isfinite(maxWorld.v[1]) || !std::isfinite(maxWorld.v[2])
+            || minWorld.v[0] > maxWorld.v[0] || minWorld.v[1] > maxWorld.v[1] || minWorld.v[2] > maxWorld.v[2];
+        if (invalidBoneBounds)
+        {
+            const float radius = DObjGetRadius(obj) * std::fabs(localSceneEnt->placement.scale);
+            if (!std::isfinite(radius) || radius <= 0.0f)
+            {
+                R_SetNoDraw(sceneEnt);
+                return 0;
+            }
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                minWorld.v[axis] = localSceneEnt->placement.base.origin[axis] - radius;
+                maxWorld.v[axis] = localSceneEnt->placement.base.origin[axis] + radius;
+            }
+
+#ifdef KISAK_MP
+            if (DB_IsIW4CampaignSession() && Dvar_GetBool("iw4_campaignPlayerDiagnostics"))
+            {
+                static unsigned loggedRadiusFallbacks = 0;
+                if (loggedRadiusFallbacks < 24)
+                {
+                    ++loggedRadiusFallbacks;
+                    const XModel *model = DObjGetNumModels(obj) ? DObjGetModel(obj, 0) : nullptr;
+                    Com_PrintWarning(CON_CHANNEL_GFX,
+                        "IW4 campaign DObj %u model '%s' had no animated bone bounds; using DObj radius %.2f around [%.2f %.2f %.2f].\n",
+                        localSceneEnt->entnum, model && model->name ? model->name : "<none>", radius,
+                        localSceneEnt->placement.base.origin[0], localSceneEnt->placement.base.origin[1],
+                        localSceneEnt->placement.base.origin[2]);
+                }
+            }
+#endif
+        }
 
                 localSceneEnt->cull.mins[0] = minWorld.v[0];
                 localSceneEnt->cull.mins[1] = minWorld.v[1];
@@ -252,15 +202,12 @@ DObjAnimMat *R_UpdateSceneEntBounds(
 DObjAnimMat *__cdecl R_DObjCalcPose(const GfxSceneEntity *sceneEnt, const DObj_s *obj, int *partBits)
 {
     DObjAnimMat *boneMatrix;
-    int completePartBits[4];
+    int completePartBits[DOBJ_MAX_PART_BITS];
 
     iassert(sceneEnt);
     iassert(obj);
 
-    completePartBits[0] = partBits[0];
-    completePartBits[1] = partBits[1];
-    completePartBits[2] = partBits[2];
-    completePartBits[3] = partBits[3];
+    std::copy_n(partBits, DOBJ_MAX_PART_BITS, completePartBits);
 
     DObjLock((DObj_s*)obj);
     {

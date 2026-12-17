@@ -4,20 +4,15 @@
 #include <universal/timing.h>
 #include "r_state.h"
 
-struct GfxPixelCostKey_s // sizeof=0x8
+struct GfxPixelCostKey_s
 {                                       // ...
     const Material *material;
     MaterialTechniqueType techType;
 };
-union GfxPixelCostKey // sizeof=0x8
-{                                       // ...
-    GfxPixelCostKey_s mtl;
-    unsigned __int64 packed;
-};
-struct GfxPixelCostRecord // sizeof=0x20
+struct GfxPixelCostRecord
 {                                       // ...
     uint16_t costHistory[12];   // ...
-    GfxPixelCostKey key;                // ...
+    GfxPixelCostKey_s key;              // ...
 };
 
 struct $F77C05005AAF2867FE3D26D91A48F99E // sizeof=0x10030
@@ -110,23 +105,18 @@ const Material *__cdecl R_PixelCost_GetAccumulationMaterial(const Material *mate
 void __cdecl R_PixelCost_BeginSurface(GfxCmdBufContext context)
 {
     int cost; // [esp+4h] [ebp-Ch]
-    unsigned __int64 packedKey; // [esp+8h] [ebp-8h]
-    unsigned __int64 packedKeya; // [esp+8h] [ebp-8h]
-
     if (pixelCostMode == GFX_PIXEL_COST_MODE_MEASURE_COST)
     {
-        packedKey = R_PixelCost_PackedKeyForMaterial(*(_QWORD *)&context.state->material);
-        if (!RB_PixelCost_DoesPrimMatch(packedKey))
-            RB_PixelCost_ResetPrim(packedKey);
+        if (!RB_PixelCost_DoesPrimMatch(context.state->material, context.state->techType))
+            RB_PixelCost_ResetPrim(context.state->material, context.state->techType);
         ++pixelCostGlob.expectedCount;
         RB_PixelCost_BeginTiming();
         RB_HW_BeginOcclusionQuery(gfxAssets.pixelCountQuery);
     }
     else if (pixelCostMode == GFX_PIXEL_COST_MODE_MEASURE_MSEC)
     {
-        packedKeya = R_PixelCost_PackedKeyForMaterial(*(_QWORD *)&context.state->material);
-        if (!RB_PixelCost_DoesPrimMatch(packedKeya))
-            RB_PixelCost_ResetPrim(packedKeya);
+        if (!RB_PixelCost_DoesPrimMatch(context.state->material, context.state->techType))
+            RB_PixelCost_ResetPrim(context.state->material, context.state->techType);
         ++pixelCostGlob.expectedCount;
         RB_PixelCost_BeginTiming();
     }
@@ -226,25 +216,19 @@ int __cdecl RB_PixelCost_GetCostForRecordIndex(int recordIndex)
     }
 }
 
-unsigned __int64 __cdecl R_PixelCost_PackedKeyForMaterial(__int64 material)
+bool __cdecl RB_PixelCost_DoesPrimMatch(const Material *material, MaterialTechniqueType techType)
 {
-    iassert( material );
-    return material;
+    const GfxPixelCostKey_s &key = pixelCostGlob.records[pixelCostGlob.recordCount].key;
+    return key.material == material && key.techType == techType;
 }
 
-bool __cdecl RB_PixelCost_DoesPrimMatch(unsigned __int64 packedKey)
-{
-    return __PAIR64__(
-        pixelCostGlob.records[pixelCostGlob.recordCount].key.mtl.techType,
-        pixelCostGlob.records[pixelCostGlob.recordCount].key.mtl.material) == packedKey;
-}
-
-void __cdecl RB_PixelCost_ResetPrim(unsigned __int64 packedKey)
+void __cdecl RB_PixelCost_ResetPrim(const Material *material, MaterialTechniqueType techType)
 {
     GfxPixelCostRecord *record; // [esp+0h] [ebp-4h]
 
     record = &pixelCostGlob.records[pixelCostGlob.expectedCount];
-    record->key.packed = packedKey;
+    record->key.material = material;
+    record->key.techType = techType;
     *(uint32_t *)record->costHistory = 0;
     *(uint32_t *)&record->costHistory[2] = 0;
     *(uint32_t *)&record->costHistory[4] = 0;

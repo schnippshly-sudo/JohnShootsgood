@@ -8,7 +8,7 @@ union XAnimIndices // sizeof=0x4
     uint16_t *_2;
     void *data;
 };
-static_assert(sizeof(XAnimIndices) == 4);
+static_assert(sizeof(XAnimIndices) == (sizeof(void *) == 8 ? 8 : 4));
 struct XAnimNotifyInfo // sizeof=0x8
 {
     uint16_t name;
@@ -152,7 +152,7 @@ struct XAnimParts // sizeof=0x58
     XAnimNotifyInfo *notify;
     XAnimDeltaPart *deltaPart;
 };
-static_assert(sizeof(XAnimParts) == 88);
+static_assert(sizeof(XAnimParts) == (sizeof(void *) == 8 ? 0x88 : 88));
 
 // Runtime-only marker for a WaW tree entry whose clip is not in the retained
 // map fastfiles. It must be rejected if queried or activated; it is not an

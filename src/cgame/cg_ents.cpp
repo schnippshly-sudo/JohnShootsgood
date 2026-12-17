@@ -1519,7 +1519,7 @@ void __cdecl CG_CreatePhysicsObject(int localClientNum, centity_s *cent)
 
 void __cdecl CG_UpdatePhysicsPose(centity_s *cent)
 {
-    int physObjId; // r11
+    uintptr_t physObjId; // r11
     float v3[4]; // [sp+50h] [-20h] BYREF
 
     physObjId = cent->pose.physObjId;
@@ -1590,7 +1590,7 @@ void __cdecl CG_CalcEntityPhysicsPositions(int localClientNum, centity_s *cent)
 void __cdecl CG_SaveEntityPhysics(centity_s *cent, SaveGame *save)
 {
     const DObj_s *obj; // r28
-    int physObjId; // r11
+    uintptr_t physObjId; // r11
     char v6; // r11
     bool v7; // zf
     const char *modelName; // r29

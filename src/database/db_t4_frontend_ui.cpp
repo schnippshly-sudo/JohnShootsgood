@@ -21,6 +21,8 @@ namespace
     std::vector<std::unique_ptr<multiDef_s>> s_multiValues;
     std::unordered_map<const T4::menuDef_t *, menuDef_t *> s_convertedMenus;
     std::unordered_map<std::string, MenuList *> s_convertedLists;
+    std::vector<std::unique_ptr<unsigned char[]>> s_expressionEntries;
+    std::vector<std::unique_ptr<expressionEntry * []>> s_expressionPointers;
 
     Material *ConvertMaterial(const T4::Material *source)
     {
@@ -60,8 +62,39 @@ namespace
 
     void CopyStatement(const T4::statement_s &source, statement_s &destination)
     {
-        static_assert(sizeof(source) == sizeof(destination));
-        std::memcpy(&destination, &source, sizeof(destination));
+        destination = {};
+        if (source.numEntries <= 0 || source.numEntries > 1024 || !source.entries)
+            return;
+        auto storage = std::make_unique<unsigned char[]>(sizeof(expressionEntry) * source.numEntries);
+        auto *entries = reinterpret_cast<expressionEntry *>(storage.get());
+        auto pointers = std::make_unique<expressionEntry *[]>(source.numEntries);
+        for (int i = 0; i < source.numEntries; ++i)
+        {
+            if (!source.entries[i])
+                return;
+            static_assert(sizeof(expressionEntry) == sizeof(T4::expressionEntry));
+            std::memcpy(&entries[i], source.entries[i], sizeof(expressionEntry));
+            if (entries[i].type == 0)
+            {
+                const int t4Operator = static_cast<int>(entries[i].data.op);
+                // T4's gamehost occupies IW3's isintermission slot, so it
+                // cannot be passed through by numeric value.
+                if (t4Operator == 0x50)
+                    entries[i].data.op = static_cast<operationEnum>(0x7fffffff);
+                // T4 places isintermission at 93; IW3's compatible operator
+                // is 80. The schema's names and values are the authority for
+                // this remap.
+                else if (t4Operator == 93)
+                    entries[i].data.op = OP_ISINTERMISSION;
+                else if (t4Operator == 82)
+                    entries[i].data.op = OP_T4_ISSPLITSCREENHOST;
+            }
+            pointers[i] = &entries[i];
+        }
+        destination.numEntries = source.numEntries;
+        destination.entries = pointers.get();
+        s_expressionEntries.push_back(std::move(storage));
+        s_expressionPointers.push_back(std::move(pointers));
     }
 
     listBoxDef_s *ConvertListBox(const T4::listBoxDef_s *source)
@@ -240,6 +273,8 @@ void DB_T4OatResetFrontendUi()
     // before the owning Zone is released.
     s_convertedLists.clear();
     s_convertedMenus.clear();
+    s_expressionPointers.clear();
+    s_expressionEntries.clear();
     for (const auto &menu : s_menus)
     {
         delete[] menu->items;

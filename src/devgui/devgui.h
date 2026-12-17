@@ -38,16 +38,16 @@ struct DevGuiInput // sizeof=0x70
 };
 static_assert(sizeof(DevGuiInput) == 0x70);
 
-union DevMenuChild // sizeof=0x4
+union DevMenuChild // sizeof=0x4 on Win32, 0x8 on native x64
 {                                       // ...
     const char *command;
     const dvar_s *dvar;
     DevGraph *graph;
     uint16_t menu;
 };
-static_assert(sizeof(DevMenuChild) == 0x4);
+static_assert(sizeof(DevMenuChild) == (sizeof(void *) == 8 ? 0x8 : 0x4));
 
-struct DevMenuItem // sizeof=0x28
+struct DevMenuItem // sizeof=0x28 on Win32, 0x30 on native x64
 {                                       // ...
     char label[26];                     // ...
     uint8_t childType;          // ...
@@ -58,9 +58,9 @@ struct DevMenuItem // sizeof=0x28
     uint16_t parent;            // ...
     DevMenuChild child;                 // ...
 };
-static_assert(sizeof(DevMenuItem) == 0x28);
+static_assert(sizeof(DevMenuItem) == (sizeof(void *) == 8 ? 0x30 : 0x28));
 
-struct devguiGlob_t // sizeof=0x5E10
+struct devguiGlob_t // sizeof=0x5E10 on Win32, 0x70E0 on native x64
 {                                       // ...
     DevMenuItem menus[600];             // ...
     DevMenuItem *nextFreeMenu;          // ...
@@ -83,7 +83,7 @@ struct devguiGlob_t // sizeof=0x5E10
     int32_t right;                          // ...
     int32_t sliderWidth;                    // ...
 };
-static_assert(sizeof(devguiGlob_t) == 0x5E10);
+static_assert(sizeof(devguiGlob_t) == (sizeof(void *) == 8 ? 0x70E0 : 0x5E10));
 
 // devgui
 void __cdecl TRACK_devgui();

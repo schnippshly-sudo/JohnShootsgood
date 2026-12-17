@@ -19,6 +19,9 @@
 #include <database/database.h>
 #include <database/db_t4.h>
 #include <database/db_t4_oat_adapter.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_gameplay_session.h>
+#endif
 
 #ifdef WIN32
 #include <win32/win_steam.h>
@@ -408,11 +411,34 @@ void __cdecl SV_Map_f()
         basename = SV_GetMapBaseName(map);
         I_strncpyz(mapname, (char *)basename, 64);
         I_strlwr(mapname);
-        if (IsFastFileLoad())
+        if (IsFastFileLoad() && I_stricmp(mapname, "mp_toujane") == 0)
         {
+            char bspFilename[64];
+            Com_GetBspFilename(bspFilename, sizeof(bspFilename), mapname);
+            if (FS_ReadFile(bspFilename, 0) < 0)
+            {
+                Com_PrintError(CON_CHANNEL_ERROR, "Can't find CoD2 map BSP '%s'.\n", bspFilename);
+                return;
+            }
+            // Toujane is a BSP-backed CoD2 map and has no CoD4 MP zone. Select
+            // the mixed IW2-world/IW3-gameplay session after its retail BSP is
+            // confirmed, before SV_SpawnServer asks the database for assets.
+            DB_SelectIW3GameplaySession(mapname, false, Dvar_GetString("g_gametype"));
+        }
+        else if (IsFastFileLoad())
+        {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+            T5GameplaySession::Descriptor t5Profile;
+            std::string t5Error;
+            const bool nativeT5=T5GameplaySession::Describe(mapname,t5Profile,t5Error);
+#else
+            const bool nativeT5=false;
+#endif
             if (!fs_gameDirVar)
                 MyAssertHandler(".\\server_mp\\sv_ccmds_mp.cpp", 239, 0, "%s", "fs_gameDirVar");
-            if (!DB_FileSize(mapname, 0) && (!*(_BYTE *)fs_gameDirVar->current.integer || !DB_FileSize(mapname, 1)))
+            // Native T5 files are resolved and validated by the T5 provider
+            // during session startup; they are not IW3 database zones.
+            if (!nativeT5 && !DB_FileSize(mapname, 0) && (!fs_gameDirVar->current.string[0] || !DB_FileSize(mapname, 1)))
             {
                 Com_PrintError(CON_CHANNEL_ERROR, "Can't find map \"%s\".\n", mapname);
                 return;
@@ -484,9 +510,12 @@ void __cdecl SV_MapRestart(int fast_restart)
     track_hunk_ClearToStart();
     if (com_sv_running->current.enabled)
     {
-        if (!DB_IsT4CoopSession())
+        // CoD4 campaign co-op has its own server session and map scripts. Its
+        // intentional "coop" marker is not a stock MP gametype; validating it
+        // on each fast restart rewrites the session to "dm".
+        if (!DB_IsT4CoopSession() && !DB_IsIW3CampaignSession())
             SV_SetGametype();
-        I_strncpyz(sv.gametype, (char *)sv_gametype->current.integer, 64);
+        I_strncpyz(sv.gametype, sv_gametype->current.string, 64);
         savepersist = G_GetSavePersist();
         if (sv_maxclients->modified || I_stricmp(sv.gametype, sv_gametype->current.string) || !fast_restart)
         {
@@ -580,14 +609,14 @@ void __cdecl SV_MapRotate_f()
     parseInfo_t *tokenb; // [esp+0h] [ebp-4h]
 
     Com_Printf(CON_CHANNEL_DONT_FILTER, "map_rotate...\n\n");
-    Com_Printf(CON_CHANNEL_DONT_FILTER, "\"sv_mapRotation\" is:\"%s\"\n\n", sv_mapRotation->current.string);
+    Com_Printf(CON_CHANNEL_DONT_FILTER, "\"sv_mapRotation\" is:\"%s\"\n\n", const_cast<char *>(sv_mapRotation->current.string));
     Com_Printf(CON_CHANNEL_DONT_FILTER, "\"sv_mapRotationCurrent\" is:\"%s\"\n\n", sv_mapRotationCurrent->current.string);
-    if (!*(_BYTE *)sv_mapRotationCurrent->current.integer)
-        Dvar_SetString((dvar_s *)sv_mapRotationCurrent, (char *)sv_mapRotation->current.integer);
+    if (!sv_mapRotationCurrent->current.string[0])
+        Dvar_SetString((dvar_s *)sv_mapRotationCurrent, const_cast<char *>(sv_mapRotation->current.string));
     token = SV_GetMapRotationToken();
     if (!token)
     {
-        Dvar_SetString((dvar_s *)sv_mapRotationCurrent, (char *)sv_mapRotation->current.integer);
+        Dvar_SetString((dvar_s *)sv_mapRotationCurrent, const_cast<char *>(sv_mapRotation->current.string));
         token = SV_GetMapRotationToken();
     }
     while (1)

@@ -71,6 +71,19 @@ int __cdecl R_SetPrepassMaterial(GfxCmdBufContext context, GfxDrawSurf drawSurf,
         return 0;
 
     material = rgp.sortedMaterials[drawSurf.fields.materialSortedIndex];
+    if (!material)
+    {
+        static unsigned missingSortedMaterialCount = 0;
+        if (missingSortedMaterialCount < 16)
+        {
+            Com_PrintError(CON_CHANNEL_GFX,
+                "Skipping CoD4 prepass draw surface with no registered material: sortedIndex=%u surfType=%u technique=%u.\n",
+                static_cast<unsigned>(drawSurf.fields.materialSortedIndex),
+                static_cast<unsigned>(drawSurf.fields.surfType), static_cast<unsigned>(techType));
+            ++missingSortedMaterialCount;
+        }
+        return 0;
+    }
 
     if (drawSurf.fields.prepass == MTL_PREPASS_STANDARD && (material->stateFlags & 1) != 0)
         material = rgp.depthPrepassMaterial;
@@ -96,6 +109,23 @@ int __cdecl R_SetMaterial(GfxCmdBufContext context, GfxDrawSurf drawSurf, Materi
     Material *material; // [esp+Ch] [ebp-4h]
 
     material = rgp.sortedMaterials[drawSurf.fields.materialSortedIndex];
+    if (!material)
+    {
+        // Provider worlds can coexist with native CoD4 DObj/XModel draws, but
+        // not every foreign model material has a CoD4 registration. Skip an
+        // unresolved native entity surface instead of passing null into the
+        // CoD4 technique lookup (which assumes every sorted slot is populated).
+        static unsigned missingSortedMaterialCount = 0;
+        if (missingSortedMaterialCount < 16)
+        {
+            Com_PrintError(CON_CHANNEL_GFX,
+                "Skipping CoD4 draw surface with no registered material: sortedIndex=%u surfType=%u technique=%u.\n",
+                static_cast<unsigned>(drawSurf.fields.materialSortedIndex),
+                static_cast<unsigned>(drawSurf.fields.surfType), static_cast<unsigned>(techType));
+            ++missingSortedMaterialCount;
+        }
+        return 0;
+    }
     technique = Material_GetTechnique(material, techType);
     context.state->material = material;
     context.state->technique = technique;

@@ -1,6 +1,7 @@
 #include <universal/q_shared.h>
 #include "qcommon.h"
 #include <xanim/xanim.h>
+#include "t5_world_dispatch.h"
 
 int __cdecl CM_PointLeafnum_r(const float *p, int num)
 {
@@ -95,6 +96,10 @@ int __cdecl CM_BoxLeafnums(const float *mins, const float *maxs, uint16_t *list,
 
 int __cdecl CM_PointContents(const float *p, uint32_t model)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    int contents=0;
+    if(JSG_T5WorldPointContents(p,model,contents)) return contents;
+#endif
     cLeaf_t *leaf; // [esp+0h] [ebp-10h]
     int i; // [esp+Ch] [ebp-4h]
 

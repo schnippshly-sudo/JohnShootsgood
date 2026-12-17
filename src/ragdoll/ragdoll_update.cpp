@@ -1930,26 +1930,39 @@ void __cdecl Ragdoll_Update(int msec)
 {
     RagdollBody *body; // [esp+30h] [ebp-8h]
     int i; // [esp+34h] [ebp-4h]
+    static bool physicsUnavailableReported = false;
 
     iassert(Sys_IsMainThread());
 
-    if (ragdollInited)
-    {
-        PROF_SCOPED("Ragdoll_Update");
-        if (ragdoll_enable->current.enabled && cg_paused && !cg_paused->current.integer)
-        {
-            ragdollTime += msec;
-            for (i = 0; i < RAGDOLL_MAX_BODIES; ++i)
-            {
-                body = &ragdollBodies[i];
-                iassert(body);
+    if (!ragdollInited)
+        return;
 
-                if (body->references > 0)
-                    Ragdoll_BodyUpdate(msec, body);
-            }
-            Phys_SetCollisionCallback(PHYS_WORLD_RAGDOLL, Ragdoll_GenerateAllSelfCollisionContacts);
-            Phys_RunToTime(0, PHYS_WORLD_RAGDOLL, ragdollTime);
+    if (!Phys_IsWorldInitialized(PHYS_WORLD_RAGDOLL))
+    {
+        if (!physicsUnavailableReported)
+        {
+            Com_PrintError(CON_CHANNEL_ERROR,
+                "Ragdoll_Update skipped because the ragdoll physics world is not initialized.\n");
+            physicsUnavailableReported = true;
         }
+        return;
+    }
+
+    physicsUnavailableReported = false;
+    PROF_SCOPED("Ragdoll_Update");
+    if (ragdoll_enable->current.enabled && cg_paused && !cg_paused->current.integer)
+    {
+        ragdollTime += msec;
+        for (i = 0; i < RAGDOLL_MAX_BODIES; ++i)
+        {
+            body = &ragdollBodies[i];
+            iassert(body);
+
+            if (body->references > 0)
+                Ragdoll_BodyUpdate(msec, body);
+        }
+        Phys_SetCollisionCallback(PHYS_WORLD_RAGDOLL, Ragdoll_GenerateAllSelfCollisionContacts);
+        Phys_RunToTime(0, PHYS_WORLD_RAGDOLL, ragdollTime);
     }
 }
 

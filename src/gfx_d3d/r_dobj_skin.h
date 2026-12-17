@@ -1,5 +1,14 @@
 #pragma once
+#include <cstddef>
+#include <cstdint>
 #include "r_scene.h"
+#include <xanim/dobj.h>
+
+struct alignas(void *) GfxModelHiddenSurface
+{
+    int32_t tag;
+};
+static_assert(sizeof(GfxModelHiddenSurface) == (sizeof(void *) == 8 ? 8 : 4));
 
 struct GfxModelSurfaceInfo // sizeof=0xC
 {                                       // ...
@@ -11,6 +20,9 @@ struct GfxModelSurfaceInfo // sizeof=0xC
     // padding byte
     // padding byte
 };
+static_assert(sizeof(GfxModelSurfaceInfo) == (sizeof(void *) == 8 ? 16 : 12));
+static_assert(offsetof(GfxModelSurfaceInfo, baseMat) == 0);
+static_assert(offsetof(GfxModelSurfaceInfo, boneIndex) == (sizeof(void *) == 8 ? 8 : 4));
 
 struct GfxModelSkinnedSurface // sizeof=0x18
 {                                       // ...
@@ -21,27 +33,32 @@ struct GfxModelSkinnedSurface // sizeof=0x18
     union
     {
         GfxPackedVertex *skinnedVert;
-        int oldSkinnedCachedOffset;
+        intptr_t oldSkinnedCachedOffset;
     };
 };
-static_assert(sizeof(GfxModelSkinnedSurface) == 24);
+static_assert(sizeof(GfxModelSkinnedSurface) == (sizeof(void *) == 8 ? 40 : 24));
+static_assert(offsetof(GfxModelSkinnedSurface, xsurf) == (sizeof(void *) == 8 ? 8 : 4));
+static_assert(offsetof(GfxModelSkinnedSurface, info) == (sizeof(void *) == 8 ? 16 : 8));
+static_assert(offsetof(GfxModelSkinnedSurface, skinnedVert) == (sizeof(void *) == 8 ? 32 : 20));
 
 struct GfxModelRigidSurface // sizeof=0x38
 {
     GfxModelSkinnedSurface surf;
     GfxScaledPlacement placement;
 };
-static_assert(sizeof(GfxModelRigidSurface) == 56);
+static_assert(sizeof(GfxModelRigidSurface) == (sizeof(void *) == 8 ? 72 : 56));
+static_assert(offsetof(GfxModelRigidSurface, placement) == (sizeof(void *) == 8 ? 40 : 24));
 
-struct SkinXModelCmd // sizeof=0x1C
+struct SkinXModelCmd
 {                                       // ...
     void *modelSurfs;
     const DObjAnimMat *mat;
-    int surfacePartBits[4];
+    int surfacePartBits[DOBJ_MAX_PART_BITS];
     uint16_t surfCount;
-    // padding byte
-    // padding byte
+    uint16_t modelSurfWordCount;
 };
+static_assert(sizeof(SkinXModelCmd) == (sizeof(void *) == 8 ? 48 : 36));
+static_assert(offsetof(SkinXModelCmd, modelSurfWordCount) == (sizeof(void *) == 8 ? 42 : 34));
 
 int __cdecl DObjBad(const DObj_s *obj);
 void __cdecl R_SkinSceneDObj(

@@ -1,10 +1,153 @@
+#include <algorithm>
+#include <initializer_list>
 #include "actor_aim.h"
 #include "actor_senses.h"
+#include "actor_events.h"
+#include "actor_spawner.h"
+#include <game_mp/g_utils_mp.h>
+#include <server_mp/server_mp.h>
+#include <xanim/xanim.h>
 #include "g_weapon.h"
 #include <game/bullet.h>
 #include <script/scr_stringlist.h>
 #include <game_mp/g_main_mp.h>
 #include "../game_mp/actor_mp.h"
+
+thread_local const gentity_s *iw3TracedActorShot = nullptr;
+
+namespace
+{
+float IW3PlayerTargetAccuracy(const sentient_s *target)
+{
+    // Retail difficulty scripts write the story player's sentient field.
+    // Use that current value for participating companions, including temporary
+    // script overrides, without changing their own weapon or bot settings.
+    const int slot = target->ent->s.number;
+    if (!CampaignSpawnParticipant(slot) || !svs.clients[slot].bIsTestClient)
+        return target->attackerAccuracy;
+
+    for (int i = 0; i < level.maxclients; ++i)
+        if (CampaignSpawnParticipant(i) && !svs.clients[i].bIsTestClient)
+            return g_entities[i].sentient->attackerAccuracy;
+    return target->attackerAccuracy;
+}
+
+float IW3PlayerSightAccuracy(actor_s *self, sentient_s *target)
+{
+    float eye[3], offset[3];
+    Sentient_GetEyePosition(target, eye);
+    const auto &ps = target->ent->client->ps;
+    Vec3Sub(eye, ps.origin, offset);
+    float visibleWeight = Actor_CanSeePointEx(self, eye, self->fovDot,
+        self->fMaxSightDistSqrd, target->ent->s.number) ? 0.1f : 0.0f;
+    for (float fraction : {0.75f, 0.5f, 0.25f})
+    {
+        float point[3];
+        Vec3Mad(ps.origin, fraction, offset, point);
+        if (Actor_CanSeePointEx(self, point, self->fovDot, self->fMaxSightDistSqrd, target->ent->s.number))
+            visibleWeight += 0.3f;
+    }
+    return (std::max)(0.1f, visibleWeight);
+}
+
+void IW3BuildSentientShotDirection(weaponParms *wp, const sentient_s *target, float accuracy, bool hit)
+{
+    const bool player = target->ent->client != nullptr;
+    const float headHeight = target->ent->actor ? 6.0f : 10.0f;
+    float eye[3], direction[3], lateral[3], aim[3];
+    Sentient_GetEyePosition(target, eye);
+    Vec3Sub(eye, wp->muzzleTrace, direction);
+    Vec3Normalize(direction);
+    Vec3Cross(direction, wp->up, lateral);
+    if (Vec3Normalize(lateral) == 0.0f)
+        Vec3Copy(wp->right, lateral);
+
+    if (hit)
+    {
+        const float sideways = G_crandom() * ((1.0f - accuracy) * 0.9f + 0.1f) * (player ? 8.0f : 15.0f);
+        const float vertical = headHeight - G_random() * (2.0f - accuracy) * 22.0f;
+        Vec3Mad(eye, sideways, lateral, aim);
+        Vec3Mad(aim, vertical, wp->up, aim);
+    }
+    else
+    {
+        const float sign = G_random() > 0.5f ? 1.0f : -1.0f;
+        const float sideways = sign * (player ? (G_random() + 1.0f) * 8.0f
+            : sqrtf(15.0f * 15.0f * 6.0f) + G_random() * (1.0f - accuracy) * 10.0f);
+        const float vertical = player ? headHeight - G_random() * 44.0f
+            : G_crandom() * (1.0f - accuracy) * -22.0f;
+        Vec3Mad(eye, -16.0f, direction, aim);
+        Vec3Mad(aim, sideways, lateral, aim);
+        Vec3Mad(aim, vertical, wp->up, aim);
+    }
+    Vec3Sub(aim, wp->muzzleTrace, wp->forward);
+    if (Vec3Normalize(wp->forward) == 0.0f)
+        Vec3Copy(wp->gunForward, wp->forward);
+}
+}
+
+bool IW3Campaign_ResolveActorShot(actor_s *self, weaponParms *wp, sentient_s *target, float scriptAccuracy)
+{
+    const bool player = target->ent->client != nullptr;
+    const auto type = player ? WEAP_ACCURACY_AI_VS_PLAYER : WEAP_ACCURACY_AI_VS_AI;
+    const auto *weapon = wp->weapDef;
+    const auto *knots = weapon->accuracyGraphKnots[type];
+    const int knotCount = weapon->accuracyGraphKnotCount[type];
+    if (!knots || knotCount <= 0)
+    {
+        Scr_Error(va("Campaign weapon '%s' has no %s accuracy graph", weapon->szInternalName,
+            player ? "AI vs Player" : "AI vs AI"), SCRIPTINSTANCE_SERVER);
+        return false;
+    }
+
+    Actor_BroadcastTeamEvent(self->sentient, AI_EV_NEW_ENEMY);
+    float from[3], to[3], direction[3];
+    Sentient_GetOrigin(self->sentient, from);
+    Sentient_GetOrigin(target, to);
+    Vec3Sub(to, from, direction);
+    const float distance = Vec3Normalize(direction);
+    const float scale = player ? Dvar_GetFloat("ai_accuracyDistScale") : 1.0f;
+    const float graph = GraphGetValueFromFraction(knotCount, knots, (std::min)(distance * scale / 4000.0f, 1.0f));
+    float stance = 1.0f, movement = 1.0f, sight = 1.0f;
+    if (player)
+    {
+        const auto &ps = target->ent->client->ps;
+        stance = (ps.pm_flags & PMF_PRONE) ? 0.5f : (ps.pm_flags & PMF_DUCKED) ? 0.75f : 1.0f;
+        movement = (std::max)(0.1f, 1.0f - (std::min)(fabsf(Vec3Dot(ps.velocity, direction)), 250.0f) * 0.004f);
+        sight = IW3PlayerSightAccuracy(self, target);
+    }
+    const float targetAccuracy = player ? IW3PlayerTargetAccuracy(target) : target->attackerAccuracy;
+    const float probability = (std::max)(0.0f, (std::min)(
+        self->accuracy * targetAccuracy * scriptAccuracy * graph * stance * movement * sight, 1.0f));
+    self->debugLastAccuracy = probability;
+    const float roll = G_random();
+    const bool hit = roll < probability;
+    if (hit)
+    {
+        self->missCount = 0;
+        ++self->hitCount;
+    }
+    else
+        ++self->missCount;
+    IW3BuildSentientShotDirection(wp, target, probability, hit);
+
+    const int traceShots = Dvar_GetInt("iw3_actorShotTrace");
+    if (traceShots > 0)
+    {
+        Dvar_SetIntByName("iw3_actorShotTrace", traceShots - 1);
+        const int targetNum = target->ent->s.number;
+        const char *kind = !player ? "actor"
+            : svs.clients && targetNum >= 0 && targetNum < level.maxclients && svs.clients[targetNum].bIsTestClient
+                ? "bot-client" : "human";
+        Com_Printf(CON_CHANNEL_AI,
+            "IW3 actor shot: time=%d shooter=%d target=%d type=%s weapon=%s graph=%s knots=%d distance=%.1f scale=%.3f curve=%.5f base=%.3f targetAcc=%.3f script=%.3f stance=%.3f move=%.3f sight=%.3f p=%.5f roll=%.5f intended=%s\n",
+            level.time, self->ent->s.number, target->ent->s.number, kind,
+            weapon->szInternalName, weapon->accuracyGraphName[type] ? weapon->accuracyGraphName[type] : "<unnamed>",
+            knotCount, distance, scale, graph, self->accuracy, targetAccuracy, scriptAccuracy,
+            stance, movement, sight, probability, roll, hit ? "hit" : "miss");
+    }
+    return true;
+}
 
 void __cdecl Actor_FillWeaponParms(actor_s *self, weaponParms *wp)
 {

@@ -244,6 +244,44 @@ void __cdecl R_AddAllBspDrawSurfacesSunShadow()
     iassert(rgp.world->dpvs.litSurfsEnd == rgp.world->dpvs.decalSurfsBegin);
     iassert(rgp.world->dpvs.decalSurfsEnd == rgp.world->dpvs.emissiveSurfsBegin);
 
+    static int nextSunShadowVisibilityTraceTime[GFX_MAX_CLIENT_VIEWS] = {};
+    const uint32_t localClientNum = scene.dpvs.localClientNum;
+    const int now = Sys_Milliseconds();
+    if (Dvar_GetBool("iw3_shadowDiagnostics")
+        && localClientNum < ARRAY_COUNT(nextSunShadowVisibilityTraceTime)
+        && now >= nextSunShadowVisibilityTraceTime[localClientNum])
+    {
+        nextSunShadowVisibilityTraceTime[localClientNum] = now + 1000;
+        for (uint32_t partitionIndex = 0; partitionIndex < 2; ++partitionIndex)
+        {
+            const uint8_t *surfaceVisData = rgp.world->dpvs.surfaceVisData[partitionIndex + 1];
+            const uint8_t *smodelVisData = rgp.world->dpvs.smodelVisData[partitionIndex + 1];
+            const uint32_t *surfaceCastsSunShadow = rgp.world->dpvs.surfaceCastsSunShadow;
+            uint32_t visibleSurfaces = 0;
+            uint32_t visibleAndCastableSurfaces = 0;
+            uint32_t visibleStaticModels = 0;
+            for (uint32_t surfaceIndex = rgp.world->dpvs.litSurfsBegin;
+                surfaceIndex < rgp.world->dpvs.emissiveSurfsEnd; ++surfaceIndex)
+            {
+                if (surfaceVisData[surfaceIndex])
+                {
+                    ++visibleSurfaces;
+                    if ((surfaceCastsSunShadow[surfaceIndex >> 5] & (1u << (surfaceIndex & 0x1F))) != 0)
+                        ++visibleAndCastableSurfaces;
+                }
+            }
+            for (uint32_t modelIndex = 0; modelIndex < rgp.world->dpvs.smodelCount; ++modelIndex)
+            {
+                if (smodelVisData[modelIndex])
+                    ++visibleStaticModels;
+            }
+            Com_Printf(CON_CHANNEL_GFX,
+                "Sun shadow visibility: client=%u cascade=%u BSPVisible=%u BSPCastable=%u staticModelVisible=%u.\n",
+                localClientNum, partitionIndex,
+                visibleSurfaces, visibleAndCastableSurfaces, visibleStaticModels);
+        }
+    }
+
     R_AddAllBspDrawSurfacesRangeSunShadow(0, rgp.world->dpvs.litSurfsBegin, rgp.world->dpvs.emissiveSurfsEnd, 0x1000);
     R_AddAllBspDrawSurfacesRangeSunShadow(1, rgp.world->dpvs.litSurfsBegin, rgp.world->dpvs.emissiveSurfsEnd, 0x2000);
 }

@@ -195,6 +195,8 @@ bool __cdecl R_MarkFragments_BrushSurface(
     const float (*clipPlanes)[4],
     const float *markDir,
     const GfxSurface *surface,
+    const float *callbackOrigin,
+    const float *callbackTexCoordAxis,
     bool *anyMarks);
 int __cdecl R_ChopWorldPolyBehindPlane(
     int inPointCount,

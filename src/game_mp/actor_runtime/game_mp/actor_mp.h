@@ -2,8 +2,14 @@
 #include "../game/sentient.h"
 #include "../game/actor.h"
 #include "../game/actor_fields.h"
+#include <game/enthandle.h>
 
-#define MAX_ACTORS 32
+#define MAX_ACTORS 128
+// WaW's native SP/co-op allocator has 32 actor slots and 36 sentient slots
+// (32 AI plus the four player sentients). Keep the larger IW3 MP backing
+// arrays, but enforce the original T4 limits when this provider is active.
+constexpr int T4_COOP_MAX_ACTORS = 32;
+constexpr int T4_COOP_MAX_SENTIENTS = 36;
 #define T4_ACTOR_HANDLER_CORPSE ENT_HANDLER_PLAYER_CLONE // MP handler slot 13 calls BodyEnd.
 #define T4_ACTOR_HANDLER_LIVE ENT_HANDLER_COUNT // The T4 live actor entry follows the MP handler table.
 #define ACTOR_STOP_TIME 500
@@ -58,6 +64,14 @@ struct IW3SuppressionLine
     bool movementOnly;
 };
 
+enum class IW4CampaignCombatMode : uint8_t
+{
+    Cover,
+    NoCover,
+    Ambush,
+    AmbushNodesOnly
+};
+
 struct T4ActorScriptExtension
 {
     float engageMinDist;
@@ -80,8 +94,25 @@ struct T4ActorScriptExtension
     // SP grenade-response chooses a cover animation separately from its
     // current movement animation; retain that selection outside actor_s.
     scr_animscript_t *grenadeAttackScript;
+    uint16_t aimAnimSet[6];
+    bool hasAimAnimSet;
     IW3SuppressionLine suppressionLines[4];
     JSGActorScriptedAnimState scriptedAnim;
+    // IW4 animscripts read the previous animation-script selector while
+    // blending state transitions. Keep its interned name outside actor_s.
+    uint16_t previousAnimScript;
+    // IW4 campaign animscripts store these three mutable state values on the
+    // actor entity. Keep them in the shared actor sidecar so the native MP
+    // actor layout stays unchanged and checkpoints can preserve them.
+    IW4CampaignCombatMode iw4CombatMode;
+    float iw4CombatTime;
+    float iw4SuppressedTime;
+    bool iw4ForceRagdollImmediate;
+    // IW4 Actor.SetLookAtEntity tracks a live entity until another look-at
+    // command replaces or clears it. Keep the target outside actor_s so the
+    // shared MP actor ABI remains unchanged.
+    EntHandle lookAtEntityTarget;
+    bool hasLookAtEntityTarget;
 };
 
 void IW3Campaign_UpdateDesiredChainPos(actor_s *actor);
@@ -89,6 +120,7 @@ pathnode_t *IW3Campaign_GetDesiredChainPos(const actor_s *actor);
 void IW3Campaign_SetFollowMin(actor_s *actor, int value);
 void IW3Campaign_SetFollowMax(actor_s *actor, int value);
 void IW3Campaign_SetChainFallback(actor_s *actor, int value);
+bool IW3Campaign_ActorUsesHumanGameplay(const actor_s *actor);
 void IW3Campaign_SetActorUseable(actor_s *actor, bool value);
 bool IW3Campaign_IsActorUseable(const actor_s *actor);
 void IW3Campaign_SetActorUseHintString(actor_s *actor, int hintString);
@@ -145,6 +177,8 @@ void __fastcall Actor_UpdateCloseEnt(actor_s *self);
 void Vec2Sub(const vec2r a, const vec2r b, vec2r diff);
 void __fastcall Actor_UpdatePlayerPush(actor_s *self, gentity_s *player);
 void __fastcall Actor_CheckNotify(actor_s *self);
+const float *__cdecl Actor_GetCollisionMins();
+const float *__cdecl Actor_GetCollisionMaxs();
 bool __fastcall Actor_CheckGoalNotify(actor_s *self);
 int __cdecl Actor_UpdateActorInfo(gentity_s *ent);
 bool __cdecl Actor_InScriptedState(const actor_s *self);
@@ -273,21 +307,21 @@ bool __fastcall Actor_IsInsideArc(
                 float halfHeight);
 
 
-const float ACTOR_DEFAULT_FOV_COS = 0.0099999998;
-const float ACTOR_GOAL_ANGLE_TOLERANCE = 20.0;
-const float ACTOR_DEFAULT_WALK_DIST = 128.0;
-const float ACTOR_DEFAULT_INTERVAL = 96.0;
-const float ACTOR_DEFAULT_GRENADE_AWARENESS = 0.33000001;
-const float ACTOR_ENTINFO_SCALE = 0.60000002;
-const float ACTOR_DROP_NUDGE_HEIGHT = 1.0;
-const float ACTOR_DROP_HEIGHT = 128.0;
+const float ACTOR_DEFAULT_FOV_COS = 0.0099999998f;
+const float ACTOR_GOAL_ANGLE_TOLERANCE = 20.0f;
+const float ACTOR_DEFAULT_WALK_DIST = 128.0f;
+const float ACTOR_DEFAULT_INTERVAL = 96.0f;
+const float ACTOR_DEFAULT_GRENADE_AWARENESS = 0.33000001f;
+const float ACTOR_ENTINFO_SCALE = 0.60000002f;
+const float ACTOR_DROP_NUDGE_HEIGHT = 1.0f;
+const float ACTOR_DROP_HEIGHT = 128.0f;
 const float ACTOR_PATH_RETRY_FRACTION = 0.25;
 const float ACTOR_EYE_OFFSET = 64.0;
 const int ACTOR_MAX_HEALTH = 100;
 const int ACTOR_TEAMMOVE_WAIT_TIME = 500;
-const float ACTOR_DEFAULT_BADPLACE_AWARENESS = 0.75;
-const float ACTOR_NEAR_NODE_DIST = 15.0;
-const float ACTOR_PLAYER_PUSH_LOOKAHEAD = 0.1;
-const float ACTOR_PLAYER_PUSH_MIN_SPEED = 60.0;
+const float ACTOR_DEFAULT_BADPLACE_AWARENESS = 0.75f;
+const float ACTOR_NEAR_NODE_DIST = 15.0f;
+const float ACTOR_PLAYER_PUSH_LOOKAHEAD = 0.1f;
+const float ACTOR_PLAYER_PUSH_MIN_SPEED = 60.0f;
 
 // means o' death

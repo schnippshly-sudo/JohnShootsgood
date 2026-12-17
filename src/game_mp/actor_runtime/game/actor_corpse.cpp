@@ -1,5 +1,6 @@
 #include "actor_corpse.h"
 #include <universal/com_files.h>
+#include "../game_mp/actor_mp.h"
 
 actorCorpseInfo_t g_actorCorpseInfo[8];
 #include <game_mp/g_utils_mp.h>
@@ -308,7 +309,8 @@ void __cdecl Actor_GetBodyPlantAngles(
             vEnd[1] = vOrigin[1];
             vEnd[2] = vOrigin[2];
             vEnd[2] = vEnd[2] - 1.0;
-            G_TraceCapsule(&trace, vStart, actorMins, actorMaxs, vEnd, iEntNum, iClipMask);
+            G_TraceCapsule(&trace, vStart, Actor_GetCollisionMins(), Actor_GetCollisionMaxs(),
+                vEnd, iEntNum, iClipMask);
             if ( trace.startsolid || trace.allsolid || trace.fraction < 1.0f )
                 fHeight = 0.0f;
         }
@@ -636,10 +638,6 @@ int __cdecl Actor_BecomeCorpse(gentity_s *self)
     // active ragdoll trajectory, matching SP. Non-ragdoll clones still take
     // the existing accelerated setup path before settling to stationary.
     body->s.lerp.pos.trType = actorHasRagdollTrajectory ? actorTrajectoryType : TR_ACCELERATE;
-    Com_Printf(CON_CHANNEL_ANIM,
-        "JSG actor corpse trajectory: actor=%d corpse=%d sourceType=%d sourceRagdoll=%d cloneType=%d.\n",
-        self->s.number, body->s.number, actorTrajectoryType, actorHasRagdollTrajectory,
-        body->s.lerp.pos.trType);
     body->s.lerp.pos.trTime = level.time;
     body->s.lerp.pos.trDelta[0] = self->s.lerp.pos.trDelta[0];
     body->s.lerp.pos.trDelta[1] = self->s.lerp.pos.trDelta[1];

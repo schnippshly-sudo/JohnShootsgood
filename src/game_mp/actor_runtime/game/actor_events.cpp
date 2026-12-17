@@ -1,6 +1,7 @@
 #include "actor_events.h"
 #include <game_mp/g_main_mp.h>
 #include <game_mp/iw3_campaign_coop.h>
+#include <database/db_t4_oat_adapter.h>
 #include "actor_senses.h"
 #include "actor_badplace.h"
 #include "actor_grenade_campaign.h"
@@ -838,7 +839,13 @@ void __cdecl Actor_EventGrenadePing(actor_s *self, gentity_s *originator, const 
     {
         __debugbreak();
     }
-    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    // WaW campaign human actors use the same grenade-ping callback and have
+    // their own Actor_GrenadePing implementation. The generic multiplayer
+    // event dispatcher reaches this function for them, so do not lose the
+    // authored grenade response to the CoD4-only map gate. Keep Zombies on
+    // their separate reaction path.
+    const bool t4CampaignHuman = DB_IsT4CoopSession() && self->species == AI_SPECIES_HUMAN;
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || t4CampaignHuman)
         Actor_GrenadePing(self, originator);
 }
 
@@ -974,7 +981,8 @@ void __fastcall Actor_EventBullet(
         Actor_WasAttackedBy(self, originator->sentient);
         Actor_GetPerfectInfo(self, originator->sentient);
         if (suppression == DO_SUPPRESSION
-            && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            && (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+                || DB_IsT4CampaignSession()))
             Actor_AddCampaignSuppressionLine(self, originator->sentient, vStart, vEnd);
     }
 }

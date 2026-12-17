@@ -31,7 +31,7 @@ enum DynEntityCollType : int32_t
     DYNENT_COLL_COUNT = 0x2,
 };
 
-struct DynEntityDef // sizeof=0x60
+struct DynEntityDef // sizeof=0x60 on Win32, 0x78 on native x64
 {
     DynEntityType type;
     GfxPlacement pose;
@@ -45,7 +45,7 @@ struct DynEntityDef // sizeof=0x60
     PhysMass mass;
     int32_t contents;
 };
-static_assert(sizeof(DynEntityDef) == 0x60);
+static_assert(sizeof(DynEntityDef) == (sizeof(void *) == 8 ? 0x78 : 0x60));
 
 struct DynEntityPose // sizeof=0x20
 {
@@ -72,7 +72,7 @@ struct DynEntityColl // sizeof=0x14
 };
 static_assert(sizeof(DynEntityColl) == 0x14);
 
-struct DynEntityAreaParms // sizeof=0x14
+struct DynEntityAreaParms // sizeof=0x14 on Win32, 0x28 on native x64
 {                                       // ...
     const float *mins;                  // ...
     const float *maxs;                  // ...
@@ -81,7 +81,7 @@ struct DynEntityAreaParms // sizeof=0x14
     uint16_t maxCount;          // ...
     uint16_t count;             // ...
 };
-static_assert(sizeof(DynEntityAreaParms) == 0x14);
+static_assert(sizeof(DynEntityAreaParms) == (sizeof(void *) == 8 ? 0x28 : 0x14));
 
 struct DynEntSortStruct // sizeof=0x8
 {
@@ -94,15 +94,15 @@ static_assert(sizeof(DynEntSortStruct) == 0x8);
 
 //std::pair<DynEntSortStruct *first, DynEntSortStruct *second>; // sizeof=0x8
 
-struct BreakablePiece // sizeof=0xC
+struct BreakablePiece // sizeof=0xC on Win32, 0x10 on native x64
 {                                       // ...
     const XModel *model;                // ...
-    int32_t physObjId;                      // ...
+    int32_t physObjId;                  // ...
     uint16_t lightingHandle;    // ...
     bool active;                        // ...
     // padding byte
 };
-static_assert(sizeof(BreakablePiece) == 0xC);
+static_assert(sizeof(BreakablePiece) == (sizeof(void *) == 8 ? 0x10 : 0xC));
 
 struct pointtrace_t;
 struct trace_t;
@@ -217,6 +217,7 @@ void DynEntCl_WakeUpAroundPlayer(int localClientNum);
 // DynEntity_pieces
 void __cdecl DynEntPieces_RegisterDvars();
 void __cdecl DynEntPieces_AddDrawSurfs();
+void __cdecl DynEntPieces_Shutdown();
 void __cdecl DynEntPieces_SpawnPieces(
     int32_t localClientNum,
     const XModelPieces *pieces,
@@ -246,7 +247,7 @@ void __cdecl DynEntPieces_CalcForceDir(const float *hitDir, float spreadFraction
 
 
 // dynentity_load_obj
-struct DynEntityProps // sizeof=0x8
+struct DynEntityProps // sizeof=0x8 on Win32, 0x10 on native x64
 {                                       // ...
     const char *name;                   // ...
     bool clientOnly;                    // ...
@@ -254,7 +255,7 @@ struct DynEntityProps // sizeof=0x8
     bool usePhysics;
     bool destroyable;
 };
-static_assert(sizeof(DynEntityProps) == 0x8);
+static_assert(sizeof(DynEntityProps) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
 struct DynEntityCreateParams // sizeof=0x1C0
 {                                       // ...
@@ -276,7 +277,7 @@ static_assert(sizeof(DynEntityCreateParams) == 0x1C0);
 #ifdef KISAK_MP
 void __cdecl DynEnt_LoadEntities();
 #endif
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
 void __cdecl DynEnt_LoadEntities(struct MemoryFile *memFile);
 #endif
 const DynEntityProps *__cdecl DynEnt_GetEntityProps(DynEntityType dynEntType);

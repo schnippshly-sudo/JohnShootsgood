@@ -253,7 +253,7 @@ void __cdecl CM_AddEntityToNode(svEntity_s *ent, uint16_t childNodeIndex)
 #ifdef KISAK_MP
     for (;
         (uint32_t)*prevEnt - 1 <= entnum;
-        prevEnt = &sv.configstrings[188 * *prevEnt + 2256])
+        prevEnt = &sv.svEntities[*prevEnt - 1].nextEntityInWorldSector)
     {
         ;
     }

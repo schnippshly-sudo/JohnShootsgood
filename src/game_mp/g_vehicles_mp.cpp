@@ -22,10 +22,13 @@
 #include <server/sv_game.h>
 #include <game/bullet.h>
 #include <database/db_t4_oat_adapter.h>
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+#include "actor_runtime/game/pathnode.h"
+#endif
 
 const dvar_t *heli_barrelMaxVelocity;
 
-vehicleEffects vehEffects[2][8];
+vehicleEffects vehEffects[CLIENT_OBSERVER_CONTEXT_COUNT][8];
 
 // CoD4 SP permits 64 script vehicles per map; campaign maps use the larger pool.
 static constexpr int MAX_SCRIPT_VEHICLES = 64;
@@ -77,10 +80,40 @@ const dvar_t *vehTestHorsepower;
 const dvar_t *vehTestWeight;
 const dvar_t *vehTestMaxMPH;
 
+struct IW4CampaignVehiclePositionDiagnostic
+{
+    int nextLogTime;
+    bool hasLastValidOrigin;
+    float lastValidOrigin[3];
+};
+
+static IW4CampaignVehiclePositionDiagnostic s_iw4CampaignVehiclePositionDiagnostics[MAX_GENTITIES]{};
+
 extern uint16_t *s_wheelTags[6];
 extern uint16_t *s_flashTags[5];
 extern short s_numVehicleInfos;
 extern cspField_t s_vehicleFields[33];
+
+// Keep the SP savegame vehicle-definition interface available to the shared
+// save/restore code in MP. The information table and lookup are provider-owned;
+// this adapter does not persist its address or substitute a different vehicle.
+const char *G_GetVehicleInfoName(__int16 index)
+{
+    iassert(index >= 0);
+    iassert(index < s_numVehicleInfos);
+
+    return s_vehicleInfos[index].name;
+}
+
+int G_GetVehicleInfoIndex(const char *name)
+{
+    iassert(name && name[0]);
+
+    const int index = VEH_GetVehicleInfoFromName(name);
+    iassert(index != -1);
+
+    return index;
+}
 
 void __cdecl CG_VehRegisterDvars();
 
@@ -377,6 +410,12 @@ void __cdecl SetupCollisionMap(gentity_s *ent)
 {
     gentity_s *cmEnt; // [esp+0h] [ebp-4h]
 
+    // CoD4 SP marks initialized vehicles as dynamic path blockers. Campaign
+    // _vehicle.gsc disconnects/reconnects their path links as they stop and
+    // move, so the MP path-node script methods require the same flag.
+    if (DB_IsIW3CampaignSession())
+        ent->flags |= static_cast<gentityFlags_t>(0x800);
+
     const char *modelName = SL_ConvertToString(G_ModelName(ent->model));
     cmEnt = GetCollisionMap(modelName);
     if (cmEnt)
@@ -411,7 +450,41 @@ void __cdecl SetupCollisionMap(gentity_s *ent)
     }
     else
     {
-        Com_PrintWarning(CON_CHANNEL_SERVER, "WARNING: Cannot find vehicle collmap for [%s]\n", SL_ConvertToString(G_ModelName(ent->model)));
+        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignPlayerCollisionDiagnostics"))
+        {
+            Com_Printf(CON_CHANNEL_DONT_FILTER,
+                "Campaign vehicle collision lookup miss: entity=%d model=%s contents=0x%x brush=%d linked=%d origin=[%.1f %.1f %.1f].\n",
+                ent->s.number, SL_ConvertToString(G_ModelName(ent->model)), ent->r.contents,
+                ent->s.index.brushmodel, ent->r.linked,
+                ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
+        }
+        // CoD4 SP's VEH_SetupCollmap intentionally leaves vehicle state as
+        // initialized when no authored script_vehicle_collmap entity exists.
+        // These Killhouse/ambient vehicle variants have no raw phys_collmaps
+        // asset and are normal authored cases, so the MP parity path must not
+        // turn that expected SP no-op into a gameplay warning. Unknown misses
+        // remain visible as warnings so required collision data failures are
+        // not hidden.
+        static const char *const optionalCampaignCollmaps[] = {
+            "vehicle_80s_hatch1_red",
+            "vehicle_80s_sedan1_brn",
+            "vehicle_80s_sedan1_green",
+            "vehicle_small_wagon_turq"
+        };
+        bool expectedNoCollmap = false;
+        if (DB_IsIW3CampaignSession())
+        {
+            for (const char *optionalModel : optionalCampaignCollmaps)
+            {
+                if (!I_stricmp(modelName, optionalModel))
+                {
+                    expectedNoCollmap = true;
+                    break;
+                }
+            }
+        }
+        if (!expectedNoCollmap)
+            Com_PrintWarning(CON_CHANNEL_SERVER, "WARNING: Cannot find vehicle collmap for [%s]\n", modelName);
     }
 }
 
@@ -495,6 +568,7 @@ void __cdecl InitVehicleTags(gentity_s *ent)
     veh->boneIndex.popout = SV_DObjGetBoneIndex(ent, scr_const.tag_popout);
     veh->boneIndex.body = SV_DObjGetBoneIndex(ent, scr_const.tag_body);
     veh->boneIndex.turret = SV_DObjGetBoneIndex(ent, scr_const.tag_turret);
+    veh->boneIndex.turret_base = SV_DObjGetBoneIndex(ent, scr_const.tag_turret_base);
     veh->boneIndex.barrel = SV_DObjGetBoneIndex(ent, scr_const.tag_barrel);
     for (int i = 0; i < 5; ++i)
         veh->boneIndex.flash[i] = SV_DObjGetBoneIndex(ent, *s_flashTags[i]);
@@ -562,6 +636,9 @@ void __cdecl InitEntityVars(gentity_s *ent, scr_vehicle_s *veh, int32_t infoIdx)
     ent->s.lerp.u.vehicle.gunYaw = 0.0f;
     ent->s.lerp.u.vehicle.teamAndOwnerIndex = 0;
     ent->scr_vehicle = veh;
+    // WaW vehicle scripts disconnect and restore links as vehicles stop and move.
+    if (DB_IsT4CoopSession())
+        ent->flags |= static_cast<gentityFlags_t>(0x800u);
     ent->nextthink = level.time + 50;
     ent->takedamage = 1;
     ent->active = 1;
@@ -574,6 +651,10 @@ void __cdecl G_VehFreeEntity(gentity_s *vehEnt)
 {
     scr_vehicle_s *scr_vehicle; // [esp+0h] [ebp-4h]
 
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    if (DB_IsT4CoopSession() && vehEnt->disconnectedLinks && Path_IsDynamicBlockingEntity(vehEnt))
+        Path_ConnectPathsForEntity(vehEnt);
+#endif
     scr_vehicle = vehEnt->scr_vehicle;
     iassert(scr_vehicle->entNum != ENTITYNUM_NONE);
     vehEnt->health = 0;
@@ -889,6 +970,11 @@ void __cdecl G_VehEntHandler_Think(gentity_s *pSelf)
         MyAssertHandler(".\\game_mp\\g_vehicles_mp.cpp", 3154, 0, "%s", "pSelf->scr_vehicle");
     veh = pSelf->scr_vehicle;
     info = &s_vehicleInfos[veh->infoIdx];
+    const bool scriptedCampaignPlane = DB_IsIW3CampaignSession() && info->type == VEH_PLANE;
+    // T4 campaign watercraft such as Makin's rubber rafts are moved by the
+    // authored vehicle-path controller. The MP fallback simulation is land
+    // vehicle physics and calls VEH_GroundTrace, which requires wheel tags.
+    const bool scriptedT4CampaignBoat = DB_IsT4CampaignSession() && info->type == VEH_BOAT;
     frameTime = (double)level.frametime * EQUAL_EPSILON;
     if ((veh->flags & 8) != 0)
     {
@@ -900,7 +986,8 @@ void __cdecl G_VehEntHandler_Think(gentity_s *pSelf)
                 && g_entities[rideTag->riderSlots[VEHICLE_RIDESLOT_DRIVER].entNum].health <= 0)
                 G_EntUnlink(&g_entities[rideTag->riderSlots[VEHICLE_RIDESLOT_DRIVER].entNum]);
         }
-        VEH_UpdateClients(pSelf);
+        if (!scriptedCampaignPlane)
+            VEH_UpdateClients(pSelf);
         if (veh->pathPos.nodeIdx >= 0)
         {
             // Use the same authored-path controller as campaign vehicles.
@@ -908,19 +995,36 @@ void __cdecl G_VehEntHandler_Think(gentity_s *pSelf)
             // wait-node/speed notifications, and terminal path handling.
             VEH_UpdatePath(pSelf);
         }
-        else
+        else if (DB_IsIW4CampaignSession()
+            && (info->type == VEH_WHEELS_4 || info->type == VEH_TANK)
+            && (veh->flags & 2) == 0 && VehicleEntDriver(pSelf) == ENTITYNUM_NONE
+            && !pSelf->r.ownerNum.isDefined())
+        {
+            // SP keeps unmanned ground vehicles in its body-space controller.
+            // MP's free simulation steers the entire velocity toward the
+            // forward axis, including gravity, which propels idle tanks away
+            // from their spawn and eventually off the collision world.
+            VEH_UpdateClient(pSelf);
+        }
+        else if (!scriptedCampaignPlane && !scriptedT4CampaignBoat)
         {
             UpdateSimulation(pSelf);
         }
         if (veh->speed < 0.0)
             MyAssertHandler(".\\game_mp\\g_vehicles_mp.cpp", 3185, 0, "%s", "veh->speed >= 0.0f");
         VEH_SetPosition(pSelf, veh->phys.origin, veh->phys.angles);
-        VEH_TouchEntities_0(pSelf, frameTime);
+        if (!scriptedCampaignPlane)
+            VEH_TouchEntities_0(pSelf, frameTime);
         if (vehDebugServer->current.enabled)
             VEH_DebugBox(veh->phys.origin, 4.0, 1.0, 1.0, 0.0);
-        if ((veh->flags & 1) != 0)
+        if (!scriptedCampaignPlane && (veh->flags & 1) != 0)
             VEH_UpdateWeapon(pSelf);
-        UpdateTurret(pSelf);
+        // SP campaign scripts target the vehicle's own turret. MP's gunner
+        // routine instead resets both angles when no human occupies that seat.
+        if (DB_IsIW3CampaignSession() && !scriptedCampaignPlane)
+            VEH_UpdateAim(pSelf);
+        else if (!scriptedCampaignPlane)
+            UpdateTurret(pSelf);
         VEH_UpdateBody(pSelf, frameTime);
         VEH_UpdateSteering(pSelf);
         VEH_UpdateMaterialTime(pSelf, frameTime);
@@ -1428,6 +1532,45 @@ void __cdecl AdvanceVehiclePosition(gentity_s *ent, float frameTime)
         && ((prevSpeed <= veh->waitSpeed && veh->speed >= veh->waitSpeed)
             || (prevSpeed >= veh->waitSpeed && veh->speed <= veh->waitSpeed)))
         Scr_Notify(ent, scr_const.reached_wait_speed, 0);
+
+    if (DB_IsIW4CampaignSession() && Dvar_GetBool("iw4_campaignVehicleMotionDiagnostics")
+        && ent->s.number >= 0 && ent->s.number < MAX_GENTITIES)
+    {
+        IW4CampaignVehiclePositionDiagnostic &diagnostic =
+            s_iw4CampaignVehiclePositionDiagnostics[ent->s.number];
+        const float *origin = veh->phys.origin;
+        if (origin[2] >= -32768.0f && origin[2] <= 32767.0f)
+        {
+            Vec3Copy(origin, diagnostic.lastValidOrigin);
+            diagnostic.hasLastValidOrigin = true;
+        }
+
+        if (level.time >= diagnostic.nextLogTime || origin[2] < -32000.0f)
+        {
+            diagnostic.nextLogTime = level.time + 500;
+            const uint32_t modelNameId = ent->model ? G_ModelName(ent->model) : 0;
+            const char *modelName = modelNameId ? SL_ConvertToString(modelNameId) : "<none>";
+            const char *classname = ent->classname
+                ? SL_ConvertToString(ent->classname) : "<none>";
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 campaign vehicle motion: entity=%u classname='%s' model='%s' time=%d moveState=%d origin=[%.3f %.3f %.3f] entityOrigin=[%.3f %.3f %.3f] velocity=[%.3f %.3f %.3f] speed=%.3f onGround=%d groundTrace={fraction=%.4f startsolid=%d allsolid=%d normal=[%.3f %.3f %.3f] surface=0x%x entity=%d} contents=0x%x clipmask=0x%x brushModel=%u linked=%d bounds=[%.2f %.2f %.2f]/[%.2f %.2f %.2f] physBounds=[%.2f %.2f %.2f]/[%.2f %.2f %.2f] lastValid=%d:[%.3f %.3f %.3f].\n",
+                ent->s.number, classname, modelName, level.time, veh->moveState,
+                origin[0], origin[1], origin[2], ent->r.currentOrigin[0],
+                ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+                veh->phys.vel[0], veh->phys.vel[1], veh->phys.vel[2], veh->speed,
+                veh->phys.onGround, s_phys.groundTrace.fraction, s_phys.groundTrace.startsolid,
+                s_phys.groundTrace.allsolid, s_phys.groundTrace.normal[0],
+                s_phys.groundTrace.normal[1], s_phys.groundTrace.normal[2],
+                s_phys.groundTrace.surfaceFlags, s_phys.groundTrace.hitId,
+                ent->r.contents, ent->clipmask, ent->s.index.brushmodel, ent->r.linked,
+                ent->r.mins[0], ent->r.mins[1], ent->r.mins[2],
+                ent->r.maxs[0], ent->r.maxs[1], ent->r.maxs[2],
+                veh->phys.mins[0], veh->phys.mins[1], veh->phys.mins[2],
+                veh->phys.maxs[0], veh->phys.maxs[1], veh->phys.maxs[2],
+                diagnostic.hasLastValidOrigin, diagnostic.lastValidOrigin[0],
+                diagnostic.lastValidOrigin[1], diagnostic.lastValidOrigin[2]);
+        }
+    }
 }
 
 void __cdecl VEH_DebugLine(float *start, float *end, float r, float g, float b)
@@ -1532,7 +1675,8 @@ void __cdecl InitFirstThink(gentity_s *pSelf)
         maxs[1] = radius;
         maxs[2] = radius + radius;
     }
-    for (wheelIndex = 0; wheelIndex < 4; ++wheelIndex)
+    const int groundWheelCount = DB_IsIW3CampaignSession() && info->type == VEH_TANK ? 6 : 4;
+    for (wheelIndex = 0; wheelIndex < groundWheelCount; ++wheelIndex)
     {
         if (veh->boneIndex.wheel[wheelIndex] >= 0)
         {
@@ -1540,7 +1684,26 @@ void __cdecl InitFirstThink(gentity_s *pSelf)
             phys->wheelZPos[wheelIndex] = pos[2];
         }
     }
-    VEH_GroundPlant(pSelf, 0, 0.05f);
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (DB_IsIW4CampaignSession() && Dvar_GetBool("iw4_campaignVehicleMotionDiagnostics")
+        && pSelf->s.number == 1486)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW4 campaign vehicle first think: entity=%u model='%s' type=%d time=%d groundWheelCount=%d origin=[%.3f %.3f %.3f] bounds=[%.3f %.3f %.3f]/[%.3f %.3f %.3f] wheelBones=[%d %d %d %d %d %d] wheelZ=[%.3f %.3f %.3f %.3f %.3f %.3f].\n",
+            pSelf->s.number, pSelf->model ? SL_ConvertToString(G_ModelName(pSelf->model)) : "<none>",
+            info->type, level.time, groundWheelCount, phys->origin[0], phys->origin[1],
+            phys->origin[2], phys->mins[0], phys->mins[1], phys->mins[2], phys->maxs[0],
+            phys->maxs[1], phys->maxs[2], veh->boneIndex.wheel[0], veh->boneIndex.wheel[1],
+            veh->boneIndex.wheel[2], veh->boneIndex.wheel[3], veh->boneIndex.wheel[4],
+            veh->boneIndex.wheel[5], phys->wheelZPos[0], phys->wheelZPos[1],
+            phys->wheelZPos[2], phys->wheelZPos[3], phys->wheelZPos[4], phys->wheelZPos[5]);
+    }
+#endif
+    // Match CoD4 SP's Scr_Vehicle_Init: only ground vehicles settle onto
+    // wheel contact points. Scripted campaign planes such as vehicle_camera
+    // retain their authored altitude and path start.
+    if (info->type == VEH_WHEELS_4 || info->type == VEH_TANK)
+        VEH_GroundPlant(pSelf, 0, 0.05f);
     VEH_SetPosition(pSelf, phys->origin, phys->angles);
     prevOrigin = phys->prevOrigin;
     phys->prevOrigin[0] = phys->origin[0];
@@ -1552,7 +1715,8 @@ void __cdecl InitFirstThink(gentity_s *pSelf)
     prevAngles[1] = angles[1];
     prevAngles[2] = angles[2];
     pSelf->health = 99999;
-    VEH_TouchEntities_0(pSelf, 0.05f);
+    if (info->type != VEH_PLANE || !DB_IsIW3CampaignSession())
+        VEH_TouchEntities_0(pSelf, 0.05f);
     pSelf->handler = ENT_HANDLER_VEHICLE;
     pSelf->nextthink = level.time + 50;
     veh->flags |= 8u;

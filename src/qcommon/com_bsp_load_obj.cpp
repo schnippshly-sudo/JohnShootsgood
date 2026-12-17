@@ -3,14 +3,51 @@
 #include <universal/com_memory.h>
 #include <universal/com_files.h>
 #include <database/database.h>
+#if defined(KISAK_MP) || defined(KISAK_SP)
+#include <database/db_t4_oat_adapter.h>
+#endif
 #include <universal/profile.h>
 
 BspGlob comBspGlob;
+
+static constexpr uint32_t IW2_BSP_VERSION = 4;
+static constexpr uint32_t IW2_BSP_LUMP_COUNT = 39;
+
+static const int IW2BspLumpForIW3Lump[] =
+{
+    0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 8, 9, 10, 11, -1, -1, -1, -1, -1,
+    17, -1, -1, -1, -1, 22, 23, 24, 25, 26, 27, 28, 29, 31, 30, 32, 33,
+    34, 35, 36, 37, 38
+};
+
+static bool Com_ValidateIW2BspHeader()
+{
+    if (!comBspGlob.header || comBspGlob.fileSize < 8 + IW2_BSP_LUMP_COUNT * 8)
+        return false;
+
+    const uint32_t *lumpFields = &comBspGlob.header->chunkCount;
+    for (uint32_t i = 0; i < IW2_BSP_LUMP_COUNT; ++i)
+    {
+        const uint32_t length = lumpFields[i * 2];
+        const uint32_t offset = lumpFields[i * 2 + 1];
+        if (length == 0)
+            continue;
+        if (offset < 8 + IW2_BSP_LUMP_COUNT * 8 || offset > comBspGlob.fileSize
+            || length > comBspGlob.fileSize - offset)
+            return false;
+    }
+    return true;
+}
 
 uint32_t __cdecl Com_GetBspVersion()
 {
     iassert( Com_IsBspLoaded() );
     return comBspGlob.header->version;
+}
+
+bool __cdecl Com_IsIW2Bsp()
+{
+    return comBspGlob.iw2Bsp;
 }
 
 char __cdecl Com_CheckVersionLumpCountError(int version)
@@ -66,6 +103,21 @@ char *__cdecl Com_GetBspLump(LumpType type, uint32_t elemSize, uint32_t *count)
     uint32_t offset; // [esp+4h] [ebp-Ch]
 
     iassert( Com_IsBspLoaded() );
+    if (comBspGlob.iw2Bsp)
+    {
+        const uint32_t iw3Lump = static_cast<uint32_t>(type);
+        if (iw3Lump >= ARRAY_COUNT(IW2BspLumpForIW3Lump)
+            || IW2BspLumpForIW3Lump[iw3Lump] < 0)
+        {
+            *count = 0;
+            return nullptr;
+        }
+        const uint32_t iw2Lump = static_cast<uint32_t>(IW2BspLumpForIW3Lump[iw3Lump]);
+        const uint32_t *lumpFields = &comBspGlob.header->chunkCount;
+        const uint32_t length = lumpFields[iw2Lump * 2];
+        const uint32_t offset = lumpFields[iw2Lump * 2 + 1];
+        return Com_ValidateBspLumpData(type, offset, length, elemSize, count);
+    }
     if (comBspGlob.header->version > 0x12)
     {
         offset = 8 * comBspGlob.header->chunkCount + 12;
@@ -129,6 +181,21 @@ void __cdecl Com_LoadBsp(char *filename)
             comBspGlob.checksum = Com_BlockChecksumKey32((const uint8_t *)comBspGlob.header, comBspGlob.fileSize, 0);
         }
 
+        comBspGlob.iw2Bsp = false;
+        if (comBspGlob.header->ident == 'PSBI'
+            && comBspGlob.header->version == IW2_BSP_VERSION
+            && DB_IsIW2WorldSession(filename))
+        {
+            comBspGlob.iw2Bsp = true;
+            if (Com_ValidateIW2BspHeader())
+            {
+                // The existing version 6 readers match the shared early IW2
+                // world layouts. Lump lookup below retains the original IW2
+                // indices instead of reinterpreting its header as IW3.
+                comBspGlob.header->version = 6;
+            }
+        }
+
         if (Com_BspError())
         {
             Z_Free((char *)comBspGlob.header, 10);
@@ -152,6 +219,7 @@ void __cdecl Com_UnloadBsp()
         Z_Free((char *)comBspGlob.header, 10);
         comBspGlob.header = 0;
         comBspGlob.name[0] = 0;
+        comBspGlob.iw2Bsp = false;
     }
     iassert( !Com_IsBspLoaded() );
 }
@@ -443,7 +511,11 @@ void __cdecl Com_LoadWorld_LoadObj(char *name)
 
 void __cdecl Com_LoadWorld(char *name)
 {
+#if defined(KISAK_MP) || defined(KISAK_SP)
+    if (IsFastFileLoad() && !DB_IsIW2WorldSession(name))
+#else
     if (IsFastFileLoad())
+#endif
         Com_LoadWorld_FastFile(name);
     else
         Com_LoadWorld_LoadObj(name);

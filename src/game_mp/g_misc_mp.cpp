@@ -5,6 +5,7 @@
 #include <universal/q_shared.h>
 #include "g_public_mp.h"
 #include "g_utils_mp.h"
+#include "iw3_campaign_coop.h"
 #include <server/sv_game.h>
 #include <server/sv_world.h>
 #include <script/scr_vm.h>
@@ -13,6 +14,98 @@
 #include <game/bullet.h>
 #include <database/db_t4_oat_adapter.h>
 
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+static uint32_t s_iw3CampaignTurretShotTraceCount = 0;
+static uint32_t s_iw3CampaignTurretModeTraceCount = 0;
+static bool s_iw3CampaignTurretModeTraced[MAX_GENTITIES]{};
+
+namespace
+{
+    constexpr uint32_t TURRET_BARREL_SPIN_ENABLED = 1u << 0;
+    constexpr uint32_t TURRET_BARREL_SPIN_MANUAL = 1u << 1;
+    constexpr uint32_t TURRET_BARREL_SPIN_FIRING_DEMAND = 1u << 2;
+    constexpr uint32_t TURRET_BARREL_SPIN_RUNNING = 1u << 3;
+    constexpr uint32_t TURRET_BARREL_SPIN_INITIALIZED = 1u << 4;
+
+    void G_TurretBarrelSpinAdvance(gentity_s *turret)
+    {
+        if (!DB_IsIW4CampaignSession() || !turret || turret->s.eType != ET_MG42
+            || !turret->pTurretInfo || !turret->pTurretInfo->inuse)
+            return;
+
+        turretInfo_s *info = turret->pTurretInfo;
+        if (!(info->barrelSpinFlags & TURRET_BARREL_SPIN_INITIALIZED))
+        {
+            info->barrelSpinUpdatedTime = level.time;
+            info->barrelSpinFlags |= TURRET_BARREL_SPIN_INITIALIZED;
+        }
+
+        const int32_t elapsedMilliseconds = (std::max)(level.time - info->barrelSpinUpdatedTime, 0);
+        const float elapsed = static_cast<float>(elapsedMilliseconds) * 0.001f;
+        const bool wasRunning = (info->barrelSpinFlags & TURRET_BARREL_SPIN_RUNNING) != 0;
+        const float target = wasRunning ? 1.0f : 0.0f;
+
+        if ((info->barrelSpinFlags & TURRET_BARREL_SPIN_ENABLED) && elapsed > 0.0f)
+        {
+            const float duration = wasRunning ? info->barrelSpinUpSeconds : info->barrelSpinDownSeconds;
+            const float oldRate = info->barrelSpinRate;
+            float area = 0.0f;
+            if (duration <= 0.0f)
+            {
+                info->barrelSpinRate = target;
+                area = target * elapsed;
+            }
+            else
+            {
+                const float moving = (std::min)(std::fabs(target - oldRate) * duration, elapsed);
+                info->barrelSpinRate = std::clamp(oldRate
+                    + std::copysign(moving / duration, target - oldRate), 0.0f, 1.0f);
+                area = (oldRate + info->barrelSpinRate) * 0.5f * moving
+                    + target * (elapsed - moving);
+            }
+
+            const float angle = info->barrelSpinAngle
+                + info->barrelSpinTurnsPerSecond * 360.0f * area;
+            info->barrelSpinAngle = std::fmod(angle, 360.0f);
+            if (info->barrelSpinAngle < 0.0f)
+                info->barrelSpinAngle += 360.0f;
+        }
+
+        info->barrelSpinUpdatedTime = level.time;
+        const bool requested = (info->barrelSpinFlags
+                & (TURRET_BARREL_SPIN_MANUAL | TURRET_BARREL_SPIN_FIRING_DEMAND)) != 0
+            || (info->flags & TURRET_FIRING) != 0;
+        if (requested)
+            info->barrelSpinFlags |= TURRET_BARREL_SPIN_RUNNING;
+        else
+            info->barrelSpinFlags &= ~TURRET_BARREL_SPIN_RUNNING;
+        turret->s.lerp.u.turret.barrelSpinAngle = info->barrelSpinAngle;
+    }
+
+    void G_TurretBarrelSpinSetFiringDemand(gentity_s *turret, bool enabled)
+    {
+        if (!DB_IsIW4CampaignSession() || !turret || !turret->pTurretInfo)
+            return;
+        G_TurretBarrelSpinAdvance(turret);
+        if (enabled)
+            turret->pTurretInfo->barrelSpinFlags |= TURRET_BARREL_SPIN_FIRING_DEMAND;
+        else
+            turret->pTurretInfo->barrelSpinFlags &= ~TURRET_BARREL_SPIN_FIRING_DEMAND;
+        G_TurretBarrelSpinAdvance(turret);
+    }
+
+    bool G_TurretBarrelSpinAtSpeed(gentity_s *turret)
+    {
+        if (!DB_IsIW4CampaignSession() || !turret || !turret->pTurretInfo
+            || !(turret->pTurretInfo->barrelSpinFlags & TURRET_BARREL_SPIN_ENABLED))
+            return true;
+        G_TurretBarrelSpinAdvance(turret);
+        return turret->pTurretInfo->barrelSpinRate >= 0.9999f;
+    }
+}
 
 void __cdecl SP_info_notnull(gentity_s *self)
 {
@@ -168,6 +261,26 @@ void __cdecl G_InitTurrets()
         turretInfo[i].inuse = 0;
 }
 
+void G_TurretBarrelSpinSetManual(gentity_s *turret, bool enabled)
+{
+    G_TurretBarrelSpinAdvance(turret);
+    if (enabled)
+        turret->pTurretInfo->barrelSpinFlags |= TURRET_BARREL_SPIN_MANUAL;
+    else
+        turret->pTurretInfo->barrelSpinFlags &= ~TURRET_BARREL_SPIN_MANUAL;
+    G_TurretBarrelSpinAdvance(turret);
+}
+
+float G_TurretBarrelSpinGetRate(gentity_s *turret)
+{
+    if (!turret || !turret->pTurretInfo)
+        return 0.0f;
+    G_TurretBarrelSpinAdvance(turret);
+    if (!(turret->pTurretInfo->barrelSpinFlags & TURRET_BARREL_SPIN_ENABLED))
+        return 0.0f;
+    return turret->pTurretInfo->barrelSpinRate;
+}
+
 int __cdecl G_CanSpawnTurret()
 {
     for (int32_t i = 0; i < 32; ++i)
@@ -241,6 +354,8 @@ void __cdecl turret_think_client(gentity_s *self)
         MyAssertHandler(".\\game_mp\\g_misc_mp.cpp", 596, 0, "%s", "owner->client");
     if (owner->active != 1 || owner->client->sess.sessionState || owner->client->ps.pm_type == PM_LASTSTAND)
     {
+        G_TurretBarrelSpinSetFiringDemand(self, false);
+        G_TurretBarrelSpinAdvance(self);
         G_ClientStopUsingTurret(self);
     }
     else
@@ -267,14 +382,24 @@ void __cdecl turret_track(gentity_s *self, gentity_s *other)
     turret_clientaim(self, other);
     G_PlayerTurretPositionAndBlend(other, self);
     weapDef = BG_GetWeaponDef(self->s.weapon);
+    const bool spinFiringDemand = (turretInfo->flags & 0x4000u) == 0
+        && (other->client->ps.pm_flags & PMF_FROZEN) == 0
+        && (other->client->buttons & BUTTON_ATTACK) != 0;
+    G_TurretBarrelSpinSetFiringDemand(self, spinFiringDemand);
     other->client->ps.viewlocked = PLAYERVIEWLOCK_FULL;
     self->s.lerp.eFlags &= ~0x40u;
     turretInfo->fireTime -= 50;
     if (turretInfo->fireTime <= 0)
     {
         turretInfo->fireTime = 0;
-        if ((other->client->ps.pm_flags & PMF_FROZEN) != 0 || (other->client->buttons & BUTTON_ATTACK) == 0)
+        if ((turretInfo->flags & 0x4000u) != 0 || (other->client->ps.pm_flags & PMF_FROZEN) != 0 || (other->client->buttons & BUTTON_ATTACK) == 0)
         {
+            turretInfo->triggerDown = 0;
+        }
+        else if (!G_TurretBarrelSpinAtSpeed(self))
+        {
+            // Keep a single-shot trigger available while the authored barrel
+            // spin eases up; latch it only when the weapon can actually fire.
             turretInfo->triggerDown = 0;
         }
         else if (weapDef->fireType != WEAPON_FIRETYPE_SINGLESHOT || !turretInfo->triggerDown)
@@ -627,15 +752,25 @@ void __cdecl turret_shoot_internal(gentity_s *self, gentity_s *other)
         MyAssertHandler(".\\game_mp\\g_misc_mp.cpp", 428, 0, "%s", "self->pTurretInfo");
     if (!other)
         MyAssertHandler(".\\game_mp\\g_misc_mp.cpp", 429, 0, "%s", "other");
+    if (self->pTurretInfo->flags & 0x4000u)
+        return;
     self->pTurretInfo->fireSndDelay = 3 * BG_GetWeaponDef(self->s.weapon)->iFireTime;
     if (other->client)
     {
         Fire_Lead(self, other);
         other->client->ps.viewlocked = PLAYERVIEWLOCK_WEAPONJITTER;
     }
-    else if (other == &g_entities[ENTITYNUM_NONE])
+    else if (other == &g_entities[ENTITYNUM_NONE]
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+        || (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) && other->sentient)
+#endif
+        )
     {
-        Fire_Lead(self, other);
+        const bool campaignSentientTarget = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            && other->sentient;
+        // The unoccupied campaign turret is the shooter. The target sentient
+        // must not become the Bullet_Fire source or the replicated shooter.
+        Fire_Lead(self, campaignSentientTarget ? &g_entities[ENTITYNUM_NONE] : other);
     }
 }
 
@@ -653,11 +788,38 @@ void __cdecl Fire_Lead(gentity_s *ent, gentity_s *activator)
         v2 = activator;
     Turret_FillWeaponParms(ent, v2, &wp);
     wp.weapDef = BG_GetWeaponDef(ent->s.weapon);
+    const bool traceCampaignShot = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && Dvar_GetInt("developer") != 0 && s_iw3CampaignTurretShotTraceCount < 32;
+    if (traceCampaignShot)
+        ++s_iw3CampaignTurretShotTraceCount;
     if (wp.weapDef->weapType != WEAPTYPE_BULLET)
+    {
         Weapon_RocketLauncher_Fire(ent, ent->s.weapon, 0.0, &wp, vec3_origin, 0, 0);
+        if (traceCampaignShot)
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Campaign turret native projectile fired: turret=%u source=%u weapon='%s' muzzle=[%.1f %.1f %.1f] forward=[%.3f %.3f %.3f].\n",
+                ent->s.number, v2->s.number,
+                wp.weapDef->szInternalName ? wp.weapDef->szInternalName : "<unnamed>",
+                wp.muzzleTrace[0], wp.muzzleTrace[1], wp.muzzleTrace[2],
+                wp.gunForward[0], wp.gunForward[1], wp.gunForward[2]);
+    }
     else
+    {
         Bullet_Fire(v2, aiFiring ? ent->pTurretInfo->aiSpread : ent->pTurretInfo->playerSpread, &wp, ent, level.time);
+        if (traceCampaignShot)
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Campaign turret native hitscan fired: time=%d turret=%u source=%u weapon='%s' spread=%.2f muzzle=[%.1f %.1f %.1f] forward=[%.3f %.3f %.3f].\n",
+                level.time, ent->s.number, v2->s.number,
+                wp.weapDef->szInternalName ? wp.weapDef->szInternalName : "<unnamed>",
+                aiFiring ? ent->pTurretInfo->aiSpread : ent->pTurretInfo->playerSpread,
+                wp.muzzleTrace[0], wp.muzzleTrace[1], wp.muzzleTrace[2],
+                wp.gunForward[0], wp.gunForward[1], wp.gunForward[2]);
+    }
     G_AddEvent(ent, EV_FIRE_WEAPON_MG42, v2->s.number);
+    if (traceCampaignShot)
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign turret weapon event: time=%d turret=%u event=%u source=%u.\n",
+            level.time, ent->s.number, static_cast<unsigned int>(EV_FIRE_WEAPON_MG42), v2->s.number);
 }
 
 void __cdecl Turret_FillWeaponParms(gentity_s *ent, gentity_s *activator, weaponParms *wp)
@@ -731,8 +893,40 @@ void __cdecl turret_think(gentity_s *self)
         v1 = &g_entities[ENTITYNUM_NONE];
     if (!v1->client)
     {
+        G_TurretBarrelSpinSetFiringDemand(self, false);
+        G_TurretBarrelSpinAdvance(self);
         turret_UpdateSound(self);
         self->s.lerp.eFlags &= ~0x40u;
+#if defined(KISAK_UNIFIED_RUNTIME)
+        // MW2's SetAutoRotationDelay pauses an unoccupied turret's automatic
+        // return/scan movement for the requested interval after setup.
+        if (DB_IsIW4CampaignSession()
+            && self->pTurretInfo->iw4AutoRotationDelayUntil > level.time)
+            return;
+#endif
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+        const bool campaignTurret = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+        if (campaignTurret && Dvar_GetInt("developer") != 0
+            && self->s.number < MAX_GENTITIES && !s_iw3CampaignTurretModeTraced[self->s.number]
+            && s_iw3CampaignTurretModeTraceCount < 32)
+        {
+            s_iw3CampaignTurretModeTraced[self->s.number] = true;
+            ++s_iw3CampaignTurretModeTraceCount;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Campaign unoccupied turret mode: entity=%u classname='%s' weapon=%u team=%d flags=0x%08x owner=%d origin=[%.1f %.1f %.1f].\n",
+                self->s.number, self->classname ? SL_ConvertToString(self->classname) : "<none>",
+                self->s.weapon, self->team, self->pTurretInfo->flags,
+                self->r.ownerNum.isDefined() ? self->r.ownerNum.entnum() : ENTITYNUM_NONE,
+                self->r.currentOrigin[0], self->r.currentOrigin[1], self->r.currentOrigin[2]);
+        }
+        if (campaignTurret
+            && (self->pTurretInfo->flags & TURRET_AUTO) != 0
+            && (self->pTurretInfo->flags & TURRET_REQUIRES_AI) == 0)
+        {
+            IW3Campaign_TurretThink(self);
+            return;
+        }
+#endif
         turret_ReturnToDefaultPos(self, 0);
     }
 }
@@ -984,6 +1178,16 @@ void __cdecl turret_controller(const gentity_s *self, int32_t *partBits)
     boneIndex = -2;
     DObjGetBoneIndex(obj, scr_const.tag_flash, &boneIndex);
     DObjSetControlTagAngles(obj, partBits, boneIndex, angles);
+    if (DB_IsIW4CampaignSession())
+    {
+        G_TurretBarrelSpinAdvance(const_cast<gentity_s *>(self));
+        angles[0] = 0.0f;
+        angles[1] = 0.0f;
+        angles[2] = self->s.lerp.u.turret.barrelSpinAngle;
+        boneIndex = -2;
+        DObjGetBoneIndex(obj, scr_const.tag_barrel, &boneIndex);
+        DObjSetControlTagAngles(obj, partBits, boneIndex, angles);
+    }
 }
 
 void __cdecl G_FreeTurret(gentity_s *self)
@@ -1208,6 +1412,15 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
     pTurretInfo->inuse = 1;
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     pTurretInfo->detachSentient.setEnt(nullptr);
+    IW3Campaign_ResetTurretRuntimeState(self);
+#endif
+#if defined(KISAK_UNIFIED_RUNTIME)
+    // Turrets keep their historical behavior unless a campaign script opts out.
+    pTurretInfo->iw4CanAIDetach = 1;
+    pTurretInfo->iw4SentryOwnerEntityNum = ENTITYNUM_NONE;
+    pTurretInfo->iw4SentryOwnerUseCount = 0;
+    pTurretInfo->iw4ScriptTargetEntityNum = ENTITYNUM_NONE;
+    pTurretInfo->iw4ScriptTargetUseCount = 0;
 #endif
     self->s.weapon = G_GetWeaponIndexForName(weaponinfoname);
     self->s.weaponModel = 0;
@@ -1223,6 +1436,29 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
     }
     if (weapDef->weapClass != WEAPCLASS_TURRET)
         MyAssertHandler(".\\game_mp\\g_misc_mp.cpp", 1036, 0, "%s", "weapDef->weapClass == WEAPCLASS_TURRET");
+    if (DB_IsIW4CampaignSession())
+    {
+        IW4OatTurretBarrelSpinSettings spin{};
+        std::string error;
+        if (DB_IW4OatGetTurretBarrelSpinSettings(weaponinfoname, spin, error))
+        {
+            if (spin.enabled)
+            {
+                pTurretInfo->barrelSpinFlags |= TURRET_BARREL_SPIN_ENABLED;
+                pTurretInfo->barrelSpinTurnsPerSecond = spin.turnsPerSecond;
+                pTurretInfo->barrelSpinUpSeconds = spin.upSeconds;
+                pTurretInfo->barrelSpinDownSeconds = spin.downSeconds;
+            }
+        }
+        else
+        {
+            Com_PrintWarning(CON_CHANNEL_SERVER,
+                "IW4 turret '%s' has no usable authored barrel-spin data: %s.\n",
+                weaponinfoname, error.c_str());
+        }
+        pTurretInfo->barrelSpinUpdatedTime = level.time;
+        pTurretInfo->barrelSpinFlags |= TURRET_BARREL_SPIN_INITIALIZED;
+    }
     if (!level.initializing && !IsItemRegistered(self->s.weapon))
     {
         v3 = va("turret '%s' not precached", weaponinfoname);
@@ -1286,6 +1522,10 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
     if (pTurretInfo->aiSpread < 0.0f)
         pTurretInfo->aiSpread = 0.0f;
     pTurretInfo->flags = TURRET_REQUIRES_AI | TURRET_AUTO;
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession())
+        pTurretInfo->iw4CampaignMode = 1; // auto_ai: the native spawn flags above
+#endif
     self->clipmask = MASK_SOLID;
     self->r.contents = CONTENTS_USE | CONTENTS_NONCOLLIDING;
     self->r.svFlags = 0;
@@ -1303,6 +1543,7 @@ void __cdecl G_SpawnTurret(gentity_s *self, const char *weaponinfoname)
     self->s.lerp.u.turret.gunAngles[0] = 0.0;
     self->s.lerp.u.turret.gunAngles[1] = 0.0;
     self->s.lerp.u.turret.gunAngles[2] = 0.0;
+    self->s.lerp.u.turret.barrelSpinAngle = 0.0f;
     self->handler = ENT_HANDLER_TURRET_INIT;
     self->nextthink = level.time + 50;
     self->s.lerp.apos.trType = TR_LINEAR_STOP;

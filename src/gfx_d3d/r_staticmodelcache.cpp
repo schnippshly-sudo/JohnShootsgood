@@ -244,7 +244,7 @@ uint16_t __cdecl SMC_Allocate(uint32_t smcIndex, uint32_t bitCount)
     iassert(block->prev->next == block);
     block->next->prev = block->prev;
     block->prev->next = block->next;
-    static_assert(sizeof(s_cache.leafs[0]) == 256);
+    static_assert(sizeof(s_cache.leafs[0]) == (sizeof(void *) == 8 ? 512 : 256));
     treeIndex = ((char *)block - (char *)s_cache.leafs) / sizeof(s_cache.leafs[0]);
     bcassert(treeIndex, ARRAY_COUNT(s_cache.trees));
     tree = &s_cache.trees[treeIndex];
@@ -352,7 +352,7 @@ uint16_t __cdecl R_CacheStaticModelSurface(
 
                 skinSmodelCmd.firstPatchVert = smcPatchVertsUsed;
                 frontEndDataOut->smcPatchVertsUsed += cachedVertsNeeded;
-                R_AddWorkerCmd(WRKCMD_SKIN_CACHED_STATICMODEL, (unsigned char*)&skinSmodelCmd);
+                R_AddWorkerCmd<WRKCMD_SKIN_CACHED_STATICMODEL>(skinSmodelCmd);
                 R_CacheStaticModelIndices(cachedSurfa->smodelIndex, cachedSurfa->lodIndex, cachedSurfa->baseVertIndex);
                 treea = &s_cache.trees[((char*)cachedSurfa - (char*)s_cache.leafs) / 256];
                 treea->frameCount = rg.frontEndFrameCount;

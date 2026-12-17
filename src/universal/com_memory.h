@@ -1,5 +1,8 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+
 #include <script/scr_stringlist.h>
 #include "q_shared.h"
 #include <qcommon/mem_track.h>
@@ -16,7 +19,7 @@ struct TempMemInfo // sizeof=0x28
     mem_track_t data;                   // ...
 };
 
-void __cdecl Hunk_AddAsset(XAssetHeader header, _DWORD *data);
+void __cdecl Hunk_AddAsset(XAssetHeader header, void *data);
 
 void Com_TouchMemory();
 
@@ -56,24 +59,31 @@ void __cdecl FreeString(const char* str);
 void Com_InitHunkMemory();
 void __cdecl Com_Meminfo_f();
 
-struct HunkUser // sizeof=0x24
+struct HunkUser // x86 retail layout is 0x24; end and pos are native addresses
 {
     HunkUser* current;
     HunkUser* next;
     int maxSize;
-    int end;
-    int pos;
+    uintptr_t end;
+    uintptr_t pos;
     const char* name;
     bool fixed;
     bool tempMem;
     // padding byte
     // padding byte
     int type;
+#if defined(_WIN64)
+    // Keep the first allocation 32-byte aligned; the x64 header ends at 56.
+    alignas(32) uint8_t buf[1];
+#else
     uint8_t buf[1];
     // padding byte
     // padding byte
     // padding byte
+#endif
 };
+static_assert(sizeof(HunkUser) == (sizeof(void *) == 8 ? 0x60 : 0x24));
+static_assert(offsetof(HunkUser, buf) == (sizeof(void *) == 8 ? 0x40 : 0x20));
 
 // KISAKTODO: Move to proper spot?
 struct fileData_s // sizeof=0xC
@@ -93,7 +103,7 @@ void Hunk_Clear();
 int __cdecl Hunk_Used();
 uint8_t* __cdecl Hunk_Alloc(uint32_t size, const char* name, int type);
 uint8_t* __cdecl Hunk_AllocAlign(uint32_t size, int alignment, const char* name, int type);
-uint32_t __cdecl Hunk_AllocateTempMemoryHigh(int size, const char* name);
+void* __cdecl Hunk_AllocateTempMemoryHigh(int size, const char* name);
 void Hunk_ClearTempMemoryHigh();
 uint8_t* __cdecl Hunk_AllocLow(uint32_t size, const char* name, int type);
 uint8_t* __cdecl Hunk_AllocLowAlign(uint32_t size, int alignment, const char* name, int type);
@@ -108,6 +118,7 @@ void __cdecl Hunk_InitDebugMemory();
 void __cdecl Hunk_ShutdownDebugMemory();
 void __cdecl Hunk_ResetDebugMem();
 void* Hunk_AllocDebugMem(uint32_t size);
+uint32_t __cdecl Hunk_GetDebugMemMaxAllocationSize();
 inline void *Hunk_AllocDebugMem(uint32_t size, const char *why) // why is rarely used and unused in this project
 {
     return Hunk_AllocDebugMem(size);

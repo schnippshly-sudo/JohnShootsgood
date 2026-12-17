@@ -4,8 +4,10 @@
 #include "snd_local.h"
 #include "snd_public.h"
 #include <qcommon/qcommon.h>
+#include <qcommon/cmd.h>
 #include <universal/com_files.h>
 #include <gfx_d3d/r_cinematic.h>
+#include <gfx_d3d/r_t4_preview.h>
 #include <universal/com_sndalias.h>
 #include <universal/profile.h>
 
@@ -18,12 +20,87 @@
 #include <dr_libs/dr_wav.h>
 #include <dr_libs/dr_mp3.h>
 #include <AL/efx-presets.h>
+#include <algorithm>
+#include <cmath>
+#include <cstring>
 #include <fstream>
+#include <iterator>
+#include <vector>
 
 AlLocal alGlob;
 
+static float SND_GetAliasChannelVolume(const snd_alias_t *alias)
+{
+    const float channelVolume =
+        g_snd.channelvol->channelvol[SNDALIASFLAGS_GET_CHANNEL(alias->flags)].volume;
+#if defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+    if (alias->flags & SND_ALIAS_T4_BUS)
+        return channelVolume * R_T4Preview_GetSoundBus(alias->flags).volume;
+#endif
+    return channelVolume;
+}
+
 const dvar_t *snd_khz;
 const dvar_t *snd_outputConfiguration;
+
+static cmd_function_s s_sndInspectVoiceCommand;
+
+static void SND_InspectVoice_f()
+{
+    if (Cmd_Argc() != 2)
+    {
+        Com_Printf(CON_CHANNEL_SOUND, "Usage: snd_inspectVoice <alias>\n");
+        return;
+    }
+
+    const char *name = Cmd_Argv(1);
+    for (int localClientNum = 0; localClientNum < static_cast<int>(std::size(g_snd.listeners)); ++localClientNum)
+    {
+        const auto &listener = g_snd.listeners[localClientNum];
+        if (!listener.active)
+            continue;
+        const auto &origin = listener.orient.origin;
+        const auto &axis = listener.orient.axis;
+        Com_Printf(CON_CHANNEL_SOUND,
+            "Listener %d player %d origin=(%.1f %.1f %.1f) forward=(%.3f %.3f %.3f) up=(%.3f %.3f %.3f)\n",
+            localClientNum, listener.clientNum, origin[0], origin[1], origin[2],
+            axis[0][0], axis[0][1], axis[0][2], axis[2][0], axis[2][1], axis[2][2]);
+#ifdef KISAK_MP
+        const auto *cg = CG_GetLocalClientGlobals(localClientNum);
+        if (cg->nextSnap)
+        {
+            const auto &snapshot = cg->nextSnap->ps.origin;
+            const auto &prediction = cg->predictedPlayerState.origin;
+            const auto &camera = cg->refdef.vieworg;
+            Com_Printf(CON_CHANNEL_SOUND,
+                "Camera frame %d snapshot=(%.1f %.1f %.1f) predicted=(%.1f %.1f %.1f) "
+                "predictedEyeZ=%.1f view=(%.1f %.1f %.1f)\n", cg->time,
+                snapshot[0], snapshot[1], snapshot[2], prediction[0], prediction[1], prediction[2],
+                prediction[2] + cg->predictedPlayerState.viewHeightCurrent, camera[0], camera[1], camera[2]);
+        }
+#endif
+    }
+    int matches = 0;
+    for (int i = 0; i < static_cast<int>(std::size(alGlob.source)) && i < SND_MAX_CHANNELS; ++i)
+    {
+        const auto &voice = g_snd.chaninfo[i];
+        if (!voice.alias0 || I_stricmp(voice.alias0->aliasName, name) || !alGlob.source[i])
+            continue;
+
+        ALint state = AL_INITIAL;
+        ALfloat gain = 0.0f;
+        ALfloat offset = 0.0f;
+        alGetSourcei(alGlob.source[i], AL_SOURCE_STATE, &state);
+        alGetSourcef(alGlob.source[i], AL_GAIN, &gain);
+        alGetSourcef(alGlob.source[i], AL_SEC_OFFSET, &offset);
+        Com_Printf(CON_CHANNEL_SOUND,
+            "Sound '%s': channel %d playback %d playing %d gain %.5f offset %.3fs length %dms\n",
+            name, i, voice.playbackId, state == AL_PLAYING, gain, offset, voice.totalMsec);
+        ++matches;
+    }
+    if (!matches)
+        Com_Printf(CON_CHANNEL_SOUND, "Sound '%s' has no allocated voices.\n", name);
+}
 
 void __cdecl TRACK_snd_driver()
 {
@@ -51,6 +128,8 @@ char __cdecl SND_InitDriver()
         {
             MSS_InitChannels();
             MSS_InitEq();
+            if (!Cmd_FindCommand("snd_inspectVoice"))
+                Cmd_AddCommandInternal("snd_inspectVoice", SND_InspectVoice_f, &s_sndInspectVoiceCommand);
             return 1;
         }
         else
@@ -82,7 +161,7 @@ int __cdecl SND_GetDriverCPUPercentage()
 
 void __cdecl SND_Set3DPosition(int index, const float *org)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     float delta[3];
     int listenerIndex = SND_GetListenerIndexNearestToOrigin(org);
@@ -95,12 +174,36 @@ void __cdecl SND_Set3DPosition(int index, const float *org)
 #ifdef KISAK_OPENAL
 void SND_ReleaseChannelBuffer(int index)
 {
+    alSourceStop(alGlob.source[index]);
     if (alGlob.channelBuffer[index])
     {
         alSourcei(alGlob.source[index], AL_BUFFER, 0);
         alDeleteBuffers(1, &alGlob.channelBuffer[index]);
         alGlob.channelBuffer[index] = 0;
     }
+}
+
+static void SND_ReleaseVoice(int index)
+{
+    const auto &voice = g_snd.chaninfo[index];
+    if (!voice.alias0)
+        return;
+    if (voice.alias0->flags & SND_ALIAS_T4_BUS)
+    {
+        if (snd_debugAlias->current.string[0])
+        {
+            ALint state = AL_INITIAL;
+            ALfloat offset = 0.0f;
+            alGetSourcei(alGlob.source[index], AL_SOURCE_STATE, &state);
+            alGetSourcef(alGlob.source[index], AL_SEC_OFFSET, &offset);
+            SND_DebugAliasPrint(true, voice.alias0,
+                va("release id=%d slot=%d state=0x%x offset=%.3fs elapsed=%dms expected=%dms",
+                    voice.playbackId, index, state, offset, g_snd.time - voice.startTime, voice.totalMsec));
+        }
+    }
+    else
+        SND_RemoveVoice(voice.entchannel);
+    SND_ResetChannelInfo(index);
 }
 
 // Defined near SND_SetRoomtype (Phase 6) below; forward-declared here since
@@ -127,13 +230,13 @@ struct AlStreamState
     uint64_t framesQueued;
 };
 
-// Per-stream-channel decoder state. Indices 40-52 are the only ones ever used (matching
+// Per-stream-channel decoder state. Indices channel indexing is independent of active partitioning (matching
 // g_snd's stream channel range), sized to 53 anyway for the same direct-index-equals-
 // channel-index convention as AlLocal::source/channelBuffer. Kept file-static here rather
 // than in AlLocal/snd_local.h so that widely-included header doesn't force every file that
 // includes it (e.g. r_cinematic.cpp, which has nothing to do with streaming) to also pull
 // in dr_wav.h/dr_mp3.h.
-static AlStreamState g_streamState[53];
+static AlStreamState g_streamState[SND_MAX_CHANNELS];
 
 static const int AL_STREAM_BUFFER_COUNT = 4;
 static const int AL_STREAM_BUFFER_FRAMES = 8192;
@@ -287,9 +390,8 @@ static bool SND_FillStreamBuffers(int index)
 void __cdecl SND_Stop2DChannel(int index)
 {
     iassert((index >= 0 && index < 0 + g_snd.max_2D_channels));
+    SND_ReleaseVoice(index);
     SND_ReleaseChannelBuffer(index);
-    SND_ResetChannelInfo(index);
-    SND_RemoveVoice(g_snd.chaninfo[index].entchannel);
 }
 
 void __cdecl SND_Pause2DChannel(int index)
@@ -322,23 +424,22 @@ bool __cdecl SND_Is2DChannelFree(int index)
 
 void __cdecl SND_Stop3DChannel(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
+    SND_ReleaseVoice(index);
     SND_ReleaseChannelBuffer(index);
-    SND_ResetChannelInfo(index);
-    SND_RemoveVoice(g_snd.chaninfo[index].entchannel);
 }
 
 void __cdecl SND_Pause3DChannel(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
     alSourcePause(alGlob.source[index]);
     g_snd.chaninfo[index].paused = 1;
 }
 
 void __cdecl SND_Unpause3DChannel(int index, int timeshift)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     if (!g_snd.chaninfo[index].startDelay)
     {
@@ -352,30 +453,29 @@ void __cdecl SND_Unpause3DChannel(int index, int timeshift)
 
 bool __cdecl SND_Is3DChannelFree(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     return !g_snd.chaninfo[index].paused && !g_snd.chaninfo[index].startDelay && g_snd.chaninfo[index].alias0 == 0;
 }
 
 void __cdecl SND_StopStreamChannel(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
+    SND_ReleaseVoice(index);
     SND_ReleaseStreamChannel(index);
-    SND_ResetChannelInfo(index);
-    SND_RemoveVoice(g_snd.chaninfo[index].entchannel);
 }
 
 void __cdecl SND_PauseStreamChannel(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
     alSourcePause(alGlob.source[index]);
     g_snd.chaninfo[index].paused = 1;
 }
 
 void __cdecl SND_UnpauseStreamChannel(int index, int timeshift)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     if (!g_snd.chaninfo[index].startDelay)
     {
@@ -389,7 +489,7 @@ void __cdecl SND_UnpauseStreamChannel(int index, int timeshift)
 
 bool __cdecl SND_IsStreamChannelFree(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     if (!g_streamState[index].active)
         return 1;
@@ -421,7 +521,7 @@ int __cdecl SND_StartAlias2DSample(SndStartAliasInfo *startAliasInfo, int *pChan
     iassert(startAliasInfo->alias1->soundFile->exists);
 
     int entchannel = SNDALIASFLAGS_GET_CHANNEL(startAliasInfo->alias0->flags);
-    if (!SND_HasFreeVoice(entchannel))
+    if (!(startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS) && !SND_HasFreeVoice(entchannel))
         return -1;
 
     int index = SND_FindFree2DChannel(startAliasInfo, entchannel);
@@ -456,7 +556,7 @@ int __cdecl SND_StartAlias2DSample(SndStartAliasInfo *startAliasInfo, int *pChan
 
     float realVolume = startAliasInfo->volume
         * g_snd.volume
-        * g_snd.channelvol->channelvol[SNDALIASFLAGS_GET_CHANNEL(startAliasInfo->alias0->flags)].volume;
+        * SND_GetAliasChannelVolume(startAliasInfo->alias0);
 
     if (g_snd.slaveLerp != 0.0 && !startAliasInfo->master && (startAliasInfo->alias0->flags & 4) != 0)
         realVolume = SND_GetLerpedSlavePercentage(startAliasInfo->alias0->slavePercentage) * realVolume;
@@ -500,7 +600,7 @@ int __cdecl SND_StartAlias2DSample(SndStartAliasInfo *startAliasInfo, int *pChan
 
     alSourcef(source, AL_SEC_OFFSET, start_msec / 1000.0f);
     if (!startAliasInfo->startDelay
-        && (!g_snd.paused || !g_snd.pauseSettings[(startAliasInfo->alias0->flags & 0x3F00) >> 8]))
+        && (!g_snd.paused || !SND_IsAliasPausable(startAliasInfo->alias0)))
     {
         alSourcePlay(source);
     }
@@ -512,7 +612,7 @@ int __cdecl SND_StartAlias2DSample(SndStartAliasInfo *startAliasInfo, int *pChan
     SND_SetSoundFileChannelInfo(index, sound->info.channels, sound->info.rate, total_msec, start_msec, SFLS_LOADED);
     int playbackId = SND_AcquirePlaybackId(index, total_msec);
 
-    if (playbackId != -1)
+    if (playbackId != -1 && !(startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS))
         SND_AddVoice(entchannel);
 
     return playbackId;
@@ -539,14 +639,14 @@ int __cdecl SND_StartAlias3DSample(SndStartAliasInfo *startAliasInfo, int *pChan
     iassert(startAliasInfo->alias1->soundFile->exists);
 
     int entchannel = (startAliasInfo->alias0->flags & 0x3F00) >> 8;
-    if (!SND_HasFreeVoice(entchannel))
+    if (!(startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS) && !SND_HasFreeVoice(entchannel))
         return -1;
     int index = SND_FindFree3DChannel(startAliasInfo, entchannel);
     if (pChannel)
         *pChannel = index;
     if (index < 0)
         return -1;
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     ALuint source = alGlob.source[index];
     MssSoundCOD4 *sound = &startAliasInfo->alias0->soundFile->u.loadSnd->sound;
@@ -572,7 +672,7 @@ int __cdecl SND_StartAlias3DSample(SndStartAliasInfo *startAliasInfo, int *pChan
     float attenuation = SND_Attenuate(startAliasInfo->alias0->volumeFalloffCurve, distance, distMin, distMax);
     float realVolume = startAliasInfo->volume
         * attenuation
-        * g_snd.channelvol->channelvol[(startAliasInfo->alias0->flags & 0x3F00) >> 8].volume;
+        * SND_GetAliasChannelVolume(startAliasInfo->alias0);
     realVolume = realVolume * g_snd.volume;
     if (g_snd.slaveLerp != 0.0 && !startAliasInfo->master && (startAliasInfo->alias0->flags & 4) != 0)
         realVolume = SND_GetLerpedSlavePercentage(startAliasInfo->alias0->slavePercentage) * realVolume;
@@ -623,7 +723,7 @@ int __cdecl SND_StartAlias3DSample(SndStartAliasInfo *startAliasInfo, int *pChan
 
     alSourcef(source, AL_SEC_OFFSET, start_msec / 1000.0f);
     if (!startAliasInfo->startDelay
-        && (!g_snd.paused || !g_snd.pauseSettings[(startAliasInfo->alias0->flags & 0x3F00) >> 8]))
+        && (!g_snd.paused || !SND_IsAliasPausable(startAliasInfo->alias0)))
     {
         alSourcePlay(source);
     }
@@ -633,14 +733,43 @@ int __cdecl SND_StartAlias3DSample(SndStartAliasInfo *startAliasInfo, int *pChan
     SND_SetChannelStartInfo(index, startAliasInfo);
     SND_SetSoundFileChannelInfo(index, sound->info.channels, sound->info.rate, totalMsecForChan, start_msec, SFLS_LOADED);
     int playbackId = SND_AcquirePlaybackId(index, totalMsecForChan);
-    if (playbackId != -1)
+    if (playbackId != -1 && !(startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS))
         SND_AddVoice(entchannel);
+    if (!I_stricmp(snd_debugAlias->current.string, startAliasInfo->alias0->aliasName))
+    {
+        ALint state = AL_INITIAL;
+        ALfloat gain = 0.0f;
+        alGetSourcei(source, AL_SOURCE_STATE, &state);
+        alGetSourcef(source, AL_GAIN, &gain);
+        const size_t sampleCount = sound->info.data_len / sizeof(int16_t);
+        int peak = 0;
+        double squareSum = 0.0;
+        for (size_t n = 0; n < sampleCount; ++n)
+        {
+            int16_t sample;
+            std::memcpy(&sample, sound->data + n * sizeof(sample), sizeof(sample));
+            peak = (std::max)(peak, std::abs(static_cast<int>(sample)));
+            squareSum += static_cast<double>(sample) * sample;
+        }
+        const double rms = sampleCount ? std::sqrt(squareSum / sampleCount) / 32768.0 : 0.0;
+        SND_DebugAliasPrint(true, startAliasInfo->alias0,
+            va("OpenAL channel %d playback %d playing %d gain %.5f length %dms entity %u "
+                "emitter=(%.1f %.1f %.1f) listener=(%.1f %.1f %.1f) distance=%.1f range=%.1f..%.1f "
+                "aliasVolume=%.4f..%.4f chosenVolume=%.4f attenuation=%.4f channelVolume=%.4f masterVolume=%.4f slaveLerp=%.4f "
+                "pcmPeak=%.5f pcmRms=%.5f",
+                index, playbackId, state == AL_PLAYING, gain, total_msec, startAliasInfo->sndEnt.field.entIndex,
+                startAliasInfo->org[0], startAliasInfo->org[1], startAliasInfo->org[2],
+                listener[0], listener[1], listener[2], distance, distMin, distMax,
+                startAliasInfo->alias0->volMin, startAliasInfo->alias0->volMax, startAliasInfo->volume,
+                attenuation, SND_GetAliasChannelVolume(startAliasInfo->alias0), g_snd.volume, g_snd.slaveLerp,
+                peak / 32768.0, rms));
+    }
     return playbackId;
 }
 
 void __cdecl SND_Set3DStreamPosition(int index, int listenerIndex, const float *org)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     float delta[3];
     Vec3Sub(org, g_snd.listeners[listenerIndex].orient.origin, delta);
@@ -659,11 +788,11 @@ double __cdecl SND_GetStream3DVolumeFallOff(int index, int listenerIndex)
     const snd_alias_t *alias0; // [esp+2Ch] [ebp-8h]
     float mindist; // [esp+30h] [ebp-4h]
 
-    iassert(index >= ((0 + 8) + 32) && index < g_snd.max_stream_channels + ((0 + 8) + 32));
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.max_stream_channels + g_snd.first_stream_channel);
 
     alias0 = g_snd.chaninfo[index].alias0;
     alias1 = g_snd.chaninfo[index].alias1;
-    if (!SND_IsAliasChannel3D(SNDALIASFLAGS_GET_CHANNEL(alias0->flags)))
+    if (!SND_IsSpatialAlias(alias0))
         MyAssertHandler(
             ".\\win32\\snd_driver.cpp",
             585,
@@ -685,13 +814,13 @@ int __cdecl SND_StartAliasStreamOnChannel(SndStartAliasInfo *startAliasInfo, int
     iassert(SNDALIASFLAGS_GET_TYPE(startAliasInfo->alias0->flags) == SAT_STREAMED);
     iassert(startAliasInfo->alias1);
     iassert(SNDALIASFLAGS_GET_TYPE(startAliasInfo->alias1->flags) == SAT_STREAMED);
-    iassert((index >= ((0 + 8) + 32) && index < ((0 + 8) + 32) + g_snd.max_stream_channels));
+    iassert((index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels));
 
     bool fsInitialized = FS_Initialized();
     iassert(fsInitialized);
 
     int entchannel = SNDALIASFLAGS_GET_CHANNEL(startAliasInfo->alias0->flags);
-    if (!SND_HasFreeVoice(entchannel))
+    if (!(startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS) && !SND_HasFreeVoice(entchannel))
         return -1;
 
     char filename[128];
@@ -766,7 +895,7 @@ int __cdecl SND_StartAliasStreamOnChannel(SndStartAliasInfo *startAliasInfo, int
 
     float realVolume = startAliasInfo->volume
         * g_snd.volume
-        * g_snd.channelvol->channelvol[(startAliasInfo->alias0->flags & 0x3F00) >> 8].volume;
+        * SND_GetAliasChannelVolume(startAliasInfo->alias0);
     if (g_snd.slaveLerp != 0.0 && !startAliasInfo->master && (startAliasInfo->alias0->flags & 4) != 0)
         realVolume = SND_GetLerpedSlavePercentage(startAliasInfo->alias0->slavePercentage) * realVolume;
 
@@ -822,7 +951,7 @@ int __cdecl SND_StartAliasStreamOnChannel(SndStartAliasInfo *startAliasInfo, int
     SND_FillStreamBuffers(index);
 
     if (!startAliasInfo->startDelay
-        && (!g_snd.paused || !g_snd.pauseSettings[(startAliasInfo->alias0->flags & 0x3F00) >> 8]))
+        && (!g_snd.paused || !SND_IsAliasPausable(startAliasInfo->alias0)))
     {
         alSourcePlay(source);
     }
@@ -838,7 +967,7 @@ int __cdecl SND_StartAliasStreamOnChannel(SndStartAliasInfo *startAliasInfo, int
     SND_SetChannelStartInfo(index, startAliasInfo);
     SND_SetSoundFileChannelInfo(index, srcChannelCount, baserate, totalMsecForChan, start_msec, SFLS_LOADED);
 
-    if (SND_IsAliasChannel3D((g_snd.chaninfo[index].alias0->flags & 0x3F00) >> 8))
+    if (SND_IsSpatialAlias(g_snd.chaninfo[index].alias0))
     {
         SND_GetCurrent3DPosition(g_snd.chaninfo[index].sndEnt, g_snd.chaninfo[index].offset, g_snd.chaninfo[index].org);
         int listenerIndex = SND_GetListenerIndexNearestToOrigin(g_snd.chaninfo[index].org);
@@ -852,7 +981,7 @@ int __cdecl SND_StartAliasStreamOnChannel(SndStartAliasInfo *startAliasInfo, int
     SND_SetStreamChannelVolume(index, realVolume);
 
     int playbackId = SND_AcquirePlaybackId(index, totalMsecForChan);
-    if (playbackId != -1)
+    if (playbackId != -1 && !(startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS))
         SND_AddVoice(entchannel);
     return playbackId;
 }
@@ -1095,7 +1224,7 @@ void __cdecl SND_PrintEqParams()
     }
 }
 
-double __cdecl SND_Get2DChannelVolume(int index)
+float __cdecl SND_Get2DChannelVolume(int index)
 {
     iassert(index >= 0 && index < 0 + g_snd.max_2D_channels);
 
@@ -1113,9 +1242,9 @@ void __cdecl SND_Set2DChannelVolume(int index, float volume)
     alSourcef(alGlob.source[index], AL_GAIN, volume);
 }
 
-double __cdecl SND_Get3DChannelVolume(int index)
+float __cdecl SND_Get3DChannelVolume(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     ALfloat gain;
     alGetSourcef(alGlob.source[index], AL_GAIN, &gain);
@@ -1124,14 +1253,14 @@ double __cdecl SND_Get3DChannelVolume(int index)
 
 void __cdecl SND_Set3DChannelVolume(int index, float volume)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     alSourcef(alGlob.source[index], AL_GAIN, volume);
 }
 
-double __cdecl SND_GetStreamChannelVolume(int index)
+float __cdecl SND_GetStreamChannelVolume(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     ALfloat gain;
     alGetSourcef(alGlob.source[index], AL_GAIN, &gain);
@@ -1140,7 +1269,7 @@ double __cdecl SND_GetStreamChannelVolume(int index)
 
 void __cdecl SND_SetStreamChannelVolume(int index, float volume)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     alSourcef(alGlob.source[index], AL_GAIN, volume);
 }
@@ -1163,7 +1292,7 @@ void __cdecl SND_Set2DChannelPlaybackRate(int index, int rate)
 
 int __cdecl SND_Get3DChannelPlaybackRate(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     ALfloat pitch;
     alGetSourcef(alGlob.source[index], AL_PITCH, &pitch);
@@ -1172,7 +1301,7 @@ int __cdecl SND_Get3DChannelPlaybackRate(int index)
 
 void __cdecl SND_Set3DChannelPlaybackRate(int index, int rate)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     int baserate = g_snd.chaninfo[index].soundFileInfo.baserate;
     alSourcef(alGlob.source[index], AL_PITCH, baserate ? (float)rate / baserate : 1.0f);
@@ -1180,7 +1309,7 @@ void __cdecl SND_Set3DChannelPlaybackRate(int index, int rate)
 
 int __cdecl SND_GetStreamChannelPlaybackRate(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     // See SND_Get2DChannelPlaybackRate - same AL_PITCH-is-a-ratio conversion.
     ALfloat pitch;
@@ -1190,7 +1319,7 @@ int __cdecl SND_GetStreamChannelPlaybackRate(int index)
 
 void __cdecl SND_SetStreamChannelPlaybackRate(int index, int rate)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     int baserate = g_snd.chaninfo[index].soundFileInfo.baserate;
     alSourcef(alGlob.source[index], AL_PITCH, baserate ? (float)rate / baserate : 1.0f);
@@ -1205,14 +1334,14 @@ void __cdecl SND_Update2DChannelReverb(int index)
 
 void __cdecl SND_Update3DChannelReverb(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     SND_ApplyReverbSend(index, g_snd.chaninfo[index].alias0);
 }
 
 void __cdecl SND_UpdateStreamChannelReverb(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     SND_ApplyReverbSend(index, g_snd.chaninfo[index].alias0);
 }
@@ -1226,14 +1355,14 @@ int __cdecl SND_Get2DChannelLength(int index)
 
 int __cdecl SND_Get3DChannelLength(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     return g_snd.chaninfo[index].totalMsec;
 }
 
 int __cdecl SND_GetStreamChannelLength(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     return g_snd.chaninfo[index].totalMsec;
 }
@@ -1269,7 +1398,7 @@ void __cdecl SND_Set2DChannelFromSaveInfo(int index, snd_save_2D_sample_t *info)
 
 void __cdecl SND_Get3DChannelSaveInfo(int index, snd_save_3D_sample_t *info)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     ALuint source = alGlob.source[index];
     ALfloat offsetSec = 0.0f;
@@ -1290,7 +1419,7 @@ void __cdecl SND_Get3DChannelSaveInfo(int index, snd_save_3D_sample_t *info)
 
 void __cdecl SND_GetStreamChannelSaveInfo(int index, snd_save_stream_t *info)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     AlStreamState *stream = &g_streamState[index];
     int baserate = g_snd.chaninfo[index].soundFileInfo.baserate;
@@ -1331,7 +1460,7 @@ void __cdecl SND_SetStreamChannelFromSaveInfo(int index, snd_save_stream_t *info
 {
     float volume; // [esp+4h] [ebp-4h]
 
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     volume = info->volume * g_snd.volume;
     SND_SetStreamChannelVolume(index, volume);
@@ -1376,7 +1505,8 @@ void __cdecl SND_Update2DChannel(int i, int frametime)
         ALint state;
         alGetSourcei(alGlob.source[i], AL_SOURCE_STATE, &state);
         bool finishedOrChaining = (!chaninfo->startDelay && state == AL_STOPPED)
-            || (alias0->chainAliasName && chaninfo->totalMsec + chaninfo->startTime - g_snd.time <= 0);
+            || (!(alias0->flags & SND_ALIAS_T4_BUS) && alias0->chainAliasName
+                && chaninfo->totalMsec + chaninfo->startTime - g_snd.time <= 0);
         if (finishedOrChaining)
         {
             SND_StopChannelAndPlayChainAlias(i);
@@ -1386,7 +1516,7 @@ void __cdecl SND_Update2DChannel(int i, int frametime)
             if (g_snd.slaveLerp != 0.0 && !g_snd.chaninfo[i].master && (alias0->flags & 4) != 0)
                 volume = SND_GetLerpedSlavePercentage(alias0->slavePercentage) * volume;
             iassert(SNDALIASFLAGS_GET_CHANNEL(alias0->flags) < 64);
-            volumea = volume * g_snd.channelvol->channelvol[(alias0->flags & 0x3F00) >> 8].volume;
+            volumea = volume * SND_GetAliasChannelVolume(alias0);
             v2 = volumea * g_snd.volume;
             SND_Set2DChannelVolume(i, v2);
             MSS_ResumeSample(i, frametime);
@@ -1412,7 +1542,7 @@ void __cdecl SND_Update3DChannel(int i, int frametime)
     float distMax; // [esp+4Ch] [ebp-8h]
     snd_channel_info_t *chaninfo; // [esp+50h] [ebp-4h]
 
-    iassert(i >= (0 + 8) && i < (0 + 8) + g_snd.max_3D_channels);
+    iassert(i >= g_snd.max_2D_channels && i < g_snd.max_2D_channels + g_snd.max_3D_channels);
     chaninfo = &g_snd.chaninfo[i];
     if (!chaninfo->paused)
     {
@@ -1426,7 +1556,7 @@ void __cdecl SND_Update3DChannel(int i, int frametime)
         ALint state;
         alGetSourcei(alGlob.source[i], AL_SOURCE_STATE, &state);
         bool finishedOrChaining = (!chaninfo->startDelay && state == AL_STOPPED)
-            || (alias0->chainAliasName && timeleft <= 0);
+            || (!(alias0->flags & SND_ALIAS_T4_BUS) && alias0->chainAliasName && timeleft <= 0);
         if (finishedOrChaining)
         {
             SND_StopChannelAndPlayChainAlias(i);
@@ -1448,7 +1578,7 @@ void __cdecl SND_Update3DChannel(int i, int frametime)
                 volume = LerpedSlavePercentage * volume;
             }
             iassert(SNDALIASFLAGS_GET_CHANNEL(alias0->flags) < 64);
-            volume = volume * g_snd.channelvol->channelvol[(alias0->flags & 0x3F00) >> 8].volume;
+            volume = volume * SND_GetAliasChannelVolume(alias0);
             v4 = volume * g_snd.volume;
             SND_Set3DChannelVolume(i, v4);
             MSS_ResumeSample(i, frametime);
@@ -1467,10 +1597,10 @@ void __cdecl SND_UpdateStreamChannel(int i, int frametime)
     const snd_alias_t *alias0; // [esp+18h] [ebp-8h]
     snd_channel_info_t *chaninfo; // [esp+1Ch] [ebp-4h]
 
-    iassert(i >= ((0 + 8) + 32) && i < ((0 + 8) + 32) + g_snd.max_stream_channels);
+    iassert(i >= g_snd.first_stream_channel && i < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     chaninfo = &g_snd.chaninfo[i];
-    if (!chaninfo->paused && (i >= 45 || SND_UpdateBackgroundVolume(i - 40, frametime)))
+    if (!chaninfo->paused && (i >= g_snd.first_stream_channel + 5 || SND_UpdateBackgroundVolume(i - g_snd.first_stream_channel, frametime)))
     {
         alias0 = chaninfo->alias0;
         alias1 = chaninfo->alias1;
@@ -1483,7 +1613,7 @@ void __cdecl SND_UpdateStreamChannel(int i, int frametime)
         bool stillPlaying = g_snd.chaninfo[i].startDelay || hasMoreToPlay || state != AL_STOPPED;
         if (stillPlaying)
         {
-            if (SND_IsAliasChannel3D(SNDALIASFLAGS_GET_CHANNEL(alias0->flags)))
+            if (SND_IsSpatialAlias(alias0))
             {
                 SND_GetCurrent3DPosition(g_snd.chaninfo[i].sndEnt, g_snd.chaninfo[i].offset, g_snd.chaninfo[i].org);
                 listenerIndex = SND_GetListenerIndexNearestToOrigin(g_snd.chaninfo[i].org);
@@ -1495,7 +1625,7 @@ void __cdecl SND_UpdateStreamChannel(int i, int frametime)
 
             iassert(SNDALIASFLAGS_GET_CHANNEL(alias0->flags) < 64);
 
-            volumea = volume * g_snd.channelvol->channelvol[(alias0->flags & 0x3F00) >> 8].volume;
+            volumea = volume * SND_GetAliasChannelVolume(alias0);
             volumeb = volumea * g_snd.volume;
             SND_SetStreamChannelVolume(i, volumeb);
             if (g_snd.chaninfo[i].startDelay)
@@ -1523,55 +1653,134 @@ void __cdecl SND_SetHWND(HWND hwnd)
     // OpenAL has no window-handle dependency (no DirectSound backend to bind).
 }
 
-void __cdecl SND_SetData(MssSoundCOD4 *mssSound, void *srcData)
+// IW3 fastfiles store IMA ADPCM blocks without the RIFF wrapper that the
+// loose-file loader receives. Supply the format metadata already in the asset.
+static bool SND_DecodeImaBlocks(const _AILSOUNDINFO_COD4 &info, const void *data, std::vector<int16_t> &pcm)
 {
-    // dr_wav (see SND_LoadFromBuffer, snd_driver_load_obj.cpp) always decodes to 16-bit PCM
-    // for us, so unlike the Miles branch above there's no ADPCM format to worry about here.
-    if (mssSound->info.rate > g_snd.playback_rate)
+    constexpr size_t headerBytes = 48;
+    const uint32_t channels = static_cast<uint32_t>(info.channels);
+    const uint32_t blockBytes = info.block_size;
+    if (info.bits != 4 || blockBytes < 4 * channels || blockBytes > UINT16_MAX ||
+        info.data_len < blockBytes || info.data_len > INT_MAX - headerBytes)
+        return false;
+    const uint32_t blockFrames = (blockBytes - 4 * channels) * 2 / channels + 1;
+    if (blockFrames > UINT16_MAX)
+        return false;
+
+    std::vector<uint8_t> wave(headerBytes + info.data_len + (info.data_len & 1));
+    const auto put = [&](size_t offset, auto value)
     {
-        // Resample down to g_snd.playback_rate via simple decimation (nearest-frame
-        // resample), matching the halving loop in the Miles branch above. A real
-        // low-pass-filtered resample would sound better, but this matches WORK.md Phase 3's
-        // stated scope - revisit if downsampled loaded sounds turn out to sound too aliased.
-        uint32_t srcFrameCount = mssSound->info.samples;
-        uint32_t channels = mssSound->info.channels;
-        uint32_t rate = mssSound->info.rate;
-        uint32_t frameCount = srcFrameCount;
+        std::memcpy(wave.data() + offset, &value, sizeof(value));
+    };
+    std::memcpy(wave.data(), "RIFF", 4);
+    put(4, static_cast<uint32_t>(wave.size() - 8));
+    std::memcpy(wave.data() + 8, "WAVEfmt ", 8);
+    put(16, uint32_t{20});
+    put(20, uint16_t{DR_WAVE_FORMAT_DVI_ADPCM});
+    put(22, static_cast<uint16_t>(channels));
+    put(24, info.rate);
+    put(28, static_cast<uint32_t>(static_cast<uint64_t>(info.rate) * blockBytes / blockFrames));
+    put(32, static_cast<uint16_t>(blockBytes));
+    put(34, uint16_t{4});
+    put(36, uint16_t{2});
+    put(38, static_cast<uint16_t>(blockFrames));
+    std::memcpy(wave.data() + 40, "data", 4);
+    put(44, info.data_len);
+    std::memcpy(wave.data() + headerBytes, data, info.data_len);
 
-        while (rate > g_snd.playback_rate)
+    drwav wav{};
+    if (!drwav_init_memory(&wav, wave.data(), wave.size(), nullptr))
+        return false;
+    const uint64_t frames = info.samples ? info.samples : wav.totalPCMFrameCount;
+    const bool valid = frames != 0 && frames <= wav.totalPCMFrameCount &&
+        frames <= INT_MAX / (channels * sizeof(int16_t));
+    if (valid)
+        pcm.resize(static_cast<size_t>(frames) * channels);
+    const bool decoded = valid && drwav_read_pcm_frames_s16(&wav, frames, pcm.data()) == frames;
+    drwav_uninit(&wav);
+    return decoded;
+}
+
+void __cdecl SND_SetData(MssSoundCOD4 *sound, void *source)
+{
+    auto &info = sound->info;
+    if (!source || !info.rate || !info.data_len || info.channels < 1 || info.channels > 2)
+    {
+        Com_Error(ERR_DROP, "Invalid loaded sound format or length");
+        return;
+    }
+
+    std::vector<int16_t> decoded;
+    const auto *pcm = static_cast<const uint8_t *>(source);
+    const uint32_t channels = static_cast<uint32_t>(info.channels);
+    const uint32_t frameBytes = channels * sizeof(int16_t);
+    uint32_t sourceFrames = 0;
+    if (info.format == DR_WAVE_FORMAT_PCM && info.bits == 16 && info.data_len % frameBytes == 0)
+    {
+        sourceFrames = info.data_len / frameBytes;
+    }
+    else if (info.format == DR_WAVE_FORMAT_PCM && info.bits == 8 && info.data_len % channels == 0 &&
+             info.data_len <= INT_MAX / sizeof(int16_t))
+    {
+        decoded.resize(info.data_len);
+        for (size_t index = 0; index < decoded.size(); ++index)
+            decoded[index] = static_cast<int16_t>((static_cast<int>(pcm[index]) - 128) * 256);
+    }
+    else if (info.format == DR_WAVE_FORMAT_DVI_ADPCM)
+    {
+        if (!SND_DecodeImaBlocks(info, source, decoded))
         {
-            rate /= 2;
-            frameCount /= 2;
+            std::vector<int16_t>().swap(decoded);
+            Com_Error(ERR_DROP, "Invalid IW3 IMA ADPCM loaded sound (block %u, frames %u)", info.block_size, info.samples);
+            return;
         }
+    }
+    if (!decoded.empty())
+    {
+        pcm = reinterpret_cast<const uint8_t *>(decoded.data());
+        sourceFrames = static_cast<uint32_t>(decoded.size() / channels);
+    }
+    if (!sourceFrames || sourceFrames > INT_MAX / frameBytes)
+    {
+        Com_Error(ERR_DROP, "Unsupported loaded sound format %d, %d-bit, %u bytes", info.format, info.bits, info.data_len);
+        return;
+    }
 
-        uint32_t newDataLen = frameCount * channels * sizeof(int16_t);
-        mssSound->data = MSS_Alloc(newDataLen, rate);
-
-        const int16_t *src16 = (const int16_t *)srcData;
-        int16_t *dst16 = (int16_t *)mssSound->data;
-        for (uint32_t i = 0; i < frameCount; ++i)
-        {
-            uint32_t srcFrame = (uint32_t)((uint64_t)i * srcFrameCount / frameCount);
-            for (uint32_t c = 0; c < channels; ++c)
-                dst16[i * channels + c] = src16[srcFrame * channels + c];
-        }
-
-        mssSound->info.rate = rate;
-        mssSound->info.samples = frameCount;
-        mssSound->info.data_len = newDataLen;
+    uint32_t rate = info.rate;
+    uint32_t frames = sourceFrames;
+    // Keep the player's existing playback-rate policy. The mixer may not yet
+    // have chosen a rate if a zone loads before sound startup.
+    while (g_snd.playback_rate > 0 && rate > g_snd.playback_rate && frames > 1)
+    {
+        rate /= 2;
+        frames /= 2;
+    }
+    const uint32_t dataBytes = frames * frameBytes;
+    sound->data = MSS_Alloc(dataBytes, rate);
+    if (frames == sourceFrames)
+    {
+        std::memcpy(sound->data, pcm, dataBytes);
     }
     else
     {
-        mssSound->data = MSS_Alloc(mssSound->info.data_len, mssSound->info.rate);
-        Com_Memcpy(mssSound->data, srcData, mssSound->info.data_len);
+        for (uint32_t frame = 0; frame < frames; ++frame)
+        {
+            const size_t sourceOffset = static_cast<uint64_t>(frame) * sourceFrames / frames * frameBytes;
+            std::memcpy(sound->data + frame * frameBytes, pcm + sourceOffset, frameBytes);
+        }
     }
-
-    mssSound->info.data_ptr = mssSound->data;
-    mssSound->info.initial_ptr = mssSound->data;
+    info.format = DR_WAVE_FORMAT_PCM;
+    info.bits = 16;
+    info.rate = rate;
+    info.samples = frames;
+    info.block_size = frameBytes;
+    info.data_len = dataBytes;
+    info.data_ptr = sound->data;
+    info.initial_ptr = sound->data;
 }
 
-#ifdef KISAK_SP
-void SND_SetEqLerp(double lerp)
+#if defined(KISAK_SP) || defined(KISAK_UNIFIED_RUNTIME)
+void SND_SetEqLerp(float lerp)
 {
     if (lerp < 0.0 || lerp > 1.0)
         MyAssertHandler(

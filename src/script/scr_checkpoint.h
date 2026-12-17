@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,4 +21,13 @@ namespace scrcheckpoint
                  std::vector<uint8_t> &section,
                  CaptureStats &stats,
                  std::string &error);
+
+    // Uses the original CoD SP VM serializer for a restorable game-system
+    // image. Unlike GraphEncoder::Capture this includes suspended thread
+    // stacks, wait state, root objects and script code positions.
+    bool CaptureGameSystem(std::vector<uint8_t> &section, std::string &error,
+        const std::function<bool(std::string &)> &captureNativeState = {});
+    bool RestoreGameSystem(std::span<const uint8_t> section, std::string &error,
+        const std::function<bool(std::string &)> &prepareNativeRestore = {},
+        const std::function<bool(std::string &)> &restoreNativeFixups = {});
 }

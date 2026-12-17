@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include "q_shared.h"
 
 #ifdef KISAK_MP
@@ -36,13 +37,13 @@ struct directory_t // sizeof=0x200
     char path[256];
     char gamedir[256];
 };
-struct fileInIwd_s // sizeof=0xC
+struct fileInIwd_s // Runtime-owned native pointer record.
 {
     uint32_t pos;
     char* name;
     fileInIwd_s* next;
 };
-struct iwd_t // sizeof=0x324
+struct iwd_t // Runtime-owned native pointer record.
 {
     char iwdFilename[256];
     char iwdBasename[256];
@@ -60,7 +61,7 @@ struct iwd_t // sizeof=0x324
     fileInIwd_s** hashTable;
     fileInIwd_s* buildBuffer;
 };
-struct searchpath_s // sizeof=0x1C
+struct searchpath_s // Runtime-owned native pointer record.
 {
     searchpath_s *next;
     iwd_t *iwd;
@@ -71,17 +72,17 @@ struct searchpath_s // sizeof=0x1C
     int language;
 };
 
-union qfile_gus // sizeof=0x4
+union qfile_gus // Runtime-owned native file handle.
 {                                       // ...
     FILE *o;
     unsigned char *z;
 };
-struct qfile_us // sizeof=0x8
+struct qfile_us // Runtime-owned native file handle.
 {                                       // ...
     qfile_gus file;
     int iwdIsClone;
 };
-struct fileHandleData_t // sizeof=0x11C
+struct fileHandleData_t // Runtime-owned native file handle record.
 {
     qfile_us handleFiles;
     int handleSync;
@@ -91,6 +92,18 @@ struct fileHandleData_t // sizeof=0x11C
     int streamed;
     char name[256];
 };
+
+static_assert(sizeof(fileInIwd_s) == (sizeof(void *) == 8 ? 24u : 12u));
+static_assert(sizeof(iwd_t) == (sizeof(void *) == 8 ? 0x330u : 0x324u));
+static_assert(sizeof(searchpath_s) == (sizeof(void *) == 8 ? 0x28u : 0x1Cu));
+static_assert(sizeof(qfile_gus) == sizeof(void *));
+static_assert(sizeof(qfile_us) == (sizeof(void *) == 8 ? 16u : 8u));
+static_assert(sizeof(fileHandleData_t) == (sizeof(void *) == 8 ? 0x130u : 0x11Cu));
+static_assert(offsetof(iwd_t, handle) == 0x300u);
+static_assert(offsetof(iwd_t, hashTable) == (sizeof(void *) == 8 ? 0x320u : 0x31Cu));
+static_assert(offsetof(searchpath_s, bLocalized) == 3u * sizeof(void *));
+static_assert(offsetof(fileHandleData_t, zipFile) == (sizeof(void *) == 8 ? 32u : 20u));
+static_assert(offsetof(fileHandleData_t, name) == (sizeof(void *) == 8 ? 44u : 28u));
 
 bool __cdecl FS_Initialized();
 
@@ -121,6 +134,7 @@ int __cdecl FS_FOpenTextFileWrite(const char *filename);
 int __cdecl FS_FOpenFileAppend(const char *filename);
 uint32_t __cdecl FS_FOpenFileReadStream(const char *filename, int *file);
 uint32_t __cdecl FS_FOpenFileReadForThread(const char *filename, int *file, FsThread thread);
+uint32_t __cdecl FS_FOpenFileReadFromGameDirectory(const char *gameDirectory, const char *filename, int *file);
 int __cdecl FS_FOpenFileReadDatabase(const char *filename, int *file);
 uint32_t __cdecl FS_FOpenFileRead(const char *filename, int *file);
 bool __cdecl FS_Delete(const char *filename);
@@ -197,6 +211,7 @@ extern const dvar_s *fs_debug;
 extern const dvar_s *fs_restrict;
 extern const dvar_s *fs_ignoreLocalized;
 extern const dvar_s *fs_basepath;
+extern const dvar_s *fs_iw2path;
 extern const dvar_s *fs_copyfiles;
 extern const dvar_s *fs_cdpath;
 extern const dvar_s *fs_gameDirVar;

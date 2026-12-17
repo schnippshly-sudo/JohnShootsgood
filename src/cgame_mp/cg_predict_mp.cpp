@@ -11,6 +11,7 @@
 #include <qcommon/threads.h>
 #include <universal/profile.h>
 #include <database/db_t4_oat_adapter.h>
+#include <qcommon/t5_prediction_probe.h>
 
 static pmove_t cg_pmove[MAX_LOCAL_CLIENTS];
 static centity_s* cg_itemEntities[512];
@@ -108,7 +109,12 @@ void __cdecl CG_PredictPlayerState(int32_t localClientNum)
         sizeof(cgameGlob->predictedPlayerEntity.currentState));
     if (!CL_IsCampaignBotViewActive(localClientNum))
     {
-        CL_SetUserCmdOrigin(localClientNum, ps->origin, ps->velocity, ps->viewangles, ps->bobCycle, ps->movementDir);
+        // Bot Mode still owns the gameplay usercmd, but the local client must
+        // keep sending its normal packet headers and acknowledgments. Its
+        // interpolation path supplies neutral usercmds while the server bot
+        // controller supplies movement for the same player entity.
+        if (!CL_IsCampaignPlayerBotModeActive(localClientNum))
+            CL_SetUserCmdOrigin(localClientNum, ps->origin, ps->velocity, ps->viewangles, ps->bobCycle, ps->movementDir);
         CL_SendCmd(localClientNum);
     }
 }
@@ -157,7 +163,7 @@ void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum)
     // The campaign companion's native Bot Warfare usercmds remain the only
     // input authority for Player 2. Use the observer's actual server snapshot
     // interpolation instead of inventing a local prediction stream.
-    if (CL_IsCampaignBotViewActive(localClientNum))
+    if (CL_IsCampaignBotViewActive(localClientNum) || CL_IsCampaignPlayerBotModeActive(localClientNum))
     {
         CG_InterpolatePlayerState(localClientNum, 0);
         return;
@@ -265,6 +271,7 @@ void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum)
                             len = Vec3Length(delta);
                             if (len > 0.1000000014901161)
                             {
+                                T5PredictionProbe::Correction(cgameGlob->predictedPlayerState.commandTime,float(len));
                                 if (cg_showmiss->current.integer)
                                     Com_Printf(CON_CHANNEL_PLAYERWEAP, "Prediction miss: %f\n", len);
                                 if (cg_errorDecay->current.value == 0.0)
@@ -290,7 +297,7 @@ void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum)
                         }
                         {
                             PROF_SCOPED("CG_Pmove");
-                            const dvar_s *campaignCGameProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+                            const dvar_s *campaignCGameProbe = Dvar_FindVar("iw3_campaign_splitScreenDiagnostics");
                             if (campaignCGameProbe && campaignCGameProbe->type == DVAR_TYPE_BOOL
                                 && campaignCGameProbe->current.enabled)
                             {
@@ -306,11 +313,14 @@ void __cdecl CG_PredictPlayerState_Internal(int32_t localClientNum)
                                         &cg_pmove[localClientNum], cg_pmove[localClientNum].ps,
                                         cgameGlob->nextSnap->serverTime,
                                         cgameGlob->predictedPlayerState.commandTime,
-                                        clientUIActives[1].connectionState,
-                                        clientUIActives[1].cgameInitialized);
+                                        clientUIActives[localClientNum].connectionState,
+                                        clientUIActives[localClientNum].cgameInitialized);
                                 }
                             }
+                            T5PredictionProbe::Scope probe(false,cg_pmove[localClientNum].cmd.serverTime);
+                            probe.Begin(cg_pmove[localClientNum]);
                             Pmove(&cg_pmove[localClientNum]);
+                            probe.Finish(*cg_pmove[localClientNum].ps,cg_pmove[localClientNum].cmd);
                         }
                         CG_TouchItemPrediction(localClientNum);
                         bPredictionRun = 1;
@@ -520,4 +530,5 @@ void __cdecl CG_InterpolatePlayerState(int32_t localClientNum, int32_t grabAngle
             out->cursorHintEntIndex = ENTITYNUM_NONE;
         }
     }
+
 }

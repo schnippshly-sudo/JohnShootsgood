@@ -39,23 +39,26 @@ void __cdecl Player_UpdateVehicleFriendlyOverlay(gentity_s *ent)
     if (trace.hitId < MAX_GENTITIES && trace.fraction < 1.0f)
     {
         gentity_s *target = &g_entities[trace.hitId];
-        if (target->r.inuse && target->s.eType == ET_VEHICLE && target->scr_vehicle)
+        if (target->r.inuse)
         {
+            const bool vehicle = target->s.eType == ET_VEHICLE && target->scr_vehicle;
+            const auto textName = vehicle ? target->scr_vehicle->lookAtText0 : target->lookAtText0;
+            const auto textDetail = vehicle ? target->scr_vehicle->lookAtText1 : target->lookAtText1;
             const float dx = target->r.currentOrigin[0] - start[0];
             const float dy = target->r.currentOrigin[1] - start[1];
             const float dz = target->r.currentOrigin[2] - start[2];
             const float range = g_friendlyNameDist->current.value;
-            if (target->scr_vehicle->lookAtText0
+            if (textName
                 && dx * dx + dy * dy + dz * dz < range * range
                 && (trace.surfaceFlags & SURF_NOIMPACT) == 0)
             {
                 I_strncpyz(name,
-                    SL_ConvertToString(target->scr_vehicle->lookAtText0),
+                    SL_ConvertToString(textName),
                     sizeof(name));
-                if (target->scr_vehicle->lookAtText1)
+                if (textDetail)
                 {
                     I_strncpyz(detail,
-                        SL_ConvertToString(target->scr_vehicle->lookAtText1),
+                        SL_ConvertToString(textDetail),
                         sizeof(detail));
                 }
             }
@@ -71,9 +74,17 @@ void __cdecl Player_UpdateVehicleFriendlyOverlay(gentity_s *ent)
         SV_SetConfigstring(CS_IW3_FRIEND_OVERLAY_LAST, detail);
 }
 
-int32_t __cdecl compare_use(float *pe1, float *pe2)
+int32_t __cdecl compare_use(const void *pe1, const void *pe2)
 {
-    return (int)(pe1[1] - pe2[1]);
+    return (int)(static_cast<const useList_t *>(pe1)->score - static_cast<const useList_t *>(pe2)->score);
+}
+
+static bool s_reviveUsePriority[MAX_CLIENTS];
+
+void IW3Campaign_SetReviveUsePriority(int clientNum, bool enabled)
+{
+    iassert(clientNum >= 0 && clientNum < MAX_CLIENTS);
+    s_reviveUsePriority[clientNum] = enabled;
 }
 
 void __cdecl Player_UpdateActivate(gentity_s *ent)
@@ -85,6 +96,21 @@ void __cdecl Player_UpdateActivate(gentity_s *ent)
     if (!ent->client)
         MyAssertHandler(".\\game_mp\\player_use_mp.cpp", 166, 0, "%s", "ent->client");
     ent->client->ps.weapFlags &= ~1u;
+#ifdef KISAK_UNIFIED_RUNTIME
+    if ((ent->client->ps.pm_flags & PMF_SCRIPT_NO_USABILITY) != 0)
+    {
+        ent->client->useHoldEntity.setEnt(nullptr);
+        ent->client->useButtonDone = 0;
+        return;
+    }
+#endif
+    if (s_reviveUsePriority[ent->s.number])
+    {
+        ent->client->useHoldEntity.setEnt(nullptr);
+        if (ent->client->buttons & (BUTTON_USE | BUTTON_USE_RELOAD))
+            ent->client->useButtonDone = 1;
+        return;
+    }
     useSucceeded = 0;
     if (ent->client->useHoldEntity.isDefined()
         && (ent->client->oldbuttons & BUTTON_USE_RELOAD) != 0
@@ -121,6 +147,8 @@ char __cdecl Player_ActivateCmd(gentity_s *ent)
     ent->client->useHoldEntity.setEnt(NULL);
     if (ent->active)
     {
+        if ((ent->client->ps.eFlags & 0x300) && (ent->client->ps.weapFlags & 0x800))
+            return 0;
         if ((ent->client->ps.eFlags & 0x300) != 0)
             ent->active = 2;
         else
@@ -239,13 +267,25 @@ void __cdecl Player_UpdateCursorHints(gentity_s *ent)
         MyAssertHandler(".\\game_mp\\player_use_mp.cpp", 525, 0, "%s", "ent->client");
     ps = &ent->client->ps;
     ps->cursorHint = HINT_NONE;
+#ifdef KISAK_UNIFIED_RUNTIME
+    if ((ps->pm_flags & PMF_SCRIPT_NO_USABILITY) != 0)
+    {
+        ps->cursorHintEntIndex = ENTITYNUM_NONE;
+        return;
+    }
+#endif
     if (!BG_ThrowingBackGrenade(ps))
         ps->throwBackGrenadeTimeLeft = 0;
+    if (s_reviveUsePriority[ent->s.number])
+    {
+        ps->cursorHintEntIndex = ENTITYNUM_NONE;
+        return;
+    }
     if (ent->health > 0)
     {
         if (ent->active)
         {
-            if ((ps->eFlags & 0x300) != 0)
+            if ((ps->eFlags & 0x300) != 0 && (ps->weapFlags & 0x800) == 0)
                 Player_SetTurretDropHint(ent);
         }
         else if ((ps->pm_flags & PMF_VEHICLE_ATTACHED) != 0)
@@ -316,8 +356,7 @@ void __cdecl Player_UpdateCursorHints(gentity_s *ent)
                                 ps->throwBackGrenadeTimeLeft = self->nextthink - level.time;
                                 goto LABEL_49;
                             case ET_T4_ACTOR:
-                                if (!DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
-                                    || !self->actor)
+                                if (!self->actor || !IW3Campaign_ActorUsesHumanGameplay(self->actor))
                                     goto LABEL_21;
                                 hintString = HINT_NOICON;
                                 if (IW3Campaign_GetActorUseHintString(self->actor) >= 0)
@@ -339,6 +378,13 @@ void __cdecl Player_UpdateCursorHints(gentity_s *ent)
                                     scale = BG_GetWeaponDef(self->s.weapon)->iUseHintStringIndex;
                                 else
                                     scale = piIndex;
+                                goto LABEL_49;
+                            case ET_SCRIPTMOVER:
+                                if (!DB_IsIW4CampaignSession()
+                                    || (self->r.contents & CONTENTS_USE) == 0)
+                                    goto LABEL_21;
+                                hintString = self->s.un2.hintString
+                                    ? self->s.un2.hintString : HINT_NOICON;
                             LABEL_49:
                                 if (hintString)
                                 {
@@ -437,9 +483,10 @@ int32_t __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int32_t pr
     Vec3Sub(origin, b, diff);
     Vec3Add(origin, b, maxs);
     const bool iw3Campaign = DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
+    const bool includeActorUseTargets = iw3Campaign || DB_IsT4CoopSession();
     const int32_t useContentsMask = DB_IsT4CoopSession()
-        ? (CONTENTS_USE | CONTENTS_PLAYERTRIGGER)
-        : (iw3Campaign ? (CONTENTS_USE | CONTENTS_ACTOR) : CONTENTS_USE);
+        ? (CONTENTS_USE | CONTENTS_PLAYERTRIGGER | CONTENTS_ACTOR)
+        : (includeActorUseTargets ? (CONTENTS_USE | CONTENTS_ACTOR) : CONTENTS_USE);
     v32 = CM_AreaEntities(diff, maxs, entityList, 1024, useContentsMask);
     num = 0;
     for (i = 0; i < v32; ++i)
@@ -455,14 +502,15 @@ int32_t __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int32_t pr
                 && (!I_stricmp(className, "trigger_radius")
                     || !I_stricmp(className, "trigger_radius_use"));
         }
-        const bool isIW3UseableActor = iw3Campaign
+        const bool isCampaignUseableActor = includeActorUseTargets
             && gEnt->s.eType == ET_T4_ACTOR
             && gEnt->actor
+            && IW3Campaign_ActorUsesHumanGameplay(gEnt->actor)
             && IW3Campaign_IsActorUseable(gEnt->actor);
         if (ent != gEnt
             && (gEnt->s.eType == ET_ITEM
                 || (gEnt->r.contents & CONTENTS_USE) != 0
-                || isIW3UseableActor
+                || isCampaignUseableActor
                 || isT4RadiusUseTrigger))
         {
             if (gEnt->classname == scr_const.trigger_use_touch)
@@ -524,7 +572,7 @@ int32_t __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int32_t pr
             }
         }
     }
-    qsort(useList, num, 8u, (int(__cdecl *)(const void *, const void *))compare_use);
+    qsort(useList, num, sizeof(*useList), compare_use);
     num -= v31;
     v28 = 0;
     for (i = 0; i < (int)num; ++i)
@@ -543,7 +591,7 @@ int32_t __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int32_t pr
             }
         }
     }
-    qsort(useList, num, 8u, (int(__cdecl *)(const void *, const void *))compare_use);
+    qsort(useList, num, sizeof(*useList), compare_use);
     return num - v28;
 }
 

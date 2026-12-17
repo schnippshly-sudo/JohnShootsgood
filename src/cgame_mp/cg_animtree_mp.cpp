@@ -13,7 +13,8 @@
 void __cdecl CGScr_LoadAnimTrees(int localClientNum)
 {
     iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
-    Scr_BeginLoadAnimTrees(localClientNum == 0 ? SCR_XANIM_CLIENT_0 : SCR_XANIM_CLIENT_1);
+    Scr_BeginLoadAnimTrees(localClientNum == 0
+        ? SCR_XANIM_CLIENT_0 : SCR_XANIM_CLIENT_1 + localClientNum - 1);
 }
 
 void __cdecl CG_FreeClientDObjInfo(int32_t localClientNum)
@@ -52,7 +53,7 @@ void __cdecl CG_SafeDObjFree(int32_t localClientNum, int32_t entIndex)
     cent = CG_GetEntity(localClientNum, entIndex);
     if (cent->tree)
     {
-        XAnimFreeTree(cent->tree, (void(__cdecl *)(void *, int))MT_Free);
+        XAnimFreeTree(cent->tree, MT_Free);
         cent->tree = 0;
     }
 }

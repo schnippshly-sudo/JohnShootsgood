@@ -128,7 +128,8 @@ dsound_sample_t *__cdecl DSOUNDRecord_NewSample()
     if (!g_recording_initialized)
         return nullptr;
 
-    iassert(s_recordingSamplePtr - s_recordingSamples <= 64 /* MAX_CLIENTS */ + 1);
+    if (s_recordingSamplePtr == s_recordingSamples + std::size(s_recordingSamples))
+        return nullptr;
 
     pRecSample = s_recordingSamplePtr++;
     memset(pRecSample, 0, sizeof(dsound_sample_t));
@@ -143,7 +144,7 @@ dsound_sample_t *__cdecl DSOUNDRecord_NewSample()
 
 int __cdecl DSOUNDRecord_DestroySample(dsound_sample_t *pRecSample)
 {
-    if (!g_recording_initialized)
+    if (!g_recording_initialized || !pRecSample)
         return 0;
     if (pRecSample->DSB)
     {
@@ -171,7 +172,7 @@ HRESULT __cdecl DSOUNDRecord_Start(dsound_sample_t *pRecSample)
     wfx.nAvgBytesPerSec = 2 * g_sound_channels * g_sound_recordFrequency;
     wfx.nBlockAlign = 2 * g_sound_channels;
     wfx.cbSize = 0;
-    dscbd.dwSize = 28;
+    dscbd.dwSize = sizeof(dscbd);
     dscbd.dwFlags = 0;
     dscbd.dwBufferBytes = g_sound_recordBufferSize;
     dscbd.dwReserved = 0;

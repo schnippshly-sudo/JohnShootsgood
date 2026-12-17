@@ -1,15 +1,13 @@
-#ifndef KISAK_SP 
-#error This file is for SinglePlayer only 
-#endif
-
 #include <universal/q_shared.h>
 #include "scr_readwrite.h"
 #include "scr_main.h"
 #include "scr_memorytree.h"
 #include "scr_vm.h"
 #include "scr_parsetree.h"
+#ifdef KISAK_SP
 #include <game/savedevice.h>
 #include <universal/com_files.h>  // FS_Write for SaveMemory_SaveWriteImmediate
+#endif
 
 static unsigned int g_idHistoryIndex;
 static short idHistory[16];
@@ -277,88 +275,64 @@ unsigned int Scr_ReadId(MemoryFile *memFile, unsigned int opcode)
 
 void __cdecl WriteStack(const VariableStackBuffer *stackBuf, MemoryFile *memFile)
 {
-    int v4; // r30
-    __int16 v5; // r11
-    const char *buf; // r31
-    unsigned int v7; // r3
-    __int16 v8; // r30
-    VariableUnion *v9; // r4
-    _WORD v10[24]; // [sp+50h] [-30h] BYREF
-
     iassert(stackBuf);
-    v10[0] = stackBuf->size;
-    v4 = v10[0];
-    MemFile_WriteData(memFile, 2, v10);
+    uint16_t size = stackBuf->size;
+    uint8_t time = stackBuf->time;
+    uint16_t requiredBytes;
+    Vartype_t type;
+    VariableUnion value;
+
+    if (!Scr_TryGetVariableStackBufferBytes(size, requiredBytes)
+        || stackBuf->bufLen < requiredBytes)
+    {
+        Com_Error(ERR_DROP, "WriteStack: wait stack exceeds its live allocation");
+        return;
+    }
+
+    MemFile_WriteData(memFile, sizeof(size), &size);
     WriteCodepos(stackBuf->pos, memFile);
     WriteId(stackBuf->localId, 0, memFile);
 
-    v10[0] = (v10[0] & 0xFF00) | (uint8_t)stackBuf->time;
-    MemFile_WriteData(memFile, 1, v10);
-    v5 = v4;
-    buf = stackBuf->buf;
-    if (v4)
+    MemFile_WriteData(memFile, sizeof(time), &time);
+    for (uint16_t index = 0; index < size; ++index)
     {
-        do
-        {
-            v7 = (unsigned __int8)*buf;
-            v8 = v5 - 1;
-            v9 = *(VariableUnion **)(buf + 1);
-            buf += 5;
-            DoSaveEntryInternal(v7, v9, memFile);
-            v5 = v8;
-        } while (v8);
+        Scr_ReadVariableStackRecord(stackBuf, index, type, value);
+        DoSaveEntryInternal(type, value, memFile);
     }
 }
 
 VariableStackBuffer *__cdecl Scr_ReadStack(MemoryFile *memFile)
 {
-    __int16 v2; // r27
-    int v3; // r28
-    int v4; // r31
-    unsigned __int16 v5; // r29
-    _WORD *v6; // r31
-    char *v7; // r29
-    __int16 v8; // r11
-    __int16 v9; // r28
-    unsigned __int8 v11[8]; // [sp+50h] [-40h] BYREF
-    VariableValue v12; // [sp+58h] [-38h] BYREF
+    uint16_t recordCount;
+    uint16_t bufferBytes;
+    uint8_t encodedLocalId;
+    uint8_t time;
+    VariableValue value;
 
-    MemFile_ReadData(memFile, 2, v11);
-    v2 = *(_WORD *)v11;
-    v3 = *(unsigned __int16 *)v11;
-    v4 = 5 * *(unsigned __int16 *)v11 + 11;
-    v5 = 5 * *(_WORD *)v11 + 11;
-    if (v4 != v5)
-        MyAssertHandler(
-            "c:\\trees\\cod3\\cod3src\\src\\script\\scr_readwrite.cpp",
-            268,
-            0,
-            "%s",
-            "bufLen == (unsigned short)bufLen");
-    v6 = (uint16*)MT_Alloc(v4, MT_TYPE_THREAD);
-    ++scrVarPub.numScriptThreads;
-    v6[2] = v2;
-    v6[3] = v5;
-    *(unsigned int *)v6 = (unsigned int)Scr_ReadCodepos(memFile);
-    MemFile_ReadData(memFile, 1, v11);
-    v6[4] = Scr_ReadId(memFile, v11[0]);
-    MemFile_ReadData(memFile, 1, v11);
-    v7 = (char *)v6 + 11;
-    *((_BYTE *)v6 + 10) = v11[0];
-    if (v3)
+    MemFile_ReadData(memFile, sizeof(recordCount), reinterpret_cast<uint8_t *>(&recordCount));
+    if (!Scr_TryGetVariableStackBufferBytes(recordCount, bufferBytes))
     {
-        v8 = v3;
-        do
-        {
-            v9 = v8 - 1;
-            Scr_DoLoadEntryInternal(&v12, memFile);
-            v8 = v9;
-            *v7 = v12.type;
-            *(unsigned int *)(v7 + 1) = v12.u.intValue;
-            v7 += 5;
-        } while (v9);
+        Com_Error(ERR_DROP, "Scr_ReadStack: saved wait stack exceeds its native allocation limit");
+        return nullptr;
     }
-    return (VariableStackBuffer *)v6;
+
+    auto *stack = static_cast<VariableStackBuffer *>(MT_Alloc(bufferBytes, MT_TYPE_THREAD));
+    ++scrVarPub.numScriptThreads;
+    stack->size = recordCount;
+    stack->bufLen = bufferBytes;
+    stack->pos = Scr_ReadCodepos(memFile);
+    MemFile_ReadData(memFile, sizeof(encodedLocalId), &encodedLocalId);
+    stack->localId = Scr_ReadId(memFile, encodedLocalId);
+    MemFile_ReadData(memFile, sizeof(time), &time);
+    stack->time = time;
+
+    for (uint16_t index = 0; index < recordCount; ++index)
+    {
+        Com_Memset(&value, 0, sizeof(value));
+        Scr_DoLoadEntryInternal(&value, memFile);
+        Scr_WriteVariableStackRecord(stack, index, value.type, value.u);
+    }
+    return stack;
 }
 
 void __cdecl Scr_DoLoadEntryInternal(VariableValue *value, MemoryFile *memFile)
@@ -390,7 +364,7 @@ void __cdecl Scr_DoLoadEntryInternal(VariableValue *value, MemoryFile *memFile)
             value->u.intValue = (unsigned __int16)Scr_ReadString(memFile);
             break;
         case VAR_VECTOR:
-            value->u.intValue = (int)Scr_ReadVec3(memFile);
+            value->u.vectorValue = Scr_ReadVec3(memFile);
             break;
         case VAR_FLOAT:
             value->u.floatValue = MemFile_ReadFloat(memFile);
@@ -402,10 +376,10 @@ void __cdecl Scr_DoLoadEntryInternal(VariableValue *value, MemoryFile *memFile)
             break;
         case VAR_CODEPOS:
         case VAR_FUNCTION:
-            value->u.intValue = (int)Scr_ReadCodepos(memFile);
+            value->u.codePosValue = Scr_ReadCodepos(memFile);
             break;
         case VAR_STACK:
-            value->u.intValue = (int)Scr_ReadStack(memFile);
+            value->u.stackValue = Scr_ReadStack(memFile);
             break;
         default:
             if (!alwaysfails)
@@ -662,7 +636,7 @@ void __cdecl Scr_ReadGameEntry(MemoryFile *memFile)
             "%s",
             "!(tempValue.type & ~VAR_MASK)");
     gameId = scrVarPub.gameId;
-    v4.intValue = (int)v5.u.intValue;
+    v4 = v5.u;
     scrVarGlob.variableList[gameId + VARIABLELIST_CHILD_BEGIN].w.type |= type;
     scrVarGlob.variableList[gameId + VARIABLELIST_CHILD_BEGIN].u.u = v4;
 }
@@ -757,35 +731,35 @@ static void Scr_RemoveDebuggerRefs()
 void __cdecl Scr_SaveShutdown(bool savegame)
 {
     char v2; // r20
-    unsigned __int16 *v3; // r25
-    int v4; // r30
-    VariableValueInternal_w *p_w; // r27
-    int v6; // r26
     const char *v7; // r31
 
     v2 = 0;
+    unsigned int unsavedObjects=0;
     if (scrVarDebugPub)
     {
-        v3 = &scrVarPub.saveIdMap[1];
-        v4 = 1;
-        p_w = &scrVarGlob.variableList[2].w;
-        v6 = 0x7FFF;
-        do
+        // The original loop advanced a 32-bit field pointer by four words.
+        // Native VariableValueInternal is larger on x64, so index the pool.
+        for (unsigned int id=1; id<VARIABLELIST_PARENT_SIZE; ++id)
         {
-            if ((p_w->type & 0x60) != 0)
+            const unsigned int index=VARIABLELIST_PARENT_BEGIN+id;
+            VariableValueInternal *entry=&scrVarGlob.variableList[index];
+            if ((entry->w.type & 0x60) != 0)
             {
-                if (!IsObject((VariableValueInternal *)&p_w[-2]))
+                if (!IsObject(entry))
                     MyAssertHandler(
                         "c:\\trees\\cod3\\cod3src\\src\\script\\scr_readwrite.cpp",
                         968,
                         0,
                         "%s",
                         "IsObject( entryValue )");
-                v7 = scrVarDebugPub->varUsage[v4 + 1];
+                v7 = scrVarDebugPub->varUsage[index];
                 if (!v7)
                     MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\script\\scr_readwrite.cpp", 970, 0, "%s", "pos");
-                if (!*v3 && (p_w->type & VAR_MASK) != VAR_ARRAY)
+                if (!scrVarPub.saveIdMap[id] && (entry->w.type & VAR_MASK) != VAR_ARRAY)
                 {
+                    if(unsavedObjects++<12)
+                        Com_Printf(CON_CHANNEL_PARSERSCRIPT,"Checkpoint unsaved object id=%u type=%u status=%u refs=%u\n",
+                            id,entry->w.type & VAR_MASK,entry->w.status & VAR_STAT_MASK,entry->u.o.refCount);
                     if (!v2)
                     {
                         v2 = 1;
@@ -794,11 +768,7 @@ void __cdecl Scr_SaveShutdown(bool savegame)
                     Scr_PrintPrevCodePos(CON_CHANNEL_PARSERSCRIPT, (char*)v7, 0);
                 }
             }
-            --v6;
-            p_w += 4;
-            ++v4;
-            ++v3;
-        } while (v6);
+        }
     }
     Scr_AddDebuggerRefs();
     if (v2)
@@ -919,10 +889,9 @@ void __cdecl Scr_LoadPre(int sys, MemoryFile *memFile)
     scrVarPub.freeEntList = v18;
     if (scrVarDebugPub)
         ++scrVarDebugPub->extRefCount[v18];
-    v19 = 4;
-    p_entArrayId = &g_classMap[0].entArrayId;
-    do
+    for (unsigned int classnum=0; classnum<CLASS_NUM_COUNT; ++classnum)
     {
+        p_entArrayId=&g_classMap[classnum].entArrayId;
         if (GetArraySize(*p_entArrayId))
             MyAssertHandler(
                 "c:\\trees\\cod3\\cod3src\\src\\script\\scr_readwrite.cpp",
@@ -939,9 +908,7 @@ void __cdecl Scr_LoadPre(int sys, MemoryFile *memFile)
         *p_entArrayId = v21;
         if (v22)
             ++v22->extRefCount[v21];
-        --v19;
-        p_entArrayId += 6;
-    } while (v19);
+    }
 }
 
 static void Scr_AddDebugExprValueRefCount(unsigned __int16 *refCount, sval_u *val)
@@ -950,12 +917,12 @@ static void Scr_AddDebugExprValueRefCount(unsigned __int16 *refCount, sval_u *va
         ++refCount[val[1].type];
 }
 
-static void Scr_AddDebugExprRefCount(unsigned __int16 *refCount, sval_u *debugExprHead)
+static void Scr_AddDebugExprRefCount(unsigned __int16 *refCount, debugger_sval_s *debugExprHead)
 {
-    sval_u *i; // r31
-
-    for (i = debugExprHead; i; i = (sval_u *)i->type)
-        Scr_AddDebugExprValueRefCount(refCount, i + 1);
+    // Debug expressions have a pointer-sized list header followed by sval_u.
+    // Reading the link through Enum_t truncates it on 64-bit builds.
+    for (debugger_sval_s *node = debugExprHead; node; node = node->next)
+        Scr_AddDebugExprValueRefCount(refCount, reinterpret_cast<sval_u *>(node + 1));
 }
 
 static void Scr_AddDebugRefCountChildren(Scr_WatchElement_s *element, unsigned __int16 *refCount)
@@ -978,7 +945,7 @@ static void Scr_AddDebugRefCount(unsigned __int16 *refCount)
         {
             if (!i->expr.exprHead)
                 MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\script\\scr_debugger.cpp", 7231, 0, "%s", "expr->exprHead");
-            Scr_AddDebugExprRefCount(refCount, (sval_u*)i->expr.exprHead);
+            Scr_AddDebugExprRefCount(refCount, i->expr.exprHead);
         }
         Scr_AddDebugRefCountChildren(i, refCount);
     }
@@ -1017,7 +984,7 @@ static void CheckReferenceRange(unsigned int begin, unsigned int end)
         switch (status & VAR_MASK)
         {
         case VAR_POINTER:
-            ++scrVarDebugPub->refCount[entry->u.u.intValue];
+            ++scrVarDebugPub->refCount[entry->u.u.pointerValue];
             break;
 
         case VAR_STACK:
@@ -1031,16 +998,13 @@ static void CheckReferenceRange(unsigned int begin, unsigned int end)
                     "%s",
                     "entryValue->u.u.stackValue->localId");
             ++scrVarDebugPub->refCount[sb->localId];
-            unsigned __int8 *p = (unsigned __int8 *)&sb->buf[0];
-            unsigned int count = sb->size;
-            while (count)
+            for (uint16_t index = 0; index < sb->size; ++index)
             {
-                unsigned int entryType = *p;
-                unsigned int entryVal = *(unsigned int *)(p + 1);
-                p += 5;
-                --count;
+                Vartype_t entryType;
+                VariableUnion entryValue;
+                Scr_ReadVariableStackRecord(sb, index, entryType, entryValue);
                 if (entryType == VAR_POINTER)
-                    ++scrVarDebugPub->refCount[entryVal];
+                    ++scrVarDebugPub->refCount[entryValue.pointerValue];
             }
             break;
         }
@@ -1135,7 +1099,7 @@ void __cdecl Scr_LoadShutdown()
         MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\script\\scr_readwrite.cpp", 1115, 0, "%s", "CheckReferences()");
 }
 
-void __cdecl DoSaveEntryInternal(unsigned int type, VariableUnion *u, MemoryFile *memFile)
+void __cdecl DoSaveEntryInternal(unsigned int type, const VariableUnion &u, MemoryFile *memFile)
 {
     unsigned int UsedSize; // r3
     unsigned int v7; // r3
@@ -1175,7 +1139,7 @@ void __cdecl DoSaveEntryInternal(unsigned int type, VariableUnion *u, MemoryFile
     {
         UsedSize = MemFile_GetUsedSize(memFile);
         //ProfMem_Begin("pointer", UsedSize);
-        WriteId((unsigned int)u, 1u, memFile);
+        WriteId(u.pointerValue, 1u, memFile);
         v7 = MemFile_GetUsedSize(memFile);
         //ProfMem_End(v7);
     }
@@ -1196,38 +1160,38 @@ void __cdecl DoSaveEntryInternal(unsigned int type, VariableUnion *u, MemoryFile
         case VAR_ISTRING:
             v19 = MemFile_GetUsedSize(memFile);
             //ProfMem_Begin("string", v19);
-            v20 = SL_ConvertToString((unsigned __int16)u);
+            v20 = SL_ConvertToString((unsigned __int16)u.stringValue);
             MemFile_WriteCString(memFile, v20);
             v21 = MemFile_GetUsedSize(memFile);
             //ProfMem_End(v21);
             break;
         case VAR_VECTOR:
-            WriteVector(&u->floatValue, memFile);
+            WriteVector(const_cast<float *>(u.vectorValue), memFile);
             break;
         case VAR_FLOAT:
-            WriteFloat(*(float *)&u, memFile);
+            WriteFloat(u.floatValue, memFile);
             break;
         case VAR_INTEGER:
             v22 = MemFile_GetUsedSize(memFile);
             //ProfMem_Begin("int", v22);
-            v31[0] = (unsigned int)(uintptr_t)u;
+            v31[0] = (unsigned int)u.intValue;
             MemFile_WriteData(memFile, 4, v31);
             v23 = MemFile_GetUsedSize(memFile);
             //ProfMem_End(v23);
             break;
         case VAR_CODEPOS:
         case VAR_FUNCTION:
-            WriteCodepos((const char *)u, memFile);
+            WriteCodepos(u.codePosValue, memFile);
             break;
         case VAR_STACK:
             v24 = MemFile_GetUsedSize(memFile);
             //ProfMem_Begin("stack", v24);
-            WriteStack((const VariableStackBuffer *)u, memFile);
+            WriteStack(u.stackValue, memFile);
             v25 = MemFile_GetUsedSize(memFile);
             //ProfMem_End(v25);
             break;
         case VAR_ANIMATION:
-            v31[0] = (unsigned int)(uintptr_t)u;
+            v31[0] = (unsigned int)u.intValue;
             MemFile_WriteData(memFile, 4, v31);
             break;
         default:
@@ -1244,6 +1208,7 @@ void __cdecl Scr_SaveSource(MemoryFile *memFile)
     MemFile_WriteData(memFile, 1, &scrVarPub.developer_script);
 }
 
+#ifdef KISAK_SP
 void __cdecl SaveMemory_SaveWriteImmediate(const void *buffer, unsigned int len, SaveImmediate *save)
 {
     if (!save || !save->f || !buffer || !len)
@@ -1262,13 +1227,13 @@ void __cdecl Scr_SaveSourceImmediate(SaveImmediate *save)
     unsigned int sourceBufferLookupLen = scrParserPub.sourceBufferLookupLen;
     if (sourceBufferLookupLen)
     {
-        bool *p_archive = &scrParserPub.sourceBufferLookup->archive;
+        SourceBufferInfo *sourceBufferInfo = scrParserPub.sourceBufferLookup;
         do
         {
-            if (*p_archive)
+            if (sourceBufferInfo->archive)
                 countOut = ++archivedCount;
             --sourceBufferLookupLen;
-            p_archive += 44;  // sizeof(SourceBufferInfo) per IDA stride
+            ++sourceBufferInfo;
         } while (sourceBufferLookupLen);
     }
     SaveMemory_SaveWriteImmediate(&countOut, 4u, save);
@@ -1324,8 +1289,18 @@ void __cdecl Scr_LoadSource(MemoryFile *memFile, void *fileHandle)
             scrParserGlob.saveSourceBufferLookup = 0;
             return;
         }
+        if (scrParserGlob.saveSourceBufferLookupLen
+            > UINT32_MAX / sizeof(SaveSourceBufferInfo))
+        {
+            Com_Error(ERR_DROP, "Scr_LoadSource: source buffer table is too large");
+            scrParserGlob.saveSourceBufferLookupLen = 0;
+            scrParserGlob.saveSourceBufferLookup = nullptr;
+            return;
+        }
+        const uint32_t saveSourceBufferLookupBytes = static_cast<uint32_t>(
+            sizeof(SaveSourceBufferInfo) * scrParserGlob.saveSourceBufferLookupLen);
         saveSourceBufferLookup = (SaveSourceBufferInfo *)Hunk_AllocDebugMem(
-            8 * scrParserGlob.saveSourceBufferLookupLen,
+            saveSourceBufferLookupBytes,
             "Scr_LoadSource");
         scrParserGlob.saveSourceBufferLookup = saveSourceBufferLookup;
         v5 = scrParserGlob.saveSourceBufferLookupLen - 1;
@@ -1385,51 +1360,40 @@ void __cdecl Scr_SkipSource(MemoryFile *memFile, void *fileHandle)
         }
     }
 }
+#endif
 
 void __cdecl AddSaveStackInternal(const VariableStackBuffer *stackBuf)
 {
-    int localId; // r7
-    unsigned __int16 size; // r11
-    const char *buf; // r31
-    unsigned int v4; // r3
-    unsigned __int16 v5; // r30
-    VariableUnion *v6; // r4
+    const uint32_t localId = stackBuf->localId;
 
-    localId = stackBuf->localId;
     if (stackBuf->localId && !scrVarPub.saveIdMap[localId])
     {
         scrVarPub.saveIdMap[localId] = ++scrVarPub.savecount;
         *(unsigned __int16 *)((char *)scrVarPub.saveIdMapRev + __ROL4__(scrVarPub.savecount, 1)) = localId;
     }
-    size = stackBuf->size;
-    buf = stackBuf->buf;
-    if (size)
+    for (uint16_t index = 0; index < stackBuf->size; ++index)
     {
-        do
-        {
-            v4 = (unsigned __int8)*buf;
-            v5 = size - 1;
-            v6 = *(VariableUnion **)(buf + 1);
-            buf += 5;
-            AddSaveEntryInternal(v4, (const VariableStackBuffer*)v6);
-            size = v5;
-        } while (v5);
+        Vartype_t type;
+        VariableUnion value;
+        Scr_ReadVariableStackRecord(stackBuf, index, type, value);
+        AddSaveEntryInternal(type, value);
     }
 }
 
-void __cdecl AddSaveEntryInternal(unsigned int type, const VariableStackBuffer *u)
+void __cdecl AddSaveEntryInternal(unsigned int type, VariableUnion value)
 {
     if (type == VAR_POINTER)
     {
-        if (u && !scrVarPub.saveIdMap[(unsigned int)u])
+        const uint32_t objectId = value.pointerValue;
+        if (objectId && !scrVarPub.saveIdMap[objectId])
         {
-            scrVarPub.saveIdMap[(unsigned int)u] = ++scrVarPub.savecount;
-            *(unsigned __int16 *)((char *)scrVarPub.saveIdMapRev + __ROL4__(scrVarPub.savecount, 1)) = (unsigned __int16)u;
+            scrVarPub.saveIdMap[objectId] = ++scrVarPub.savecount;
+            *(unsigned __int16 *)((char *)scrVarPub.saveIdMapRev + __ROL4__(scrVarPub.savecount, 1)) = static_cast<uint16_t>(objectId);
         }
     }
     else if (type == VAR_STACK)
     {
-        AddSaveStackInternal(u);
+        AddSaveStackInternal(value.stackValue);
     }
 }
 
@@ -1464,7 +1428,7 @@ void __cdecl DoSaveEntry(VariableValue *value, VariableValue *name, bool isArray
     //ProfMem_Begin("DoSaveEntry", UsedSize);
     v9 = MemFile_GetUsedSize(memFile);
     //ProfMem_Begin("DoSaveEntryInternal", v9);
-    DoSaveEntryInternal(value->type, (VariableUnion *)value->u.intValue, memFile);
+    DoSaveEntryInternal(value->type, value->u, memFile);
     v10 = MemFile_GetUsedSize(memFile);
     //ProfMem_End(v10);
     if (!isArray)
@@ -1750,7 +1714,8 @@ void __cdecl DoSaveObjectInfo(unsigned int parentId, MemoryFile *memFile)
                     "%s",
                     "!IsObject( entryValue )");
             w = v14->w;
-            v18[0].u.intValue = v14->u.u.intValue;
+            // Preserve native pointers for code positions, vectors and wait stacks.
+            v18[0].u = v14->u.u;
             v18[0].type = (Vartype_t)(w.type & 0x1F);
             DoSaveEntry(v18, (VariableValue *)((unsigned int)w.status >> 8), v9, memFile);
         }
@@ -1784,7 +1749,7 @@ void __cdecl WriteGameEntry(MemoryFile *memFile)
 {
     DoSaveEntryInternal(
         scrVarGlob.variableList[scrVarPub.gameId + VARIABLELIST_CHILD_BEGIN].w.type & 0x1F,
-        (VariableUnion *)scrVarGlob.variableList[scrVarPub.gameId + VARIABLELIST_CHILD_BEGIN].u.u.intValue,
+        scrVarGlob.variableList[scrVarPub.gameId + VARIABLELIST_CHILD_BEGIN].u.u,
         memFile);
 }
 
@@ -1821,54 +1786,29 @@ void __cdecl Scr_SavePost(MemoryFile *memFile)
     //ProfMem_End(v5);
     DoSaveEntryInternal(
         scrVarGlob.variableList[scrVarPub.gameId + VARIABLELIST_CHILD_BEGIN].w.type & VAR_MASK,
-        (VariableUnion *)scrVarGlob.variableList[scrVarPub.gameId + VARIABLELIST_CHILD_BEGIN].u.u.intValue,
+        scrVarGlob.variableList[scrVarPub.gameId + VARIABLELIST_CHILD_BEGIN].u.u,
         memFile);
     WriteId(scrVarPub.levelId, 0, memFile);
     WriteId(scrVarPub.animId, 0, memFile);
     WriteId(scrVarPub.timeArrayId, 0, memFile);
     WriteId(scrVarPub.pauseArrayId, 0, memFile);
     WriteId(scrVarPub.freeEntList, 0, memFile);
-    v6 = 4;
-    p_entArrayId = &g_classMap[0].entArrayId;
-    do
-    {
-        WriteId(*p_entArrayId, 0, memFile);
-        --v6;
-        p_entArrayId += 6;
-    } while (v6);
+    for (unsigned int classnum=0; classnum<CLASS_NUM_COUNT; ++classnum)
+        WriteId(g_classMap[classnum].entArrayId, 0, memFile);
 }
 
 void __cdecl AddSaveStack(const VariableStackBuffer *stackBuf)
 {
-    int size; // r9
-    CONST char *buf; // r31
-    int v4; // r10
-    __int16 v5; // r29
-    const VariableStackBuffer *v6; // r3
-
     AddSaveObject(stackBuf->localId);
-    size = stackBuf->size;
-    buf = stackBuf->buf;
-    if (size)
+    for (uint16_t index = 0; index < stackBuf->size; ++index)
     {
-        do
-        {
-            v4 = (unsigned __int8)*buf;
-            v5 = size - 1;
-            v6 = *(const VariableStackBuffer **)(buf + 1);
-            buf += 5;
-            if (v4 == VAR_POINTER)
-            {
-                AddSaveObject((unsigned int)v6);
-            }
-            else if (v4 == VAR_STACK)
-            {
-                AddSaveStack(v6);
-            }
-            //LOWORD(size) = v5;
-            size = (size & 0xFFFF0000) | ((uint32_t)v5 & 0xFFFF);
-
-        } while (v5);
+        Vartype_t type;
+        VariableUnion value;
+        Scr_ReadVariableStackRecord(stackBuf, index, type, value);
+        if (type == VAR_POINTER)
+            AddSaveObject(value.pointerValue);
+        else if (type == VAR_STACK)
+            AddSaveStack(value.stackValue);
     }
 }
 
@@ -1907,14 +1847,8 @@ void __cdecl Scr_SavePre(int sys)
     AddSaveObject(scrVarPub.timeArrayId);
     AddSaveObject(scrVarPub.pauseArrayId);
     AddSaveObject(scrVarPub.freeEntList);
-    v2 = 4;
-    p_entArrayId = &g_classMap[0].entArrayId;
-    do
-    {
-        AddSaveObject(*p_entArrayId);
-        --v2;
-        p_entArrayId += 6;
-    } while (v2);
+    for (unsigned int classnum=0; classnum<CLASS_NUM_COUNT; ++classnum)
+        AddSaveObject(g_classMap[classnum].entArrayId);
     v4 = &scrVarGlob.variableList[scrVarPub.gameId + VARIABLELIST_CHILD_BEGIN];
     stackValue = v4->u.u.stackValue;
     v6 = v4->w.type & VAR_MASK;

@@ -1,8 +1,10 @@
 #include <universal/q_shared.h>
 #include <universal/surfaceflags.h>
 #include "r_material.h"
+#include "r_material_native_contracts.h"
 #ifdef KISAK_MP
 #include "r_t4_preview.h"
+#include <database/db_t4_oat_adapter.h>
 #endif
 #include "r_utils.h"
 #include <universal/com_files.h>
@@ -1228,10 +1230,9 @@ bool __cdecl Material_ParseStateMap(char **text, MaterialStateMap *stateMap)
 
 MaterialStateMap *__cdecl Material_LoadStateMap(char *name)
 {
-    uint32_t v2; // [esp+0h] [ebp-12Ch]
     MaterialStateMap *stateMap; // [esp+10h] [ebp-11Ch]
     char filename[260]; // [esp+14h] [ebp-118h] BYREF
-    int nameSize; // [esp+11Ch] [ebp-10h]
+    size_t nameSize; // [esp+11Ch] [ebp-10h]
     int fileSize; // [esp+120h] [ebp-Ch]
     void *file; // [esp+124h] [ebp-8h] BYREF
     char *text; // [esp+128h] [ebp-4h] BYREF
@@ -1244,9 +1245,16 @@ MaterialStateMap *__cdecl Material_LoadStateMap(char *name)
         Com_BeginParseSession(filename);
         Com_SetScriptWarningPrefix("^1ERROR: ");
         Com_SetSpaceDelimited(0);
-        v2 = strlen(name);
-        nameSize = v2 + 1;
-        stateMap = (MaterialStateMap*)Material_Alloc(v2 + 45);
+        nameSize = strlen(name) + 1;
+        stateMap = MaterialNativeContracts::AllocateRecordWithTail<MaterialStateMap>(
+            nameSize,
+            [](uint32_t size) -> void * { return Material_Alloc(size); });
+        if (!stateMap)
+        {
+            Com_EndParseSession();
+            FS_FreeFile((char*)file);
+            return nullptr;
+        }
         stateMap->name = (const char*)&stateMap[1]; // (skip past statemap struct and use rest of buffer for name)
         memcpy((void*)stateMap->name, name, nameSize);
         if (!Material_ParseStateMap(&text, stateMap))
@@ -4287,23 +4295,17 @@ bool __cdecl Material_LoadPass(
 
 MaterialTechnique *__cdecl Material_LoadTechnique(char *name, GfxRenderer renderer)
 {
-    uint8_t *technique; // [esp+24h] [ebp-1A0h]
-    int stateMapSize; // [esp+28h] [ebp-19Ch]
     MaterialStateMap *stateMap[4]; // [esp+2Ch] [ebp-198h] BYREF
     char filename[260]; // [esp+3Ch] [ebp-188h] BYREF
-    MaterialVertexDeclaration *vertexDecl; // [esp+144h] [ebp-80h]
-    uint32_t nameSize; // [esp+148h] [ebp-7Ch]
     uint16_t techFlags; // [esp+14Ch] [ebp-78h] BYREF
     int fileSize; // [esp+150h] [ebp-74h]
     void *file; // [esp+154h] [ebp-70h] BYREF
     bool error; // [esp+15Bh] [ebp-69h]
     MaterialPass passes[4]; // [esp+15Ch] [ebp-68h] BYREF
     const char *token; // [esp+1ACh] [ebp-18h]
-    MaterialStateMap **stateMapForPass; // [esp+1B0h] [ebp-14h]
     uint16_t passCount; // [esp+1B4h] [ebp-10h]
     const char *formatString; // [esp+1B8h] [ebp-Ch]
     const char *text; // [esp+1BCh] [ebp-8h] BYREF
-    int passIndex; // [esp+1C0h] [ebp-4h]
 
     formatString = "techniques/%s.tech";
     Com_sprintf(filename, 0x100u, "techniques/%s.tech", name);
@@ -4347,29 +4349,25 @@ MaterialTechnique *__cdecl Material_LoadTechnique(char *name, GfxRenderer render
         }
         else if (passCount)
         {
-            stateMapSize = 4 * passCount;
-            nameSize = strlen(name) + 1;
-            technique = Material_Alloc(nameSize + 24 * passCount + 8);
-            stateMapForPass = (MaterialStateMap**)&technique[20 * passCount + 8];
-            *(DWORD*)technique = (DWORD)&stateMapForPass[passCount];
-            memcpy(*(unsigned char**)technique, name, nameSize);
-            *((_WORD *)technique + 2) = techFlags;
-            if (!strcmp(*(const char**)technique, "zprepass"))
-                *((_WORD *)technique + 2) |= 4u;
-            for (passIndex = 0; passIndex < passCount; ++passIndex)
+            bool hasOptionalSource = false;
+            for (uint16_t passIndex = 0; passIndex < passCount; ++passIndex)
             {
-                vertexDecl = passes[passIndex].vertexDecl;
+                MaterialVertexDeclaration *const vertexDecl = passes[passIndex].vertexDecl;
                 iassert( vertexDecl );
                 if (vertexDecl->hasOptionalSource)
                 {
-                    *((_WORD *)technique + 2) |= 8u;
+                    hasOptionalSource = true;
                     break;
                 }
             }
-            *((_WORD *)technique + 3) = passCount;
-            memcpy(technique + 8, passes, 20 * passCount);
-            memcpy(stateMapForPass, stateMap, stateMapSize);
-            return (MaterialTechnique*)technique;
+            return MaterialNativeContracts::CreateTechnique(
+                name,
+                techFlags,
+                passCount,
+                passes,
+                stateMap,
+                hasOptionalSource,
+                [](uint32_t size) -> void * { return Material_Alloc(size); });
         }
         else
         {
@@ -4415,14 +4413,13 @@ MaterialTechnique *__cdecl Material_RegisterTechnique(char *name, GfxRenderer re
 
 MaterialTechniqueSet *__cdecl Material_LoadTechniqueSet(char *name, GfxRenderer renderer)
 {
-    uint32_t v3; // [esp+0h] [ebp-1CCh]
     MaterialTechnique *technique; // [esp+10h] [ebp-1BCh]
     int techTypeCount; // [esp+14h] [ebp-1B8h]
     char filename[256]; // [esp+1Ch] [ebp-1B0h] BYREF
     int techTypeIndex; // [esp+120h] [ebp-ACh]
     _DWORD techType[TECHNIQUE_TOTAL_COUNT]; // [esp+124h] [ebp-A8h]
     bool usingTechnique; // [esp+1B3h] [ebp-19h]
-    int nameSize; // [esp+1B4h] [ebp-18h]
+    size_t nameSize; // [esp+1B4h] [ebp-18h]
     int fileSize; // [esp+1B8h] [ebp-14h]
     void *file; // [esp+1BCh] [ebp-10h] BYREF
     const char *token; // [esp+1C0h] [ebp-Ch]
@@ -4433,9 +4430,15 @@ MaterialTechniqueSet *__cdecl Material_LoadTechniqueSet(char *name, GfxRenderer 
     fileSize = FS_ReadFile(filename, &file);
     if (fileSize >= 0)
     {
-        v3 = strlen(name);
-        nameSize = v3 + 1;
-        techniqueSet = (MaterialTechniqueSet*)Material_Alloc(v3 + 149);
+        nameSize = strlen(name) + 1;
+        techniqueSet = MaterialNativeContracts::AllocateRecordWithTail<MaterialTechniqueSet>(
+            nameSize,
+            [](uint32_t size) -> void * { return Material_Alloc(size); });
+        if (!techniqueSet)
+        {
+            FS_FreeFile((char*)file);
+            return nullptr;
+        }
         techniqueSet->name = (const char*)&techniqueSet[1];
         techniqueSet->worldVertFormat = 0;
         memcpy((void*)techniqueSet->name, name, nameSize);
@@ -4716,15 +4719,10 @@ void __cdecl Material_GetInfo(Material *handle, MaterialInfo *matInfo)
 
 Material *__cdecl Material_Duplicate(Material *mtlCopy, char *name)
 {
-    uint32_t v3; // [esp+8h] [ebp-30h]
     const char *nameBackup; // [esp+18h] [ebp-20h]
     Material *mtlNewa; // [esp+1Ch] [ebp-1Ch]
-    uint8_t *mtlNew; // [esp+1Ch] [ebp-1Ch]
-    int constantTableSize; // [esp+24h] [ebp-14h]
     uint16_t hashIndex[3]; // [esp+28h] [ebp-10h] BYREF
     bool exists; // [esp+2Fh] [ebp-9h] BYREF
-    uint32_t textureTableSize; // [esp+30h] [ebp-8h]
-    uint32_t stateBitsTableSize; // [esp+34h] [ebp-4h]
 
     iassert( mtlCopy );
     iassert( name );
@@ -4740,28 +4738,14 @@ Material *__cdecl Material_Duplicate(Material *mtlCopy, char *name)
     }
     else
     {
-        v3 = strlen(name);
-        mtlNew = Material_Alloc(v3 + 81);
-        memcpy(mtlNew, mtlCopy, 0x50u);
-        *(_DWORD *)mtlNew = (uint32)mtlNew + 80;
-        memcpy(*(uint8_t **)mtlNew, (uint8_t *)name, v3 + 1);
-        stateBitsTableSize = 8 * mtlCopy->stateBitsCount;
-        *((_DWORD *)mtlNew + 19) = (uint32)Material_Alloc(stateBitsTableSize);
-        memcpy(*((uint8_t **)mtlNew + 19), (uint8_t *)mtlCopy->stateBitsTable, stateBitsTableSize);
-        if (mtlCopy->textureTable)
-        {
-            textureTableSize = 12 * mtlCopy->textureCount;
-            *((_DWORD *)mtlNew + 17) = (uint32)Material_Alloc(textureTableSize);
-            memcpy(*((uint8_t **)mtlNew + 17), (uint8_t *)mtlCopy->textureTable, textureTableSize);
-        }
-        if (mtlCopy->constantTable)
-        {
-            constantTableSize = 32 * mtlCopy->constantCount;
-            *((_DWORD *)mtlNew + 18) = (uint32)Material_Alloc(constantTableSize);
-            memcpy(*((uint8_t **)mtlNew + 18), (uint8_t *)mtlCopy->constantTable, constantTableSize);
-        }
-        Material_Add((Material *)mtlNew, hashIndex[0]);
-        return (Material *)mtlNew;
+        Material *const copy = MaterialNativeContracts::DuplicateMaterial(
+            mtlCopy,
+            name,
+            [](uint32_t size) -> void * { return Material_Alloc(size); });
+        if (!copy)
+            return nullptr;
+        Material_Add(copy, hashIndex[0]);
+        return copy;
     }
 }
 
@@ -4769,6 +4753,9 @@ Material *__cdecl R_GetBspMaterial(uint32_t materialIndex)
 {
     const dmaterial_t *name; // [esp+2Ch] [ebp-110h]
     char materialName[260]; // [esp+34h] [ebp-108h] BYREF
+
+    if (Com_IsIW2Bsp())
+        return rgp.defaultMaterial;
 
     if (materialIndex >= 0x4C8)
         MyAssertHandler(
@@ -4791,7 +4778,15 @@ Material *__cdecl R_GetBspMaterial(uint32_t materialIndex)
         Com_sprintf(materialName, 0x100u, "%s%s", "", name->material);
     else
         Com_sprintf(materialName, 0x100u, "%s%s", "wc/", name->material);
-    return Material_Register(materialName, IMAGE_TRACK_WORLD);
+    Material *material = Material_Register(materialName, IMAGE_TRACK_WORLD);
+    if (!material && Com_IsIW2Bsp())
+    {
+        Com_PrintWarning(CON_CHANNEL_GFX,
+            "IW2 material '%s' is not registered in the CoD4 zone; using the runtime default during compatibility bring-up.\n",
+            materialName);
+        return rgp.defaultMaterial;
+    }
+    return material;
 }
 
 bool __cdecl Material_HasNormalMap(const Material *mtl)
@@ -5138,14 +5133,13 @@ Material *__cdecl Material_CreateLayered(
     char v7; // [esp+Bh] [ebp-1ADh]
     MaterialConstantDef *v8; // [esp+Ch] [ebp-1ACh]
     MaterialTextureDef *v9; // [esp+10h] [ebp-1A8h]
-    uint32_t v10; // [esp+14h] [ebp-1A4h]
+    size_t nameBytes;
+    MaterialNativeContracts::LayeredMaterialStorageLayout storageLayout{};
     float *literal; // [esp+24h] [ebp-194h]
     uint8_t *memory; // [esp+28h] [ebp-190h]
     uint32_t oredSurfaceTypeBits; // [esp+2Ch] [ebp-18Ch]
     uint32_t texIndex; // [esp+30h] [ebp-188h]
-    uint32_t texTableSize; // [esp+34h] [ebp-184h]
     uint8_t andedGameFlags; // [esp+43h] [ebp-175h]
-    uint32_t constTableSize; // [esp+44h] [ebp-174h]
     MaterialTextureDef *newTexEntry; // [esp+48h] [ebp-170h]
     uint8_t oredGameFlags; // [esp+4Fh] [ebp-169h]
     uint32_t stateBitsTable[TECHNIQUE_COUNT][2]; // [esp+50h] [ebp-168h] BYREF
@@ -5180,25 +5174,32 @@ Material *__cdecl Material_CreateLayered(
             ++constantCount;
     }
     stateBitsCount = Material_CreateLayeredStateBitsTable(layerMtl, layerCount, techSet, stateBitsEntry, stateBitsTable);
-    v10 = strlen(name);
-    texTableSize = 12 * textureCount;
-    constTableSize = 32 * constantCount;
-    memory = Material_Alloc(v10 + 1 + texTableSize + constTableSize + 80);
-    memset(memory, 0, v10 + 1 + texTableSize + constTableSize + 80);
+    nameBytes = strlen(name) + 1;
+    if (!MaterialNativeContracts::CalculateLayeredMaterialStorageLayout(
+            textureCount,
+            constantCount,
+            nameBytes,
+            &storageLayout))
+    {
+        Com_Error(ERR_DROP, "Layered material '%s' exceeds the runtime material storage limit", name);
+        return nullptr;
+    }
+    memory = Material_Alloc(static_cast<uint32_t>(storageLayout.totalBytes));
+    memset(memory, 0, storageLayout.totalBytes);
     newMtl = (Material*)memory;
-    if (texTableSize)
-        v9 = (MaterialTextureDef*)(memory + 80);
+    if (storageLayout.textureBytes)
+        v9 = (MaterialTextureDef*)(memory + storageLayout.textureOffset);
     else
         v9 = 0;
     newMtl->textureTable = v9;
-    if (constTableSize)
-        v8 = (MaterialConstantDef*)&memory[texTableSize + 80];
+    if (storageLayout.constantBytes)
+        v8 = (MaterialConstantDef*)(memory + storageLayout.constantOffset);
     else
         v8 = 0;
     newMtl->constantTable = v8;
     newMtl->techniqueSet = techSet;
-    newMtl->info.name = (const char*)&memory[texTableSize + 80 + constTableSize];
-    memcpy((void*)newMtl->info.name, name, v10 + 1);
+    newMtl->info.name = (const char*)(memory + storageLayout.nameOffset);
+    memcpy((void*)newMtl->info.name, name, nameBytes);
     newMtl->info.gameFlags = oredGameFlags & 0xFB | andedGameFlags & 4;
     newMtl->info.sortKey = (*layerMtl)->info.sortKey;
     newMtl->info.surfaceTypeBits = oredSurfaceTypeBits;
@@ -5875,7 +5876,7 @@ void __cdecl Material_BuildStateBitsTable(Material *material, __int16 toolFlags,
 {
     MaterialTechnique *technique; // [esp+0h] [ebp-474h]
     uint32_t techType; // [esp+4h] [ebp-470h]
-    const MaterialStateMap **stateMapTable; // [esp+8h] [ebp-46Ch]
+    const MaterialStateMap *const *stateMapTable; // [esp+8h] [ebp-46Ch]
     uint32_t stateBitsTable[136][2]; // [esp+Ch] [ebp-468h] BYREF
     uint32_t stateBitsForPass[4][2]; // [esp+44Ch] [ebp-28h] BYREF
     uint32_t stateBitsCount; // [esp+46Ch] [ebp-8h] BYREF
@@ -5887,7 +5888,8 @@ void __cdecl Material_BuildStateBitsTable(Material *material, __int16 toolFlags,
         technique = material->techniqueSet->techniques[techType];
         if (technique)
         {
-            stateMapTable = (const MaterialStateMap **)&technique->passArray[technique->passCount];
+            stateMapTable = MaterialNativeContracts::GetTechniqueStateMaps(
+                static_cast<const MaterialTechnique *>(technique));
             for (passIndex = 0; passIndex < technique->passCount; ++passIndex)
                 Material_RemapStateBits(
                     material,
@@ -6029,7 +6031,11 @@ Material *__cdecl Material_LoadRaw(const MaterialRaw *mtlRaw, uint32_t materialT
     material->techniqueSet = techniqueSet;
     if (mtlRaw->textureCount)
     {
-        material->textureTable = (MaterialTextureDef*)Material_Alloc(12 * mtlRaw->textureCount);
+        material->textureTable = MaterialNativeContracts::AllocateArray<MaterialTextureDef>(
+            mtlRaw->textureCount,
+            [](uint32_t size) -> void * { return Material_Alloc(size); });
+        if (!material->textureTable)
+            return nullptr;
         textureTableRaw = (const MaterialTextureDefRaw*)((char*)mtlRaw + mtlRaw->textureTableOffset);
         for (texIndex = 0; texIndex < mtlRaw->textureCount; ++texIndex)
         {
@@ -6060,7 +6066,11 @@ Material *__cdecl Material_LoadRaw(const MaterialRaw *mtlRaw, uint32_t materialT
     }
     if (mtlRaw->constantCount)
     {
-        material->constantTable = (MaterialConstantDef*)Material_Alloc(32 * mtlRaw->constantCount);
+        material->constantTable = MaterialNativeContracts::AllocateArray<MaterialConstantDef>(
+            mtlRaw->constantCount,
+            [](uint32_t size) -> void * { return Material_Alloc(size); });
+        if (!material->constantTable)
+            return nullptr;
         constantTableRaw = (const MaterialConstantDefRaw*)((char*)mtlRaw + mtlRaw->constantTableOffset);
         for (constIndex = 0; constIndex < mtlRaw->constantCount; ++constIndex)
         {
@@ -6614,6 +6624,7 @@ void __cdecl Material_Sort()
         rgp.materialCount = DB_GetAllXAssetOfType(ASSET_TYPE_MATERIAL, (XAssetHeader *)&rgp, 2048);
 #ifdef KISAK_MP
     rgp.materialCount = R_T4Preview_AppendNativeMaterials(rgp.sortedMaterials, rgp.materialCount, 2048);
+    rgp.materialCount = DB_IW4OatAppendRuntimeMaterials(rgp.sortedMaterials, rgp.materialCount, 2048);
 #endif
     Material_SortInternal(rgp.sortedMaterials, rgp.materialCount);
 }

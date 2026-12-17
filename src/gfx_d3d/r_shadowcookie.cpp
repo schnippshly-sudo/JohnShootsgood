@@ -23,10 +23,11 @@ int __cdecl CL_GetLocalClientActiveCount()
 }
 #endif
 
-struct ShadowReceiverCallback // sizeof=0x4
+struct ShadowReceiverCallback
 {                                       // ...
     uint8_t *surfaceVisData;    // ...
 };
+static_assert(sizeof(ShadowReceiverCallback) == (sizeof(void *) == 8 ? 0x8 : 0x4));
 struct ShadowCookieGlob // sizeof=0x8
 {                                       // ...
     float weightCap;                    // ...
@@ -620,7 +621,7 @@ void __cdecl R_GenerateBspShadowReceivers(ShadowCookieList *shadowCookieList)
             radius,
             scene.cookie[cookieIndex].planes,
             5u,
-            (int(__cdecl *)(int, void *))R_AllowBspShadowReceiver,
+            R_AllowBspShadowReceiver,
             &shadowReceiverCallback,
             surfaces,
             0x100u);
@@ -654,9 +655,10 @@ void __cdecl R_GenerateBspShadowReceivers(ShadowCookieList *shadowCookieList)
     }
 }
 
-bool __cdecl R_AllowBspShadowReceiver(int surfIndex, uint32_t *shadowReceiverCallbackAsVoid)
+int __cdecl R_AllowBspShadowReceiver(int surfIndex, void *shadowReceiverCallbackAsVoid)
 {
-    return *(_BYTE *)(*shadowReceiverCallbackAsVoid + surfIndex)
+    const ShadowReceiverCallback *callback = static_cast<const ShadowReceiverCallback *>(shadowReceiverCallbackAsVoid);
+    return callback->surfaceVisData[surfIndex]
         && Material_GetTechnique(rgp.world->dpvs.surfaces[surfIndex].material, TECHNIQUE_SHADOWCOOKIE_RECEIVER) != 0;
 }
 

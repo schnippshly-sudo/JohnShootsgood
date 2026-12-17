@@ -1,11 +1,15 @@
 #pragma once
 
+void UI_OpenCampaignPause(int localClientNum);
+int UI_CampaignPauseOwner();
+
 #ifndef KISAK_MP
 #error This File is MultiPlayer Only
 #endif
 
 #include <qcommon/qcommon.h>
 #include <qcommon/net_chan_mp.h>
+#include <cstddef>
 
 #include <xanim/xanim.h>
 
@@ -64,21 +68,54 @@ struct mapInfo // sizeof=0xA0
     Material *levelShot;                // ...
     int active;                         // ...
 };
+static_assert(sizeof(mapInfo) == (sizeof(void *) == 8 ? 0xB8 : 0xA0));
+static_assert(offsetof(mapInfo, mapLoadName) == sizeof(void *));
+static_assert(offsetof(mapInfo, imageName) == sizeof(void *) * 2);
+static_assert(offsetof(mapInfo, typeBits) == (sizeof(void *) == 8 ? 0x24 : 0x14));
+static_assert(offsetof(mapInfo, levelShot) == (sizeof(void *) == 8 ? 0xA8 : 0x98));
+static_assert(offsetof(mapInfo, active) == (sizeof(void *) == 8 ? 0xB0 : 0x9C));
 struct modInfo_t // sizeof=0x8
 {                                       // ...
     const char *modName;                // ...
     const char *modDescr;               // ...
 };
 struct serverStatus_s // sizeof=0x2028
-{                                       // ...
-    char string[8192];                  // ...
-    netadr_t address;                   // ...
+{
+    char string[8192];
+    netadr_t address;
     int time;
-    int startTime;                      // ...
+    int startTime;
     int pending;
     int print;
-    int retrieved;                      // ...
+    int retrieved;
 };
+struct uiServerStatus_t
+{
+    char pingState[1104];
+    int refreshtime;
+    char gap1108[4];
+    int sortKey;
+    int sortDir;
+    char gap1120[4];
+    int refreshActive;
+    int currentServer;
+    int displayServers[20000];
+    int numDisplayServers;
+    int lastServerCount;
+    int numPlayersOnServers;
+    int nextDisplayRefresh;
+    char gap81148[4];
+    int motdLen;
+    int motdWidth;
+    char gap81160[16];
+    char motd[1024];
+};
+static_assert(sizeof(uiServerStatus_t) == 0x14118);
+static_assert(offsetof(uiServerStatus_t, sortKey) == 1112);
+static_assert(offsetof(uiServerStatus_t, displayServers) == 1132);
+static_assert(offsetof(uiServerStatus_t, numDisplayServers) == 81132);
+static_assert(offsetof(uiServerStatus_t, nextDisplayRefresh) == 81144);
+static_assert(offsetof(uiServerStatus_t, motd) == 81176);
 struct serverStatusInfo_t // sizeof=0xD04
 {                                       // ...
     char address[64];
@@ -120,13 +157,15 @@ struct sharedUiInfo_t // sizeof=0x1C5B0
     modInfo_t modList[64];              // ...
     int modCount;                       // ...
     int modIndex;                       // ...
-    serverStatus_s serverStatus;        // ...
-    _BYTE gap8EB4[73968];               // ... // KISAKTODO: clean this thing up
+    uiServerStatus_t serverStatus;
     char serverStatusAddress[64];       // ...
     serverStatusInfo_t serverStatusInfo; // ...
     int nextServerStatusRefresh;        // ...
     pendingServerStatus_t pendingServerStatus; // ...
 };
+static_assert(offsetof(sharedUiInfo_t, serverStatusInfo)
+    == offsetof(sharedUiInfo_t, serverStatus) + sizeof(uiServerStatus_t)
+        + sizeof(sharedUiInfo_t::serverStatusAddress));
 
 
 

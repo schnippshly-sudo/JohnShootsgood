@@ -7,6 +7,7 @@
 #include <universal/com_files.h>
 #include <cgame_mp/cg_local_mp.h>
 #include <universal/profile.h>
+#include <database/db_t4_oat_adapter.h>
 
 
 //   uint32_t *bitsUsedForPlayerstates 85032704     sv_snapshot_profile_mp.obj
@@ -495,8 +496,7 @@ void __cdecl SV_AnalyzePacketData(int clientNum, const msg_t *msg)
     int packetType; // [esp+1Ch] [ebp-8h]
     const char *type; // [esp+20h] [ebp-4h]
 
-    if (sv_debugPacketContents->current.enabled
-        || msg->cursize > largestSize && svs.clients[clientNum].ping < 999 && svs.clients[clientNum].header.state == CS_ACTIVE)
+    if (sv_debugPacketContents->current.enabled)
     {
         largestSize = msg->cursize;
         Com_Printf(CON_CHANNEL_SERVER, "Client %s's snapshot\n", svs.clients[clientNum].name);
@@ -887,9 +887,7 @@ void __cdecl SV_GetAnalyzeEntityFields(int analyzeEntityType, NetFieldList *stat
         switch (analyzeEntityType)
         {
         case 18:
-            stateFields->array = archivedEntityFields;
-            //*numFields = 128; // LWSS Change these, they overflow
-            *numFields = 69;
+            stateFields->array = MSG_GetArchivedEntityFieldList(DB_IsT4CoopSession(), numFields);
             break;
         case 19:
             stateFields->array = clientStateFields;

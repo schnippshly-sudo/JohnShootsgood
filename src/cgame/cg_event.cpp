@@ -14,9 +14,11 @@
 #include <client/client.h>
 #include <gfx_d3d/r_t4_preview.h>
 #include <database/db_t4_oat_adapter.h>
+#include <sound/snd_public.h>
 
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
+#include <cgame_mp/cg_sound_configstring.h>
 #include <server_mp/server_mp.h>
 #elif KISAK_SP
 #include "cg_main.h"
@@ -27,6 +29,13 @@
 #endif
 #include <universal/com_sndalias.h>
 
+#ifdef KISAK_SP
+static int CG_SoundAliasConfigString(int index) { return CS_SOUNDALIASES + index; }
+#endif
+
+#ifdef KISAK_MP
+static void __cdecl CG_StopFxOnTag(int32_t localClientNum, centity_s *cent, int32_t eventParm);
+#endif
 
 int32_t __cdecl CG_GetBoneIndex(
     int32_t localClientNum,
@@ -59,6 +68,26 @@ void __cdecl CG_PlayBoltedEffect(
     {
         time = CG_GetLocalClientGlobals(localClientNum)->time;
         FX_PlayBoltedEffect(localClientNum, fxDef, time, dobjHandle, boneIndex);
+    }
+}
+
+void __cdecl CG_EntityEventCameraShake(int32_t localClientNum, centity_s *cent, int32_t event)
+{
+    switch (event)
+    {
+    case EV_EARTHQUAKE:
+        CG_StartShakeCamera(
+            localClientNum,
+            cent->nextState.lerp.u.earthquake.scale,
+            cent->nextState.lerp.u.earthquake.duration,
+            cent->pose.origin,
+            cent->nextState.lerp.u.earthquake.radius);
+        break;
+    case EV_FIRE_WEAPON_MG42:
+        CG_StartShakeCamera(localClientNum, 0.05f, 100, cent->pose.origin, 100.0f);
+        break;
+    default:
+        break;
     }
 }
 
@@ -215,7 +244,7 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
             case EV_SOUND_ALIAS:
                 if (ent->eventParm)
                 {
-                    ConfigString = CL_GetConfigString(localClientNum, CS_SOUNDALIASES + ent->eventParm);
+                    ConfigString = CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(ent->eventParm));
                     CG_PlaySoundAliasByName(localClientNum, ent->number, ent->lerp.pos.trBase, ConfigString);
                 }
                 return;
@@ -225,12 +254,24 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                     CG_PlaySoundAliasAsMasterByName(localClientNum,
                         ent->number,
                         ent->lerp.pos.trBase,
-                        CL_GetConfigString(localClientNum, CS_SOUNDALIASES + ent->eventParm)
+                        CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(ent->eventParm))
                     );
                 }
                 return;
             case EV_STOPSOUNDS:
-                CG_StopSoundsOnEnt(localClientNum, ent->number);
+                if (eventParm == 0)
+                {
+                    CG_StopSoundsOnEnt(localClientNum, ent->number);
+                }
+                else if (eventParm > 0 && eventParm <= SND_GetEntChannelCount())
+                {
+                    SND_StopEntityChannel((SndEntHandle)ent->number, eventParm - 1);
+                }
+                else
+                {
+                    Com_PrintError(CON_CHANNEL_SOUND,
+                        "Ignoring EV_STOPSOUNDS with invalid entity sound channel %d.\n", eventParm - 1);
+                }
                 return;
             case EV_STANCE_FORCE_STAND:
                 if (clientNum != cgameGlob->predictedPlayerState.clientNum)
@@ -452,7 +493,7 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                 return;
             case EV_FIRE_WEAPON_MG42:
                 eType = ET_PLAYER;
-                CG_StartShakeCamera(localClientNum, 0.05f, 100, cent->pose.origin, 100.0f);
+                CG_EntityEventCameraShake(localClientNum, cent, event);
                 CG_FireWeapon(localClientNum, cent, event, scr_const.tag_flash, 0, &cgameGlob->nextSnap->ps);
                 attackerCent = CG_GetEntity(localClientNum, eventParm);
                 if (attackerCent->nextValid
@@ -489,7 +530,7 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                 {
                     int SoundAliasSeed = Com_GetSoundAliasSeed();
                     Com_SetSoundAliasSeed(cgArray[0].snap->serverCommandSequence + cent->nextState.number);
-                    const char *v85 = CL_GetConfigString(localClientNum, cent->nextState.eventParm + CS_SOUNDALIASES);
+                    const char *v85 = CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(cent->nextState.eventParm));
                     int v86 = cent->nextState.number;
                     int v88;
                     if (event == EV_SOUND_ALIAS_NOTIFY)
@@ -514,7 +555,10 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
 #if defined(KISAK_UNIFIED_RUNTIME)
                         if (v88 != SND_PLAYBACKID_NOTPLAYED && v88 != 0)
 #endif
-                        SND_AddLengthNotify(v88, (const snd_alias_t *)cent->nextState.number, SndLengthNotify_Script);
+                        SND_AddLengthNotify(
+                            v88,
+                            reinterpret_cast<const snd_alias_t *>(static_cast<uintptr_t>(cent->nextState.number)),
+                            SndLengthNotify_Script);
                     }
                     Com_SetSoundAliasSeed(SoundAliasSeed);
                 }
@@ -525,10 +569,10 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                 {
                     if (cgArray[0].demoType != DEMO_TYPE_CLIENT)
                     {
-                        const char *v90 = CL_GetConfigString(localClientNum, cent->nextState.eventParm + CS_SOUNDALIASES);
+                        const char *v90 = CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(cent->nextState.eventParm));
                         if (v90)
                         {
-                            const int playbackId = SND_FindPlaybackId((const snd_alias_t *)cent->nextState.number, v90);
+                            const int playbackId = SND_FindPlaybackId(SndEntHandle(cent->nextState.number), v90);
                             if (DB_IsIW3CampaignSession()
                                 && Dvar_GetBool("iw3_campaignDialogueDiagnostics"))
                             {
@@ -539,9 +583,15 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                             }
 #if defined(KISAK_UNIFIED_RUNTIME)
                             if (playbackId != SND_PLAYBACKID_NOTPLAYED && playbackId != 0)
-                                SND_AddLengthNotify(playbackId, (const snd_alias_t *)cent->nextState.number, SndLengthNotify_Script);
+                                SND_AddLengthNotify(
+                                    playbackId,
+                                    reinterpret_cast<const snd_alias_t *>(static_cast<uintptr_t>(cent->nextState.number)),
+                                    SndLengthNotify_Script);
 #else
-                            SND_AddLengthNotify(playbackId, (const snd_alias_t *)cent->nextState.number, SndLengthNotify_Script);
+                            SND_AddLengthNotify(
+                                playbackId,
+                                reinterpret_cast<const snd_alias_t *>(static_cast<uintptr_t>(cent->nextState.number)),
+                                SndLengthNotify_Script);
 #endif
                         }
                     }
@@ -805,6 +855,11 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
             case EV_PLAY_FX_ON_TAG:
                 CG_PlayFxOnTag(localClientNum, cent, ent->eventParm);
                 return;
+#ifdef KISAK_MP
+            case EV_STOP_FX_ON_TAG:
+                CG_StopFxOnTag(localClientNum, cent, ent->eventParm);
+                return;
+#endif
             case EV_PHYS_EXPLOSION_SPHERE:
                 p_4c = (float)ent->eventParm;
                 Ragdoll_ExplosionEvent(
@@ -882,12 +937,7 @@ void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t eve
                     ent->lerp.u.physicsJitter.maxDisplacement);
                 return;
             case EV_EARTHQUAKE:
-                CG_StartShakeCamera(
-                    localClientNum,
-                    ent->lerp.u.earthquake.scale,
-                    ent->lerp.u.earthquake.duration,
-                    cent->pose.origin,
-                    ent->lerp.u.earthquake.radius);
+                CG_EntityEventCameraShake(localClientNum, cent, event);
                 return;
             case EV_DETONATE:
                 if (isPlayerView)
@@ -1330,13 +1380,19 @@ void __cdecl CG_PlayFx(int32_t localClientNum, centity_s *cent, const float *ang
     float axis[3][3]; // [esp+10h] [ebp-24h] BYREF
 
     fxId = cent->nextState.eventParm;
-    if (fxId > 0 && fxId < 100)
+    if (fxId > 0 && (fxId < 100
+#if defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
+        || ((DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession() || DB_IsT4CoopSession())
+            && fxId < CS_EFFECT_INDEX_COUNT)
+#endif
+        ))
     {
         fxDef = CG_GetLocalClientStaticGlobals(localClientNum)->fxs[fxId];
 #ifdef KISAK_MP
         if (DB_IsT4CoopSession())
         {
-            const char *name = CL_GetConfigString(localClientNum, CS_EFFECT_NAMES + fxId);
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+            const char *name = CL_GetConfigString(localClientNum, CS_EffectConfigString(fxId));
             if (name && *name)
             {
                 if (const FxEffectDef *original = R_T4Preview_GetEffect(name))
@@ -1346,6 +1402,7 @@ void __cdecl CG_PlayFx(int32_t localClientNum, centity_s *cent, const float *ang
                         "T4 co-op PlayFX slot %d requested '%s'; using '%s'.\n",
                         fxId, name, fxDef && fxDef->name ? fxDef->name : "<none>");
             }
+#endif
         }
 #endif
         iassert(fxDef);
@@ -1356,6 +1413,40 @@ void __cdecl CG_PlayFx(int32_t localClientNum, centity_s *cent, const float *ang
     {
         Com_PrintError(CON_CHANNEL_FX, "ERROR: CG_PlayFx called with invalid effect id %i\n", fxId);
     }
+}
+
+static bool CG_DecodeFxTagAndEffect(const char *encoded, int *outFxId, const char **outTagName)
+{
+    if (!encoded || encoded[0] < '0' || encoded[0] > '9'
+        || encoded[1] < '0' || encoded[1] > '9')
+        return false;
+
+    int fxId = 0;
+    const char *tagName = nullptr;
+    if (encoded[2] >= '0' && encoded[2] <= '9' && encoded[3] == ':')
+    {
+        fxId = 100 * (encoded[0] - '0') + 10 * (encoded[1] - '0') + encoded[2] - '0';
+        tagName = encoded + 4;
+    }
+    else
+    {
+        fxId = 10 * (encoded[0] - '0') + encoded[1] - '0';
+        tagName = encoded + 2;
+    }
+
+#if defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
+    const bool campaignExtendedEffects = DB_IsIW3CampaignSession()
+        || DB_IsIW4CampaignSession() || DB_IsT4CoopSession();
+    const int fxLimit = campaignExtendedEffects ? CS_EFFECT_INDEX_COUNT : MAX_EFFECT_NAMES;
+#else
+    const int fxLimit = MAX_EFFECT_NAMES;
+#endif
+    if (fxId <= 0 || fxId >= fxLimit || !tagName || !tagName[0])
+        return false;
+
+    *outFxId = fxId;
+    *outTagName = tagName;
+    return true;
 }
 
 void __cdecl CG_PlayFxOnTag(int32_t localClientNum, centity_s *cent, int32_t eventParm)
@@ -1371,19 +1462,78 @@ void __cdecl CG_PlayFxOnTag(int32_t localClientNum, centity_s *cent, int32_t eve
     csIndex = CS_EFFECT_TAGS + eventParm;
     tagAndEffect = CL_GetConfigString(localClientNum, csIndex);
 
-    iassert(tagAndEffect[0]);
-    iassert(tagAndEffect[1]);
-
-    fxId = 10 * (*tagAndEffect - 48) + tagAndEffect[1] - 48;
-    iassert(fxId > 0 && fxId < MAX_EFFECT_NAMES);
+    const char *tagNameString = nullptr;
+    if (!CG_DecodeFxTagAndEffect(tagAndEffect, &fxId, &tagNameString))
+    {
+        Com_PrintError(CON_CHANNEL_FX,
+            "ERROR: tagged FX event has invalid effect/tag configstring %i\n", csIndex);
+        return;
+    }
     cgs = CG_GetLocalClientStaticGlobals(localClientNum);
     fxDef = cgs->fxs[fxId];
     iassert(fxDef);
+    if (cent->nextState.eType == ET_EVENTS + EV_PLAY_FX_ON_TAG)
+    {
+        const int attachEntityNum = cent->nextState.otherEntityNum;
+        if (attachEntityNum < 0 || attachEntityNum >= MAX_GENTITIES)
+        {
+            Com_PrintError(CON_CHANNEL_FX,
+                "ERROR: tagged FX event refers to invalid entity %i\n", attachEntityNum);
+            return;
+        }
+        cent = CG_GetEntity(localClientNum, attachEntityNum);
+    }
     dobjHandle = cent->nextState.number;
-    tagName = SL_GetString((char *)tagAndEffect + 2, 0);
+    tagName = SL_GetString((char *)tagNameString, 0);
     CG_PlayBoltedEffect(localClientNum, fxDef, dobjHandle, tagName);
     Scr_SetString(&tagName, 0);
 }
+
+#ifdef KISAK_MP
+static void __cdecl CG_StopFxOnTag(int32_t localClientNum, centity_s *cent, int32_t eventParm)
+{
+    if (eventParm <= 0 || eventParm >= CS_EFFECT_TAGS_COUNT)
+    {
+        Com_PrintError(CON_CHANNEL_FX,
+            "ERROR: tagged FX stop event has invalid configstring offset %i\n", eventParm);
+        return;
+    }
+
+    const int32_t csIndex = CS_EFFECT_TAGS + eventParm;
+    const char *tagAndEffect = CL_GetConfigString(localClientNum, csIndex);
+    int32_t fxId = 0;
+    const char *tagNameString = nullptr;
+    if (!CG_DecodeFxTagAndEffect(tagAndEffect, &fxId, &tagNameString))
+    {
+        Com_PrintError(CON_CHANNEL_FX,
+            "ERROR: tagged FX stop event has invalid effect/tag configstring %i\n", csIndex);
+        return;
+    }
+
+    const cgs_t *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
+    const FxEffectDef *fxDef = cgs->fxs[fxId];
+    if (!fxDef)
+        return;
+
+    if (cent->nextState.eType == ET_EVENTS + EV_STOP_FX_ON_TAG)
+    {
+        const int attachEntityNum = cent->nextState.otherEntityNum;
+        if (attachEntityNum < 0 || attachEntityNum >= MAX_GENTITIES)
+        {
+            Com_PrintError(CON_CHANNEL_FX,
+                "ERROR: tagged FX stop event refers to invalid entity %i\n", attachEntityNum);
+            return;
+        }
+        cent = CG_GetEntity(localClientNum, attachEntityNum);
+    }
+
+    uint16_t tagName = SL_GetString((char *)tagNameString, 0);
+    uint8_t boneIndex = static_cast<uint8_t>(-2);
+    if (CG_GetBoneIndex(localClientNum, cent->nextState.number, tagName, &boneIndex))
+        FX_StopBoltedEffects(localClientNum, fxDef, cent->nextState.number, boneIndex);
+    Scr_SetString(&tagName, 0);
+}
+#endif
 
 void __cdecl CG_SetInvalidCmdHint(cg_s *cgameGlob, InvalidCmdHintType hintType)
 {

@@ -80,6 +80,7 @@ extern AnimScriptList *g_animScriptTable[MAX_AI_SPECIES];
 // labels remain detectable until an actor spawn actually requires them.
 void JSGActor_LoadAnimScripts(bool loadHuman, bool loadZombie, bool loadDog);
 int JSGActor_GetScriptedAnimInitHandle();
+int JSGActor_GetScriptedAnimInitHandleForSpecies(AISpecies species);
 // Capture the BO1 SP generic_human tree while script animtree lookup is live.
 // Actor instances may be created after Scr_EndLoadAnimTrees closes that lookup.
 void JSGActor_CaptureGenericHumanAnimTree();

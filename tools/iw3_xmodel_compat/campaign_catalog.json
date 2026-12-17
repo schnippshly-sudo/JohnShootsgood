@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "hand_packages": {
+    "iw3_hands_sas_woodland": "viewhands_sas_woodland",
+    "iw3_hands_sas_black_kit": "viewhands_black_kit",
+    "iw3_hands_usmc": "viewmodel_base_viewhands"
+  },
+  "characters": {
+    "iw3_char_sas_woodland_hugh": {
+      "definition": "character_sp_sas_woodland_hugh",
+      "hands": "iw3_hands_sas_woodland",
+      "manual_eligible": true
+    },
+    "iw3_char_sas_woodland_mac": {
+      "definition": "character_sp_sas_woodland_mac",
+      "hands": "iw3_hands_sas_woodland",
+      "manual_eligible": true
+    },
+    "iw3_char_sas_woodland_peter": {
+      "definition": "character_sp_sas_woodland_peter",
+      "hands": "iw3_hands_sas_woodland",
+      "manual_eligible": true
+    },
+    "iw3_char_sas_woodland_todd": {
+      "definition": "character_sp_sas_woodland_todd",
+      "hands": "iw3_hands_sas_woodland",
+      "manual_eligible": true
+    },
+    "iw3_char_sas_woodland_zied": {
+      "definition": "character_sp_sas_woodland_zied",
+      "hands": "iw3_hands_sas_woodland",
+      "manual_eligible": true
+    },
+    "iw3_char_russian_loyalist_a": {
+      "definition": "character_sp_russian_loyalist_a",
+      "hands": "iw3_hands_sas_black_kit",
+      "manual_eligible": true
+    },
+    "iw3_char_russian_loyalist_b": {
+      "definition": "character_sp_russian_loyalist_b",
+      "hands": "iw3_hands_sas_black_kit",
+      "manual_eligible": true
+    },
+    "iw3_char_russian_loyalist_c": {
+      "definition": "character_sp_russian_loyalist_c",
+      "hands": "iw3_hands_sas_black_kit",
+      "manual_eligible": true
+    }
+  },
+  "automatic_pools": {
+    "blackout": [
+      "iw3_char_sas_woodland_hugh",
+      "iw3_char_sas_woodland_mac",
+      "iw3_char_sas_woodland_peter",
+      "iw3_char_sas_woodland_todd",
+      "iw3_char_sas_woodland_zied",
+      "iw3_char_russian_loyalist_a",
+      "iw3_char_russian_loyalist_b",
+      "iw3_char_russian_loyalist_c"
+    ],
+    "coup": []
+  }
+}

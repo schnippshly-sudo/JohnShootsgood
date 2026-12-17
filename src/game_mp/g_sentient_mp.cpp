@@ -4,8 +4,10 @@
 
 #include <universal/q_shared.h>
 #include "../game/sentient.h"
+#include "actor_runtime/game_mp/actor_mp.h"
 #include "actor_runtime/game/enthandle.h"
 #include "g_main_mp.h"
+#include <database/db_t4_oat_adapter.h>
 
 namespace
 {
@@ -23,7 +25,8 @@ sentient_s *__cdecl Sentient_Alloc()
 {
     iassert(level.sentients != nullptr);
 
-    for (int i = 0; i < MAX_SENTIENTS; ++i)
+    const int sentientCapacity = DB_IsT4CoopSession() ? T4_COOP_MAX_SENTIENTS : MAX_SENTIENTS;
+    for (int i = 0; i < sentientCapacity; ++i)
     {
         sentient_s *sentient = &level.sentients[i];
         if (!sentient->inuse)

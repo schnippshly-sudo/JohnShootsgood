@@ -35,7 +35,7 @@ char __fastcall Actor_CanSeeEnemy(actor_s *self);
 bool __fastcall Actor_CanSeeEnemyViaClaimedNode(actor_s *self);
 bool __fastcall Actor_KnowAboutEnemy(actor_s *self, bool hadPath);
 void __fastcall Actor_UpdateSight(actor_s *self);
-int __cdecl compare_sentient_sort(unsigned int *pe1, unsigned int *pe2);
+int __cdecl compare_sentient_sort(const void *pe1, const void *pe2);
 void __fastcall Actor_UpdateLastKnownPos(actor_s *self, sentient_s *other);
 void __fastcall Actor_UpdateLastEnemySightPos(actor_s *self);
 void __fastcall Actor_GetEyePosition(actor_s *self, float *vEyePosOut);

@@ -1,5 +1,12 @@
 #pragma once
 
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <type_traits>
+#include "xanim_layout_contract.h"
+#include <universal/kisak_abi.h>
+
 // LWSS: This file has way too many structs. KISAKTODO: move out later.
 #include "xanim_public.h"
 #include <script/scr_stringlist.h>
@@ -42,7 +49,11 @@ struct XAnimParent // sizeof=0x4
     uint16_t flags;
     uint16_t children;
 };
-struct XAnimEntry // sizeof=0x8
+RUNTIME_SIZE(XAnimParent, 0x4, 0x4);
+RUNTIME_OFFSET(XAnimParent, flags, 0x0, 0x0);
+RUNTIME_OFFSET(XAnimParent, children, 0x2, 0x2);
+
+struct XAnimEntry // sizeof=0x8 on Win32, 0x10 on x64
 {                                       // ...
     uint16_t numAnims;
     uint16_t parent;
@@ -52,6 +63,14 @@ struct XAnimEntry // sizeof=0x8
         XAnimParent animParent;
     };
 };
+RUNTIME_SIZE(XAnimEntry, 0x8, 0x10);
+RUNTIME_OFFSET(XAnimEntry, numAnims, 0x0, 0x0);
+RUNTIME_OFFSET(XAnimEntry, parent, 0x2, 0x2);
+RUNTIME_OFFSET(XAnimEntry, parts, 0x4, 0x8);
+RUNTIME_OFFSET(XAnimEntry, animParent, 0x4, 0x8);
+static_assert(std::is_standard_layout_v<XAnimEntry>);
+static_assert(alignof(XAnimEntry) == alignof(void *));
+
 struct XAnim_s // sizeof=0x14
 {
     const char *debugName;
@@ -59,6 +78,38 @@ struct XAnim_s // sizeof=0x14
     const char **debugAnimNames;
     XAnimEntry entries[1];
 };
+RUNTIME_SIZE(XAnim_s, 0x14, 0x28);
+RUNTIME_OFFSET(XAnim_s, debugName, 0x0, 0x0);
+RUNTIME_OFFSET(XAnim_s, size, 0x4, 0x8);
+RUNTIME_OFFSET(XAnim_s, debugAnimNames, 0x8, 0x10);
+RUNTIME_OFFSET(XAnim_s, entries, 0xC, 0x18);
+static_assert(std::is_standard_layout_v<XAnim_s>);
+
+constexpr uint32_t XANIM_MAX_ENTRY_COUNT = xanim::layout::MAX_ENTRY_COUNT;
+
+inline bool XAnimTryGetAllocationSize(uint32_t size, int *allocationSize) noexcept
+{
+    return xanim::layout::TryGetAllocationSize(
+        size,
+        offsetof(XAnim_s, entries),
+        sizeof(XAnimEntry),
+        allocationSize);
+}
+
+constexpr bool XAnimBlendLayoutIsValid(
+    uint32_t animCount,
+    uint32_t animIndex,
+    uint32_t childStart,
+    uint32_t childCount,
+    uint32_t flags) noexcept
+{
+    return xanim::layout::BlendRangeIsValid(
+        animCount,
+        animIndex,
+        childStart,
+        childCount,
+        flags);
+}
 
 struct XAnimTree_s // sizeof=0x14
 {
@@ -70,6 +121,13 @@ struct XAnimTree_s // sizeof=0x14
     // padding byte
     // padding byte
 };
+RUNTIME_SIZE(XAnimTree_s, 0x14, 0x18);
+RUNTIME_OFFSET(XAnimTree_s, anims, 0x0, 0x0);
+RUNTIME_OFFSET(XAnimTree_s, info_usage, 0x4, 0x8);
+RUNTIME_OFFSET(XAnimTree_s, calcRefCount, 0x8, 0xC);
+RUNTIME_OFFSET(XAnimTree_s, modifyRefCount, 0xC, 0x10);
+RUNTIME_OFFSET(XAnimTree_s, children, 0x10, 0x14);
+static_assert(std::is_standard_layout_v<XAnimTree_s>);
 struct mnode_t // sizeof=0x4
 {
     uint16_t cellIndex;
@@ -91,6 +149,8 @@ struct XAnimState // sizeof=0x20
     // padding byte
     // padding byte
 };
+
+constexpr unsigned int XANIM_INFO_CAPACITY = 16384;
 
 struct XAnimInfo // sizeof=0x40
 {                                       // ...
@@ -198,6 +258,24 @@ struct CollisionBorder // sizeof=0x1C
     float start;
     float length;
 };
+// Native CoD2 BSP v4 collision records, kept alongside IW3's compact indices.
+struct CollisionTriangleIW2 // sizeof=0x48
+{
+    float plane[4];
+    float svec[4];
+    float tvec[4];
+    int32_t verts[3];
+    int32_t edges[3];
+};
+static_assert(sizeof(CollisionTriangleIW2) == 0x48);
+
+struct CollisionEdgeIW2 // runtime form sizeof=0x30
+{
+    float origin[3];
+    float axis[3][3];
+};
+static_assert(sizeof(CollisionEdgeIW2) == 0x30);
+
 struct CollisionPartition // sizeof=0xC
 {
     unsigned __int8 triCount;
@@ -676,7 +754,7 @@ struct WeaponDef // sizeof=0x878
     float adsDofStart;
     float adsDofEnd;
 };
-static_assert(sizeof(WeaponDef) == 2168);
+static_assert(sizeof(WeaponDef) == (sizeof(void *) == 8 ? 2832 : 2168));
 
 struct SndDriverGlobals // sizeof=0x4
 {                                       // ...
@@ -689,7 +767,7 @@ struct RawFile // sizeof=0xC
     int len;
     const char* buffer;
 };
-static_assert(sizeof(RawFile) == 12);
+static_assert(sizeof(RawFile) == (sizeof(void *) == 8 ? 24 : 12));
 
 struct PhysPreset // sizeof=0x2C
 {                                       // ...
@@ -849,7 +927,7 @@ struct XAsset // sizeof=0x8
     XAssetType type;                    // ...
     XAssetHeader header;                // ...
 };
-static_assert(sizeof(XAsset) == 8);
+static_assert(sizeof(XAsset) == (sizeof(void *) == 8 ? 16 : 8));
 
 union XAssetSize // sizeof=0x878
 {                                       // ...
@@ -960,7 +1038,7 @@ struct ScriptStringList // sizeof=0x8
     int count;
     const char **strings;
 };
-static_assert(sizeof(ScriptStringList) == 8);
+static_assert(sizeof(ScriptStringList) == (sizeof(void *) == 8 ? 16 : 8));
 
 struct XAssetList // sizeof=0x10
 {                                       // ...
@@ -968,15 +1046,7 @@ struct XAssetList // sizeof=0x10
     int assetCount;
     XAsset *assets;
 };
-static_assert(sizeof(XAssetList) == 16);
-
-struct XFile // sizeof=0x2C
-{                                       // ...
-    uint32_t size;
-    uint32_t externalSize;          // ...
-    uint32_t blockSize[9];          // ...
-};
-static_assert(sizeof(XFile) == 44);
+static_assert(sizeof(XAssetList) == (sizeof(void *) == 8 ? 32 : 16));
 
 #include "xmodel_surface.h"
 
@@ -1257,6 +1327,7 @@ void DObjTransfer(const DObj_s *fromObj, DObj_s *toObj, double dtime);
 // xanim_load_obj
 XModelPieces *__cdecl XModelPiecesPrecache(const char *name, void *(__cdecl *Alloc)(int));
 XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int));
+void __cdecl XAnimResetLoadState();
 
 
 // KISAK HACK: These are for gfx_d3d/r_material.h

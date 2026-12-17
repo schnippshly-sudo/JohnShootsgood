@@ -24,12 +24,32 @@ void __cdecl R_DrawSunShadowMapCallback(const void *userData, GfxCmdBufContext c
 
     height = partition->viewport.height;
     width = partition->viewport.width;
-    verticalOffset = partition->viewport.y + (partition->partitionIndex * 1024);
+    const uint32_t shadowTileRes = gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width;
+    verticalOffset = partition->viewport.y + (partition->partitionIndex * shadowTileRes);
 
     rect.left = partition->viewport.x;
     rect.top = verticalOffset;
     rect.right = partition->viewport.x + width;
     rect.bottom = verticalOffset + height;
+
+    const GfxViewInfo *viewInfo = partition->info.viewInfo;
+    const uint32_t localClientNum = viewInfo ? viewInfo->localClientNum : 0;
+    static int nextShadowBackendTraceTime[GFX_MAX_CLIENT_VIEWS][2]{};
+    const bool traceShadowBackend = Dvar_GetBool("iw3_shadowDiagnostics")
+        && localClientNum < ARRAY_COUNT(nextShadowBackendTraceTime)
+        && partition->partitionIndex < ARRAY_COUNT(nextShadowBackendTraceTime[0])
+        && Sys_Milliseconds() >= nextShadowBackendTraceTime[localClientNum][partition->partitionIndex];
+    if (traceShadowBackend)
+    {
+        nextShadowBackendTraceTime[localClientNum][partition->partitionIndex] = Sys_Milliseconds() + 1000;
+        const GfxRenderTarget &target = gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN];
+        Com_Printf(CON_CHANNEL_GFX,
+            "Sun shadow backend: client=%d cascade=%u atlas=%ux%u rect=[%ld,%ld %ldx%ld] drawSurfs=%u\n",
+            viewInfo ? viewInfo->localClientNum : -1,
+            partition->partitionIndex, target.width, target.height,
+            rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
+            static_cast<unsigned>(partition->info.drawSurfCount));
+    }
 
     context.state->prim.device->SetRenderState(D3DRS_SCISSORTESTENABLE, 1);
     context.state->prim.device->SetScissorRect(&rect);
@@ -64,7 +84,9 @@ void R_DrawSunShadowMap(
         R_UpdateCodeConstant(&state, CONST_SRC_CODE_SHADOWMAP_POLYGON_OFFSET, x, 0.0f, 0.0f, 0.0f);
     }
 
-    R_SetViewportValues(&state, 0, partitionIndex * 1024, 1024, 1024);
+    const GfxRenderTarget &target = gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN];
+    const uint32_t shadowTileRes = target.width;
+    R_SetViewportValues(&state, 0, partitionIndex * shadowTileRes, shadowTileRes, shadowTileRes);
     R_DrawCall(
         R_DrawSunShadowMapCallback,
         &viewInfo->sunShadow.partition[partitionIndex],

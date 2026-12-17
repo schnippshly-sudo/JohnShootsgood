@@ -4,6 +4,7 @@
 
 #include <universal/q_shared.h>
 #include "server_mp.h"
+#include "checkpoint_probe_mp.h"
 #include <game_mp/iw3_campaign_coop.h>
 
 #include <qcommon/qcommon.h>
@@ -11,6 +12,7 @@
 #include <qcommon/cmd.h>
 #include <server/sv_game.h>
 #include <game_mp/g_main_mp.h>
+#include <game_mp/g_public_mp.h>
 #include <qcommon/files.h>
 #include <universal/com_files.h>
 #include <qcommon/threads.h>
@@ -181,9 +183,23 @@ namespace
         char forwardmove = 0;
         char rightmove = 0;
         uint8_t weapon = 0;
+        bool weaponSelectionPending = false;
     };
 
     BotUsercmdState s_botUsercmdStates[MAX_GENTITIES];
+    // Per-client campaign roles intentionally outlive SV_BotResetUsercmd and
+    // map_restart so the authored retry can reattach the same AI assignments.
+    int s_campaignPlayerBotRole[MAX_GENTITIES]{};
+    int s_campaignPlayerBotLeader[MAX_GENTITIES];
+    bool s_campaignPlayerInvincible[MAX_CLIENTS]{};
+    bool s_campaignBotCommandProcessing = false;
+
+    int CampaignPlayerBotRole(int clientNum)
+    {
+        if (clientNum < 0 || clientNum >= MAX_GENTITIES)
+            return 0;
+        return s_campaignPlayerBotRole[clientNum];
+    }
 
     bool BotUsercmdSlotIsBot(int clientNum)
     {
@@ -191,6 +207,29 @@ namespace
             && clientNum < MAX_GENTITIES && svs.clients
             && svs.clients[clientNum].bIsTestClient
             && svs.clients[clientNum].header.netchan.remoteAddress.type == NA_BOT;
+    }
+
+    bool CampaignPlayerBotModeCanControl(int clientNum)
+    {
+        return SV_IsCampaignPlayerBotModeSlotEnabled(clientNum)
+            && svs.clients[clientNum].header.state == CS_ACTIVE;
+    }
+
+    bool CampaignPlayerBotModeSlotEnabled(int clientNum)
+    {
+        const int role = CampaignPlayerBotRole(clientNum);
+        return clientNum >= 0 && clientNum < sv_maxclients->current.integer
+            && clientNum < MAX_GENTITIES && svs.clients && (role == 1 || role == 2)
+            && DB_IsIW3CampaignSession() && !I_stricmp(Dvar_GetString("mapname"), "bog_b")
+            && svs.clients[clientNum].header.state >= CS_CONNECTED
+            && (BotUsercmdSlotIsBot(clientNum)
+                || (!svs.clients[clientNum].bIsTestClient
+                    && svs.clients[clientNum].header.netchan.remoteAddress.type == NA_LOOPBACK));
+    }
+
+    bool BotUsercmdSlotCanReceive(int clientNum)
+    {
+        return BotUsercmdSlotIsBot(clientNum) || CampaignPlayerBotModeSlotEnabled(clientNum);
     }
 
     char ClampBotMove(int value)
@@ -204,9 +243,97 @@ namespace
 
 }
 
+bool __cdecl SV_IsCampaignPlayerBotModeEnabled(int clientNum)
+{
+    return CampaignPlayerBotModeCanControl(clientNum) && CampaignPlayerBotRole(clientNum) == 1;
+}
+
+bool __cdecl SV_IsCampaignPlayerBotModeSlotEnabled(int clientNum)
+{
+    return CampaignPlayerBotModeSlotEnabled(clientNum);
+}
+
+bool __cdecl SV_GetCampaignPendingWeaponSelection(int clientNum, int *weaponIndex)
+{
+    if (!CampaignPlayerBotModeSlotEnabled(clientNum) || !weaponIndex)
+        return false;
+    const BotUsercmdState &state = s_botUsercmdStates[clientNum];
+    *weaponIndex = state.weapon;
+    return state.weaponSelectionPending;
+}
+
+bool __cdecl SV_CanCampaignPlayerBotMove(int clientNum)
+{
+    if (!CampaignPlayerBotModeCanControl(clientNum) || CampaignPlayerBotRole(clientNum) != 1)
+        return false;
+    const playerState_s *ps = SV_GameClientNum(clientNum);
+    return ps && ps->pm_type == PM_NORMAL && !(ps->pm_flags & PMF_FROZEN);
+}
+
+bool __cdecl SV_CampaignBotCommandProcessing()
+{
+    return s_campaignBotCommandProcessing;
+}
+
+bool __cdecl SV_SetCampaignPlayerBotMode(int clientNum, bool enabled)
+{
+    return SV_SetCampaignPlayerBotRole(clientNum, enabled ? 1 : 0, -1);
+}
+
+bool __cdecl SV_SetCampaignPlayerBotRole(int clientNum, int role, int leaderClientNum)
+{
+    if (clientNum < 0 || clientNum >= sv_maxclients->current.integer || clientNum >= MAX_GENTITIES
+        || !svs.clients || !DB_IsIW3CampaignSession() || I_stricmp(Dvar_GetString("mapname"), "bog_b")
+        || svs.clients[clientNum].header.state != CS_ACTIVE
+        || role < 0 || role > 2
+        || (role == 2 && (leaderClientNum < 0 || leaderClientNum >= 4 || leaderClientNum == clientNum))
+        || (!BotUsercmdSlotIsBot(clientNum)
+            && (svs.clients[clientNum].bIsTestClient
+                || svs.clients[clientNum].header.netchan.remoteAddress.type != NA_LOOPBACK)))
+        return false;
+
+    s_campaignPlayerBotRole[clientNum] = role;
+    s_campaignPlayerBotLeader[clientNum] = role == 2 ? leaderClientNum : -1;
+    SV_BotClearUsercmd(clientNum);
+    s_botUsercmdStates[clientNum].controlled = role != 0;
+    Com_Printf(CON_CHANNEL_SERVER, "Campaign player Bot Mode role set: client=%d role=%d leader=%d identity=%s\n",
+        clientNum, role, s_campaignPlayerBotLeader[clientNum],
+        BotUsercmdSlotIsBot(clientNum) ? "bot" : "human");
+    return true;
+}
+
+bool __cdecl SV_SetCampaignPlayerInvincible(int clientNum, bool enabled)
+{
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS || clientNum >= sv_maxclients->current.integer
+        || !svs.clients || !DB_IsIW3CampaignSession()
+        || I_stricmp(Dvar_GetString("mapname"), "bog_b")
+        || svs.clients[clientNum].header.state != CS_ACTIVE)
+        return false;
+    s_campaignPlayerInvincible[clientNum] = enabled;
+    Com_Printf(CON_CHANNEL_SERVER, "Campaign participant invincibility set: client=%d enabled=%d (per-player diagnostic, War Pig only).\n",
+        clientNum, enabled ? 1 : 0);
+    return true;
+}
+
+bool __cdecl SV_IsCampaignPlayerInvincible(int clientNum)
+{
+    return clientNum >= 0 && clientNum < MAX_CLIENTS && s_campaignPlayerInvincible[clientNum];
+}
+
+int __cdecl SV_GetCampaignPlayerBotRole(int clientNum)
+{
+    return CampaignPlayerBotRole(clientNum);
+}
+
+int __cdecl SV_GetCampaignPlayerBotLeader(int clientNum)
+{
+    return clientNum >= 0 && clientNum < MAX_GENTITIES
+        && s_campaignPlayerBotRole[clientNum] == 2 ? s_campaignPlayerBotLeader[clientNum] : -1;
+}
+
 void __cdecl SV_BotSetUsercmdMovement(int clientNum, int forward, int right)
 {
-    if (!BotUsercmdSlotIsBot(clientNum))
+    if (!BotUsercmdSlotCanReceive(clientNum))
         return;
 
     BotUsercmdState &state = s_botUsercmdStates[clientNum];
@@ -217,7 +344,7 @@ void __cdecl SV_BotSetUsercmdMovement(int clientNum, int forward, int right)
 
 void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed)
 {
-    if (!BotUsercmdSlotIsBot(clientNum) || !button)
+    if (!BotUsercmdSlotCanReceive(clientNum) || !button)
         return;
 
     BotUsercmdState &state = s_botUsercmdStates[clientNum];
@@ -239,12 +366,19 @@ void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed)
 
 bool __cdecl SV_BotSetUsercmdWeapon(int clientNum, int weaponIndex)
 {
-    if (!BotUsercmdSlotIsBot(clientNum) || weaponIndex <= 0 || weaponIndex > 255)
+    if (!BotUsercmdSlotCanReceive(clientNum) || weaponIndex < 0 || weaponIndex > 255)
         return false;
 
     BotUsercmdState &state = s_botUsercmdStates[clientNum];
     state.controlled = true;
     state.weapon = static_cast<uint8_t>(weaponIndex);
+    state.weaponSelectionPending = true;
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign synthetic weapon selection queued: client=%d weapon=%d mode=%d state=%d.\n",
+            clientNum, weaponIndex, SV_IsCampaignPlayerBotModeEnabled(clientNum),
+            clientNum >= 0 && clientNum < sv_maxclients->current.integer && svs.clients
+                ? svs.clients[clientNum].header.state : CS_FREE);
     return true;
 }
 
@@ -252,9 +386,16 @@ void __cdecl SV_BotClearUsercmd(int clientNum)
 {
     if (clientNum < 0 || clientNum >= MAX_GENTITIES)
         return;
+    const bool preserveWeaponSelection = CampaignPlayerBotModeSlotEnabled(clientNum)
+        && s_botUsercmdStates[clientNum].weaponSelectionPending;
+    const uint8_t pendingWeapon = s_botUsercmdStates[clientNum].weapon;
     s_botUsercmdStates[clientNum] = {};
-    if (BotUsercmdSlotIsBot(clientNum))
-        s_botUsercmdStates[clientNum].controlled = true;
+    s_botUsercmdStates[clientNum].controlled = BotUsercmdSlotCanReceive(clientNum);
+    if (preserveWeaponSelection)
+    {
+        s_botUsercmdStates[clientNum].weapon = pendingWeapon;
+        s_botUsercmdStates[clientNum].weaponSelectionPending = true;
+    }
 }
 
 void __cdecl SV_BotResetUsercmd(int clientNum)
@@ -956,9 +1097,10 @@ void __cdecl SV_PacketEvent(netadr_t from, msg_t *msg)
                             if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
                                 && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
                             {
-                                static int lastCampaignPacketSampleTime = -1000;
+                                static int lastCampaignPacketSampleTime[MAX_CLIENTS] = {};
+                                int &lastSample = lastCampaignPacketSampleTime[client - svs.clients];
                                 const int now = Sys_Milliseconds();
-                                if (now - lastCampaignPacketSampleTime >= 1000)
+                                if (now - lastSample >= 1000)
                                 {
                                     Com_Printf(CON_CHANNEL_SERVER,
                                         "IW3 campaign server packet sample: client=%s state=%d serverId(client/server)=%d/%d msgAck=%d reliable(server/ack)=%d/%d netchan(in/out)=%d/%d gamestateMsg=%d lastPacket=%d serverTime=%d timeoutCount=%d\n",
@@ -968,7 +1110,7 @@ void __cdecl SV_PacketEvent(netadr_t from, msg_t *msg)
                                         client->header.netchan.outgoingSequence, client->gamestateMessageNum,
                                         client->lastPacketTime, svs.time, client->timeoutCount);
                                     Com_FlushLogFile(true);
-                                    lastCampaignPacketSampleTime = now;
+                                    lastSample = now;
                                 }
                             }
                         }
@@ -1031,20 +1173,22 @@ void __cdecl SV_CalcPings()
                     v1->ping = total / count;
                     if (v1->ping > 999)
                     {
-                        Com_DPrintf(CON_CHANNEL_SERVER, "Giving %s a 999 ping - >999 calculated ping:\n", v1->name);
+                        if (!DB_IsIW3CampaignSession())
+                            Com_DPrintf(CON_CHANNEL_SERVER, "Giving %s a 999 ping - >999 calculated ping:\n", v1->name);
                         v1->ping = 999;
                     }
                 }
                 else
                 {
-                    if (v1->header.netchan.remoteAddress.type)
+                    if (v1->header.netchan.remoteAddress.type && !DB_IsIW3CampaignSession())
                         Com_DPrintf(CON_CHANNEL_SERVER, "Giving %s a 999 ping - !count:\n", v1->name);
                     v1->ping = 999;
                 }
             }
             else
             {
-                Com_DPrintf(CON_CHANNEL_SERVER, "Giving %s a 999 ping - not a gentity\n", v1->name);
+                if (!DB_IsIW3CampaignSession())
+                    Com_DPrintf(CON_CHANNEL_SERVER, "Giving %s a 999 ping - not a gentity\n", v1->name);
                 v1->ping = 999;
             }
         }
@@ -1081,15 +1225,21 @@ void __cdecl SV_CheckTimeouts()
     {
         if (drop->lastPacketTime > svs.time)
             drop->lastPacketTime = svs.time;
-        if (!drop->bIsTestClient)
+        // Test clients do not receive ordinary network timeouts while active,
+        // but a disconnected test client still has to leave CS_ZOMBIE after
+        // sv_zombietime. Otherwise companion recreation leaks its server slot.
+        if (drop->header.state == CS_ZOMBIE)
         {
-            if (drop->header.state == CS_ZOMBIE && drop->lastPacketTime < zombiepoint)
+            if (drop->lastPacketTime < zombiepoint)
             {
                 Com_DPrintf(CON_CHANNEL_SERVER, "Going from CS_ZOMBIE to CS_FREE for client #%i\n", clientNum);
                 drop->header.state = CS_FREE;
                 drop->lastPacketTime = 0;
             }
-            else if (drop->header.state == CS_ACTIVE && drop->lastPacketTime < droppoint)
+        }
+        else if (!drop->bIsTestClient)
+        {
+            if (drop->header.state == CS_ACTIVE && drop->lastPacketTime < droppoint)
             {
                 if (++drop->timeoutCount > 5)
                     SV_DropClient(drop, "EXE_TIMEDOUT", 1);
@@ -1154,7 +1304,9 @@ void __cdecl SV_RunFrame()
     SV_ResetSkeletonCache();
 
     CL_FlushDebugServerData();
+    G_EnterRetainedIW3CampaignCompanions();
     G_RunFrame(svs.time);
+    SV_CheckpointProbeFrame();
     //Scr_ProfileUpdate();
     //Scr_ProfileBuiltinUpdate();
     //Profile_ResetCounters(1);
@@ -1254,14 +1406,54 @@ void __cdecl SV_BotUserMove(client_t *cl)
                 nullcmd.buttons = bot.buttons;
                 nullcmd.forwardmove = bot.forwardmove;
                 nullcmd.rightmove = bot.rightmove;
-                if (bot.weapon)
+                const playerState_s *ps = SV_GameClientNum(clientNum);
+                const bool weaponSelectionPermitted = ps && ps->pm_type == PM_NORMAL
+                    && !(ps->pm_flags & PMF_FROZEN) && !(ps->weapFlags & 0x80)
+                    && !cl->gentity->tagInfo;
+                // A local human participant remains the campaign client even
+                // when Bot Mode supplies gameplay commands. During startup or
+                // map retry its authored client selection can arrive before
+                // the matching server playerstate snapshot. Preserve that
+                // already-selected, still-owned weapon as a normal pending
+                // selection request; never synthesize a weapon when the
+                // client has selected none or the authored script disables it.
+                if (weaponSelectionPermitted && ps->weapon == 0
+                    && !bot.weaponSelectionPending && !cl->bIsTestClient
+                    && cl->lastUsercmd.weapon > 0
+                    && cl->lastUsercmd.weapon < BG_GetNumWeapons()
+                    && cl->lastUsercmd.weapon < 128
+                    && (ps->weapons[cl->lastUsercmd.weapon >> 5]
+                        & (1u << (cl->lastUsercmd.weapon & 31))) != 0)
+                {
+                    bot.weapon = cl->lastUsercmd.weapon;
+                    bot.weaponSelectionPending = true;
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "Campaign Bot Mode reconciled authored client weapon selection: client=%d weapon=%u pmType=%d flags=0x%08x owned=1.\n",
+                        clientNum, bot.weapon, ps->pm_type, ps->weapFlags);
+                }
+                if (bot.weaponSelectionPending && weaponSelectionPermitted)
+                {
                     nullcmd.weapon = bot.weapon;
+                    if (ps->weapon == bot.weapon)
+                        bot.weaponSelectionPending = false;
+                }
                 // GSC setplayerangles updates delta_angles against the last
                 // usercmd angles. Reusing that command preserves the scripted
                 // absolute view angle; resending ps.viewangles double-applies
                 // the delta and makes the bot aim away from its target.
                 for (int axis = 0; axis < 3; ++axis)
                     nullcmd.angles[axis] = cl->lastUsercmd.angles[axis];
+
+                // Authored linked/frozen/cinematic states own the player.
+                // Keep the controller attached, but submit neutral movement
+                // until normal player movement is available again.
+                if (CampaignPlayerBotModeCanControl(clientNum)
+                    && (v1->pm_type != PM_NORMAL || (v1->pm_flags & PMF_FROZEN)))
+                {
+                    nullcmd.buttons = 0;
+                    nullcmd.forwardmove = 0;
+                    nullcmd.rightmove = 0;
+                }
 
                 const dvar_s *debugDvar = Dvar_FindVar("iw3_campaign_bot_warfare_debug");
                 static int nextCampaignBotCommandDiagnosticTime[MAX_GENTITIES]{};
@@ -1271,9 +1463,10 @@ void __cdecl SV_BotUserMove(client_t *cl)
                 {
                     nextCampaignBotCommandDiagnosticTime[clientNum] = svs.time + 1000;
                     Com_Printf(CON_CHANNEL_SERVER,
-                        "IW3 campaign bot usercmd: client=%d buttons=0x%08x ads=%d attack=%d weapon=%u\n",
-                        clientNum, nullcmd.buttons, (nullcmd.buttons & BUTTON_ADS) != 0,
-                        (nullcmd.buttons & BUTTON_ATTACK) != 0, nullcmd.weapon);
+                        "IW3 campaign bot usercmd: client=%d fwd=%d side=%d buttons=0x%08x ads=%d attack=%d weapon=%u pendingSelection=%d pendingWeapon=%u\n",
+                        clientNum, nullcmd.forwardmove, nullcmd.rightmove, nullcmd.buttons, (nullcmd.buttons & BUTTON_ADS) != 0,
+                        (nullcmd.buttons & BUTTON_ATTACK) != 0, nullcmd.weapon,
+                        bot.weaponSelectionPending, bot.weapon);
                 }
 
             }
@@ -1309,8 +1502,10 @@ void __cdecl SV_BotUserMove(client_t *cl)
                     nullcmd.angles[2] = (int)(crandom() * 360.0);
             }
         }
-        cl->header.deltaMessage = cl->header.netchan.outgoingSequence - 1;
+        const int clientNum = static_cast<int>(cl - svs.clients);
+        s_campaignBotCommandProcessing = CampaignPlayerBotModeCanControl(clientNum);
         SV_ClientThink(cl, &nullcmd);
+        s_campaignBotCommandProcessing = false;
     }
 }
 
@@ -1327,10 +1522,10 @@ void __cdecl SV_UpdateBots()
     {
         // A dropped test client retains NA_BOT while in CS_ZOMBIE. Do not
         // feed it another simulated command after its game entity disconnects.
-        if (clients->header.state == CS_ACTIVE && clients->bIsTestClient)
+        if (clients->header.state == CS_ACTIVE
+            && (BotUsercmdSlotIsBot(i) || CampaignPlayerBotModeCanControl(i)))
         {
-            if (clients->header.netchan.remoteAddress.type == NA_BOT)
-                SV_BotUserMove(clients);
+            SV_BotUserMove(clients);
         }
         ++i;
         ++clients;
@@ -1383,7 +1578,7 @@ void __cdecl SV_SetSystemInfoConfig()
             (unsigned)strlen(dest), Info_ValueForKey(dest, "sv_serverid"));
         Com_FlushLogFile(true);
     }
-    if (!fs_gameDirVar->current.integer)
+    if (!fs_gameDirVar->current.string[0])
     {
         if (strlen(dest) + strlen("\\fs_game\\\\") <= 0x400)
             I_strncat(dest, 1024, "\\fs_game\\\\");

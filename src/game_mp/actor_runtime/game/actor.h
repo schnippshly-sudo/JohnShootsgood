@@ -161,7 +161,7 @@ enum ai_substate_t : __int32
     STATE_GRENADE_THROWBACK      = 0x132,
 };
 
-enum ai_state_transition_t : __int32
+enum ai_state_transition_t : uint32_t
 {                                       // XREF: ai_transition_cmd_t/r
                                         // Actor_SimplifyStateTransitions/r ...
     AIS_TRANSITION_CANONICAL = 0xFFFFFFFF,
@@ -398,7 +398,9 @@ struct actor_s // sizeof=0x2780
     int bActivateCrosshair;
     bool ignoreTriggers;
     bool pushable;
-    // padding byte
+    // The script-visible IW4 goodShootPos field supports undefined independently
+    // of CoD4 SP's native goodShootPosValid orientation flag.
+    bool goodShootPosScriptDefined;
     // padding byte
     int inuse;
     ai_badplace_t aiBadPlace;
@@ -440,6 +442,10 @@ struct ai_funcs_t // sizeof=0x1C
 
 constexpr float actorMins[3] = { -15.0, -15.0, 0.0 };
 constexpr float actorMaxs[3] = { 15.0, 15.0, 48.0 };
+// Retail WaW SP initializes actor entities with a 15x15x72 capsule. The
+// shared IW3 campaign profile retains its original 15x15x48 bounds.
+constexpr float t4ActorMins[3] = { -15.0, -15.0, 0.0 };
+constexpr float t4ActorMaxs[3] = { 15.0, 15.0, 72.0 };
 
 constexpr float meleeAttackOffsets[4][2] = { { 1.0, 0.0 }, { 0.0, 1.0 }, { -1.0, 0.0 }, { 0.0, -1.0 } };
 //constexpr float ACTOR_EYE_OFFSET = 64.0f; // in actor_mp.h

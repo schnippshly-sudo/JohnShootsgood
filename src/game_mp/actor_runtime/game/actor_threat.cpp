@@ -7,6 +7,7 @@
 #include <game/bullet.h>
 #include <game/game_public.h>
 #include <game_mp/iw3_campaign_coop.h>
+#include <database/db_t4_oat_adapter.h>
 #include "actor_pain.h"
 #include "g_debug.h"
 
@@ -18,6 +19,34 @@ bool __fastcall Actor_IsSuppressed(actor_s *self)
 {
     iassert(self);
     return self->suppressionStartTime > 0;
+}
+
+bool __fastcall Actor_IsMoveSuppressed(actor_s *self)
+{
+    iassert(self);
+    const IW3SuppressionLine *lines = T4Actor_GetScriptExtension(self)->suppressionLines;
+    for (int i = 0; i < 4; ++i)
+    {
+        if (lines[i].time && lines[i].movementOnly)
+            return true;
+    }
+    return false;
+}
+
+bool __fastcall Actor_IsSuppressionWaiting(actor_s *self)
+{
+    iassert(self);
+    if (self->ignoreSuppression)
+        return false;
+
+    const IW3SuppressionLine *lines = T4Actor_GetScriptExtension(self)->suppressionLines;
+    for (int i = 0; i < 4; ++i)
+    {
+        const IW3SuppressionLine &line = lines[i];
+        if (line.time && !line.movementOnly && level.time - line.time < self->suppressionWait)
+            return true;
+    }
+    return false;
 }
 
 static const float AI_THREAT_DISTANCE_RATE = (float)(1.0 / (float)(2500.0 * 2500.0)) * 5000.0;
@@ -58,8 +87,47 @@ bool __fastcall Actor_CheckIgnore(sentient_s *self, sentient_s *enemy)
         __debugbreak();
     if ( !enemy && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_threat.cpp", 136, 0, "%s", "enemy") )
         __debugbreak();
+    int selfGroup = self ? self->iThreatBiasGroupIndex : 0;
+    int enemyGroup = enemy ? enemy->iThreatBiasGroupIndex : 0;
+    const bool invalidSelfGroup = selfGroup < 0 || selfGroup >= g_threatBias.threatGroupCount;
+    const bool invalidEnemyGroup = enemyGroup < 0 || enemyGroup >= g_threatBias.threatGroupCount;
+    if (invalidEnemyGroup || invalidSelfGroup)
+    {
+        static int lastLoggedGroup[MAX_SENTIENTS]{};
+        const int sentientIndex = enemy ? static_cast<int>(enemy - level.sentients) : -1;
+        if (sentientIndex >= 0 && sentientIndex < MAX_SENTIENTS
+            && lastLoggedGroup[sentientIndex] != enemy->iThreatBiasGroupIndex)
+        {
+            lastLoggedGroup[sentientIndex] = enemy->iThreatBiasGroupIndex;
+            const auto entAddress = reinterpret_cast<uintptr_t>(enemy->ent);
+            const auto firstEntity = reinterpret_cast<uintptr_t>(&g_entities[0]);
+            const auto endEntity = reinterpret_cast<uintptr_t>(&g_entities[MAX_GENTITIES]);
+            const bool entityPointerValid = entAddress >= firstEntity && entAddress < endEntity;
+            const int entityNum = entityPointerValid ? enemy->ent->s.number : -1;
+            const char *className = entityPointerValid && enemy->ent->classname
+                ? SL_ConvertToString(enemy->ent->classname) : "<none>";
+            Com_PrintError(CON_CHANNEL_AI,
+                "Threat-bias sentient invalid group: sentient=%d entity=%d class='%s' inuse=%d team=%d group=%d count=%d checkerGroup=%d.\n",
+                sentientIndex, entityNum, className, enemy->inuse, enemy->eTeam,
+                enemy->iThreatBiasGroupIndex, g_threatBias.threatGroupCount,
+                self ? self->iThreatBiasGroupIndex : -1);
+        }
+        // An unassigned campaign actor belongs to the unnamed/default group.
+        // Early map startup can query a sentient before its script assigns a
+        // named group; keep that transient state on group zero rather than
+        // passing a corrupt index into Actor_GetThreatBias and breaking the
+        // actor simulation. Preserve the diagnostic above for the source
+        // overwrite investigation.
+        if (DB_IsIW3CampaignSession())
+        {
+            if (invalidSelfGroup)
+                selfGroup = 0;
+            if (invalidEnemyGroup)
+                enemyGroup = 0;
+        }
+    }
     return enemy->bIgnoreMe
-            || Actor_GetThreatBias(enemy->iThreatBiasGroupIndex, self->iThreatBiasGroupIndex) == 0x80000000;
+            || Actor_GetThreatBias(enemyGroup, selfGroup) == 0x80000000;
 }
 
 void __cdecl Actor_InitThreatBiasGroups()
@@ -209,7 +277,9 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
     int iTeamFlags; // [esp+88h] [ebp-10h]
     sentient_info_t *pInfo; // [esp+8Ch] [ebp-Ch]
     int threat; // [esp+94h] [ebp-4h]
-    const bool allowCampaignActorEnemies = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    const bool allowCampaignActorEnemies = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || DB_IsIW4CampaignSession()
+        || (DB_IsT4CoopSession() && self && self->species == AI_SPECIES_HUMAN);
 
     PROF_SCOPED("Actor_UpdateThreat");
 
@@ -328,11 +398,10 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
             // The MP actor port inherited a multiplayer filter that rejects
             // every actor entity as a threat. That is appropriate for the
             // original MP actor modes, where actor targets are not used, but
-            // prevents CoD4 campaign Marines and Arabs from fighting each
-            // other. Campaign threat iteration has already restricted this
-            // list to Sentient_EnemyTeam; retain the same-owner safety check
-            // and admit hostile campaign actors through the normal SP threat
-            // scoring path.
+            // prevents campaign soldiers from fighting opposing actors.
+            // Campaign threat iteration has already restricted this list to
+            // Sentient_EnemyTeam; retain the same-owner safety check and admit
+            // hostile CoD4/IW4 campaign and T4 human actors through normal threat scoring.
             if ( sameScriptOwnerActor || (enemy->ent->actor && !allowCampaignActorEnemies) )
             {
                 DebugThreatStringSimple(self, enemy->ent,
@@ -352,7 +421,6 @@ void __fastcall Actor_UpdateThreat(actor_s *self)
             v8 = pInfo->VisCache.iLastVisTime && level.time - pInfo->VisCache.iLastVisTime < 10000;
             v7 = pInfo->iLastAttackMeTime && level.time - pInfo->iLastAttackMeTime < 10000;
             v6 = (v8 || v7) && pInfo->attackTime <= level.time;
-            self->hasThreateningEnemy = v6;
             if ( !v6 && goodEnemyOnly )
             {
                 DebugThreatStringSimple(self, enemy->ent, (char *)"goodOnly", colorRed);
@@ -401,6 +469,7 @@ LABEL_77:
         else
         {
             pScariestEnemy = scriptTargetEnt;
+            goodEnemyOnly = false;
             v4 = va("scripted enemy (%0.3f)", self->sentient->entityTargetThreat);
             DebugThreatStringSimple(self, scriptTargetEnt, v4, colorGreen);
         }
@@ -409,6 +478,7 @@ LABEL_77:
     {
         DebugThreatStringSimple(self, pScariestEnemy, (char *)"enemy", colorGreen);
     }
+    self->hasThreateningEnemy = goodEnemyOnly;
     Sentient_SetEnemy(self->sentient, pScariestEnemy, 1);
     if (traceCampaignThreat)
         Com_Printf(CON_CHANNEL_AI,

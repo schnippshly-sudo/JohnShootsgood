@@ -12,6 +12,10 @@
 #include <universal/com_files.h>
 #include <win32/win_local.h>
 #include <tlhelp32.h>
+#include <algorithm>
+#include <cstddef>
+#include <limits>
+#include <vector>
 
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
@@ -26,11 +30,11 @@
 static int g_info_usage;
 static const dvar_t *xanim_info_integrity_verbose;
 static const dvar_t *xanim_freehead_watch;
-static XAnimInfo g_xAnimInfo[0x1000];
+static XAnimInfo g_xAnimInfo[XANIM_INFO_CAPACITY];
 
 struct XAnimFreeHeadWriteEvent
 {
-    uint32_t instruction;
+    uintptr_t instruction;
     uint32_t threadId;
     uint16_t before;
     uint16_t after;
@@ -52,7 +56,11 @@ static LONG CALLBACK XAnimFreeHeadWriteExceptionHandler(PEXCEPTION_POINTERS exce
     const uint16_t before = static_cast<uint16_t>(InterlockedExchange(&g_xAnimFreeHeadLastValue, after));
     const LONG slot = InterlockedIncrement(&g_xAnimFreeHeadWriteEventCount) - 1;
     XAnimFreeHeadWriteEvent &event = g_xAnimFreeHeadWriteEvents[static_cast<unsigned>(slot) % ARRAYSIZE(g_xAnimFreeHeadWriteEvents)];
+#if defined(_M_X64)
+    event.instruction = exception->ContextRecord->Rip;
+#else
     event.instruction = exception->ContextRecord->Eip;
+#endif
     event.threadId = GetCurrentThreadId();
     event.before = before;
     event.after = after;
@@ -86,7 +94,7 @@ static DWORD WINAPI XAnimArmFreeHeadWatchThread(void *argument)
                 request->error = GetLastError();
             else
             {
-                context.Dr0 = reinterpret_cast<DWORD>(&g_xAnimInfo[0].next);
+                context.Dr0 = reinterpret_cast<uintptr_t>(&g_xAnimInfo[0].next);
                 context.Dr7 &= ~((0xFu << 16) | 1u);
                 context.Dr7 |= 1u | (1u << 16) | (1u << 18); // local write watch, 2-byte field
                 if (!SetThreadContext(target, &context))
@@ -151,7 +159,7 @@ static void XAnimDumpFreeHeadWatch()
 
 static bool XAnimValidateInfoIndex(const char *operation, const XAnimTree_s *tree, uint32_t infoIndex, uint32_t parentInfoIndex)
 {
-    if (infoIndex && infoIndex < 4096)
+    if (infoIndex && infoIndex < XANIM_INFO_CAPACITY)
         return true;
 
     if (xanim_info_integrity_verbose && xanim_info_integrity_verbose->current.enabled)
@@ -172,7 +180,7 @@ static bool XAnimValidateInfoIndex(const char *operation, const XAnimTree_s *tre
 
 static bool XAnimValidatePoolLink(const char *operation, const XAnimTree_s *tree, uint32_t linkIndex, uint32_t infoIndex)
 {
-    if (linkIndex < 4096)
+    if (linkIndex < XANIM_INFO_CAPACITY)
         return true;
 
     if (xanim_info_integrity_verbose && xanim_info_integrity_verbose->current.enabled)
@@ -193,11 +201,19 @@ static bool XAnimValidatePoolLink(const char *operation, const XAnimTree_s *tree
 static int g_info_high_usage;
 int g_notifyListSize;
 
+// IW3 sized this list for 128 callbacks from one DObj update. IW4 campaign
+// trees can legitimately emit more than that in a single update. Keep the
+// same per-DObj lifetime and ordering while growing storage safely.
+static constexpr int kMaxXAnimClientNotifiesPerUpdate = 0x10000;
+static std::vector<XAnimNotify_s> g_notifyList;
+static XAnimNotify_s g_emptyNotifyListEntry{};
+static bool g_notifyListSorted;
+
 static uint32_t g_endNotetrackName;
 
 static bool g_anim_developer;
 
-static XAnimNotify_s g_notifyList[0x80];
+ 
 static bool XAnimRejectUnavailableT4Part(const XAnimParts *parts)
 {
 #ifdef KISAK_MP
@@ -226,7 +242,7 @@ int __cdecl XAnimGetTreeMemUsage()
 void __cdecl TRACK_xanim()
 {
     //track_static_alloc_internal(g_xAnimInfo, 0x40000, "g_xAnimInfo", 11);
-    //track_static_alloc_internal(g_notifyList, 1536, "g_notifyList", 11);
+    // Client-notify storage grows with the number of events emitted by one DObj update.
 }
 
 int __cdecl XAnimGetTreeMaxMemUsage()
@@ -254,10 +270,10 @@ void __cdecl XAnimInit()
         DVAR_NOFLAG,
         "Capture thread instruction pointers when the XAnim free-list head is written");
 
-    for (i = 0; i < 4096; ++i)
+    for (i = 0; i < XANIM_INFO_CAPACITY; ++i)
     {
-        g_xAnimInfo[i].prev = (i + 4095) % 4096;
-        g_xAnimInfo[i].next = (i + 1) % 4096;
+        g_xAnimInfo[i].prev = (i + (XANIM_INFO_CAPACITY - 1)) % XANIM_INFO_CAPACITY;
+        g_xAnimInfo[i].next = (i + 1) % XANIM_INFO_CAPACITY;
     }
     g_xAnimInfo[0].state.currentAnimTime = 0.0;
     g_xAnimInfo[0].state.oldTime = 0.0;
@@ -291,6 +307,13 @@ XAnimParts* __cdecl XAnimFindData_LoadObj(const char* name)
 
 XAnimParts* __cdecl XAnimFindData_FastFile(const char* name)
 {
+#ifdef KISAK_MP
+    if (DB_IsIW4CampaignSession())
+    {
+        std::string error;
+        return DB_IW4OatAcquireXAnim(name, error);
+    }
+#endif
     return DB_FindXAssetHeader(ASSET_TYPE_XANIMPARTS, name).parts;
 }
 
@@ -322,6 +345,21 @@ static void XAnimCreateWithParts(XAnim_s *anims, uint32_t animIndex, const char 
 void __cdecl XAnimCreate(XAnim_s* anims, uint32_t animIndex, const char* name)
 {
     XAnimParts* parts; // [esp+30h] [ebp-4h]
+
+#ifdef KISAK_MP
+    if (IsFastFileLoad() && DB_IsIW4CampaignSession())
+    {
+        std::string error;
+        parts = DB_IW4OatAcquireXAnim(name, error);
+        if (!parts)
+        {
+            Com_Error(ERR_DROP, "%s", error.empty() ? va("Cannot find IW4 xanim %s", name) : error.c_str());
+            return;
+        }
+        XAnimCreateWithParts(anims, animIndex, name, parts);
+        return;
+    }
+#endif
 
     if (IsFastFileLoad())
         parts = XAnimFindData_FastFile(name);
@@ -361,7 +399,7 @@ XAnimParts *__cdecl XAnimClone(XAnimParts *fromParts, void *(__cdecl *Alloc)(int
     __int16 notifyInfoIndex; // [esp+18h] [ebp-8h]
     uint16_t *boneNames; // [esp+1Ch] [ebp-4h]
 
-    toParts = (XAnimParts*)Alloc(88);
+    toParts = static_cast<XAnimParts *>(Alloc(sizeof(XAnimParts)));
     qmemcpy(toParts, fromParts, sizeof(XAnimParts));
     boneNames = toParts->names;
     size = toParts->boneCount[9];
@@ -435,7 +473,15 @@ void __cdecl XAnimBlend(
     XAnimEntry* anim; // [esp+2Ch] [ebp-8h]
     uint32_t i; // [esp+30h] [ebp-4h]
 
+    if (!anims || !name
+        || !XAnimBlendLayoutIsValid(anims->size, animIndex, children, num, flags))
+    {
+        Com_Error(ERR_DROP, "Invalid XAnim blend range");
+        return;
+    }
     iassert(num > 0);
+    iassert(animIndex < anims->size);
+    iassert(children <= anims->size && num <= anims->size - children);
     anim = &anims->entries[animIndex];
     anim->numAnims = num;
     iassert(num == anim->numAnims);
@@ -450,10 +496,16 @@ void __cdecl XAnimBlend(
     }
     if (IsNodeAdditive(anim))
     {
-        for (parentIndex = anims->entries[animIndex].parent; parentIndex; parentIndex = anims->entries[parentIndex].parent)
+        for (parentIndex = anims->entries[animIndex].parent; parentIndex; )
         {
+            if (static_cast<uint32_t>(parentIndex) >= anims->size)
+            {
+                Com_Error(ERR_DROP, "Invalid XAnim parent index");
+                return;
+            }
             if (IsNodeAdditive(&anims->entries[parentIndex]))
                 Com_Error(ERR_DROP, "Do not nest additives");
+            parentIndex = anims->entries[parentIndex].parent;
         }
     }
     if (anims->debugAnimNames)
@@ -490,12 +542,26 @@ XAnim_s* __cdecl XAnimCreateAnims(const char* debugName, uint32_t size, void* (_
     const char* v6; // [esp+Ch] [ebp-20h]
     char* newDebugName; // [esp+20h] [ebp-Ch]
     XAnim_s* anims; // [esp+28h] [ebp-4h]
+    int allocationSize;
 
     iassert(debugName);
     iassert(Alloc);
+    if (!debugName || !Alloc || !XAnimTryGetAllocationSize(size, &allocationSize))
+    {
+        Com_Error(ERR_DROP, "cannot allocate an invalid XAnim table");
+        return nullptr;
+    }
 
-    anims = (XAnim_s*)Alloc(8 * size + 12);
+    anims = (XAnim_s*)Alloc(allocationSize);
+    if (!anims || reinterpret_cast<uintptr_t>(anims) % alignof(XAnim_s) != 0)
+    {
+        Com_Error(ERR_DROP, "XAnim allocator returned invalid storage");
+        return nullptr;
+    }
+
+    anims->debugName = nullptr;
     anims->size = size;
+    anims->debugAnimNames = nullptr;
 
     if (g_anim_developer)
     {
@@ -508,7 +574,16 @@ XAnim_s* __cdecl XAnimCreateAnims(const char* debugName, uint32_t size, void* (_
             *v5++ = *v6++;
         } while (v4);
         anims->debugName = newDebugName;
-        anims->debugAnimNames = (const char**)Hunk_AllocDebugMem(4 * size, "XAnimCreateAnims");
+        const uint64_t debugNameBytes =
+            static_cast<uint64_t>(size) * sizeof(*anims->debugAnimNames);
+        if (debugNameBytes > UINT32_MAX)
+        {
+            Com_Error(ERR_DROP, "XAnim debug-name table is too large");
+            return nullptr;
+        }
+        anims->debugAnimNames = (const char**)Hunk_AllocDebugMem(
+            static_cast<uint32_t>(debugNameBytes),
+            "XAnimCreateAnims");
     }
 
     if (Hunk_DataOnHunk((unsigned char*)anims))
@@ -658,7 +733,7 @@ void __cdecl XAnimInitModelMap(XModel* const* models, uint32_t numModels, XModel
         boneNames = model->boneNames;
         boneCount = model->numBones;
 
-        iassert(boneCount < DOBJ_MAX_PARTS);
+        iassert(boneCount <= DOBJ_MAX_MODEL_PARTS);
 
         for (localBoneIndex = 0; localBoneIndex < boneCount; ++localBoneIndex)
         {
@@ -725,13 +800,15 @@ void __cdecl XAnimResetAnimMapLeaf(const XModelNameMap* modelMap, uint32_t infoI
     const char* animToModel2; // [esp+4h] [ebp-8h]
     uint32_t animToModel; // [esp+8h] [ebp-4h]
 
-    iassert((infoIndex && (infoIndex < 4096)));
+    iassert((infoIndex && (infoIndex < XANIM_INFO_CAPACITY)));
     iassert(g_xAnimInfo[infoIndex].inuse);
     animToModel = g_xAnimInfo[infoIndex].animToModel;
     iassert(animToModel);
     animToModel2 = SL_ConvertToString(animToModel);
     g_xAnimInfo[infoIndex].animToModel = XAnimGetAnimMap(g_xAnimInfo[infoIndex].parts, modelMap);
-    SL_RemoveRefToStringOfSize(animToModel, (unsigned __int8)animToModel2[16] + 17);
+    constexpr uint32_t kAnimMapHeaderBytes = DOBJ_MAX_PART_BITS * sizeof(uint32_t) + 1;
+    SL_RemoveRefToStringOfSize(animToModel,
+        static_cast<unsigned __int8>(animToModel2[DOBJ_MAX_PART_BITS * sizeof(uint32_t)]) + kAnimMapHeaderBytes);
 }
 
 uint32_t __cdecl XAnimGetAnimMap(const XAnimParts* parts, const XModelNameMap* modelMap)
@@ -746,9 +823,22 @@ uint32_t __cdecl XAnimGetAnimMap(const XAnimParts* parts, const XModelNameMap* m
 
     if (!parts)
         MyAssertHandler(".\\xanim\\xanim.cpp", 575, 0, "%s", "parts");
-    memset(&animToModel, 0, 16);
+    memset(&animToModel, 0, DOBJ_MAX_PART_BITS * sizeof(uint32_t));
     boneCount = parts->boneCount[9];
     partNames = parts->names;
+    if (boneCount > sizeof(animToModel.boneIndex))
+    {
+        Com_Error(ERR_DROP,
+            "XAnimGetAnimMap: animation '%s' has %u tracks; the shared map supports %zu",
+            parts->name ? parts->name : "<unnamed>", boneCount, sizeof(animToModel.boneIndex));
+        return 0;
+    }
+    if (boneCount && !partNames)
+    {
+        Com_Error(ERR_DROP, "XAnimGetAnimMap: animation '%s' has no track names",
+            parts->name ? parts->name : "<unnamed>");
+        return 0;
+    }
     for (partIndex = 0; partIndex < boneCount; ++partIndex)
     {
         partName = partNames[partIndex];
@@ -756,7 +846,7 @@ uint32_t __cdecl XAnimGetAnimMap(const XAnimParts* parts, const XModelNameMap* m
         {
             if (!modelMap[hash].name)
             {
-                animToModel.boneIndex[partIndex] = 127;
+                animToModel.boneIndex[partIndex] = XANIM_UNMAPPED_BONE;
                 goto LABEL_4;
             }
             if (partName == modelMap[hash].name)
@@ -772,7 +862,8 @@ uint32_t __cdecl XAnimGetAnimMap(const XAnimParts* parts, const XModelNameMap* m
     animToModel.boneCount = boneCount;
     if ((unsigned __int8)boneCount != boneCount)
         MyAssertHandler(".\\xanim\\xanim.cpp", 606, 0, "%s", "animToModel.boneCount == boneCount");
-    return SL_GetStringOfSize((char*)&animToModel, 0, boneCount + 17, MT_TYPE_MODEL_PART_MAP);
+    constexpr uint32_t kAnimMapHeaderBytes = DOBJ_MAX_PART_BITS * sizeof(uint32_t) + 1;
+    return SL_GetStringOfSize((char*)&animToModel, 0, boneCount + kAnimMapHeaderBytes, MT_TYPE_MODEL_PART_MAP);
 }
 
 double __cdecl XAnimGetLength(const XAnim_s* anims, uint32_t animIndex)
@@ -817,8 +908,8 @@ double __cdecl XAnimGetTime(const XAnimTree_s* tree, uint32_t animIndex)
             animIndex,
             tree->anims->size);
     infoIndex = XAnimGetInfoIndex(tree, animIndex);
-    if (infoIndex >= 0x1000)
-        MyAssertHandler(".\\xanim\\xanim.cpp", 2486, 0, "%s\n\t(infoIndex) = %i", "(infoIndex < 4096)", infoIndex);
+    if (infoIndex >= XANIM_INFO_CAPACITY)
+        MyAssertHandler(".\\xanim\\xanim.cpp", 2486, 0, "%s\n\t(infoIndex) = %i", "(infoIndex < XANIM_INFO_CAPACITY)", infoIndex);
     if (infoIndex)
         return g_xAnimInfo[infoIndex].state.currentAnimTime;
     else
@@ -843,13 +934,13 @@ uint32_t __cdecl XAnimGetInfoIndex_r(const XAnimTree_s* tree, uint32_t animIndex
     uint32_t resultInfoIndex; // [esp+Ch] [ebp-4h]
     uint32_t infoIndexa; // [esp+20h] [ebp+10h]
 
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             2433,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     info = &g_xAnimInfo[infoIndex];
     if (!info->inuse)
@@ -888,8 +979,8 @@ double __cdecl XAnimGetWeight(const XAnimTree_s* tree, uint32_t animIndex)
             animIndex,
             tree->anims->size);
     infoIndex = XAnimGetInfoIndex(tree, animIndex);
-    if (infoIndex >= 0x1000)
-        MyAssertHandler(".\\xanim\\xanim.cpp", 2505, 0, "%s\n\t(infoIndex) = %i", "(infoIndex < 4096)", infoIndex);
+    if (infoIndex >= XANIM_INFO_CAPACITY)
+        MyAssertHandler(".\\xanim\\xanim.cpp", 2505, 0, "%s\n\t(infoIndex) = %i", "(infoIndex < XANIM_INFO_CAPACITY)", infoIndex);
     if (infoIndex)
         return g_xAnimInfo[infoIndex].state.weight;
     else
@@ -916,13 +1007,13 @@ bool __cdecl XAnimHasFinished(const XAnimTree_s* tree, uint32_t animIndex)
     infoIndex = XAnimGetInfoIndex(tree, animIndex);
     if (!infoIndex)
         return 1;
-    if (infoIndex >= 0x1000)
+    if (infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             2528,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     state = &g_xAnimInfo[infoIndex].state;
     return state->oldTime > (double)state->currentAnimTime
@@ -974,10 +1065,8 @@ char* __cdecl XAnimGetAnimDebugName(const XAnim_s* anims, uint32_t animIndex)
     const char* debugName; // [esp+18h] [ebp-Ch]
     const XAnimEntry* anim; // [esp+1Ch] [ebp-8h]
 
-    if (!anims)
-        MyAssertHandler(".\\xanim\\xanim.cpp", 2602, 0, "%s", "anims");
-    if (animIndex >= anims->size)
-        MyAssertHandler(".\\xanim\\xanim.cpp", 2603, 0, "animIndex < anims->size\n\t%i, %i", animIndex, anims->size);
+    if (!anims || animIndex >= anims->size)
+        return va("<invalid animation %u>", animIndex);
     anim = &anims->entries[animIndex];
     if (anims->debugAnimNames)
     {
@@ -1062,13 +1151,13 @@ void __cdecl XAnimUpdateOldTime(
         MyAssertHandler(".\\xanim\\xanim.cpp", 1668, 0, "%s", "tree->anims");
     if (dtime < 0.0)
         MyAssertHandler(".\\xanim\\xanim.cpp", 1669, 0, "%s\n\t(dtime) = %g", "(dtime >= 0)", dtime);
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             1671,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     info = &g_xAnimInfo[infoIndex];
     if (!info->inuse)
@@ -1134,13 +1223,13 @@ uint32_t __cdecl XAnimInitTime(XAnimTree_s* tree, uint32_t infoIndex, float goal
 {
     uint32_t toInfoIndex; // [esp+10h] [ebp-4h]
 
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             1632,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     if (g_xAnimInfo[infoIndex].state.currentAnimTime == 0.0 && !g_xAnimInfo[infoIndex].state.cycleCount)
         return infoIndex;
@@ -1172,13 +1261,13 @@ void __cdecl XAnimResetTimeInternal(uint32_t infoIndex)
 {
     XAnimState* state; // [esp+0h] [ebp-8h]
 
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             1570,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     state = &g_xAnimInfo[infoIndex].state;
     state->currentAnimTime = 0.0;
@@ -1196,13 +1285,13 @@ uint32_t __cdecl XAnimCloneInitTime(XAnimTree_s* tree, uint32_t infoIndex, uint3
     uint32_t animToModel; // [esp+Ch] [ebp-8h]
     uint32_t childInfoIndex; // [esp+10h] [ebp-4h]
 
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             1603,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     fromInfo = &g_xAnimInfo[infoIndex];
     animToModel = fromInfo->animToModel;
@@ -1249,7 +1338,9 @@ void __cdecl DObjUpdateClientInfo(DObj_s* obj, float dtime, bool notify)
     iassert(dtime >= 0);
     iassert(Sys_IsMainThread());
 
+    g_notifyList.clear();
     g_notifyListSize = 0;
+    g_notifyListSorted = false;
     tree = obj->tree;
 
     if (tree && tree->children)
@@ -1278,13 +1369,13 @@ void __cdecl XAnimUpdateTimeAndNotetrack(const DObj_s* obj, uint32_t infoIndex, 
         MyAssertHandler(".\\xanim\\xanim.cpp", 1363, 0, "%s", "tree");
     if (dtime < 0.0)
         MyAssertHandler(".\\xanim\\xanim.cpp", 1365, 0, "%s\n\t(dtime) = %g", "(dtime >= 0)", dtime);
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             1366,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     info = &g_xAnimInfo[infoIndex];
     if (!info->inuse)
@@ -1373,7 +1464,7 @@ void __cdecl XAnimFreeInfo(XAnimTree_s* tree, uint32_t infoIndex)
 
     iassert(!tree->calcRefCount);
     iassert(tree);
-    iassert(infoIndex && (infoIndex < 4096));
+    iassert(infoIndex && (infoIndex < XANIM_INFO_CAPACITY));
 
     info = &g_xAnimInfo[infoIndex];
 
@@ -1386,7 +1477,10 @@ void __cdecl XAnimFreeInfo(XAnimTree_s* tree, uint32_t infoIndex)
         iassert(info->parts);
         iassert(info->animToModel);
         animToModel = SL_ConvertToString(info->animToModel);
-        SL_RemoveRefToStringOfSize(info->animToModel, (unsigned __int8)animToModel[16] + 17);
+        constexpr uint32_t kAnimMapHeaderBytes = DOBJ_MAX_PART_BITS * sizeof(uint32_t) + 1;
+        SL_RemoveRefToStringOfSize(
+            info->animToModel,
+            static_cast<unsigned __int8>(animToModel[DOBJ_MAX_PART_BITS * sizeof(uint32_t)]) + kAnimMapHeaderBytes);
         info->animToModel = 0;
     }
     else
@@ -1418,13 +1512,13 @@ void __cdecl XAnimFreeInfo(XAnimTree_s* tree, uint32_t infoIndex)
 #endif
 
     const uint32_t freeHead = g_xAnimInfo[0].next;
-    if (freeHead >= 4096 || (freeHead && g_xAnimInfo[freeHead].prev != 0))
+    if (freeHead >= XANIM_INFO_CAPACITY || (freeHead && g_xAnimInfo[freeHead].prev != 0))
     {
 #if defined(KISAK_SP) || defined(KISAK_MP)
         Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
 #endif
         InterlockedDecrement(&tree->modifyRefCount);
-        if (freeHead >= 4096)
+        if (freeHead >= XANIM_INFO_CAPACITY)
         {
             if (xanim_info_integrity_verbose && xanim_info_integrity_verbose->current.enabled)
             {
@@ -1500,13 +1594,13 @@ double __cdecl XAnimGetAverageRateFrequency(const XAnimTree_s *tree, uint32_t in
         totalDtime = 0.0;
         for (infoIndexa = info->children; infoIndexa; infoIndexa = infoa->next)
         {
-            if (infoIndexa >= 0x1000)
+            if (infoIndexa >= XANIM_INFO_CAPACITY)
                 MyAssertHandler(
                     ".\\xanim\\xanim.cpp",
                     873,
                     0,
                     "%s\n\t(infoIndex) = %i",
-                    "(infoIndex && (infoIndex < 4096))",
+                    "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
                     infoIndexa);
             infoa = &g_xAnimInfo[infoIndexa];
             weight = infoa->state.weight;
@@ -1819,33 +1913,43 @@ double __cdecl XAnimGetNotifyFracLeaf(const XAnimState* state, const XAnimState*
 
 void __cdecl XAnimAddClientNotify(uint32_t notetrackName, float frac, uint32_t notifyType)
 {
-    XAnimNotify_s* notify; // [esp+0h] [ebp-8h]
-    XAnimNotify_s* notifya; // [esp+0h] [ebp-8h]
-    int i; // [esp+4h] [ebp-4h]
-
     if (!Sys_IsMainThread())
     {
         return; // lmao blops added this
     }
 
-    if (g_notifyListSize >= 128)
-        MyAssertHandler(".\\xanim\\xanim.cpp", 1032, 0, "%s", "g_notifyListSize < MAX_NOTIFYLIST");
-    if (!Sys_IsMainThread())
-        MyAssertHandler(".\\xanim\\xanim.cpp", 1033, 0, "%s", "Sys_IsMainThread()");
-    for (i = g_notifyListSize - 1; i >= 0; --i)
+    if (g_notifyListSize < 0 || static_cast<size_t>(g_notifyListSize) != g_notifyList.size())
     {
-        notify = &g_notifyList[i];
-        if (notify->timeFrac <= (double)frac)
-            break;
-        notify[1].name = notify->name;
-        notify[1].type = notify->type;
-        notify[1].timeFrac = notify->timeFrac;
+        Com_Error(ERR_DROP,
+            "XAnim client notify list size mismatch: count=%d storage=%zu",
+            g_notifyListSize, g_notifyList.size());
+        return;
     }
-    notifya = &g_notifyList[i + 1];
-    notifya->name = SL_ConvertToString(notetrackName);
-    notifya->timeFrac = frac;
-    notifya->type = notifyType;
+
+    if (g_notifyListSize >= kMaxXAnimClientNotifiesPerUpdate)
+    {
+        Com_Error(ERR_DROP,
+            "XAnim client notify list exceeded the per-DObj update limit of %d entries",
+            kMaxXAnimClientNotifiesPerUpdate);
+        return;
+    }
+
+    try
+    {
+        g_notifyList.emplace_back();
+    }
+    catch (...)
+    {
+        Com_Error(ERR_DROP, "Unable to grow XAnim client notify list to %d entries", g_notifyListSize + 1);
+        return;
+    }
+
+    XAnimNotify_s &notify = g_notifyList.back();
+    notify.name = SL_ConvertToString(notetrackName);
+    notify.type = notifyType;
+    notify.timeFrac = frac;
     ++g_notifyListSize;
+    g_notifyListSorted = false;
 }
 
 void __cdecl XAnimUpdateTimeAndNotetrackSyncSubTree(
@@ -1982,13 +2086,13 @@ void __cdecl XAnimUpdateInfoSync(
 
     if (dtime <= 0.0)
         MyAssertHandler(".\\xanim\\xanim.cpp", 1172, 0, "%s", "dtime > 0");
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             1173,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     info = &g_xAnimInfo[infoIndex];
     state = &info->state;
@@ -2200,14 +2304,15 @@ XAnimParts* __cdecl XAnimGetParts(const XAnimTree_s* tree, XAnimInfo* info)
 void __cdecl NotifyServerNotetrack(const DObj_s* obj, uint32_t notifyName, uint32_t notetrackName)
 {
 #ifdef KISAK_MP
-    if (DB_IsT4CoopSession())
+    const bool t4Coop = DB_IsT4CoopSession();
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    if ((t4Coop || DB_IsIW3CampaignSession()) && obj->entnum > 0 && obj->entnum <= MAX_GENTITIES)
+        Actor_ScriptedAnim_Notify(&g_entities[obj->entnum - 1], notifyName, notetrackName);
+#endif
+    if (t4Coop)
     {
         const char *scriptNotify = SL_ConvertToString(notifyName);
         const char *trackName = SL_ConvertToString(notetrackName);
-#if defined(KISAK_T4_ACTOR_RUNTIME)
-        if (obj->entnum > 0 && obj->entnum <= MAX_GENTITIES)
-            Actor_ScriptedAnim_Notify(&g_entities[obj->entnum - 1], notifyName, notetrackName);
-#endif
         if (!strcmp(scriptNotify, "tear_anim"))
             Com_Printf(CON_CHANNEL_ANIM, "T4 zombie server notetrack: entity %u notify %s track %s.\n",
                 obj->entnum - 1, scriptNotify, trackName);
@@ -2285,13 +2390,13 @@ double __cdecl XAnimFindServerNoteTrack(const DObj_s* obj, uint32_t infoIndex, f
         MyAssertHandler(".\\xanim\\xanim.cpp", 1889, 0, "%s", "dtime >= 0");
     if (!tree->anims)
         MyAssertHandler(".\\xanim\\xanim.cpp", 1890, 0, "%s", "tree->anims");
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             1892,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     info = &g_xAnimInfo[infoIndex];
     if (info->state.weight == 0.0 || g_xAnimInfo[infoIndex].state.goalWeight == 0.0)
@@ -2491,13 +2596,13 @@ double __cdecl XAnimGetServerNotifyFracSyncTotal(
     minFrac = XAnimGetNextServerNotifyFrac(obj, info, syncState, nextSyncState, dtime);
     for (infoIndex = info->children; infoIndex; infoIndex = g_xAnimInfo[infoIndex].next)
     {
-        if (infoIndex >= 0x1000)
+        if (infoIndex >= XANIM_INFO_CAPACITY)
             MyAssertHandler(
                 ".\\xanim\\xanim.cpp",
                 1761,
                 0,
                 "%s\n\t(infoIndex) = %i",
-                "(infoIndex && (infoIndex < 4096))",
+                "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
                 infoIndex);
         infoa = &g_xAnimInfo[infoIndex];
         if (infoa->state.weight != 0.0 && infoa->state.goalWeight != 0.0)
@@ -2514,7 +2619,41 @@ int __cdecl DObjGetClientNotifyList(XAnimNotify_s** notifyList)
 {
     if (!Sys_IsMainThread())
         MyAssertHandler(".\\xanim\\xanim.cpp", 2804, 0, "%s", "Sys_IsMainThread()");
-    *notifyList = g_notifyList;
+
+    if (!notifyList || g_notifyListSize < 0 || static_cast<size_t>(g_notifyListSize) != g_notifyList.size())
+    {
+        Com_Error(ERR_DROP,
+            "XAnim client notify list is invalid: output=%p count=%d storage=%zu",
+            notifyList, g_notifyListSize, g_notifyList.size());
+        if (notifyList)
+            *notifyList = &g_emptyNotifyListEntry;
+        return 0;
+    }
+
+    if (!g_notifyListSorted)
+    {
+        try
+        {
+            // The old insertion sort kept equal-time notetracks in authored order.
+            // Stable sorting preserves that behavior without quadratic insertion work.
+            std::stable_sort(g_notifyList.begin(), g_notifyList.end(),
+                [](const XAnimNotify_s &left, const XAnimNotify_s &right)
+                {
+                    return left.timeFrac < right.timeFrac;
+                });
+        }
+        catch (...)
+        {
+            Com_Error(ERR_DROP, "Unable to order %d XAnim client notifications", g_notifyListSize);
+            *notifyList = &g_emptyNotifyListEntry;
+            return 0;
+        }
+        g_notifyListSorted = true;
+    }
+
+    // Consumers process this pointer immediately; it remains valid until the
+    // next DObjUpdateClientInfo clears the per-DObj result list.
+    *notifyList = g_notifyList.empty() ? &g_emptyNotifyListEntry : g_notifyList.data();
     return g_notifyListSize;
 }
 
@@ -2570,13 +2709,13 @@ void __cdecl XAnimDisplay(
         MyAssertHandler(".\\xanim\\xanim.cpp", 2162, 0, "%s", "bufferPos");
     if (bufferSize <= *bufferPos)
         MyAssertHandler(".\\xanim\\xanim.cpp", 2163, 0, "%s", "bufferSize > *bufferPos");
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             2165,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     info = &g_xAnimInfo[infoIndex];
     if (info->state.weight < 0.0)
@@ -2800,13 +2939,13 @@ void __cdecl XAnimCalcDeltaTree(
     XAnimSimpleRotPos* rotPos2; // [esp+A0h] [ebp-8h]
     const XAnimParts* parts; // [esp+A4h] [ebp-4h]
 
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             2262,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     info = &g_xAnimInfo[infoIndex];
     if (!info->inuse)
@@ -2850,13 +2989,13 @@ void __cdecl XAnimCalcDeltaTree(
                 }
                 return;
             }
-            if (infoIndex1 >= 0x1000)
+            if (infoIndex1 >= XANIM_INFO_CAPACITY)
                 MyAssertHandler(
                     ".\\xanim\\xanim.cpp",
                     2294,
                     0,
                     "%s\n\t(infoIndex1) = %i",
-                    "(infoIndex1 && (infoIndex1 < 4096))",
+                    "(infoIndex1 && (infoIndex1 < XANIM_INFO_CAPACITY))",
                     infoIndex1);
             infoa = &g_xAnimInfo[infoIndex1];
             if (deltaInfo.bUseGoalWeight)
@@ -2882,13 +3021,13 @@ void __cdecl XAnimCalcDeltaTree(
                 XAnimCalcDeltaTree(obj, infoIndex1, weightScale, deltaInfo, rotPos);
                 return;
             }
-            if (infoIndex2 >= 0x1000)
+            if (infoIndex2 >= XANIM_INFO_CAPACITY)
                 MyAssertHandler(
                     ".\\xanim\\xanim.cpp",
                     2304,
                     0,
                     "%s\n\t(infoIndex2) = %i",
-                    "(infoIndex2 && (infoIndex2 < 4096))",
+                    "(infoIndex2 && (infoIndex2 < XANIM_INFO_CAPACITY))",
                     infoIndex2);
             infob = &g_xAnimInfo[infoIndex2];
             if (deltaInfo.bUseGoalWeight)
@@ -2914,13 +3053,13 @@ void __cdecl XAnimCalcDeltaTree(
         XAnimCalcDeltaTree(obj, infoIndex2, weight, childDeltaInfo, rotPos2);
         for (infoIndex2 = infob->next; infoIndex2; infoIndex2 = infoc->next)
         {
-            if (infoIndex2 >= 0x1000)
+            if (infoIndex2 >= XANIM_INFO_CAPACITY)
                 MyAssertHandler(
                     ".\\xanim\\xanim.cpp",
                     2324,
                     0,
                     "%s\n\t(infoIndex2) = %i",
-                    "(infoIndex2 && (infoIndex2 < 4096))",
+                    "(infoIndex2 && (infoIndex2 < XANIM_INFO_CAPACITY))",
                     infoIndex2);
             infoc = &g_xAnimInfo[infoIndex2];
             if (deltaInfo.bUseGoalWeight)
@@ -3297,7 +3436,7 @@ uint32_t __cdecl XAnimAllocInfoWithParent(
         Com_Error(ERR_FATAL, "XAnimAllocInfoWithParent received a null tree");
         return 0;
     }
-    if (parentInfoIndex >= 4096)
+    if (parentInfoIndex >= XANIM_INFO_CAPACITY)
     {
         XAnimValidatePoolLink("allocate-parent", tree, parentInfoIndex, 0);
         return 0;
@@ -3308,7 +3447,7 @@ uint32_t __cdecl XAnimAllocInfoWithParent(
     Sys_EnterCriticalSection(CRITSECT_XANIM_ALLOC);
 #endif
     infoIndex = g_xAnimInfo[0].next;
-    if (infoIndex >= 4096)
+    if (infoIndex >= XANIM_INFO_CAPACITY)
     {
 #if defined(KISAK_SP) || defined(KISAK_MP)
         Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
@@ -3319,7 +3458,7 @@ uint32_t __cdecl XAnimAllocInfoWithParent(
     if (g_xAnimInfo[0].next)
     {
         next = g_xAnimInfo[infoIndex].next;
-        if (next >= 4096)
+        if (next >= XANIM_INFO_CAPACITY)
         {
 #if defined(KISAK_SP) || defined(KISAK_MP)
             Sys_LeaveCriticalSection(CRITSECT_XANIM_ALLOC);
@@ -3499,13 +3638,13 @@ void __cdecl XAnimClearGoalWeightInternal(
         MyAssertHandler(".\\xanim\\xanim.cpp", 3286, 0, "%s", "tree");
     if (!tree->anims)
         MyAssertHandler(".\\xanim\\xanim.cpp", 3287, 0, "%s", "tree->anims");
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             3288,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     info = &g_xAnimInfo[infoIndex];
     if (!info->inuse)
@@ -3602,13 +3741,13 @@ void __cdecl XAnimClearGoalWeightKnobInternal(
         MyAssertHandler(".\\xanim\\xanim.cpp", 3377, 0, "%s", "tree");
     if (!tree->anims)
         MyAssertHandler(".\\xanim\\xanim.cpp", 3378, 0, "%s", "tree->anims");
-    if (!infoIndex || infoIndex >= 0x1000)
+    if (!infoIndex || infoIndex >= XANIM_INFO_CAPACITY)
         MyAssertHandler(
             ".\\xanim\\xanim.cpp",
             3379,
             0,
             "%s\n\t(infoIndex) = %i",
-            "(infoIndex && (infoIndex < 4096))",
+            "(infoIndex && (infoIndex < XANIM_INFO_CAPACITY))",
             infoIndex);
     largestWeightDiff = 0.0;
     if (g_xAnimInfo[infoIndex].parent)
@@ -3617,13 +3756,13 @@ void __cdecl XAnimClearGoalWeightKnobInternal(
         children = tree->children;
     for (childInfoIndex = children; childInfoIndex; childInfoIndex = g_xAnimInfo[childInfoIndex].next)
     {
-        if (childInfoIndex >= 0x1000)
+        if (childInfoIndex >= XANIM_INFO_CAPACITY)
             MyAssertHandler(
                 ".\\xanim\\xanim.cpp",
                 3388,
                 0,
                 "%s\n\t(childInfoIndex) = %i",
-                "(childInfoIndex && (childInfoIndex < 4096))",
+                "(childInfoIndex && (childInfoIndex < XANIM_INFO_CAPACITY))",
                 childInfoIndex);
         weight = g_xAnimInfo[childInfoIndex].state.weight;
         if (childInfoIndex == infoIndex)
@@ -3672,7 +3811,7 @@ int __cdecl XAnimSetCompleteGoalWeightNode(
         parentInfoIndex = g_xAnimInfo[parentInfoIndex].parent;
         if (!parentInfoIndex)
             break;
-        iassert(parentInfoIndex && (parentInfoIndex < 4096));
+        iassert(parentInfoIndex && (parentInfoIndex < XANIM_INFO_CAPACITY));
         if (g_xAnimInfo[parentInfoIndex].state.goalWeight == 0.0)
             XAnimSetGoalWeightNode(tree, parentInfoIndex, 1.0, goalTime, 1.0, 0, 0);
     }
@@ -3879,7 +4018,7 @@ int __cdecl XAnimSetGoalWeightNode(
     iassert(goalTime >= 0);
     iassert(rate >= 0);
     iassert((!notifyName && !notifyType) || goalWeight);
-    iassert(infoIndex && (infoIndex < 4096));
+    iassert(infoIndex && (infoIndex < XANIM_INFO_CAPACITY));
 
     info = &g_xAnimInfo[infoIndex];
     XAnimClearServerNotify(info);
@@ -4119,7 +4258,7 @@ void __cdecl XAnimSetTime(XAnimTree_s *tree, uint32_t animIndex, float time)
         iassert(IsLeafNode(anim));
         iassert(time >= 0.0f && time <= 1.0f);
         iassert(anim->parts->bLoop ? (time < 1.0f) : (time <= 1.0f));
-        iassert(infoIndex && (infoIndex < 4096));
+        iassert(infoIndex && (infoIndex < XANIM_INFO_CAPACITY));
 
         state = &g_xAnimInfo[infoIndex].state;
         state->currentAnimTime = time;
@@ -4148,11 +4287,11 @@ uint32_t __cdecl XAnimRestart(XAnimTree_s* tree, uint32_t infoIndex, float goalT
     const XAnimEntry* anim; // [esp+14h] [ebp-4h]
 
     iassert(tree);
-    iassert(infoIndex && (infoIndex < 4096));
+    iassert(infoIndex && (infoIndex < XANIM_INFO_CAPACITY));
 
     for (parentInfoIndex = infoIndex; parentInfoIndex; parentInfoIndex = parentInfo->parent)
     {
-        iassert(parentInfoIndex && (parentInfoIndex < 4096));
+        iassert(parentInfoIndex && (parentInfoIndex < XANIM_INFO_CAPACITY));
         parentInfo = &g_xAnimInfo[parentInfoIndex];
         iassert(parentInfo->inuse);
         parentAnimIndex = parentInfo->animIndex;
@@ -4224,7 +4363,7 @@ void __cdecl XAnimSetAnimRate(XAnimTree_s* tree, uint32_t animIndex, float rate)
         iassert(tree->anims);
         iassert(animIndex < tree->anims->size);
         iassert(rate >= 0.0f);
-        iassert(infoIndex && (infoIndex < 4096));
+        iassert(infoIndex && (infoIndex < XANIM_INFO_CAPACITY));
 
         g_xAnimInfo[infoIndex].state.rate = rate;
     }
@@ -4372,7 +4511,7 @@ void __cdecl XAnimCloneAnimTree_r(
     iassert(from->anims->size);
     iassert(to);
     iassert(to->anims == from->anims);
-    iassert(fromInfoIndex && (fromInfoIndex < 4096));
+    iassert(fromInfoIndex && (fromInfoIndex < XANIM_INFO_CAPACITY));
 
     fromInfo = &g_xAnimInfo[fromInfoIndex];
     iassert(fromInfo->inuse);
@@ -4395,7 +4534,7 @@ void __cdecl XAnimCloneAnimTree_r(
 
 XAnimInfo* __cdecl GetAnimInfo(int infoIndex)
 {
-    iassert(infoIndex > 0 && infoIndex < 4096);
+    iassert(infoIndex > 0 && infoIndex < XANIM_INFO_CAPACITY);
 
     return &g_xAnimInfo[infoIndex];
 }
@@ -4407,11 +4546,17 @@ void XAnimDisableLeakCheck()
 
 void XAnimFreeAnims(XAnim_s *anims, void(*Free)(void *, int))
 {
-    int v4; // r29
+    int allocationSize;
 
-    v4 = 8 * anims->size + 12;
+    iassert(anims);
+    iassert(Free);
+    if (!anims || !Free || !XAnimTryGetAllocationSize(anims->size, &allocationSize))
+    {
+        Com_Error(ERR_FATAL, "Cannot free an invalid XAnim table");
+        return;
+    }
     XAnimFreeList(anims);
-    Free(anims, v4);
+    Free(anims, allocationSize);
 }
 
 static void XAnimCloneClientAnimInfo(const XAnimInfo *from, XAnimInfo *to)
@@ -4444,7 +4589,7 @@ static void XAnimCloneClientAnimTree_r(
     iassert(from->anims->size);
     iassert(to);
     iassert(to->anims == from->anims);
-    iassert((fromInfoIndex && (fromInfoIndex < 4096)));
+    iassert((fromInfoIndex && (fromInfoIndex < XANIM_INFO_CAPACITY)));
 
     fromInfo = &g_xAnimInfo[fromInfoIndex];
     iassert(fromInfo->inuse);
@@ -4493,7 +4638,7 @@ static uint32_t XAnimTransfer_r(
     iassert(from->anims->size);
     iassert(to);
     iassert(to->anims == from->anims);
-    iassert((fromInfoIndex && (fromInfoIndex < 4096)));
+    iassert((fromInfoIndex && (fromInfoIndex < XANIM_INFO_CAPACITY)));
 
     fromInfo = &g_xAnimInfo[fromInfoIndex];
 
@@ -4637,9 +4782,6 @@ void DObjTransfer(const DObj_s *fromObj, DObj_s *toObj, double dtime)
 
         XAnimTransfer(fromObj->tree, toObj->tree);
 
-        toObj->hidePartBits[0] = fromObj->hidePartBits[0];
-        toObj->hidePartBits[1] = fromObj->hidePartBits[1];
-        toObj->hidePartBits[2] = fromObj->hidePartBits[2];
-        toObj->hidePartBits[3] = fromObj->hidePartBits[3];
+        memcpy(toObj->hidePartBits, fromObj->hidePartBits, sizeof(toObj->hidePartBits));
     }
 }

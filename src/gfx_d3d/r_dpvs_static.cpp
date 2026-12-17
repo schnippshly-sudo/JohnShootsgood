@@ -3,6 +3,15 @@
 #include "r_dvars.h"
 #include <cgame/cg_local.h>
 
+#ifdef KISAK_MP
+static bool R_SplitScreenStaticModelsEnabled()
+{
+    const dvar_s *hideStaticModels = Dvar_FindVar("iw3_campaign_splitScreenHideStaticModels");
+    return rg.drawSModels && (!hideStaticModels || hideStaticModels->type != DVAR_TYPE_BOOL
+        || !hideStaticModels->current.enabled);
+}
+#endif
+
 void __cdecl R_AddAabbTreeSurfacesInFrustum_r(const GfxAabbTree *tree, const DpvsClipPlaneSet *clipSet)
 {
     int v2; // [esp+10h] [ebp-D0h]
@@ -67,7 +76,11 @@ void __cdecl R_AddAabbTreeSurfacesInFrustum_r(const GfxAabbTree *tree, const Dpv
         {
             if (r_showAabbTrees->current.integer)
                 R_AddDebugBox(&frontEndDataOut->debugGlobals, tree->mins, tree->maxs, colorOrange);
+#ifdef KISAK_MP
+            if (R_SplitScreenStaticModelsEnabled())
+#else
             if (rg.drawSModels)
+#endif
             {
                 v16 = tree->smodelIndexCount;
                 if (tree->smodelIndexCount)
@@ -156,7 +169,11 @@ void __cdecl R_AddAabbTreeSurfacesInFrustum_r(const GfxAabbTree *tree, const Dpv
     {
         if (r_showAabbTrees->current.integer)
             R_AddDebugBox(&frontEndDataOut->debugGlobals, tree->mins, tree->maxs, colorYellow);
+#ifdef KISAK_MP
+        if (R_SplitScreenStaticModelsEnabled())
+#else
         if (rg.drawSModels)
+#endif
         {
             smodelIndexCount = tree->smodelIndexCount;
             if (tree->smodelIndexCount)

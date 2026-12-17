@@ -433,7 +433,7 @@ difficulty()
 	
 	for ( ;; )
 	{
-		if ( getdvarint( "bots_skill" ) != 9 )
+		if ( ( isdefined( self.bot_script ) && isdefined( self.bot_script.upstreamVersion ) ) || getdvarint( "bots_skill" ) != 9 )
 		{
 			switch ( self.pers[ "bots" ][ "skill" ][ "base" ] )
 			{
@@ -776,11 +776,24 @@ set_class( rankxp )
 		perk3 = get_random_perk( "perk3", rank );
 		gren = get_random_grenade( perk1 );
 		camo = randomint( 8 );
+		// Retail _class.gsc treats attachment stat index 0 as the no-attachment
+		// fallback. The literal "none" reference is not a valid attachment on
+		// individual weapons and causes a warning before retail resets it.
+		primaryAttachmentIndex = 0;
+		if ( att1 != "none" )
+		{
+			primaryAttachmentIndex = level.weaponattachmentreferencetoindex[ att1 ];
+		}
+		secondaryAttachmentIndex = 0;
+		if ( att2 != "none" )
+		{
+			secondaryAttachmentIndex = level.weaponattachmentreferencetoindex[ att2 ];
+		}
 		
 		self setstat ( 200 + ( i * 10 ) + 1, level.weaponreferencetoindex[ primary ] );
-		self setstat ( 200 + ( i * 10 ) + 2, level.weaponattachmentreferencetoindex[ att1 ] );
+		self setstat ( 200 + ( i * 10 ) + 2, primaryAttachmentIndex );
 		self setstat ( 200 + ( i * 10 ) + 3, level.weaponreferencetoindex[ secondary ] );
-		self setstat ( 200 + ( i * 10 ) + 4, level.weaponattachmentreferencetoindex[ att2 ] );
+		self setstat ( 200 + ( i * 10 ) + 4, secondaryAttachmentIndex );
 		self setstat ( 200 + ( i * 10 ) + 5, level.perkreferencetoindex[ perk1 ] );
 		self setstat ( 200 + ( i * 10 ) + 6, level.perkreferencetoindex[ perk2 ] );
 		self setstat ( 200 + ( i * 10 ) + 7, level.perkreferencetoindex[ perk3 ] );

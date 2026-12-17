@@ -32,10 +32,10 @@ void  R_BoxSurfaces(
 {
     uint8_t cellBits[128]; // [esp-4h] [ebp-9Ch] BYREF
 
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession())
     {
-        // The Castle world is rendered by the T4 preview adapter and has no
-        // IW3 GfxWorld DPVS cells for native impact-mark surface queries.
+        // Provider worlds supply their own geometry and have no IW3 DPVS
+        // cells for impact-mark surface queries.
         for (uint32_t i = 0; i < listCount; ++i)
             surfCounts[i] = 0;
         return;
@@ -441,7 +441,7 @@ int  R_BoxStaticModels(
     int smodelCount; // [esp-Ch] [ebp-A0h] BYREF
     uint8_t cellBits[128]; // [esp-8h] [ebp-9Ch] BYREF
 
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession())
         return 0;
 
     iassert( rgp.world );
@@ -961,7 +961,7 @@ void __cdecl R_MarkUtil_GetDObjAnimMatAndHideParts(
     uint32_t *outHidePartBits)
 {
     char zeroLods[32]; // [esp+30h] [ebp-38h] BYREF
-    int partBits[4]; // [esp+58h] [ebp-10h] BYREF
+    int partBits[DOBJ_MAX_PART_BITS];
 
     PROF_SCOPED("R_MarkUtil_GetDObjAnimMatAndHideParts");
     memset(zeroLods, 0, sizeof(zeroLods));
@@ -973,7 +973,7 @@ void __cdecl R_MarkUtil_GetDObjAnimMatAndHideParts(
     if (!DObjSkelAreBonesUpToDate(dobj, partBits))
         MyAssertHandler(".\\r_marks.cpp", 1726, 0, "%s", "DObjSkelAreBonesUpToDate( dobj, partBits )");
     iassert( *outBoneMtxList );
-    DObjGetHidePartBits(dobj, outHidePartBits);
+    DObjGetHidePartBitsWide(dobj, outHidePartBits);
 }
 
 void __cdecl R_MarkFragments_Begin(
@@ -1151,6 +1151,25 @@ void __cdecl R_MarkFragments_Go(
 }
 
 int(__cdecl *allowSurf[1])(int, void *) = { (int(*)(int, void*))R_AllowMarks };
+
+static void R_MarkFragments_FlushBatch(MarkInfo *markInfo, const float *origin, const float *texCoordAxis)
+{
+    if (!markInfo->usedTriCount && !markInfo->usedPointCount)
+        return;
+
+    iassert(markInfo->usedTriCount > 0 && markInfo->usedPointCount >= 3);
+    markInfo->callback(
+        markInfo->callbackContext,
+        markInfo->usedTriCount,
+        markInfo->tris,
+        markInfo->usedPointCount,
+        markInfo->points,
+        origin,
+        texCoordAxis);
+    markInfo->usedTriCount = 0;
+    markInfo->usedPointCount = 0;
+}
+
 char __cdecl R_MarkFragments_WorldBrushes(MarkInfo *markInfo)
 {
     GfxSurface **surfacesArray[1]; // [esp+298h] [ebp-41Ch] BYREF
@@ -1183,22 +1202,13 @@ char __cdecl R_MarkFragments_WorldBrushes(MarkInfo *markInfo)
             markInfo->planes,
             markInfo->axis[0],
             surfaces[surfIndex],
+            (const float *)markInfo,
+            markInfo->axis[1],
             &anyMarks))
             return 0;
     }
     if (anyMarks)
-    {
-        markInfo->callback(
-            markInfo->callbackContext,
-            markInfo->usedTriCount,
-            markInfo->tris,
-            markInfo->usedPointCount,
-            markInfo->points,
-            (const float *)markInfo,
-            markInfo->axis[1]);
-        markInfo->usedTriCount = 0;
-        markInfo->usedPointCount = 0;
-    }
+        R_MarkFragments_FlushBatch(markInfo, (const float *)markInfo, markInfo->axis[1]);
     iassert( !markInfo->usedTriCount && !markInfo->usedPointCount );
     return 1;
 }
@@ -1223,6 +1233,8 @@ bool __cdecl R_MarkFragments_BrushSurface(
     const float (*clipPlanes)[4],
     const float *markDir,
     const GfxSurface *surface,
+    const float *callbackOrigin,
+    const float *callbackTexCoordAxis,
     bool *anyMarks)
 {
     const uint8_t *triVerts1; // [esp+A0h] [ebp-238h]
@@ -1279,9 +1291,13 @@ bool __cdecl R_MarkFragments_BrushSurface(
                 iassert(fragmentPointCount <= 3 + 6);
                 pingPong ^= 1u;
             }
-            if (fragmentPointCount > markInfo->maxPoints - markInfo->usedPointCount || 3 * (fragmentPointCount - 2) > markInfo->maxTris - markInfo->usedTriCount)
-            {
+            if (fragmentPointCount - 2 > markInfo->maxTris || fragmentPointCount > markInfo->maxPoints)
                 return false;
+
+            if (fragmentPointCount > markInfo->maxPoints - markInfo->usedPointCount
+                || fragmentPointCount - 2 > markInfo->maxTris - markInfo->usedTriCount)
+            {
+                R_MarkFragments_FlushBatch(markInfo, callbackOrigin, callbackTexCoordAxis);
             }
             tris = &markInfo->tris[markInfo->usedTriCount];
             baseIndex = markInfo->usedPointCount;
@@ -1558,6 +1574,13 @@ char __cdecl R_MarkFragments_EntBrushes(MarkInfo *markInfo)
         CG_GetPoseOrigin(brushModelCollided->pose, poseMatrix[3]);
         R_Mark_TransformClipPlanes(markInfo->planes, poseMatrix, clipPlanes);
         MatrixTransposeTransformVector(markInfo->axis[0], *(const mat3x3*)poseMatrix, markDir);
+        MatrixTranspose(*(const mat3x3 *)poseMatrix, *(mat3x3 *)invPoseMatrix);
+        negatedPoseOrigin[0] = -poseMatrix[3][0];
+        negatedPoseOrigin[1] = -poseMatrix[3][1];
+        negatedPoseOrigin[2] = -poseMatrix[3][2];
+        MatrixTransformVector(negatedPoseOrigin, *(const mat3x3 *)invPoseMatrix, invPoseMatrix[3]);
+        MatrixTransformVector43(markInfo->origin, invPoseMatrix, transformedOrigin);
+        MatrixTransposeTransformVector(markInfo->axis[1], *(const mat3x3 *)poseMatrix, transformedTexCoordAxis);
         anyMarks = 0;
         brushModel = brushModelCollided->brushModel;
         surfaceBegin = brushModel->startSurfIndex;
@@ -1566,31 +1589,21 @@ char __cdecl R_MarkFragments_EntBrushes(MarkInfo *markInfo)
         {
             surface = &rgp.world->dpvs.surfaces[surfaceIndex];
             if (R_Mark_MaterialAllowsMarks(surface->material, markInfo->material)
-                && !R_MarkFragments_BrushSurface(markInfo, &markContext, clipPlanes, markDir, surface, &anyMarks))
+                && !R_MarkFragments_BrushSurface(
+                    markInfo,
+                    &markContext,
+                    clipPlanes,
+                    markDir,
+                    surface,
+                    transformedOrigin,
+                    transformedTexCoordAxis,
+                    &anyMarks))
             {
                 return 0;
             }
         }
         if (anyMarks)
-        {
-            MatrixTranspose(*(const mat3x3 *)poseMatrix, *(mat3x3*)invPoseMatrix);
-            negatedPoseOrigin[0] = -poseMatrix[3][0];
-            negatedPoseOrigin[1] = -poseMatrix[3][1];
-            negatedPoseOrigin[2] = -poseMatrix[3][2];
-            MatrixTransformVector(negatedPoseOrigin, *(const mat3x3 *)invPoseMatrix, invPoseMatrix[3]);
-            MatrixTransformVector43(markInfo->origin, invPoseMatrix, transformedOrigin);
-            MatrixTransposeTransformVector(markInfo->axis[1], *(const mat3x3 *)poseMatrix, transformedTexCoordAxis);
-            markInfo->callback(
-                markInfo->callbackContext,
-                markInfo->usedTriCount,
-                markInfo->tris,
-                markInfo->usedPointCount,
-                markInfo->points,
-                transformedOrigin,
-                transformedTexCoordAxis);
-            markInfo->usedTriCount = 0;
-            markInfo->usedPointCount = 0;
-        }
+            R_MarkFragments_FlushBatch(markInfo, transformedOrigin, transformedTexCoordAxis);
     }
     return 1;
 }
@@ -1631,7 +1644,7 @@ char __cdecl R_MarkFragments_SceneDObjs(MarkInfo *markInfo)
     DObj_s *dobj; // [esp+74h] [ebp-34h]
     const XModel *model; // [esp+7Ch] [ebp-2Ch]
     int submodelCount; // [esp+80h] [ebp-28h]
-    uint32_t hidePartBits[4]; // [esp+84h] [ebp-24h] BYREF
+    uint32_t hidePartBits[DOBJ_MAX_PART_BITS];
     const DObjAnimMat *boneMtxList; // [esp+94h] [ebp-14h] BYREF
     GfxMarkContext markContext; // [esp+98h] [ebp-10h] BYREF
     uint16_t entnum; // [esp+A0h] [ebp-8h]
@@ -1702,9 +1715,15 @@ char __cdecl R_MarkFragments_AnimatedXModel(
 
     PROF_SCOPED("R_MarkFragments_AnimatedXModel");
 
+    if (!materials || !surfaces)
+        return 0;
+
     for (surfIndex = 0; surfIndex != surfCount; ++surfIndex)
     {
-        if (R_Mark_MaterialAllowsMarks(materials[surfIndex], markInfo->material))
+        // Transitional IW4 XModels can contain unresolved material slots while
+        // their owning asset zone is being adapted. A null slot cannot receive
+        // marks, and the mark path must not dereference it on a bullet impact.
+        if (materials[surfIndex] && R_Mark_MaterialAllowsMarks(materials[surfIndex], markInfo->material))
         {
             surface = &surfaces[surfIndex];
             if (!surface->deformed)
@@ -1807,7 +1826,7 @@ int __cdecl R_AddMarkFragment_1_(
         if (!clipPointCount)
             return 0;
     }
-    if (clipPointCount > maxPoints || 3 * (clipPointCount - 2) > maxTris)
+    if (clipPointCount > maxPoints || clipPointCount - 2 > maxTris)
         return -1;
 
     Vec3UnpackUnitVec(triVerts[0]->normal, out);
@@ -1864,21 +1883,31 @@ char __cdecl R_MarkFragment_DoTriangle_1_(
     const GfxMarkContext *markContext,
     const GfxPackedVertex **triVerts,
     const float (*transformNormalMatrix)[3],
+    const float *callbackOrigin,
+    const float *callbackTexCoordAxis,
     FxModelMarkPoint(*clipPoints)[9])
 {
     int fragmentPointCount; // [esp+0h] [ebp-4h]
 
-    fragmentPointCount = R_AddMarkFragment_1_(
-        clipPoints,
-        clipPlanes,
-        markContext,
-        markInfo->usedPointCount,
-        markInfo->maxTris - markInfo->usedTriCount,
-        &markInfo->tris[markInfo->usedTriCount],
-        markInfo->maxPoints - markInfo->usedPointCount,
-        triVerts,
-        transformNormalMatrix,
-        &markInfo->points[markInfo->usedPointCount]);
+    for (;;)
+    {
+        fragmentPointCount = R_AddMarkFragment_1_(
+            clipPoints,
+            clipPlanes,
+            markContext,
+            markInfo->usedPointCount,
+            markInfo->maxTris - markInfo->usedTriCount,
+            &markInfo->tris[markInfo->usedTriCount],
+            markInfo->maxPoints - markInfo->usedPointCount,
+            triVerts,
+            transformNormalMatrix,
+            &markInfo->points[markInfo->usedPointCount]);
+        if (fragmentPointCount != -1)
+            break;
+        if (!markInfo->usedTriCount || !markInfo->usedPointCount)
+            return 0;
+        R_MarkFragments_FlushBatch(markInfo, callbackOrigin, callbackTexCoordAxis);
+    }
     if (fragmentPointCount == -1)
         return 0;
     if (fragmentPointCount)
@@ -1934,6 +1963,8 @@ bool __cdecl R_MarkModelCoreCallback_1_(
             context->markContext,
             triVerts1,
             context->transformNormalMatrix,
+            context->markOrigin,
+            context->callbackTexCoordAxis,
             clipPoints) != 0;
 }
 
@@ -1977,7 +2008,7 @@ int __cdecl R_AddMarkFragment_0_(
             return 0;
     }
 
-    if (clipPointCount > maxPoints || 3 * (clipPointCount - 2) > maxTris)
+    if (clipPointCount > maxPoints || clipPointCount - 2 > maxTris)
         return -1;
 
     Vec3UnpackUnitVec(triVerts[0]->normal, out);
@@ -2032,21 +2063,31 @@ char __cdecl R_MarkFragment_DoTriangle_0_(
     const GfxMarkContext *markContext,
     const GfxPackedVertex **triVerts,
     const float (*transformNormalMatrix)[3],
+    const float *callbackOrigin,
+    const float *callbackTexCoordAxis,
     FxModelMarkPoint(*clipPoints)[9])
 {
     int fragmentPointCount; // [esp+0h] [ebp-4h]
 
-    fragmentPointCount = R_AddMarkFragment_0_(
-        clipPoints,
-        clipPlanes,
-        markContext,
-        markInfo->usedPointCount,
-        markInfo->maxTris - markInfo->usedTriCount,
-        &markInfo->tris[markInfo->usedTriCount],
-        markInfo->maxPoints - markInfo->usedPointCount,
-        triVerts,
-        transformNormalMatrix,
-        &markInfo->points[markInfo->usedPointCount]);
+    for (;;)
+    {
+        fragmentPointCount = R_AddMarkFragment_0_(
+            clipPoints,
+            clipPlanes,
+            markContext,
+            markInfo->usedPointCount,
+            markInfo->maxTris - markInfo->usedTriCount,
+            &markInfo->tris[markInfo->usedTriCount],
+            markInfo->maxPoints - markInfo->usedPointCount,
+            triVerts,
+            transformNormalMatrix,
+            &markInfo->points[markInfo->usedPointCount]);
+        if (fragmentPointCount != -1)
+            break;
+        if (!markInfo->usedTriCount || !markInfo->usedPointCount)
+            return 0;
+        R_MarkFragments_FlushBatch(markInfo, callbackOrigin, callbackTexCoordAxis);
+    }
     if (fragmentPointCount == -1)
         return 0;
     if (fragmentPointCount)
@@ -2090,16 +2131,18 @@ bool __cdecl R_MarkModelCoreCallback_0_(
         clipPoints[0][vertIndex].vertWeights[vertIndex] = 1.0;
     }
     return R_MarkFragment_IsTriangleRejected(
-        *(const float**)((uintptr_t)contextAsVoid + 12),
+        static_cast<const MarkModelCoreContext *>(contextAsVoid)->markDir,
         clipPoints[0][0].xyz,
         clipPoints[0][1].xyz,
         clipPoints[0][2].xyz)
         || R_MarkFragment_DoTriangle_0_(
-            *(MarkInfo**)contextAsVoid,
-            *(const float(**)[4])((uintptr_t)contextAsVoid + 16),
-            *(const GfxMarkContext**)((uintptr_t)contextAsVoid + 4),
+            static_cast<const MarkModelCoreContext *>(contextAsVoid)->markInfo,
+            static_cast<const MarkModelCoreContext *>(contextAsVoid)->clipPlanes,
+            static_cast<const MarkModelCoreContext *>(contextAsVoid)->markContext,
             triVerts1,
-            *(const float(**)[3])((uintptr_t)contextAsVoid + 24),
+            static_cast<const MarkModelCoreContext *>(contextAsVoid)->transformNormalMatrix,
+            static_cast<const MarkModelCoreContext *>(contextAsVoid)->markOrigin,
+            static_cast<const MarkModelCoreContext *>(contextAsVoid)->callbackTexCoordAxis,
             clipPoints) != 0;
 }
 
@@ -2188,6 +2231,8 @@ char  R_MarkFragments_AnimatedXModel_VertList(
     visitorContext.markInfo = markInfo;
     visitorContext.markContext = markContext;
     visitorContext.markOrigin = markInfo->localOrigin;
+    MatrixTransposeTransformVector(markInfo->axis[1], *(const mat3x3*)&clipPlanesMatrix[0][0], markInfo->localTexCoordAxis);
+    visitorContext.callbackTexCoordAxis = markInfo->localTexCoordAxis;
     visitorContext.markDir = markDir;
     visitorContext.clipPlanes = clipPlanes;
 
@@ -2196,9 +2241,6 @@ char  R_MarkFragments_AnimatedXModel_VertList(
 
     if (!XSurfaceVisitTrianglesInAabb(surface, vertListIndex, aabbMins, aabbMaxs, R_MarkModelCoreCallback_0_, (void*)&visitorContext))
         return 0;
-
-    if (markInfo->usedPointCount)
-        MatrixTransposeTransformVector(markInfo->axis[1], *(const mat3x3*)&clipPlanesMatrix[0][0], markInfo->localTexCoordAxis);
 
     return 1;
 }
@@ -2363,6 +2405,7 @@ char __cdecl R_MarkFragments_XModelSurface_Basic(
     markModelCoreContext.markInfo = markInfo;
     markModelCoreContext.markContext = markContext;
     markModelCoreContext.markOrigin = (const float *)markInfo;
+    markModelCoreContext.callbackTexCoordAxis = markInfo->axis[1];
     markModelCoreContext.markDir = markInfo->axis[0];
     markModelCoreContext.clipPlanes = markInfo->planes;
     markModelCoreContext.transformMatrix = surfTransform;

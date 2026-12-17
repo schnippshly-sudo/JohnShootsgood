@@ -5,6 +5,10 @@
 
 #include "../universal/q_shared.h"
 
+#ifdef KISAK_MP
+#define CLIENT_OBSERVER_CONTEXT_COUNT 4
+#endif
+
 #ifdef KISAK_SP
 static const int PHYS_WORLD_CLIPMASK = 0x280E491;
 #elif KISAK_MP
@@ -245,6 +249,7 @@ void __cdecl Com_ParseCommandLine(char* commandLine);
 int __cdecl Com_SafeMode();
 void __cdecl Com_ForceSafeMode();
 void __cdecl Com_StartupVariable(const char* match);
+bool __cdecl Com_IsRuntimeDiagnosticsEnabled();
 void __cdecl Info_Print(const char* s);
 uint32_t* __cdecl Com_AllocEvent(int size);
 void __cdecl Com_ClientPacketEvent();
@@ -255,6 +260,7 @@ void __cdecl Com_SetScriptSettings();
 void __cdecl Com_RunAutoExec(int localClientNum, int controllerIndex);
 void __cdecl Com_ExecStartupConfigs(int localClientNum, const char* configFile);
 void Com_ErrorCleanup();
+void __cdecl XAnimResetLoadState();
 void Com_AddStartupCommands();
 void __cdecl Com_Init_Try_Block_Function(char* commandLine);
 void __cdecl Com_Error_f();
@@ -642,10 +648,10 @@ void __cdecl Dvar_Init();
 void __cdecl Dvar_ResetScriptInfo();
 char __cdecl Dvar_AnyLatchedValues();
 void __cdecl Dvar_ResetDvars(uint16_t filter, DvarSetSource setSource);
-int __cdecl Com_LoadDvarsFromBuffer(const char **dvarnames, uint32_t numDvars, char *buffer, char *filename);
+int __cdecl Com_LoadDvarsFromBuffer(const char **dvarnames, uint32_t numDvars, char *buffer, char *filename, uint32_t optionalSuffix = 0);
 int __cdecl Com_SaveDvarsToBuffer(const char **dvarnames, uint32_t numDvars, char *buffer, uint32_t bufsize);
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
 void Dvar_SaveDvars(struct MemoryFile *memFile, uint16_t filter);
 void Dvar_LoadDvars(struct MemoryFile *memFile);
 #endif
@@ -974,10 +980,13 @@ int __cdecl CM_TransformedBoxSightTrace(
     const float *angles);
 
 // cm_mesh
+struct CollisionTriangleIW2;
 void __cdecl CM_TraceThroughAabbTree(const struct traceWork_t *tw, const struct CollisionAabbTree *aabbTree, struct trace_t *trace);
 void __cdecl CM_TraceThroughAabbTree_r(const struct traceWork_t *tw, const struct CollisionAabbTree *aabbTree, struct trace_t *trace);
 bool __cdecl CM_CullBox(const traceWork_t *tw, const float *origin, const float *halfSize);
 void __cdecl CM_TracePointThroughTriangle(const traceWork_t *tw, const uint16_t *indices, trace_t *trace);
+void __cdecl CM_TracePointThroughIW2Triangle(const traceWork_t *tw, const struct CollisionTriangleIW2 *triangle, trace_t *trace);
+void __cdecl CM_TraceCapsuleThroughIW2Triangle(const traceWork_t *tw, const struct CollisionTriangleIW2 *triangle, float offsetZ, trace_t *trace);
 void __cdecl CM_TraceCapsuleThroughTriangle(
     const traceWork_t *tw,
     int triIndex,
@@ -1006,6 +1015,7 @@ void __cdecl CM_SightTraceThroughAabbTree(const traceWork_t *tw, const struct Co
 void __cdecl CM_MeshTestInLeaf(const traceWork_t *tw, cLeaf_t *leaf, trace_t *trace);
 void __cdecl CM_PositionTestInAabbTree_r(const traceWork_t *tw, struct CollisionAabbTree *aabbTree, struct trace_t *trace);
 void __cdecl CM_PositionTestCapsuleInTriangle(const traceWork_t *tw, const uint16_t *indices, struct trace_t *trace);
+void __cdecl CM_PositionTestIW2CapsuleInTriangle(const traceWork_t *tw, const struct CollisionTriangleIW2 *triangle, struct trace_t *trace);
 double __cdecl CM_DistanceSquaredFromPointToTriangle(const float *pt, const uint16_t *indices);
 void __cdecl CM_ClosestPointOnTri(
     const float *pt,
@@ -1165,7 +1175,7 @@ struct SpawnVar // sizeof=0xA0C
     int32_t numSpawnVarChars;
     char spawnVarChars[2048];
 };
-static_assert(sizeof(SpawnVar) == 0xA0C);
+static_assert(sizeof(SpawnVar) == (sizeof(void *) == 8 ? 0xC10 : 0xA0C));
 
 void __cdecl CM_LoadMapData_LoadObj(const char *name);
 struct cplane_s *__cdecl CM_GetPlanes();
@@ -1177,6 +1187,7 @@ void CMod_LoadMaterials();
 void CMod_LoadNodes();
 void CMod_LoadLeafSurfaces();
 void CMod_LoadCollisionVerts();
+void CMod_LoadCollisionEdges();
 void CMod_LoadCollisionTriangles();
 void CMod_LoadCollisionEdgeWalkable();
 void CMod_LoadCollisionBorders();
@@ -1309,6 +1320,15 @@ struct clipMap_t // sizeof=0x11C
     struct DynEntityClient *dynEntClientList[2]; // ...
     struct DynEntityColl *dynEntCollList[2];   // ...
     uint32_t checksum;              // ...
+    // Keep the IW3 clipMap_t prefix layout intact. These IW2-only runtime
+    // fields are an extension and must not shift native IW3 member offsets.
+    int iw2EdgeCount;
+    struct CollisionEdgeIW2 *iw2Edges;
+    int iw2TriangleCount;
+    struct CollisionTriangleIW2 *iw2Triangles;
+    float (*iw2PhysicsVerts)[3];
+    uint16_t *iw2PhysicsIndices;
+    int iw2Collision;
 };
 void __cdecl TRACK_cm_showcollision();
 void __cdecl CM_GetPlaneVec4Form(
@@ -1583,13 +1603,9 @@ inline bool IsPowerOf2(int num)
     return (num & (num - 1)) == 0;
 }
 
-template <typename T>
-inline T Buf_Read(unsigned char **pos)
-{
-    T value = *(reinterpret_cast<const T *>(*pos));
-    *pos += sizeof(T);
-    return value;
-}
+// Active raw XAnim/XModel loads route through a bounded, alignment-safe
+// cursor. Calls without an active cursor retain the legacy read behavior.
+#include <xanim/buf_cursor.hpp>
 
 #include <xmmintrin.h>  // SSE
 #include <intrin.h>
@@ -1607,7 +1623,7 @@ inline T Buf_Read(unsigned char **pos)
 // IDA shows inline `fistp` with no nearby `_ftol2_sse` call.
 inline int SnapFloatToInt(float x)
 {
-#if defined(KISAK_PURE) && defined(_WIN32)
+#if defined(KISAK_PURE) && defined(_M_IX86)
     int i;
     __asm fld x;
     __asm fistp i;
@@ -1616,7 +1632,7 @@ inline int SnapFloatToInt(float x)
 
     int retval = _mm_cvtss_si32(_mm_set_ss(x));
 
-#if defined(_DEBUG) && defined(_WIN32)
+#if defined(_DEBUG) && defined(_M_IX86)
     const float input = x;
     int32_t output{};
 

@@ -8,6 +8,8 @@ namespace KisakUnified
 inline constexpr const char *SharedDvars[] = {
 	// Display and renderer quality.
 	"r_mode", "r_customMode", "r_fullscreen", "r_noborder", "r_displayRefresh",
+    // The user-selected frame cap is shared by the CoD4 and WaW MP runtimes.
+    "com_maxfps",
 	"r_aspectRatio", "r_monitor", "r_aaSamples", "r_aaAlpha", "r_gamma", "r_vsync",
 	"r_ignorehwgamma", "r_specular", "sm_enable", "sm_maxLights", "fx_marks",
 	"fx_marks_ents", "fx_marks_smodels", "r_texFilterMipMode", "r_texFilterAnisoMin",

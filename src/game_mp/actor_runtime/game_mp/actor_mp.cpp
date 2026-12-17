@@ -39,6 +39,7 @@
 #include "../game/actor_script_compat.h"
 #include "../game/actor_cover_mp.h"
 #include <database/db_t4_oat_adapter.h>
+#include <game_mp/t4_path_data.h>
 #include <cstring>
 
 // BO1/WaW FL_OBSTACLE. IW3's 0x400 bit is FL_NO_HEADCHECK and is not compatible.
@@ -124,19 +125,27 @@ static void Actor_UpdateCrosshairName(gentity_s *ent)
     const char *nameSource = name[0] ? "script name" : "none";
     if (!name[0] && DB_IsIW3CampaignSession())
     {
-        // CoD4 campaign actors carry their authored friendly display name in
-        // script_friendname. It is stored in the campaign entity metadata
-        // table, so it is not visible through the ordinary VM field lookup.
-        const char *friendName = G_GetEntityCustomScriptFieldByName(ent->s.number, "script_friendname");
-        if (friendName)
-        {
-            I_strncpyz(name, friendName, sizeof(name));
+        // CoD4 map fields can land in the entity's VM variable table when the
+        // field was registered by a loaded script, or in the campaign metadata
+        // side table when it was first discovered while parsing this map.
+        // Read both representations so authored friendly names survive either
+        // field-registration order.
+        Actor_ReadOptionalScriptString(entityObject, "script_friendname", sizeof(name) - 1, name);
+        if (name[0])
             nameSource = "script_friendname";
+        if (!name[0])
+        {
+            const char *friendName = G_GetEntityCustomScriptFieldByName(ent->s.number, "script_friendname");
+            if (friendName)
+            {
+                I_strncpyz(name, friendName, sizeof(name));
+                nameSource = "script_friendname metadata";
+            }
         }
     }
     name[sizeof(name) - 1] = '\0';
 
-    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignNameTagDiagnostics")
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignActorStartupDiagnostics")
         && !s_actorCrosshairNameDiagnosticsLogged[actorNum])
     {
         s_actorCrosshairNameDiagnosticsLogged[actorNum] = true;
@@ -149,8 +158,8 @@ static void Actor_UpdateCrosshairName(gentity_s *ent)
     if (I_strcmp(name, s_actorCrosshairNames[actorNum]))
     {
         I_strncpyz(s_actorCrosshairNames[actorNum], name, sizeof(s_actorCrosshairNames[actorNum]));
-        SV_SetConfigstring(CS_T4_ACTOR_NAMES_BASE + actorNum, s_actorCrosshairNames[actorNum]);
-        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignNameTagDiagnostics"))
+        SV_SetConfigstring(CS_T4_ActorNameConfigString(actorNum), s_actorCrosshairNames[actorNum]);
+        if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignActorStartupDiagnostics"))
         {
             Com_Printf(CON_CHANNEL_SERVER,
                 "CoD4 campaign actor name configstring: actor=%u entity=%u source='%s' name='%s'.\n",
@@ -166,7 +175,7 @@ static void Actor_ClearCrosshairName(const unsigned int actorNum)
         return;
     s_actorCrosshairNames[actorNum][0] = '\0';
     s_actorCrosshairNameCheckTime[actorNum] = 0;
-    SV_SetConfigstring(CS_T4_ACTOR_NAMES_BASE + actorNum, "");
+    SV_SetConfigstring(CS_T4_ActorNameConfigString(actorNum), "");
 }
 
 float colorTeam[5][4] =
@@ -285,6 +294,16 @@ void __fastcall SentientInfo_ForceCopy(sentient_info_t *pTo, const sentient_info
     pTo->pLastKnownNode = pFrom->pLastKnownNode;
 }
 
+const float *__cdecl Actor_GetCollisionMins()
+{
+    return DB_IsT4CoopSession() ? t4ActorMins : actorMins;
+}
+
+const float *__cdecl Actor_GetCollisionMaxs()
+{
+    return DB_IsT4CoopSession() ? t4ActorMaxs : actorMaxs;
+}
+
 int __cdecl Actor_droptofloor(gentity_s *ent)
 {
     float dropMins[3]; // [esp+34h] [ebp-60h] BYREF
@@ -297,10 +316,12 @@ int __cdecl Actor_droptofloor(gentity_s *ent)
     vEnd[2] = ent->r.currentOrigin[2];
     ent->r.currentOrigin[2] = ent->r.currentOrigin[2] + 1.0;
     vEnd[2] = vEnd[2] - 128.0;
-    dropMins[0] = actorMins[0];
+    const float *collisionMins = Actor_GetCollisionMins();
+    const float *collisionMaxs = Actor_GetCollisionMaxs();
+    dropMins[0] = collisionMins[0];
     dropMins[1] = -15.0;
     dropMins[2] = 0.0;
-    dropMaxs[0] = actorMaxs[0];
+    dropMaxs[0] = collisionMaxs[0];
     dropMaxs[1] = 15.0;
     dropMaxs[2] = (float)(15.0 - -15.0) + 0.0;
     G_TraceCapsule(&trace, ent->r.currentOrigin, dropMins, dropMaxs, vEnd, ENTITYNUM_NONE, 0x2820011);
@@ -359,17 +380,20 @@ LABEL_2:
         // Match CoD4 SP actor initialization's link capability for campaign
         // vehicle-seat animation scripts.
         ent->flags |= FL_NO_AUTO_ANIM_UPDATE | FL_SUPPORTS_LINKTO;
-        ent->r.mins[0] = actorMins[0];
-        ent->r.mins[1] = -15.0;
-        ent->r.mins[2] = 0.0;
-        ent->r.maxs[0] = actorMaxs[0];
-        ent->r.maxs[1] = 15.0;
-        ent->r.maxs[2] = 48.0;
+        const float *collisionMins = Actor_GetCollisionMins();
+        const float *collisionMaxs = Actor_GetCollisionMaxs();
+        Vec3Copy(collisionMins, ent->r.mins);
+        Vec3Copy(collisionMaxs, ent->r.maxs);
         ent->clipmask = 0x2820011;
         // Use the host clipMap's live actor bit. The BO1 MP value 0x8000 is
         // CONTENTS_FAKE_ACTOR here and is excluded from the shot and melee traces.
         ent->r.contents = CONTENTS_ACTOR;
         ent->s.eType = ET_T4_ACTOR;
+        ent->s.lerp.u.actor.aimAnimState =
+            (static_cast<uint32_t>(ent->useCount) & 0x7FFFFFFFu) << 1;
+        memset(ent->s.lerp.u.actor.aimAnimIndicesPacked, 0,
+            sizeof(ent->s.lerp.u.actor.aimAnimIndicesPacked));
+        ent->s.lerp.u.actor.aimPitch = 0.0f;
         G_SetOrigin(ent, ent->r.currentOrigin);
         actor->ent = ent;
         actor->sentient = sentient;
@@ -480,6 +504,7 @@ LABEL_2:
     }
     else
     {
+        T4Actor_FreeScriptExtension(actor);
         actor->inuse = 0;
         G_FreeEntity(ent);
         return 0;
@@ -531,7 +556,8 @@ actor_s *__cdecl Actor_Alloc()
     {
         __debugbreak();
     }
-    for ( i = 0; i < MAX_ACTORS; ++i )
+    const int actorCapacity = DB_IsT4CoopSession() ? T4_COOP_MAX_ACTORS : MAX_ACTORS;
+    for ( i = 0; i < actorCapacity; ++i )
     {
         actor = &level.actors[i];
         if ( !actor->inuse )
@@ -686,7 +712,8 @@ void __cdecl Actor_FreeExpendable()
     pExpendable = 0;
     for ( actor = Actor_FirstActor(-1); actor; actor = Actor_NextActor(actor, -1) )
     {
-        if ( Actor_IsDeletable(actor) )
+        if ( Actor_IsDeletable(actor)
+            && !PointCouldSeeSpawn(vRefPos, actor->ent->r.currentOrigin, player->s.number, actor->ent->s.number) )
         {
             currentOrigin = actor->ent->r.currentOrigin;
             vDelta[0] = *currentOrigin - vRefPos[0];
@@ -924,42 +951,71 @@ bool T4Actor_IsCampaignInitializationPending(const actor_s *actor)
 void T4Actor_InitScriptExtension(actor_s *actor)
 {
     const unsigned int actorIndex = G_GetActorIndex(actor);
-    memset(T4Actor_GetScriptExtension(actor), 0, sizeof(T4ActorScriptExtension));
+    T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(actor);
+    if (extension->previousAnimScript)
+        Scr_SetString(&extension->previousAnimScript, 0, SCRIPTINSTANCE_SERVER);
+    memset(extension, 0, sizeof(T4ActorScriptExtension));
     // CoD4 SP actor defaults. The chain controller is only used by the
     // human-actor campaign profile; T4 actors retain their existing behavior.
     T4Actor_GetScriptExtension(actor)->followMin = -5;
     T4Actor_GetScriptExtension(actor)->followMax = -1;
-    if (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+    if (DB_IsIW4CampaignSession())
+    {
+        // IW4's animscripts test prevScript as a string from their first
+        // movement transition. The engine's initial stop state is its
+        // semantically valid value until an actual prior script exists.
+        const uint32_t stopScript = SL_FindString("stop");
+        if (stopScript)
+            Scr_SetString(&extension->previousAnimScript, stopScript, SCRIPTINSTANCE_SERVER);
+        extension->iw4CombatMode = IW4CampaignCombatMode::Cover;
+        extension->iw4CombatTime = 0.0f;
+        extension->iw4SuppressedTime = 0.0f;
+        extension->iw4ForceRagdollImmediate = false;
+    }
+    if (IW3Campaign_ActorUsesHumanGameplay(actor))
         T4Actor_GetScriptExtension(actor)->useHintString = -1;
     if (actorIndex < MAX_ACTORS)
+    {
         s_t4ZombieRootDeltaLogged[actorIndex] = false;
         s_t4ZombieAnimTreeDumped[actorIndex] = false;
+    }
+}
+
+bool IW3Campaign_ActorUsesHumanGameplay(const actor_s *actor)
+{
+    if (!actor)
+        return false;
+    // T4 does not advertise the IW3 human-actor capability. Its human
+    // campaign actors still share these use hooks; keep Zombie species out.
+    if (DB_IsT4CoopSession())
+        return actor->species == AI_SPECIES_HUMAN;
+    return DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
 }
 
 void IW3Campaign_SetActorUseable(actor_s *actor, bool value)
 {
-    if (!actor || !actor->inuse || !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+    if (!actor || !actor->inuse || !IW3Campaign_ActorUsesHumanGameplay(actor))
         return;
     T4Actor_GetScriptExtension(actor)->useable = value;
 }
 
 bool IW3Campaign_IsActorUseable(const actor_s *actor)
 {
-    if (!actor || !actor->inuse || !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+    if (!actor || !actor->inuse || !IW3Campaign_ActorUsesHumanGameplay(actor))
         return false;
     return T4Actor_GetScriptExtension(const_cast<actor_s *>(actor))->useable;
 }
 
 void IW3Campaign_SetActorUseHintString(actor_s *actor, int hintString)
 {
-    if (!actor || !actor->inuse || !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+    if (!actor || !actor->inuse || !IW3Campaign_ActorUsesHumanGameplay(actor))
         return;
     T4Actor_GetScriptExtension(actor)->useHintString = hintString;
 }
 
 int IW3Campaign_GetActorUseHintString(const actor_s *actor)
 {
-    if (!actor || !actor->inuse || !DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+    if (!actor || !actor->inuse || !IW3Campaign_ActorUsesHumanGameplay(actor))
         return -1;
     return T4Actor_GetScriptExtension(const_cast<actor_s *>(actor))->useHintString;
 }
@@ -968,6 +1024,7 @@ void T4Actor_FreeScriptExtension(actor_s *actor)
 {
     T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(actor);
     Scr_SetString(&extension->properName, 0, SCRIPTINSTANCE_SERVER);
+    Scr_SetString(&extension->previousAnimScript, 0, SCRIPTINSTANCE_SERVER);
     memset(extension, 0, sizeof(*extension));
 }
 
@@ -1015,14 +1072,15 @@ void Actor_DecaySuppressionLines(actor_s *actor)
         actor->suppressionStartTime = 0;
 }
 
-static int Actor_GetCampaignSuppressionPlanes(actor_s *actor, float (*normals)[2], float *distances)
+static int Actor_GetCampaignSuppressionPlanes(actor_s *actor, float (*normals)[2], float *distances,
+    bool includeMovementOnly = true)
 {
     int count = 0;
     IW3SuppressionLine *lines = T4Actor_GetScriptExtension(actor)->suppressionLines;
     for (int i = 0; i < 4; ++i)
     {
         const IW3SuppressionLine &line = lines[i];
-        if (!line.time)
+        if (!line.time || (!includeMovementOnly && line.movementOnly))
             continue;
         normals[count][0] = line.clipPlane[0];
         normals[count][1] = line.clipPlane[1];
@@ -1153,6 +1211,7 @@ void __cdecl Actor_SetDefaults(actor_s *actor)
     actor->badPlaceAwareness = ACTOR_DEFAULT_BADPLACE_AWARENESS;
     actor->bThrowbackGrenades = 1;
     actor->goodShootPosValid = 0;
+    actor->goodShootPosScriptDefined = false;
 }
 
 void __cdecl Actor_FinishSpawning(actor_s *self)
@@ -1801,7 +1860,8 @@ void __cdecl Actor_Think(gentity_s *self)
             iassert(actor->sentient->ent == self);
             iassert(self->sentient == actor->sentient);
             iassert(self->client == NULL);
-        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            || DB_IsT4CampaignSession())
             Actor_DecaySuppressionLines(actor);
         Actor_UpdateCrosshairName(self);
             bcassert(actor->stateLevel, ARRAY_COUNT(actor->eState));
@@ -2362,6 +2422,17 @@ void __cdecl Actor_Pain(
         __debugbreak();
 
     nanassertvec3(vDir);
+
+    // IW4 campaign marks the actor's claimed cover node as dangerous when it
+    // takes pain. Keep the deadline in the IW4 path sidecar; this node state is
+    // not shared with the CoD4/T4 iFreeTime or iValidTime fields.
+    if (DB_IsIW4CampaignSession() && self->sentient && self->sentient->pClaimedNode)
+    {
+        const int teamIndex = static_cast<int>(self->sentient->eTeam) - static_cast<int>(TEAM_AXIS);
+        if (teamIndex >= 0 && teamIndex < 3)
+            IW4Path_MarkDangerousNode(self->sentient->pClaimedNode,
+                static_cast<unsigned int>(teamIndex), level.time);
+    }
 
     if ( actor->stateLevel >= 6
         && !Assert_MyHandler(
@@ -4245,6 +4316,8 @@ bool __fastcall Actor_FindPathToGoalDirectInternal(actor_s *self)
     return Actor_HasPath(self);
 }
 
+static bool IW3Campaign_IsSuppressedInAnyway(const actor_s *self);
+
 void __fastcall Actor_HandleInvalidPath(actor_s *self)
 {
     if ( !self && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game_mp\\actor_mp.cpp", 3607, 0, "%s", "self") )
@@ -4253,6 +4326,11 @@ void __fastcall Actor_HandleInvalidPath(actor_s *self)
     if ( !self->useMeleeAttackSpot )
     {
         Actor_TeamMoveBlocked(self);
+        // SP treats bad paths while suppressed as routine unless explicitly
+        // requested by ai_badPathSpam; keep the bad_path script notification.
+        if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            || !IW3Campaign_IsSuppressedInAnyway(self)
+            || Dvar_GetBool("ai_badPathSpam"))
         Com_Printf(
             18,
             "%sAI (entity %d, origin %.1f %.1f %.1f) couldn't find path: attempt [%.1f %.1f %.1f], codeGoal [%.1f %.1f %.1f], scriptGoal [%.1f %.1f %.1f], useEnemyGoal %d, nearestNode %d.\n",
@@ -4822,6 +4900,137 @@ bool __fastcall Actor_FindPath(
     const bool foundPath = Actor_HasPath(self);
     if (!foundPath)
     {
+        // Preserve CoD4's normal suppression-plane avoidance first. Friendly
+        // movement-only lines are a temporary courtesy constraint, however,
+        // and a continuous four-player firefight can keep every approach node
+        // across a scripted mission corridor excluded forever. If the normal
+        // search has no route, retry while retaining hostile suppression planes
+        // but softening only those friendly movement-only lines.
+        if (iPlaneCount)
+        {
+            float retryDistances[4]{};
+            float retryNormals[4][2]{};
+            const int retryPlaneCount = Actor_GetCampaignSuppressionPlanes(
+                self, retryNormals, retryDistances, false);
+            if (retryPlaneCount < iPlaneCount)
+            {
+                Sentient_InvalidateNearestNode(self->sentient);
+                pathnode_t *retryStart = retryPlaneCount
+                    ? Sentient_NearestNodeSuppressed(self->sentient, retryNormals, retryDistances, retryPlaneCount)
+                    : Sentient_NearestNode(self->sentient);
+                if (retryStart)
+                {
+                    Path_Begin(&self->Path);
+                    if (retryPlaneCount)
+                        Path_FindPathFromNotCrossPlanes(&self->Path, self->sentient->eTeam,
+                            retryStart, self->ent->r.currentOrigin, vGoalPos, retryNormals,
+                            retryDistances, retryPlaneCount, bAllowNegotiationLinks,
+                            self->badPlaceAwareness == 0.0);
+                    else
+                        Path_FindPathFrom(&self->Path, self->sentient->eTeam, retryStart,
+                            self->ent->r.currentOrigin, vGoalPos, bAllowNegotiationLinks,
+                            self->badPlaceAwareness == 0.0);
+                    static int lastFriendlySuppressionRecoveryLogTime = -10000;
+                    if (Actor_HasPath(self)
+                        && level.time - lastFriendlySuppressionRecoveryLogTime >= 1000)
+                    {
+                        lastFriendlySuppressionRecoveryLogTime = level.time;
+                        Com_Printf(CON_CHANNEL_AI,
+                            "IW3 campaign actor route recovered after friendly movement-only suppression: actor=%d retainedPlanes=%d relaxedPlanes=%d goal=[%.1f %.1f %.1f].\n",
+                            self->ent->s.number, retryPlaneCount, iPlaneCount - retryPlaneCount,
+                            vGoalPos[0], vGoalPos[1], vGoalPos[2]);
+                    }
+                    if (Actor_HasPath(self) && self->ent->s.number == 1856)
+                    {
+                        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+                        static int lastPricePathStateTime = -10000;
+                        if (pathDiagnostics && pathDiagnostics->current.enabled
+                            && level.time - lastPricePathStateTime >= 1000)
+                        {
+                            lastPricePathStateTime = level.time;
+                            Com_Printf(CON_CHANNEL_AI,
+                                "IW3 War Pig Price path state: origin=[%.1f %.1f %.1f] velocity=[%.1f %.1f %.1f] goal=[%.1f %.1f %.1f] codeGoal=[%.1f %.1f %.1f] state=%d stateLevel=%d pathLen=%d pathFlags=0x%x pathWaitTime=%d.\n",
+                                self->ent->r.currentOrigin[0], self->ent->r.currentOrigin[1], self->ent->r.currentOrigin[2],
+                                self->ent->s.lerp.pos.trDelta[0], self->ent->s.lerp.pos.trDelta[1], self->ent->s.lerp.pos.trDelta[2],
+                                vGoalPos[0], vGoalPos[1], vGoalPos[2], self->codeGoal.pos[0], self->codeGoal.pos[1],
+                                self->codeGoal.pos[2], self->eState[self->stateLevel], self->stateLevel,
+                                self->Path.wPathLen, self->Path.flags, self->pathWaitTime);
+                        }
+                    }
+                }
+            }
+        }
+
+        // CoD4's normal actor path policy avoids every active suppression
+        // plane. Under a continuous four-player firefight, hostile planes can
+        // form a temporary graph cut across authored campaign corridors (the
+        // ordinary search then exhausts immediately after rejecting every
+        // outgoing link). Preserve the retail avoidance search and the
+        // movement-only retry above; only for the IW3 campaign runtime, fall
+        // back to a normal graph route when both have no route. Suppression
+        // still drives the actor's combat/cover response, and bad-place and
+        // negotiation rules remain in force.
+        if (!Actor_HasPath(self) && iPlaneCount
+            && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        {
+            Sentient_InvalidateNearestNode(self->sentient);
+            pathnode_t *retryStart = Sentient_NearestNode(self->sentient);
+            if (retryStart)
+            {
+                Path_Begin(&self->Path);
+                Path_FindPathFrom(&self->Path, self->sentient->eTeam, retryStart,
+                    self->ent->r.currentOrigin, vGoalPos, bAllowNegotiationLinks,
+                    self->badPlaceAwareness == 0.0);
+                static int lastCampaignSuppressionFallbackLogTime = -10000;
+                if (Actor_HasPath(self)
+                    && level.time - lastCampaignSuppressionFallbackLogTime >= 1000)
+                {
+                    lastCampaignSuppressionFallbackLogTime = level.time;
+                    Com_Printf(CON_CHANNEL_AI,
+                        "IW3 campaign actor route recovered after suppression cut: actor=%d "
+                        "retainedPlanes=%d goal=[%.1f %.1f %.1f].\n",
+                        self->ent->s.number, iPlaneCount,
+                        vGoalPos[0], vGoalPos[1], vGoalPos[2]);
+                }
+            }
+        }
+    }
+    const bool finalFoundPath = Actor_HasPath(self);
+    if (!finalFoundPath && self->badPlaceAwareness != 0.0
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        // Authored campaign actors occasionally have no route because active
+        // bad places disconnect the remaining navigation graph. Retain the
+        // ordinary bad-place-aware search above; only after it fails, retry
+        // using the same collision-tested movement with bad-place link costs
+        // ignored. This avoids repeatedly exhausting every equivalent goal
+        // endpoint while a temporary bad-place barrier covers the only graph
+        // connection. Physical collision, damage and mission triggers remain
+        // authoritative.
+        Sentient_InvalidateNearestNode(self->sentient);
+        pathnode_t *retryStart = Sentient_NearestNode(self->sentient);
+        if (retryStart)
+        {
+            Path_Begin(&self->Path);
+            Path_FindPathFrom(&self->Path, self->sentient->eTeam, retryStart,
+                self->ent->r.currentOrigin, vGoalPos, bAllowNegotiationLinks, 1);
+            if (Actor_HasPath(self))
+            {
+                static int lastCampaignBadPlaceFallbackLogTime = -10000;
+                if (level.time - lastCampaignBadPlaceFallbackLogTime >= 1000)
+                {
+                    lastCampaignBadPlaceFallbackLogTime = level.time;
+                    Com_Printf(CON_CHANNEL_AI,
+                        "IW3 campaign actor route recovered after bad-place cut: actor=%d "
+                        "goal=[%.1f %.1f %.1f].\n",
+                        self->ent->s.number, vGoalPos[0], vGoalPos[1], vGoalPos[2]);
+                }
+            }
+        }
+    }
+    const bool recoveredFoundPath = Actor_HasPath(self);
+    if (!recoveredFoundPath)
+    {
         const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
         if (pathDiagnostics && pathDiagnostics->current.enabled)
         {
@@ -4851,7 +5060,7 @@ bool __fastcall Actor_FindPath(
             }
         }
     }
-    return foundPath;
+    return recoveredFoundPath;
 }
 
 void __fastcall Actor_RecalcPath(actor_s *self)

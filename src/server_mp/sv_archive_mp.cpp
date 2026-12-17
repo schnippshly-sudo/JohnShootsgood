@@ -171,11 +171,11 @@ void __cdecl SV_ArchiveSnapshot(msg_t *msg)
                             || (v30->r.svFlags & 1) == 0
                             && ((v30->r.svFlags & 0x18) != 0 || svsHeader.svEntities[v30->s.number].numClusters))
                         {
-                            LODWORD(v4) = 376 * v30->s.number;
+                            LODWORD(v4) = sizeof(svEntity_s) * v30->s.number;
                             from = (archivedEntity_s *)((char *)&svsHeader.svEntities->baseline + LODWORD(v4));
                             if ((svEntity_s *)((char *)svsHeader.svEntities + LODWORD(v4)) == (svEntity_s *)-4)
                                 MyAssertHandler(".\\server_mp\\sv_archive_mp.cpp", 286, 0, "%s", "baseline");
-                            memcpy(&to, v30, 0xF4u);
+                            memcpy(&to, v30, sizeof(entityState_s));
                             to.r.svFlags = v30->r.svFlags;
                             if (v30->r.broadcastTime)
                                 to.r.svFlags |= 8u;
@@ -274,12 +274,12 @@ void __cdecl SV_ArchiveSnapshot(msg_t *msg)
                 || (v30->r.svFlags & 1) == 0
                 && ((v30->r.svFlags & 0x18) != 0 || svsHeader.svEntities[v30->s.number].numClusters))
             {
-                LODWORD(v9) = 376 * v30->s.number;
+                LODWORD(v9) = sizeof(svEntity_s) * v30->s.number;
                 from = (archivedEntity_s *)((char *)&svsHeader.svEntities->baseline + LODWORD(v9));
                 if ((svEntity_s *)((char *)svsHeader.svEntities + LODWORD(v9)) == (svEntity_s *)-4)
                     MyAssertHandler(".\\server_mp\\sv_archive_mp.cpp", 392, 0, "%s", "baseline");
                 v20 = &svsHeader.cachedSnapshotEntities[svsHeader.nextCachedSnapshotEntities % 0x4000];
-                memcpy(v20, v30, 0xF4u);
+                memcpy(v20, v30, sizeof(entityState_s));
                 v20->r.svFlags = v30->r.svFlags;
                 if (v30->r.broadcastTime)
                     v20->r.svFlags |= 8u;

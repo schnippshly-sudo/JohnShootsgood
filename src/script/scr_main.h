@@ -70,7 +70,7 @@ struct scrVarPub_t // sizeof=0x2007C
     int totalObjectRefCount;
     volatile uint32_t totalVectorRefCount;
 };
-static_assert(sizeof(scrVarPub_t) == 0x2007C);
+static_assert(sizeof(scrVarPub_t) == (sizeof(void *) == 8 ? 0x200A0 : 0x2007C));
 
 struct PrecacheEntry // sizeof=0x8
 {                                       // ...
@@ -85,6 +85,17 @@ extern scrVarPub_t scrVarPub;
 extern scrVarDebugPub_t scrVarDebugPubBuf;
 
 bool Scr_IsInOpcodeMemory(char const* pos);
+void Scr_ClearBuiltinMethodCallbackRefs();
+void Scr_AddBuiltinMethodCallbackCandidate(const char *referenceCodePos, uint16_t builtinIndex);
+bool Scr_TakeBuiltinMethodCallbackCandidate(const char *referenceCodePos, uint16_t *builtinIndex);
+void Scr_RegisterBuiltinMethodCallback(const char *callbackCodePos, uint16_t builtinIndex);
+bool Scr_GetBuiltinMethodCallback(const char *callbackCodePos, uint16_t *builtinIndex);
+void Scr_AddBuiltinFunctionCallbackCandidate(const char *referenceCodePos, uint16_t builtinIndex);
+bool Scr_TakeBuiltinFunctionCallbackCandidate(const char *referenceCodePos, uint16_t *builtinIndex);
+void Scr_RegisterBuiltinFunctionCallback(const char *callbackCodePos, uint16_t builtinIndex);
+bool Scr_GetBuiltinFunctionCallback(const char *callbackCodePos, uint16_t *builtinIndex);
+void Scr_RegisterScriptFunctionPointerCall(const char *callCodePos, uint32_t paramCount);
+bool Scr_GetScriptFunctionPointerCallParamCount(const char *callCodePos, uint32_t *paramCount);
 // Save code positions as byte offsets in the currently loaded script program.
 // -1 represents a null position. Match the saved program identity before decoding.
 // On failure the output is unchanged.
@@ -106,6 +117,14 @@ void Scr_PrecacheAnimTrees(void* (__cdecl*)(int), int);
 void Scr_EndLoadAnimTrees(void);
 void Scr_FreeScripts(unsigned char);
 void Scr_BeginLoadScripts(void);
+void Scr_BeginCompileDiagnostics(bool enabled, const char *provider);
+bool Scr_CompileDiagnosticsActive(void);
+void Scr_RecordCompileDiagnostic(const char *kind, const char *symbol, uint32_t sourcePos);
+void Scr_AddPendingCompileDiagnostic(const char *kind, const char *symbol, uint32_t sourcePos,
+	const char *referenceCodePos, const char *resolverHint = nullptr);
+bool Scr_FinishPendingCompileDiagnostic(const char *referenceCodePos, bool unresolved, const char *reason);
+void Scr_PrintCompileDiagnostics(void);
+void Scr_EndCompileDiagnostics(void);
 
 
 //int marker_scr_main      83043248     scr_main.obj

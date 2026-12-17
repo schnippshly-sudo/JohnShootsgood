@@ -1,5 +1,7 @@
 #pragma once
 
+#include <universal/q_shared.h>
+
 
 #ifdef KISAK_MP
 enum entityType_t : __int32
@@ -60,6 +62,11 @@ enum entityType_t : __int32
 struct LerpEntityStateTurret // sizeof=0xC
 {                                       // XREF: LerpEntityStateTypeUnion/r
     float gunAngles[3];
+#ifdef KISAK_MP
+    // IW4 campaign turret barrel rotation. MP lerp state already reserves
+    // enough union storage for this field without changing entityState size.
+    float barrelSpinAngle;
+#endif
 };
 struct LerpEntityStateLoopFx // sizeof=0x8
 {                                       // XREF: LerpEntityStateTypeUnion/r
@@ -74,9 +81,8 @@ struct __declspec(align(4)) LerpEntityStateActor
     uint8_t species;
 };
 #elif defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
-// BO1's actor entity payload fits inside KisakCOD MP's existing anonymous
-// lerp-state payload (0x1C bytes), so T4 actor support does not change the
-// entityState_s size or the CoD4 MP network layout.
+// The T4 actor payload extends the MP anonymous lerp-state for authored aim
+// animation replication. Both ends of the MP protocol use this same layout.
 struct __declspec(align(4)) LerpEntityStateT4Actor
 {
     union
@@ -89,11 +95,22 @@ struct __declspec(align(4)) LerpEntityStateT4Actor
     int32_t enemy;
     int16_t bodyPitch;
     int16_t padding;
-    // CoD4 MP carries this value in a separate animation-state payload; T4
-    // keeps it in the unused actor lerp payload word while retaining size.
+    // Actor lean amount is replicated here for client pose setup.
     float leanAmount;
+    // IW3 campaign links and T4 actor aim state use this word in disjoint
+    // session profiles.
+    union
+    {
+        uint32_t campaignLinkTag;
+        uint32_t aimAnimState;
+    };
+    // Six 16-bit XAnim indices, packed in pairs for the actor snapshot.
+    uint32_t aimAnimIndicesPacked[3];
+    // Normalized vertical aim component, matching WaW's aimatpos blend.
+    float aimPitch;
 };
-static_assert(sizeof(LerpEntityStateT4Actor) == 0x18);
+static_assert(sizeof(LerpEntityStateT4Actor) == 0x2C);
+constexpr uint32_t IW3_CAMPAIGN_ACTOR_LINK = 1u << 20;
 #endif
 struct LerpEntityStatePrimaryLight // sizeof=0x14
 {                                       // XREF: LerpEntityStateTypeUnion/r
@@ -108,6 +125,9 @@ struct LerpEntityStatePlayer // sizeof=0x8
     float leanf;
 #ifdef KISAK_MP
     int movementDir;
+#ifdef KISAK_UNIFIED_RUNTIME
+    int jsgCharacter;
+#endif
 #endif
 };
 struct LerpEntityStateVehicle // sizeof=0x1C
@@ -174,8 +194,16 @@ struct LerpEntityStateAnonymous // sizeof=0x1C
 {                                       // XREF: LerpEntityStateTypeUnion/r
     int data[7];
 };
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+struct LerpEntityStateScriptMover
+{
+    int exploderIndex;
+};
 #endif
-union LerpEntityStateTypeUnion // sizeof=0x1C
+constexpr uint32_t IW3_CAMPAIGN_LINK_TAG_SIGNATURE_MASK = 0xFFF80000u;
+constexpr uint32_t IW3_CAMPAIGN_LINK_TAG_SIGNATURE = 0xA5B80000u;
+#endif
+union LerpEntityStateTypeUnion
 {                                       // XREF: LerpEntityState/r
     LerpEntityStateTurret turret;
     LerpEntityStateLoopFx loopFx;
@@ -201,11 +229,14 @@ union LerpEntityStateTypeUnion // sizeof=0x1C
 #ifdef KISAK_MP
     LerpEntityStateAnonymous anonymous;
 #endif
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    LerpEntityStateScriptMover scriptMover;
+#endif
 };
 
 #define EF_DEAD 0x20000
 
-struct LerpEntityState // sizeof=0x68
+struct LerpEntityState
 {                                       // XREF: entityState_s/r
     int eFlags;                         // XREF: ClientEndFrame(gentity_s *)+5D9/r
     trajectory_t pos;                   // XREF: Mantle_FindMantleSurface+244/o
@@ -242,7 +273,7 @@ union entityState_s_un2 // sizeof=0x4
     int vehicleXModel;
 };
 
-struct entityState_s // sizeof=0xF4 // (KISAKTODO: should be in q_shared?)
+struct entityState_s // (KISAKTODO: should be in q_shared?)
 {                                       // XREF: ?SV_SendClientGameState@@YAXPAUclient_t@@@Z/r
     int number;
     int eType;                          // XREF: BounceMissile+1ED/r
@@ -272,6 +303,9 @@ struct entityState_s // sizeof=0xF4 // (KISAKTODO: should be in q_shared?)
     float fWaistPitch;
     uint32_t partBits[4];           // XREF: Fire_Lead:loc_5189EC/o
 };
+#if defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
+static_assert(sizeof(entityState_s) == 0x104);
+#endif
 struct archivedEntityShared_t // sizeof=0x24
 {                                       // ...
     int svFlags;                        // ...
@@ -280,7 +314,7 @@ struct archivedEntityShared_t // sizeof=0x24
     float absmax[3];                    // ...
 };
 
-struct archivedEntity_s // sizeof=0x118
+struct archivedEntity_s
 {                                       // ...
     entityState_s s;                    // ...
     archivedEntityShared_t r;           // ...

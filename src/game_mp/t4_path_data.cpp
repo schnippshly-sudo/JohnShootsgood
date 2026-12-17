@@ -1,6 +1,11 @@
 #include "t4_path_data.h"
 
 #include <Game/T4/T4.h>
+#if defined(KISAK_UNIFIED_RUNTIME)
+#define XBlock IW4OatZoneBlock
+#include <Game/IW4MS/IW4MS.h>
+#undef XBlock
+#endif
 #include <universal/q_shared.h>
 #include <universal/com_math.h>
 #include <database/db_t4_oat_adapter.h>
@@ -8,6 +13,7 @@
 #include <script/scr_stringlist.h>
 
 #include <cmath>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -22,6 +28,13 @@ namespace
         std::vector<pathnode_t> nodes;
         std::vector<pathbasenode_t> baseNodes;
         std::vector<std::vector<pathlink_s>> links;
+        // IW4 path links have a distinct authored flags byte at offset 8,
+        // where the shared runtime layout stores the first bad-place count.
+        // Keep it separately so campaign code never aliases those meanings.
+        std::vector<std::vector<uint8_t>> iw4LinkFlags;
+        // IW4 stores dangerous-node deadlines separately from iFreeTime and
+        // iValidTime. Keep the retail field in an IW4-only sidecar.
+        std::vector<std::array<int, 3>> iw4DangerousNodeTimes;
         std::vector<uint16_t> chainNodeForNode;
         std::vector<uint16_t> nodeForChainNode;
         std::vector<uint8_t> visibility;
@@ -33,15 +46,55 @@ namespace
 
     T4OwnedPath g_t4Path;
 
-    bool ConvertString(uint16_t source, uint16_t &dest, std::string &error)
+    using SourceStringLookup = bool (*)(uint16_t, const char **);
+
+    void ImportChainFields(const T4::pathnode_constant_t &in, pathnode_constant_t &out)
+    {
+        out.wChainId = in.wChainId;
+        out.wChainDepth = in.wChainDepth;
+        out.wChainParent = in.wChainParent;
+    }
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+    void ImportChainFields(const IW4MS::pathnode_constant_t &, pathnode_constant_t &out)
+    {
+        // IW4 has no node-level chain IDs, depth, or parent index.
+        out.wChainParent = -1;
+    }
+
+    template <typename SourceLink>
+    uint8_t ImportIW4LinkFlags(const SourceLink &)
+    {
+        return 0;
+    }
+
+    uint8_t ImportIW4LinkFlags(const IW4MS::pathlink_s &link)
+    {
+        return static_cast<uint8_t>(link.flags);
+    }
+
+    template <typename SourceDynamic>
+    void ImportIW4DangerousNodeTimes(const SourceDynamic &, std::array<int, 3> &out)
+    {
+        out.fill(0);
+    }
+
+    void ImportIW4DangerousNodeTimes(const IW4MS::pathnode_dynamic_t &source, std::array<int, 3> &out)
+    {
+        for (size_t team = 0; team < out.size(); ++team)
+            out[team] = source.dangerousNodeTime[team];
+    }
+#endif
+
+    bool ConvertString(SourceStringLookup lookup, uint16_t source, uint16_t &dest, std::string &error)
     {
         dest = 0;
         if (!source)
             return true;
         const char *name = nullptr;
-        if (!DB_T4OatGetPathNodeScriptString(source, &name) || !name)
+        if (!lookup(source, &name) || !name)
         {
-            error = "a path node contains an invalid WaW script-string index";
+            error = "a path node contains an invalid source script-string index";
             return false;
         }
         const unsigned int id = SL_GetString(name, 0);
@@ -57,8 +110,8 @@ namespace
         return true;
     }
 
-    bool TreeIndex(const T4::pathnode_tree_t *base, size_t count,
-                   const T4::pathnode_tree_t *child, size_t &index)
+    template <typename Tree>
+    bool TreeIndex(const Tree *base, size_t count, const Tree *child, size_t &index)
     {
         const uintptr_t begin = reinterpret_cast<uintptr_t>(base);
         const uintptr_t address = reinterpret_cast<uintptr_t>(child);
@@ -83,10 +136,11 @@ PathData *T4Path_Get()
     return g_t4Path.ready ? &g_t4Path.data : nullptr;
 }
 
-bool T4Path_Init(std::string &error)
+template <typename SourcePath>
+static bool ImportPath(
+    const SourcePath *source, SourceStringLookup lookup, std::string &error, bool importIW4LinkFlags = false)
 {
     T4Path_Shutdown();
-    const T4::PathData *source = DB_T4OatGetPathData();
     if (!source || source->nodeCount > PATH_MAX_NODES || source->chainNodeCount > source->nodeCount
         || source->visBytes < 0 || source->nodeTreeCount < 0
         || source->nodeTreeCount > PATH_MAX_NODES * 2
@@ -95,7 +149,7 @@ bool T4Path_Init(std::string &error)
         || (source->visBytes && !source->pathVis)
         || (source->nodeTreeCount && !source->nodeTree))
     {
-        error = "missing or invalid WaW path graph metadata";
+        error = "missing or invalid imported path graph metadata";
         return false;
     }
 
@@ -104,31 +158,37 @@ bool T4Path_Init(std::string &error)
     const size_t requiredVisBytes = (count * (count - (count != 0)) + 7) / 8;
     if (source->visBytes && static_cast<size_t>(source->visBytes) < requiredVisBytes)
     {
-        error = "the WaW path visibility table is too short for its node count";
+        error = "the path visibility table is too short for its node count";
         return false;
     }
     g_t4Path.nodes.resize(count);
     g_t4Path.baseNodes.resize(count);
     g_t4Path.links.resize(count);
+    g_t4Path.iw4LinkFlags.resize(count);
+    g_t4Path.iw4DangerousNodeTimes.resize(count);
     for (size_t i = 0; i < count; ++i)
     {
-        const T4::pathnode_constant_t &in = source->nodes[i].constant;
+        const auto &in = source->nodes[i].constant;
         pathnode_t &out = g_t4Path.nodes[i];
+#if defined(KISAK_UNIFIED_RUNTIME)
+        if (importIW4LinkFlags)
+            ImportIW4DangerousNodeTimes(source->nodes[i].dynamic, g_t4Path.iw4DangerousNodeTimes[i]);
+#endif
         if (static_cast<unsigned int>(in.type) >= NODE_NUMTYPES
             || in.totalLinkCount > std::numeric_limits<int16_t>::max()
             || (in.totalLinkCount && !in.Links))
         {
-            error = "a WaW path node has an invalid type or link array";
+            error = "a path node has an invalid type or link array";
             T4Path_Shutdown();
             return false;
         }
         out.constant.type = static_cast<nodeType>(in.type);
         out.constant.spawnflags = in.spawnflags;
-        if (!ConvertString(in.targetname, out.constant.targetname, error)
-            || !ConvertString(in.script_linkName, out.constant.script_linkName, error)
-            || !ConvertString(in.script_noteworthy, out.constant.script_noteworthy, error)
-            || !ConvertString(in.target, out.constant.target, error)
-            || !ConvertString(in.animscript, out.constant.animscript, error))
+        if (!ConvertString(lookup, in.targetname, out.constant.targetname, error)
+            || !ConvertString(lookup, in.script_linkName, out.constant.script_linkName, error)
+            || !ConvertString(lookup, in.script_noteworthy, out.constant.script_noteworthy, error)
+            || !ConvertString(lookup, in.target, out.constant.target, error)
+            || !ConvertString(lookup, in.animscript, out.constant.animscript, error))
         {
             T4Path_Shutdown();
             return false;
@@ -145,18 +205,19 @@ bool T4Path_Init(std::string &error)
         out.constant.fRadius = in.fRadius;
         out.constant.minUseDistSq = in.minUseDistSq;
         std::memcpy(out.constant.wOverlapNode, in.wOverlapNode, sizeof(in.wOverlapNode));
-        out.constant.wChainId = in.wChainId;
-        out.constant.wChainDepth = in.wChainDepth;
-        out.constant.wChainParent = in.wChainParent;
+        ImportChainFields(in, out.constant);
         out.constant.totalLinkCount = in.totalLinkCount;
         auto &links = g_t4Path.links[i];
         links.resize(in.totalLinkCount);
+        auto &iw4LinkFlags = g_t4Path.iw4LinkFlags[i];
+        if (importIW4LinkFlags)
+            iw4LinkFlags.resize(in.totalLinkCount);
         for (size_t j = 0; j < links.size(); ++j)
         {
             if (in.Links[j].nodeNum >= count || !std::isfinite(in.Links[j].fDist)
                 || in.Links[j].fDist < 0.0f)
             {
-                error = "a WaW path link has an invalid destination or distance";
+                error = "a path link has an invalid destination or distance";
                 T4Path_Shutdown();
                 return false;
             }
@@ -166,6 +227,10 @@ bool T4Path_Init(std::string &error)
             links[j].negotiationLink = static_cast<uint8_t>(in.Links[j].negotiationLink);
             // SP Path_InitLinkCounts clears per-team bad-place state on load.
             std::memset(links[j].ubBadPlaceCount, 0, sizeof(links[j].ubBadPlaceCount));
+#if defined(KISAK_UNIFIED_RUNTIME)
+            if (importIW4LinkFlags)
+                iw4LinkFlags[j] = ImportIW4LinkFlags(in.Links[j]);
+#endif
         }
         out.constant.Links = links.empty() ? nullptr : links.data();
         out.dynamic.wLinkCount = in.totalLinkCount;
@@ -184,7 +249,7 @@ bool T4Path_Init(std::string &error)
         {
             if (g_t4Path.nodeForChainNode[i] >= count)
             {
-                error = "a WaW chain node references an invalid node";
+                error = "a chain node references an invalid node";
                 T4Path_Shutdown();
                 return false;
             }
@@ -198,7 +263,7 @@ bool T4Path_Init(std::string &error)
     g_t4Path.leafNodes.resize(treeCount);
     for (size_t i = 0; i < treeCount; ++i)
     {
-        const T4::pathnode_tree_t &in = source->nodeTree[i];
+        const auto &in = source->nodeTree[i];
         pathnode_tree_t &out = g_t4Path.tree[i];
         out.axis = in.axis;
         out.dist = in.dist;
@@ -206,7 +271,7 @@ bool T4Path_Init(std::string &error)
         {
             if (in.axis > 1 || !std::isfinite(in.dist))
             {
-                error = "a WaW path tree contains an invalid split";
+                error = "a path tree contains an invalid split";
                 T4Path_Shutdown();
                 return false;
             }
@@ -215,7 +280,7 @@ bool T4Path_Init(std::string &error)
                 size_t childIndex;
                 if (!TreeIndex(source->nodeTree, treeCount, in.u.child[j], childIndex))
                 {
-                    error = "a WaW path tree child is outside the loaded tree";
+                    error = "a path tree child is outside the loaded tree";
                     T4Path_Shutdown();
                     return false;
                 }
@@ -227,7 +292,7 @@ bool T4Path_Init(std::string &error)
             if (in.u.s.nodeCount < 0 || static_cast<size_t>(in.u.s.nodeCount) > count
                 || (in.u.s.nodeCount && !in.u.s.nodes))
             {
-                error = "a WaW path tree leaf has an invalid node list";
+                error = "a path tree leaf has an invalid node list";
                 T4Path_Shutdown();
                 return false;
             }
@@ -237,7 +302,7 @@ bool T4Path_Init(std::string &error)
             for (uint16_t node : leaves)
                 if (node >= count)
                 {
-                    error = "a WaW path tree leaf references an invalid node";
+                    error = "a path tree leaf references an invalid node";
                     T4Path_Shutdown();
                     return false;
                 }
@@ -263,7 +328,7 @@ bool T4Path_Init(std::string &error)
             }
             if (state[index] == 1)
             {
-                error = "the WaW path tree contains a cycle";
+                error = "the path tree contains a cycle";
                 T4Path_Shutdown();
                 return false;
             }
@@ -292,4 +357,70 @@ bool T4Path_Init(std::string &error)
     dest.nodeTree = g_t4Path.tree.empty() ? nullptr : g_t4Path.tree.data();
     g_t4Path.ready = true;
     return true;
+}
+
+bool T4Path_Init(std::string &error)
+{
+    return ImportPath(DB_T4OatGetPathData(), DB_T4OatGetPathNodeScriptString, error, false);
+}
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+bool IW4Path_Init(std::string &error)
+{
+    const IW4OatMapView *view = DB_IW4OatGetMapView();
+    const IW4MS::PathData *source = view && view->gameWorldSp ? &view->gameWorldSp->path : nullptr;
+    return ImportPath(source, DB_IW4OatGetPathNodeScriptString, error, true);
+}
+#endif
+
+static bool IW4Path_GetImportedNodeIndex(const pathnode_t *node, size_t &nodeIndex)
+{
+    if (!g_t4Path.ready || !node || g_t4Path.nodes.empty())
+        return false;
+
+    const uintptr_t nodesBegin = reinterpret_cast<uintptr_t>(g_t4Path.nodes.data());
+    const uintptr_t nodeAddress = reinterpret_cast<uintptr_t>(node);
+    const size_t nodesBytes = g_t4Path.nodes.size() * sizeof(pathnode_t);
+    if (nodeAddress < nodesBegin || nodeAddress - nodesBegin >= nodesBytes
+        || (nodeAddress - nodesBegin) % sizeof(pathnode_t) != 0)
+        return false;
+
+    nodeIndex = (nodeAddress - nodesBegin) / sizeof(pathnode_t);
+    return true;
+}
+
+bool IW4Path_GetLinkFlags(const pathnode_t *node, unsigned int linkIndex, uint8_t &flags)
+{
+    size_t nodeIndex = 0;
+    if (!IW4Path_GetImportedNodeIndex(node, nodeIndex))
+        return false;
+    if (nodeIndex >= g_t4Path.iw4LinkFlags.size()
+        || linkIndex >= g_t4Path.iw4LinkFlags[nodeIndex].size())
+        return false;
+
+    flags = g_t4Path.iw4LinkFlags[nodeIndex][linkIndex];
+    return true;
+}
+
+bool IW4Path_GetDangerousNodeTime(const pathnode_t *node, unsigned int teamIndex, int &time)
+{
+    size_t nodeIndex = 0;
+    if (!IW4Path_GetImportedNodeIndex(node, nodeIndex) || teamIndex >= 3
+        || nodeIndex >= g_t4Path.iw4DangerousNodeTimes.size())
+        return false;
+
+    time = g_t4Path.iw4DangerousNodeTimes[nodeIndex][teamIndex];
+    return true;
+}
+
+void IW4Path_MarkDangerousNode(const pathnode_t *node, unsigned int teamIndex, int levelTime)
+{
+    size_t nodeIndex = 0;
+    if (!IW4Path_GetImportedNodeIndex(node, nodeIndex) || teamIndex >= 3
+        || nodeIndex >= g_t4Path.iw4DangerousNodeTimes.size())
+        return;
+
+    int &dangerousNodeTime = g_t4Path.iw4DangerousNodeTimes[nodeIndex][teamIndex];
+    const int duration = levelTime < dangerousNodeTime ? 60000 : 15000;
+    dangerousNodeTime = levelTime + duration;
 }

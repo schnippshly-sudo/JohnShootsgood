@@ -53,7 +53,7 @@ _DIG_DRIVER *__cdecl MSS_open_digital_driver(int hertz, int bits, int channels)
   _DIG_DRIVER *driver; // [esp+8h] [ebp-8h]
   MSS_MC_SPEC mcSpec; // [esp+Ch] [ebp-4h] BYREF
 
-  AIL_set_preference(DIG_MIXER_CHANNELS, SND_MAX_CHANNELS);
+  AIL_set_preference(DIG_MIXER_CHANNELS, SND_MAX_IW3_CHANNELS);
   driver = (_DIG_DRIVER *)AIL_open_digital_driver(hertz, bits, channels, 0);
   if ( driver )
   {
@@ -68,7 +68,7 @@ _DIG_DRIVER *__cdecl MSS_open_digital_driver(int hertz, int bits, int channels)
         MSS_InitFailed();
         return NULL;
       }
-      AIL_set_preference(DIG_MIXER_CHANNELS, SND_MAX_CHANNELS);
+      AIL_set_preference(DIG_MIXER_CHANNELS, SND_MAX_IW3_CHANNELS);
       return (_DIG_DRIVER *)AIL_open_digital_driver(hertz, bits, 32, 0);
     }
   }
@@ -140,6 +140,7 @@ LABEL_8:
     g_snd.max_2D_channels = 8;
     g_snd.max_3D_channels = 32;
     g_snd.max_stream_channels = 13;
+    g_snd.first_stream_channel = g_snd.max_2D_channels + g_snd.max_3D_channels;
     g_snd.playback_rate = hertz + hertz / 2;
     if ( g_snd.playback_rate >= 44100 )
       g_snd.playback_rate = 0x7FFFFFFF;
@@ -328,7 +329,7 @@ int __cdecl MSS_DigitalFormatType(int waveFormat, int bits, int channels)
 uint8_t *__cdecl MSS_Alloc(uint32_t bytes, uint32_t rate)
 {
   if ( IsFastFileLoad() )
-    return (uint8_t *)((int (__cdecl *)(uint32_t, uint32_t))MSS_Alloc_FastFile)(bytes, rate);
+    return reinterpret_cast<uint8_t *>(MSS_Alloc_FastFile(bytes));
   else
     return MSS_Alloc_LoadObj(bytes, rate);
 }

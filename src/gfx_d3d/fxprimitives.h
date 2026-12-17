@@ -1,5 +1,7 @@
 #pragma once
 
+#include <EffectsCore/fx_handle.h>
+
 #include <universal/com_math.h>
 
 constexpr size_t MAX_EFFECTS = 1024;
@@ -75,7 +77,7 @@ struct FxEffectDef // sizeof=0x20
     int elemDefCountEmission;
     const FxElemDef *elemDefs;
 };
-static_assert(sizeof(FxEffectDef) == 32);
+static_assert(sizeof(FxEffectDef) == (sizeof(void *) == 8 ? 40 : 32));
 
 struct FxEffect // sizeof=0x80
 {                                       // ...
@@ -142,13 +144,13 @@ struct FxElem // sizeof=0x28
     //$A58BA6DA60295001BBA5E9F807131CF1 ___u8;
     union
     {
-        int physObjId;
+        uintptr_t physObjId;
         float origin[3];
     };
     //FxElem::<unnamed_type_u> u;
     FxElem_u u;
 
-    static constexpr size_t HANDLE_SCALE = 4;
+    static constexpr size_t LEGACY_HANDLE_STRIDE = 0x28 / 4;
 };
 struct FxTrail // sizeof=0x8
 {                                       // ...
@@ -158,7 +160,7 @@ struct FxTrail // sizeof=0x8
     char defIndex;                      // ...
     char sequence;                      // ...
 
-    static constexpr size_t HANDLE_SCALE = 4;
+    static constexpr size_t LEGACY_HANDLE_STRIDE = 0x8 / 4;
 };
 struct FxTrailElem // sizeof=0x20
 {                                       // ...
@@ -171,7 +173,7 @@ struct FxTrailElem // sizeof=0x20
     uint8_t sequence;
     uint8_t unused;
 
-    static constexpr size_t HANDLE_SCALE = 4;
+    static constexpr size_t LEGACY_HANDLE_STRIDE = 0x20 / 4;
 };
 struct FxVisBlocker // sizeof=0x10
 {                                       // ...
@@ -302,7 +304,7 @@ struct FxUpdateElem // sizeof=0x7C
     // padding byte
     // padding byte
     // padding byte
-    int physObjId;                      // ...
+    uintptr_t physObjId;                // ...
 };
 struct FxCmd // sizeof=0xBC
 {                                       // ...
@@ -478,7 +480,7 @@ struct FxImpactTable // sizeof=0x8
     const char *name;
     FxImpactEntry *table;
 };
-static_assert(sizeof(FxImpactTable) == 8);
+static_assert(sizeof(FxImpactTable) == (sizeof(void *) == 8 ? 16 : 8));
 
 struct FxSystemBuffers // sizeof=0x47480
 {                                       // ...
@@ -494,15 +496,19 @@ struct FxSystemBuffers // sizeof=0x47480
 template<typename ITEM_TYPE, size_t LIMIT>
 uint16 FX_PoolToHandle_Generic(FxPool<ITEM_TYPE>* poolArray, ITEM_TYPE* item)
 {
-    static_assert((LIMIT * ITEM_TYPE::HANDLE_SCALE) <= 0xFFFF, "do not support huge pools at the moment");
+    using Handle = fx::PoolHandle<ITEM_TYPE::LEGACY_HANDLE_STRIDE, LIMIT>;
+    static_assert(offsetof(FxPool<ITEM_TYPE>, item) == 0);
+    static_assert(sizeof(void *) != 4 || sizeof(FxPool<ITEM_TYPE>) == ITEM_TYPE::LEGACY_HANDLE_STRIDE * 4);
 
-    vassert(item && item >= &poolArray[0].item && item < &poolArray[LIMIT].item, "%p %p", poolArray, item);
-    return ((char*)item - (char*)poolArray) / ITEM_TYPE::HANDLE_SCALE;
+    auto *entry = reinterpret_cast<FxPool<ITEM_TYPE> *>(item);
+    vassert(entry && entry >= poolArray && entry < poolArray + LIMIT, "%p %p", poolArray, item);
+    return Handle::Encode(entry - poolArray);
 }
 
 template<typename ITEM_TYPE, size_t LIMIT>
 FxPool<ITEM_TYPE>* FX_PoolFromHandle_Generic(FxPool<ITEM_TYPE>* poolArray, uint handle)
 {
-    vassert(handle < (LIMIT * sizeof(ITEM_TYPE) / ITEM_TYPE::HANDLE_SCALE) && handle % (sizeof(ITEM_TYPE) / ITEM_TYPE::HANDLE_SCALE) == 0, "%p %u", poolArray, handle);
-    return (FxPool<ITEM_TYPE> *)((char*)poolArray + (handle * ITEM_TYPE::HANDLE_SCALE));
+    using Handle = fx::PoolHandle<ITEM_TYPE::LEGACY_HANDLE_STRIDE, LIMIT>;
+    vassert(Handle::Contains(handle), "%p %u", poolArray, handle);
+    return &poolArray[Handle::Index(handle)];
 }

@@ -4,6 +4,8 @@
 
 #include <universal/q_shared.h>
 #include "cg_local_mp.h"
+#include "cg_sound_configstring.h"
+#include <gfx_d3d/r_t4_preview.h>
 #include "cg_public_mp.h"
 #include <game_mp/iw3_campaign_coop.h>
 
@@ -13,6 +15,8 @@
 #include <universal/com_files.h>
 #include <universal/q_parse.h>
 #include <gfx_d3d/r_fog.h>
+#include <gfx_d3d/r_material.h>
+#include <gfx_d3d/r_dpvs.h>
 #include <EffectsCore/fx_system.h>
 #include <DynEntity/DynEntity_client.h>
 #include <gfx_d3d/r_bsp.h>
@@ -21,13 +25,118 @@
 #include <win32/win_storage.h>
 #include <qcommon/cmd.h>
 #include <physics/phys_local.h>
+#include <ragdoll/ragdoll.h>
 #include <gfx_d3d/r_model.h>
 #include <gfx_d3d/r_primarylights.h>
 #include <qcommon/com_bsp.h>
 #include <cmath>
+#include <cstring>
+#include <sound/snd_local.h>
+#include <sound/snd_public.h>
 
 // IW3 supports one local client; this is reset for each cgame initialization.
 bool g_t4ViewModelHidden = false;
+
+#ifdef KISAK_UNIFIED_RUNTIME
+static bool CG_IsCampaignEqSession()
+{
+    return DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession();
+}
+
+static void CG_CampaignSetEqCommand()
+{
+    if (Cmd_Argc() != 8)
+    {
+        Com_PrintError(CON_CHANNEL_CLIENT, "Campaign eq command expected 7 arguments.\n");
+        return;
+    }
+
+    const char *channelName = Cmd_Argv(1);
+    const int eqIndex = atoi(Cmd_Argv(2));
+    const int band = atoi(Cmd_Argv(3));
+    const int type = atoi(Cmd_Argv(4));
+    const float gain = static_cast<float>(atof(Cmd_Argv(5)));
+    const float frequency = static_cast<float>(atof(Cmd_Argv(6)));
+    const float q = static_cast<float>(atof(Cmd_Argv(7)));
+    if (SND_GetEntChannelFromName(channelName) < 0
+        || eqIndex < 0 || eqIndex > 1
+        || band < 0 || band > 2
+        || type < SND_EQTYPE_FIRST || type > SND_EQTYPE_LAST
+        || !std::isfinite(gain)
+        || !std::isfinite(frequency) || frequency < 0.0f || frequency > 20000.0f
+        || !std::isfinite(q) || q <= 0.0f)
+    {
+        Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid campaign EQ command.\n");
+        return;
+    }
+
+    SND_SetEq(channelName, eqIndex, band, static_cast<SND_EQTYPE>(type), gain, frequency, q);
+}
+
+static void CG_CampaignDeactivateEqCommand()
+{
+    const int argCount = Cmd_Argc();
+    if (argCount < 2 || argCount > 4)
+    {
+        Com_PrintError(CON_CHANNEL_CLIENT, "Campaign deactivateeq expected 1 to 3 arguments.\n");
+        return;
+    }
+
+    const int eqIndex = atoi(Cmd_Argv(1));
+    if (eqIndex < 0 || eqIndex > 1)
+    {
+        Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid campaign EQ index.\n");
+        return;
+    }
+
+    if (argCount == 2)
+    {
+        SND_DeactivateAllEq(eqIndex);
+        return;
+    }
+
+    const char *channelName = Cmd_Argv(2);
+    if (SND_GetEntChannelFromName(channelName) < 0)
+    {
+        Com_PrintError(CON_CHANNEL_CLIENT, "Rejected unknown campaign EQ channel.\n");
+        return;
+    }
+    if (argCount == 3)
+    {
+        SND_DeactivateChannelEq(channelName, eqIndex);
+        return;
+    }
+
+    const int band = atoi(Cmd_Argv(3));
+    if (band < 0 || band > 2)
+    {
+        Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid campaign EQ band.\n");
+        return;
+    }
+    SND_DeactivateEq(channelName, eqIndex, static_cast<uint32_t>(band));
+}
+
+static void CG_CampaignSetEqLerpCommand()
+{
+    if (Cmd_Argc() != 2)
+    {
+        Com_PrintError(CON_CHANNEL_CLIENT, "Campaign eqLerp expected 1 argument.\n");
+        return;
+    }
+
+    const float lerp = static_cast<float>(atof(Cmd_Argv(1)));
+    if (!std::isfinite(lerp) || lerp < 0.0f || lerp > 1.0f)
+    {
+        Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid campaign EQ lerp.\n");
+        return;
+    }
+
+    // This updates the engine's per-client EQ mix state. The current OpenAL
+    // backend still leaves MSS_ApplyEqFilter unimplemented, as documented in
+    // snd_openal.cpp; the command does not claim audible EQ on that backend.
+    SND_SetEqLerp(lerp);
+}
+#endif
 
 struct $59835072FC2CD3936CE4A4C9F556010B // sizeof=0x48
 {                                       // ...
@@ -38,7 +147,7 @@ struct $59835072FC2CD3936CE4A4C9F556010B // sizeof=0x48
     // padding byte
     // padding byte
 };
-$59835072FC2CD3936CE4A4C9F556010B cg_waitingScriptMenu[1];
+$59835072FC2CD3936CE4A4C9F556010B cg_waitingScriptMenu[MAX_LOCAL_CLIENTS]{};
 
 void __cdecl CG_ParseServerInfo(int32_t localClientNum)
 {
@@ -87,6 +196,7 @@ void __cdecl CG_ParseFog(int32_t localClientNum)
     float fields[18]{};
     int fieldCount = 0;
     uint8_t r, g, b;
+    float maxOpacity = 1.0f;
     int32_t transitionTime;
     float start, density;
     int32_t time;
@@ -132,13 +242,22 @@ void __cdecl CG_ParseFog(int32_t localClientNum)
     else
     {
         R_ClearT4VolumetricFog();
-        // CoD4's six-field setExpFog payload retains its original layout.
         r = (uint8_t)SnapFloatToInt(fields[2] * 255.0f);
         g = (uint8_t)SnapFloatToInt(fields[3] * 255.0f);
         b = (uint8_t)SnapFloatToInt(fields[4] * 255.0f);
-        transitionTime = (int)fields[5];
+        if (fieldCount >= 7)
+        {
+            // IW4 extends setExpFog with max opacity before transition time.
+            maxOpacity = fields[5];
+            transitionTime = (int)fields[6];
+        }
+        else
+            transitionTime = (int)fields[5];
     }
-    R_SetFogFromServer(start, r, g, b, density);
+    if (maxOpacity < 0.0f) maxOpacity = 0.0f;
+    if (maxOpacity > 1.0f) maxOpacity = 1.0f;
+    R_SetFogFromServer(start, r, g, b, density,
+        static_cast<uint8_t>(SnapFloatToInt(maxOpacity * 255.0f)));
     R_SwitchFog(1u, time, transitionTime);
 }
 
@@ -157,7 +276,7 @@ void __cdecl CG_SetConfigValues(int32_t localClientNum)
     ConfigString = CL_GetConfigString(localClientNum, CS_SCORES1);
     cgameGlob->teamScores[TEAM_AXIS] = atoi(ConfigString);
     cgameGlob->teamScores[TEAM_ALLIES] = atoi(CL_GetConfigString(localClientNum, CS_SCORES2));
-    if (localClientNum < 0 || localClientNum >= 2)
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
             1071,
@@ -181,6 +300,10 @@ void __cdecl CG_SetConfigValues(int32_t localClientNum)
     CG_ParseGameEndTime(localClientNum);
     CG_VisionSetConfigString_Naked(localClientNum);
     CG_VisionSetConfigString_Night(localClientNum);
+    CG_IW4CampaignResetPainVision();
+    CG_IW4CampaignVisionSetConfigString_Pain(localClientNum);
+    CG_IW4CampaignResetThermalVision();
+    CG_IW4CampaignVisionSetConfigString_Thermal(localClientNum);
 }
 
 void __cdecl CG_ParseGameEndTime(int32_t localClientNum)
@@ -235,7 +358,7 @@ void __cdecl CG_MapRestart(int32_t localClientNum, int32_t savepersist)
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     cgs = CG_GetLocalClientStaticGlobals(localClientNum);
 
-    CG_T4ResetScriptBlur(localClientNum);
+    CG_ResetScriptBlur(localClientNum);
 
     if (cg_showmiss->current.integer)
         Com_Printf(CON_CHANNEL_CLIENT, "CG_MapRestart\n");
@@ -258,6 +381,12 @@ void __cdecl CG_MapRestart(int32_t localClientNum, int32_t savepersist)
     // tear down and recreate the same ODE world for its own map-restart event.
     if (localClientNum == 0 && CG_ShouldPlaySoundOnLocalClient())
     {
+        // Retire ragdolls before their shared ODE world is destroyed.
+        for (auto &body : ragdollBodies)
+        {
+            if (body.state != BS_DEAD)
+                Ragdoll_BodyNewState(&body, BS_DEAD);
+        }
         Phys_Shutdown();
         Phys_Init();
     }
@@ -269,6 +398,10 @@ void __cdecl CG_MapRestart(int32_t localClientNum, int32_t savepersist)
     CG_ClearEntityFxHandles(localClientNum);
     CG_VisionSetConfigString_Naked(localClientNum);
     CG_VisionSetConfigString_Night(localClientNum);
+    CG_IW4CampaignResetPainVision();
+    CG_IW4CampaignVisionSetConfigString_Pain(localClientNum);
+    CG_IW4CampaignResetThermalVision();
+    CG_IW4CampaignVisionSetConfigString_Thermal(localClientNum);
     DynEntCl_Shutdown(localClientNum);
     cgs->voteTime = 0;
     cgameGlob->mapRestart = 1;
@@ -299,14 +432,17 @@ void __cdecl CG_ClearEntityFxHandles(int32_t localClientNum)
 {
     centity_s *cent; // [esp+4h] [ebp-10h]
     int32_t num; // [esp+Ch] [ebp-8h]
-    cg_s *cgameGlob;
 
-    cgameGlob = CG_GetLocalClientGlobals(localClientNum);
-
-    for (num = 0; num < cgameGlob->snap->numEntities; ++num)
+    // FX_ShutdownSystem/FX_InitSystem replaces every effect object, including
+    // effects owned by centities that were in the previous snapshot but have
+    // since disappeared. Those centity records remain live until snapshot
+    // reconciliation retires them; a later CG_ShutdownEntity must not pass an
+    // old pointer into the freshly reset FX pool.
+    for (num = 0; num < MAX_GENTITIES; ++num)
     {
-        cent = CG_GetEntity(localClientNum, cgameGlob->snap->entities[num].number);
-        if (cent->nextState.eType == ET_FX || cent->nextState.eType == ET_LOOP_FX)
+        cent = CG_GetEntity(localClientNum, num);
+        if (cent->pose.eTypeUnion == ET_FX || cent->pose.eTypeUnion == ET_LOOP_FX
+            || cent->nextState.eType == ET_FX || cent->nextState.eType == ET_LOOP_FX)
         {
             cent->pose.fx.effect = 0;
             cent->pose.fx.triggerTime = 0;
@@ -316,13 +452,21 @@ void __cdecl CG_ClearEntityFxHandles(int32_t localClientNum)
 
 void __cdecl CG_CheckOpenWaitingScriptMenu(int32_t localClientNum)
 {
+    static int iw4WaitRetriesReported = 0;
     if (cg_waitingScriptMenu[localClientNum].name[0])
     {
+        if (DB_IsIW4WorldSession() && iw4WaitRetriesReported++ < 4)
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW4 waiting script menu '%s' retried; active menu %d.\n",
+                cg_waitingScriptMenu[localClientNum].name, UI_GetActiveMenu(localClientNum));
         if (UI_PopupScriptMenu(
             localClientNum,
             cg_waitingScriptMenu[localClientNum].name,
             cg_waitingScriptMenu[localClientNum].useMouse))
         {
+            if (DB_IsIW4WorldSession())
+                Com_Printf(CON_CHANNEL_CLIENT, "IW4 waiting script menu '%s' opened.\n",
+                    cg_waitingScriptMenu[localClientNum].name);
             cg_waitingScriptMenu[localClientNum].name[0] = 0;
         }
     }
@@ -488,6 +632,67 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
 
     cmd = Cmd_Argv(0);
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    // CoD4 SP's server command dispatcher presents a localized save/checkpoint
+    // message when SaveMemory commits and sends this token. Unified campaign
+    // sessions use the same token from the shared checkpoint store.
+    if ((DB_IsT4CoopSession() || DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+        && !I_stricmp(cmd, "reachedcheckpoint"))
+    {
+        const char *message = SEH_LocalizeTextMessage("EXE_GAMESAVED", "game message", LOCMSG_SAFE);
+        CG_GameMessage(localClientNum, va("^7%s", message));
+        return;
+    }
+    // SP intercepts this command by exact name before dispatching other
+    // server commands by their first character. Keep it ahead of the MP
+    // switch, where 's' otherwise selects LocalSound.
+    if ((DB_IsT4CoopSession() || DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+        && !I_stricmp(cmd, "scr_blur"))
+    {
+        if (Cmd_Argc() == 5)
+        {
+            const int durationMilliseconds = atoi(Cmd_Argv(1));
+            const float blurRadius = static_cast<float>(atof(Cmd_Argv(2)));
+            const int timeMode = atoi(Cmd_Argv(3));
+            const int priority = atoi(Cmd_Argv(4));
+            if (durationMilliseconds >= 0 && std::isfinite(blurRadius) && blurRadius >= 0.0f
+                && timeMode == 0 && priority >= 0 && priority <= 2)
+                CG_SetScriptBlur(localClientNum, durationMilliseconds, blurRadius, priority);
+            else
+                Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid script blur server command.\n");
+        }
+        else
+            Com_PrintError(CON_CHANNEL_CLIENT, "scr_blur expected 4 arguments.\n");
+        return;
+    }
+    if (DB_IsIW4CampaignSession() && !I_stricmp(cmd, "scr_watersheeting"))
+    {
+        if (Cmd_Argc() == 3)
+        {
+            const int mode = atoi(Cmd_Argv(1));
+            const int durationMilliseconds = atoi(Cmd_Argv(2));
+            CG_SetScriptWaterSheeting(localClientNum, mode, durationMilliseconds);
+        }
+        else
+            Com_PrintError(CON_CHANNEL_CLIENT, "scr_watersheeting expected mode and duration.\n");
+        return;
+    }
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (CG_IsCampaignEqSession() && !I_stricmp(cmd, "eq"))
+    {
+        CG_CampaignSetEqCommand();
+        return;
+    }
+    if (CG_IsCampaignEqSession() && !I_stricmp(cmd, "deactivateeq"))
+    {
+        CG_CampaignDeactivateEqCommand();
+        return;
+    }
+    if (CG_IsCampaignEqSession() && !I_stricmp(cmd, "eqlerp"))
+    {
+        CG_CampaignSetEqLerpCommand();
+        return;
+    }
+#endif
     if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) && !I_stricmp(cmd, "phys_grav"))
     {
         if (Cmd_Argc() == 4)
@@ -529,6 +734,29 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
             CG_T4SetLastStandVision(localClientNum, Cmd_Argv(1), atoi(Cmd_Argv(2)));
         return;
     }
+    if (DB_IsIW4CampaignSession() && !I_stricmp(cmd, "iw4visionsetnaked"))
+    {
+        if (Cmd_Argc() != 3)
+        {
+            Com_PrintError(CON_CHANNEL_CLIENT, "iw4visionsetnaked expected a name and duration.\n");
+            return;
+        }
+
+        const char *name = Cmd_Argv(1);
+        const int duration = atoi(Cmd_Argv(2));
+        bool validName = name && *name && std::strlen(name) < 64;
+        for (const char *character = name; validName && *character; ++character)
+        {
+            validName = (*character >= 'a' && *character <= 'z')
+                || (*character >= 'A' && *character <= 'Z')
+                || (*character >= '0' && *character <= '9') || *character == '_';
+        }
+        if (validName && duration >= 0 && duration <= 3600000)
+            CG_IW4CampaignSetNakedVisionForPlayer(localClientNum, name, duration);
+        else
+            Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid IW4 player vision command.\n");
+        return;
+    }
     if (DB_IsT4CoopSession() && !I_stricmp(cmd, "t4stopsound"))
     {
         if (Cmd_Argc() == 3)
@@ -549,7 +777,8 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
         }
         return;
     }
-    if (DB_IsT4CoopSession() && !I_stricmp(cmd, "t4objectivepos"))
+    if ((DB_IsT4CoopSession() || DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+        && !I_stricmp(cmd, "t4objectivepos"))
     {
         extern float g_t4ObjectivePositions[MAX_OBJECTIVES][8][3];
         const unsigned int objective = atoi(Cmd_Argv(1));
@@ -567,27 +796,18 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
         }
         return;
     }
-    if (DB_IsT4CoopSession() && !I_stricmp(cmd, "scr_blur"))
+    if (DB_IsIW4CampaignSession() && !I_stricmp(cmd, "iw4weaponhudiconoverride"))
     {
-        if (Cmd_Argc() == 5)
+        if (Cmd_Argc() == 3)
         {
-            const int durationMilliseconds = atoi(Cmd_Argv(1));
-            const float blurRadius = static_cast<float>(atof(Cmd_Argv(2)));
-            const int timeMode = atoi(Cmd_Argv(3));
-            const int priority = atoi(Cmd_Argv(4));
-            if (durationMilliseconds >= 0 && std::isfinite(blurRadius) && blurRadius >= 0.0f
-                && timeMode == 0 && priority >= 0 && priority <= 2)
+            const int slot = atoi(Cmd_Argv(1));
+            if (slot >= 0 && slot < 4)
             {
-                CG_T4SetScriptBlur(localClientNum, durationMilliseconds, blurRadius, priority);
+                const char *materialName = Cmd_Argv(2);
+                CG_GetLocalClientGlobals(localClientNum)->weaponHudIconOverrides[slot] =
+                    I_stricmp(materialName, "none")
+                        ? Material_RegisterHandle(materialName, IMAGE_TRACK_HUD) : nullptr;
             }
-            else
-            {
-                Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid T4 scr_blur server command.\n");
-            }
-        }
-        else
-        {
-            Com_PrintError(CON_CHANNEL_CLIENT, "T4 scr_blur expected 4 arguments.\n");
         }
         return;
     }
@@ -595,6 +815,11 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
     {
     case 0:
         return;
+    case 0x40:
+        if (DB_IsT4CoopSession() && Cmd_Argc() == 2)
+            R_T4Preview_TriggerExploder(localClientNum, CG_GetLocalClientGlobals(localClientNum)->time,
+                atoi(Cmd_Argv(1)));
+        break;
     case 0x42:
         CG_MapRestart(localClientNum, 0);
         break;
@@ -650,6 +875,31 @@ void __cdecl CG_DeployServerCommand(int32_t localClientNum)
         volumeb = atoi(v38);
         v39 = CL_ControllerIndexFromClientNum(localClientNum);
         LiveStorage_SetStat(v39, volumeb, v47);
+        break;
+    case 0x34:
+        if ((DB_IsT4CoopSession() || DB_IsIW3CampaignSession()) && Cmd_Argc() == 3)
+        {
+            const int durationMilliseconds = atoi(Cmd_Argv(1));
+            const float amount = static_cast<float>(atof(Cmd_Argv(2)));
+            if (durationMilliseconds >= 0 && std::isfinite(amount) && amount >= 0.0f)
+                CG_SetScriptDoubleVision(localClientNum, durationMilliseconds, amount);
+            else
+                Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid script double-vision server command.\n");
+        }
+        else
+            Com_PrintError(CON_CHANNEL_CLIENT, "Script double-vision command expected a duration and amount.\n");
+        break;
+    case 0x35:
+        if (DB_IsT4CoopSession() && Cmd_Argc() == 2)
+        {
+            const int durationMilliseconds = atoi(Cmd_Argv(1));
+            if (durationMilliseconds >= 0)
+                CG_StartScriptCameraTween(localClientNum, durationMilliseconds);
+            else
+                Com_PrintError(CON_CHANNEL_CLIENT, "Rejected invalid script camera-tween duration.\n");
+        }
+        else
+            Com_PrintError(CON_CHANNEL_CLIENT, "Script camera-tween command expected a duration.\n");
         break;
     case 0x61:
         v1 = Cmd_Argv(1);
@@ -1014,6 +1264,9 @@ void __cdecl CG_ConfigStringModified(int32_t localClientNum)
     str = CL_GetConfigString(localClientNum, num);
     switch (num)
     {
+    case CS_CULLDIST:
+        R_SetCullDist(static_cast<float>(atof(str)));
+        break;
     case CS_WEAPONFILES:
         CG_SetupWeaponDef(localClientNum);
         break;
@@ -1063,7 +1316,15 @@ void __cdecl CG_ConfigStringModified(int32_t localClientNum)
                 default:
                     if (num < CS_MODELS || num > CS_MODELS_LAST)
                     {
-                        if (num < CS_EFFECT_NAMES || num > CS_EFFECT_NAMES_LAST)
+                        const bool stockEffect = num >= CS_EFFECT_NAMES && num <= CS_EFFECT_NAMES_LAST;
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+                        const bool campaignExtendedEffect = (DB_IsIW3CampaignSession()
+                            || DB_IsIW4CampaignSession() || DB_IsT4CoopSession())
+                            && CS_IsCampaignEffectConfigString(num);
+#else
+                        const bool campaignExtendedEffect = false;
+#endif
+                        if (!stockEffect && !campaignExtendedEffect)
                         {
                             if (num < CS_SHELLSHOCKS || num > CS_SHELLSHOCKS_LAST)
                             {
@@ -1087,6 +1348,12 @@ void __cdecl CG_ConfigStringModified(int32_t localClientNum)
                                     case CS_VISIONSET_NIGHT:
                                         CG_VisionSetConfigString_Night(localClientNum);
                                         break;
+                                    case CS_IW4_VISIONSET_PAIN:
+                                        CG_IW4CampaignVisionSetConfigString_Pain(localClientNum);
+                                        break;
+                                    case CS_IW4_VISIONSET_THERMAL:
+                                        CG_IW4CampaignVisionSetConfigString_Thermal(localClientNum);
+                                        break;
                                     }
                                 }
                                 else
@@ -1102,8 +1369,15 @@ void __cdecl CG_ConfigStringModified(int32_t localClientNum)
                         }
                         else
                         {
-                            cgs->fxs[num - CS_EFFECT_NAMES] = FX_Register(str);
-                            iassert(cgs->fxs[num - CS_EFFECT_NAMES]);
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+                            const int effectIndex = stockEffect
+                                ? num - CS_EFFECT_NAMES
+                                : CS_CampaignEffectIndexFromConfigString(num);
+#else
+                            const int effectIndex = num - CS_EFFECT_NAMES;
+#endif
+                            cgs->fxs[effectIndex] = FX_Register(str);
+                            iassert(cgs->fxs[effectIndex]);
                         }
                     }
                     else
@@ -1252,9 +1526,9 @@ void __cdecl CG_OpenScriptMenu(int32_t localClientNum)
         Cbuf_AddText(localClientNum, va("cmd mr %i bad\n", menuIndex));
         return;
     }
-    if (DB_IsT4WorldWithIW3Gameplay())
+    if (DB_IsT4WorldWithIW3Gameplay() || DB_IsIW4WorldSession())
         Com_Printf(CON_CHANNEL_CLIENT,
-            "T4 IW3 CoD4 cgame received script-menu request index %u ('%s'); active menu %d.\n",
+            "External-world CoD4 cgame received script-menu request index %u ('%s'); active menu %d.\n",
             menuIndex, menuName, UI_GetActiveMenu(localClientNum));
     if (Cmd_Argc() > 2 && Cmd_Argv(2) && *Cmd_Argv(2))
     {
@@ -1266,9 +1540,9 @@ void __cdecl CG_OpenScriptMenu(int32_t localClientNum)
         useMouse = 1;
         v4 = UI_PopupScriptMenu(localClientNum, menuName, 1);
     }
-    if (DB_IsT4WorldWithIW3Gameplay())
+    if (DB_IsT4WorldWithIW3Gameplay() || DB_IsIW4WorldSession())
         Com_Printf(CON_CHANNEL_CLIENT,
-            "T4 IW3 CoD4 script-menu popup '%s' returned %d (mouse navigation %d, visible %d, fullscreen %d).\n",
+            "External-world CoD4 script-menu popup '%s' returned %d (mouse navigation %d, visible %d, fullscreen %d).\n",
             menuName, v4, useMouse, Menu_IsMenuOpenAndVisible(localClientNum, menuName),
             UI_IsFullscreen(localClientNum));
     if (!v4)
@@ -1406,7 +1680,7 @@ void __cdecl CG_SetChannelVolCmd(int32_t localClientNum)
         
         v3 = Cmd_Argv(3);
         fadetime = atof(v3);
-        if (localClientNum < 0 || localClientNum >= 2)
+        if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                 1083,
@@ -1462,13 +1736,24 @@ char __cdecl LocalSound(int32_t localClientNum)
     int32_t argc; // [esp+8h] [ebp-4h]
 
     argc = Cmd_Argc();
-    if (argc == 2)
+    // SP accepts an alias index followed by an optional sound-completion
+    // entity token. Retain MP's stricter two-argument command contract.
+    if (argc >= 2 && (DB_IsIW3CampaignSession() || argc == 2))
     {
         index = atoi(Cmd_Argv(1));
-        if (index > 0 && index <= CS_SOUNDALIASES_COUNT)
+        const int maxAliasIndex = (DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+            ? CS_IW4_SOUNDALIAS_INDEX_COUNT : CS_SOUNDALIASES_COUNT;
+        if (index > 0 && index < maxAliasIndex)
         {
-            aliasName = CL_GetConfigString(localClientNum, index + CS_SOUNDALIASES);
-            CG_PlayClientSoundAliasByName(localClientNum, aliasName);
+            aliasName = CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(index));
+            const int playbackId = CG_PlayClientSoundAliasByName(localClientNum, aliasName);
+            if (argc > 2)
+            {
+                const intptr_t notifyToken = static_cast<intptr_t>(atol(Cmd_Argv(2)));
+                SND_AddLengthNotify(playbackId,
+                    reinterpret_cast<const snd_alias_t *>(notifyToken),
+                    SndLengthNotify_Script);
+            }
             return 1;
         }
         else
@@ -1477,13 +1762,13 @@ char __cdecl LocalSound(int32_t localClientNum)
                 CON_CHANNEL_SOUND,
                 "ERROR: LocalSound() called with index %i (should be in range[1,%i])\n",
                 index,
-                CS_SOUNDALIASES_COUNT);
+                maxAliasIndex);
             return 0;
         }
     }
     else
     {
-        Com_PrintError(CON_CHANNEL_SOUND, "ERROR: LocalSound() called with %i args (should be 2)\n", argc);
+        Com_PrintError(CON_CHANNEL_SOUND, "ERROR: LocalSound() called with %i args (should be >= 2)\n", argc);
         return 0;
     }
 }
@@ -1496,9 +1781,10 @@ void __cdecl LocalSoundStop(int32_t localClientNum)
     if (Cmd_Argc() == 2)
     {
         index = atoi(Cmd_Argv(1));
-        if (index > 0 && index <= CS_SOUNDALIASES_COUNT)
+        const int maxAliasIndex = DB_IsIW4CampaignSession() ? CS_IW4_SOUNDALIAS_INDEX_COUNT : CS_SOUNDALIASES_COUNT;
+        if (index > 0 && index < maxAliasIndex)
         {
-            aliasName = CL_GetConfigString(localClientNum, index + CS_SOUNDALIASES);
+            aliasName = CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(index));
             CG_StopClientSoundAliasByName(localClientNum, aliasName);
         }
         else

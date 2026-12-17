@@ -169,8 +169,9 @@ struct Scr_StringNode_s // sizeof=0x8
     const char *text;
     Scr_StringNode_s *next;
 };
-static_assert(sizeof(Scr_StringNode_s) == 0x8);
+static_assert(sizeof(Scr_StringNode_s) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
+//SCRIPT_DEBUGGER_VM_TYPES_BEGIN
 struct function_stack_t // sizeof=0x14
 {                                       // ...
     const char *pos;                    // ...
@@ -179,14 +180,14 @@ struct function_stack_t // sizeof=0x14
     VariableValue *top;                 // ...
     VariableValue *startTop;            // ...
 };
-static_assert(sizeof(function_stack_t) == 0x14);
+static_assert(sizeof(function_stack_t) == (sizeof(void *) == 8 ? 0x20 : 0x14));
 
 struct function_frame_t // sizeof=0x18
 {                                       // ...
     function_stack_t fs;                // ...
     Vartype_t topType;
 };
-static_assert(sizeof(function_frame_t) == 0x18);
+static_assert(sizeof(function_frame_t) == (sizeof(void *) == 8 ? 0x28 : 0x18));
 
 struct scrVmPub_t // sizeof=0x4328
 {                                       // ...
@@ -209,7 +210,8 @@ struct scrVmPub_t // sizeof=0x4328
     function_frame_t function_frame_start[32]; // ...
     VariableValue stack[2048];          // ...
 };
-static_assert(sizeof(scrVmPub_t) == 0x4328);
+static_assert(sizeof(scrVmPub_t) == (sizeof(void *) == 8 ? 0x8540 : 0x4328));
+//SCRIPT_DEBUGGER_VM_TYPES_END
 
 struct FuncDebugData // sizeof=0x10
 {                                       // ...
@@ -218,7 +220,7 @@ struct FuncDebugData // sizeof=0x10
     int prof;                           // ...
     int usage;                          // ...
 };
-static_assert(sizeof(FuncDebugData) == 0x10);
+static_assert(sizeof(FuncDebugData) == (sizeof(void *) == 8 ? 0x18 : 0x10));
 
 struct scrVmDebugPub_t // sizeof=0x24210
 {                                       // ...
@@ -230,7 +232,7 @@ struct scrVmDebugPub_t // sizeof=0x24210
     int jumpbackHistoryIndex;           // ...
     int dummy;
 };
-static_assert(sizeof(scrVmDebugPub_t) == 0x24210);
+static_assert(sizeof(scrVmDebugPub_t) == (sizeof(void *) == 8 ? 0x26410 : 0x24210));
 
 struct scrVmGlob_t // sizeof=0x2028
 {                                       // ...
@@ -246,7 +248,7 @@ struct scrVmGlob_t // sizeof=0x2028
     char *lastFileName;                 // ...
     int lastLine;                       // ...
 };
-static_assert(sizeof(scrVmGlob_t) == 0x2028);
+static_assert(sizeof(scrVmGlob_t) == (sizeof(void *) == 8 ? 0x2048 : 0x2028));
 
 void Scr_Error(const char* error);
 void Scr_ErrorWithDialogMessage(const char *error, const char *dialog_error);
@@ -357,6 +359,7 @@ void __cdecl Scr_AddFloat(float value);
 void __cdecl Scr_AddAnim(scr_anim_s value);
 void __cdecl Scr_AddUndefined();
 void __cdecl Scr_AddObject(uint32_t id);
+void __cdecl Scr_AddThreadObject(uint32_t id);
 void __cdecl Scr_AddEntityNum(uint32_t entnum, uint32_t classnum);
 void __cdecl Scr_AddStruct();
 void __cdecl Scr_AddString(const char* value);
@@ -399,5 +402,8 @@ void Scr_AddExecEntThreadNum(int entnum, uint32_t classnum, int handle, uint32_t
 
 extern scrVmPub_t scrVmPub;
 extern scrVmDebugPub_t scrVmDebugPub;
+
+// Safe only after a complete script VM entry has returned to the server loop.
+bool Scr_IsCheckpointQuiescent();
 
 extern const dvar_s *logScriptTimes;

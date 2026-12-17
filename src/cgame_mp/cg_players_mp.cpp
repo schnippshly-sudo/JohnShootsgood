@@ -10,12 +10,470 @@
 #include <bgame/bg_local.h>
 
 #include <client_mp/client_mp.h>
+#include <script/scr_stringlist.h>
 
 #include <EffectsCore/fx_system.h>
 #include <script/scr_const.h>
 #include <gfx_d3d/r_scene.h>
+#include <gfx_d3d/t5_character_scene.h>
+#include <gfx_d3d/r_model_skin.h>
 #include <xanim/xmodel.h>
+#include <xanim/xmodel_surface.h>
 #include <xanim/dobj.h>
+#include <xanim/dobj_utils.h>
+#include <xanim/xanim.h>
+#include <cfloat>
+#include <algorithm>
+#include <vector>
+
+static bool s_blackoutCharacterDObjLogged[MAX_LOCAL_CLIENTS][MAX_CLIENTS] = {};
+static bool s_blackoutCharacterAnimationSecondSampled[MAX_LOCAL_CLIENTS][MAX_CLIENTS] = {};
+static int s_blackoutCharacterAnimationFirstSampleTime[MAX_LOCAL_CLIENTS][MAX_CLIENTS] = {};
+static int s_characterCompatibilityPitchBucket[MAX_LOCAL_CLIENTS][MAX_CLIENTS] = {};
+static bool s_characterCompatibilityPitchBucketInitialized[MAX_LOCAL_CLIENTS][MAX_CLIENTS] = {};
+
+static uint8_t CG_CharacterSeamBoneMask(const XModel *model, uint32_t localBone)
+{
+    if (!model || localBone >= model->numBones)
+        return 0;
+    const char *boneName = SL_ConvertToString(model->boneNames[localBone]);
+    if (!I_stricmp(boneName, "j_spineupper") || !I_stricmp(boneName, "back_mid"))
+        return 1u << 0;
+    if (!I_stricmp(boneName, "j_spine4"))
+        return 1u << 1;
+    if (!I_stricmp(boneName, "j_neck") || !I_stricmp(boneName, "neck")
+        || !I_stricmp(boneName, "j_head") || !I_stricmp(boneName, "head"))
+        return 1u << 2;
+    return 0;
+}
+
+static void CG_CollectCharacterSeamVertexMasks(const XModel *model, const XSurface *surface,
+    std::vector<uint8_t> *vertexMasks)
+{
+    if (!model || !surface || !vertexMasks)
+        return;
+    vertexMasks->assign(surface->vertCount, 0);
+    if (surface->deformed)
+    {
+        if (!surface->vertInfo.vertsBlend)
+            return;
+        const uint16_t *blend = surface->vertInfo.vertsBlend;
+        uint32_t vertexIndex = 0;
+        for (uint32_t category = 0; category < 4; ++category)
+        {
+            if (surface->vertInfo.vertCount[category] < 0)
+                return;
+            const uint32_t vertexCount = static_cast<uint32_t>(surface->vertInfo.vertCount[category]);
+            const uint32_t influencesPerVertex = category + 1;
+            const uint32_t wordsPerVertex = influencesPerVertex * 2 - 1;
+            for (uint32_t vertex = 0; vertex < vertexCount && vertexIndex < vertexMasks->size(); ++vertex)
+            {
+                uint8_t mask = 0;
+                for (uint32_t influence = 0; influence < influencesPerVertex; ++influence)
+                {
+                    const uint32_t wordIndex = influence ? 2 * influence - 1 : 0;
+                    const uint16_t boneOffset = blend[wordIndex];
+                    if (boneOffset % sizeof(DObjSkelMat) == 0)
+                        mask |= CG_CharacterSeamBoneMask(model, boneOffset / sizeof(DObjSkelMat));
+                }
+                (*vertexMasks)[vertexIndex++] = mask;
+                blend += wordsPerVertex;
+            }
+        }
+        return;
+    }
+
+    uint32_t vertexIndex = 0;
+    for (uint32_t listIndex = 0; listIndex < surface->vertListCount; ++listIndex)
+    {
+        const XRigidVertList &vertList = surface->vertList[listIndex];
+        uint8_t mask = 0;
+        if (vertList.boneOffset % sizeof(DObjSkelMat) == 0)
+            mask = CG_CharacterSeamBoneMask(model, vertList.boneOffset / sizeof(DObjSkelMat));
+        for (uint32_t vertex = 0; vertex < vertList.vertCount && vertexIndex < vertexMasks->size(); ++vertex)
+            (*vertexMasks)[vertexIndex++] = mask;
+    }
+}
+
+static void CG_LogBlackoutDObjGeometry(
+    int localClientNum,
+    int clientNum,
+    DObj_s *obj,
+    const cpose_t *pose,
+    const char *sample)
+{
+    int partBits[DOBJ_MAX_PART_BITS] = {};
+    DObjGetSetBones(obj, partBits);
+    DObjAnimMat poseSnapshot[DOBJ_MAX_PARTS]{};
+    const uint32_t poseBoneCount = DObjNumBones(obj);
+    DObjAnimMat *rotTrans = nullptr;
+    DObjLock(obj);
+    DObjAnimMat *calculatedPose = CG_DObjCalcPose(pose, obj, partBits);
+    if (calculatedPose && poseBoneCount <= ARRAY_COUNT(poseSnapshot))
+    {
+        memcpy(poseSnapshot, calculatedPose, poseBoneCount * sizeof(poseSnapshot[0]));
+        rotTrans = poseSnapshot;
+    }
+    DObjUnlock(obj);
+
+    float objMins[3] = {};
+    float objMaxs[3] = {};
+    DObjGetBounds(obj, objMins, objMaxs);
+    Com_Printf(CON_CHANNEL_CLIENT,
+        "Character geometry %s: local client %d, player %d, merged bones %u, DObj bounds min=(%.3f %.3f %.3f) max=(%.3f %.3f %.3f).\n",
+        sample, localClientNum, clientNum, DObjNumBones(obj),
+        objMins[0], objMins[1], objMins[2], objMaxs[0], objMaxs[1], objMaxs[2]);
+
+    const cg_s *localCg = CG_GetLocalClientGlobals(localClientNum);
+    if (localCg && localCg->nextSnap && localCg->nextSnap->ps.clientNum == clientNum)
+    {
+        const playerState_s &ps = localCg->nextSnap->ps;
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "Character pose state: local client %d, player %d, sample %s, origin=(%.3f %.3f %.3f), view=(%.3f %.3f %.3f), pm_type=%d, pm_flags=0x%08X, weapon_flags=0x%08X, weapon=%u, weapon_state=%d, ads_fraction=%.3f, view_height=%.2f, third_person=%d.\n",
+            localClientNum, clientNum, sample,
+            ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[0], ps.viewangles[1], ps.viewangles[2],
+            ps.pm_type, static_cast<unsigned>(ps.pm_flags), static_cast<unsigned>(ps.weapFlags), ps.weapon,
+            ps.weaponstate, ps.fWeaponPosFrac, ps.viewHeightCurrent, localCg->renderingThirdPerson);
+    }
+
+    if (pose->eType == ET_PLAYER)
+    {
+        static const char *controllerNames[6] = { "back_low", "back_mid", "back_up", "neck", "head", "pelvis" };
+        for (int controllerIndex = 0; controllerIndex < 6; ++controllerIndex)
+        {
+            const float *angles = pose->player.control ? pose->player.control->angles[controllerIndex] : nullptr;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Character player controller: local client %d, player %d, sample %s, active %d, slot %d '%s', tag %u, angles=(%.3f %.3f %.3f).\n",
+                localClientNum, clientNum, sample, pose->fx.triggerTime != 0, controllerIndex,
+                controllerNames[controllerIndex], pose->player.tag[controllerIndex],
+                angles ? angles[0] : 0.0f, angles ? angles[1] : 0.0f, angles ? angles[2] : 0.0f);
+        }
+    }
+
+    uint32_t modelBoneBase = 0;
+    std::vector<float> zachBodyVertices;
+    std::vector<float> zachHeadVertices;
+    std::vector<int> zachBodySurfaceIndices;
+    std::vector<int> zachHeadSurfaceIndices;
+    std::vector<uint8_t> zachBodySeamBoneMasks;
+    std::vector<uint8_t> zachHeadSeamBoneMasks;
+    struct ConvertedSeamVertex
+    {
+        float point[3];
+        int surfaceIndex;
+        uint32_t vertexIndex;
+    };
+    std::vector<ConvertedSeamVertex> convertedTorsoVertices;
+    std::vector<ConvertedSeamVertex> convertedHeadVertices;
+    for (int modelIndex = 0; modelIndex < DObjGetNumModels(obj); ++modelIndex)
+    {
+        XModel *model = DObjGetModel(obj, modelIndex);
+        if (!model)
+            continue;
+
+        float modelMins[3] = {};
+        float modelMaxs[3] = {};
+        XModelGetBounds(model, modelMins, modelMaxs);
+        const char *parentTag = DObjGetModelParentBoneName(obj, modelIndex);
+        Com_Printf(CON_CHANNEL_CLIENT,
+        "Character geometry model: local client %d, player %d, model %d '%s', parent tag '%s', bones %u, roots %u, surfaces %u, LODs %d, asset-bounds min=(%.3f %.3f %.3f) max=(%.3f %.3f %.3f).\n",
+            localClientNum, clientNum, modelIndex, XModelGetName(model), parentTag ? parentTag : "(none)",
+            model->numBones, model->numRootBones, model->numsurfs, model->numLods,
+            modelMins[0], modelMins[1], modelMins[2], modelMaxs[0], modelMaxs[1], modelMaxs[2]);
+
+        DObjAnimMat modelPoseMats[128]{};
+        uint32_t mappedBoneCount = 0;
+        uint32_t orderedBoneCount = 0;
+        for (unsigned int localBone = 0; localBone < model->numBones; ++localBone)
+        {
+            const char *boneName = SL_ConvertToString(model->boneNames[localBone]);
+            const unsigned int localParent = localBone >= model->numRootBones
+                ? localBone - model->parentList[localBone - model->numRootBones]
+                : model->numBones;
+            const char *localParentName = localParent < model->numBones
+                ? SL_ConvertToString(model->boneNames[localParent]) : "(root)";
+            const unsigned int parentOffset = localBone >= model->numRootBones
+                ? model->parentList[localBone - model->numRootBones] : 0u;
+            uint8_t mergedBone = static_cast<uint8_t>(localBone);
+            const bool hasMergedBone = DObjGetModelBoneIndex(
+                obj, XModelGetName(model), model->boneNames[localBone], &mergedBone) != 0
+                && mergedBone < DObjNumBones(obj) && rotTrans;
+            const bool modelIndexMatches = hasMergedBone && mergedBone == modelBoneBase + localBone;
+            if (hasMergedBone)
+            {
+                modelPoseMats[localBone] = rotTrans[mergedBone];
+                ++mappedBoneCount;
+                if (modelIndexMatches)
+                    ++orderedBoneCount;
+            }
+
+            if (I_stricmp(boneName, "tag_origin") && I_stricmp(boneName, "j_mainroot")
+                && I_stricmp(boneName, "pelvis") && I_stricmp(boneName, "j_spinelower")
+                && I_stricmp(boneName, "back_low") && I_stricmp(boneName, "j_spineupper")
+                && I_stricmp(boneName, "back_mid") && I_stricmp(boneName, "j_spine4")
+                && I_stricmp(boneName, "back_up") && I_stricmp(boneName, "j_neck")
+                && I_stricmp(boneName, "neck") && I_stricmp(boneName, "j_head")
+                && I_stricmp(boneName, "head"))
+                continue;
+
+            const DObjAnimMat *bind = model->baseMat ? &model->baseMat[localBone] : nullptr;
+            const DObjAnimMat *animated = hasMergedBone ? &rotTrans[mergedBone] : nullptr;
+
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Character geometry bone: local client %d, player %d, model %d '%s', local %u '%s' parent %u '%s' offset %u, merged-index %s %u, ordered-map %s, bind=(%.3f %.3f %.3f), bind-quat=(%.3f %.3f %.3f %.3f), animated=(%.3f %.3f %.3f), animated-quat=(%.3f %.3f %.3f %.3f).\n",
+                localClientNum, clientNum, modelIndex, XModelGetName(model), localBone, boneName,
+                localParent, localParentName, parentOffset, hasMergedBone ? "valid" : "invalid", hasMergedBone ? mergedBone : 0,
+                modelIndexMatches ? "valid" : "unexpected",
+                bind ? bind->trans[0] : 0.0f, bind ? bind->trans[1] : 0.0f, bind ? bind->trans[2] : 0.0f,
+                bind ? bind->quat[0] : 0.0f, bind ? bind->quat[1] : 0.0f,
+                bind ? bind->quat[2] : 0.0f, bind ? bind->quat[3] : 0.0f,
+                animated ? animated->trans[0] : 0.0f, animated ? animated->trans[1] : 0.0f,
+                animated ? animated->trans[2] : 0.0f,
+                animated ? animated->quat[0] : 0.0f, animated ? animated->quat[1] : 0.0f,
+                animated ? animated->quat[2] : 0.0f, animated ? animated->quat[3] : 0.0f);
+        }
+
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "Character geometry bone map: local client %d, player %d, model %d '%s', mapped %u/%u, model-order matches %u/%u.\n",
+            localClientNum, clientNum, modelIndex, XModelGetName(model), mappedBoneCount, model->numBones,
+            orderedBoneCount, model->numBones);
+
+        if (mappedBoneCount == model->numBones && orderedBoneCount == model->numBones && model->numLods > 0)
+        {
+            std::vector<float> *pairVertices = nullptr;
+            std::vector<int> *pairSurfaceIndices = nullptr;
+            std::vector<uint8_t> *pairSeamBoneMasks = nullptr;
+            const char *modelName = XModelGetName(model);
+            if (!I_stricmp(modelName, "body_sp_usmc_zach"))
+            {
+                pairVertices = &zachBodyVertices;
+                pairSurfaceIndices = &zachBodySurfaceIndices;
+                pairSeamBoneMasks = &zachBodySeamBoneMasks;
+            }
+            else if (!I_stricmp(modelName, "head_sp_usmc_zach_zach_body"))
+            {
+                pairVertices = &zachHeadVertices;
+                pairSurfaceIndices = &zachHeadSurfaceIndices;
+                pairSeamBoneMasks = &zachHeadSeamBoneMasks;
+            }
+            XSurface *surfaces = nullptr;
+            const int surfaceCount = XModelGetSurfaces(model, &surfaces, 0);
+            for (int surfaceIndex = 0; surfaceIndex < surfaceCount; ++surfaceIndex)
+            {
+                RSkinnedXSurfaceDiagnostics surfaceDiagnostics{};
+                const uint32_t vertexCapacity = surfaces[surfaceIndex].vertCount;
+                const int materialIndex = model->lodInfo[0].surfIndex + surfaceIndex;
+                Material *surfaceMaterial = model->materialHandles && materialIndex >= 0 && materialIndex < model->numsurfs
+                    ? model->materialHandles[materialIndex] : nullptr;
+                const char *surfaceMaterialName = surfaceMaterial
+                    ? Material_GetName(surfaceMaterial) : "(missing)";
+                const size_t firstVertex = pairVertices ? pairVertices->size() / 3u : 0u;
+                if (pairVertices)
+                    pairVertices->resize(pairVertices->size() + static_cast<size_t>(vertexCapacity) * 3u);
+            const bool sampleConvertedSeamVertices = !I_stricmp(XModelGetName(model), "body_complete_sp_usmc_zach_as_mp_hitbox")
+                && (surfaceIndex == 0 || surfaceIndex == 6);
+            std::vector<float> convertedSurfaceVertices;
+            if (sampleConvertedSeamVertices)
+                convertedSurfaceVertices.resize(static_cast<size_t>(vertexCapacity) * 3u);
+            float *diagnosticVertices = pairVertices
+                ? pairVertices->data() + firstVertex * 3u
+                : sampleConvertedSeamVertices ? convertedSurfaceVertices.data() : nullptr;
+            const uint32_t diagnosticVertexCapacity = pairVertices || sampleConvertedSeamVertices
+                ? vertexCapacity * 3u : 0u;
+            const bool skinned = R_ComputeSkinnedXSurfaceDiagnostics(
+                model, &surfaces[surfaceIndex], modelPoseMats, &surfaceDiagnostics,
+                diagnosticVertices, diagnosticVertexCapacity);
+                if (skinned)
+                {
+                    if (pairSurfaceIndices)
+                        pairSurfaceIndices->insert(pairSurfaceIndices->end(), vertexCapacity, surfaceIndex);
+                    if (pairSeamBoneMasks)
+                    {
+                        std::vector<uint8_t> surfaceSeamBoneMasks;
+                        CG_CollectCharacterSeamVertexMasks(model, &surfaces[surfaceIndex], &surfaceSeamBoneMasks);
+                        pairSeamBoneMasks->insert(pairSeamBoneMasks->end(),
+                            surfaceSeamBoneMasks.begin(), surfaceSeamBoneMasks.end());
+                    }
+                    if (sampleConvertedSeamVertices)
+                    {
+                        std::vector<uint8_t> surfaceSeamBoneMasks;
+                        CG_CollectCharacterSeamVertexMasks(model, &surfaces[surfaceIndex], &surfaceSeamBoneMasks);
+                        const uint8_t torsoMask = (1u << 0) | (1u << 1);
+                        const uint8_t headMask = (1u << 2);
+                        for (uint32_t vertex = 0; vertex < vertexCapacity && vertex < surfaceSeamBoneMasks.size(); ++vertex)
+                        {
+                            const float *point = &convertedSurfaceVertices[vertex * 3u];
+                            if (!std::isfinite(point[0]) || !std::isfinite(point[1]) || !std::isfinite(point[2]))
+                                continue;
+                            if (surfaceIndex == 0 && (surfaceSeamBoneMasks[vertex] & torsoMask) && point[2] >= 38.0f)
+                                convertedTorsoVertices.push_back({ { point[0], point[1], point[2] }, surfaceIndex, vertex });
+                            else if (surfaceIndex == 6 && (surfaceSeamBoneMasks[vertex] & headMask))
+                                convertedHeadVertices.push_back({ { point[0], point[1], point[2] }, surfaceIndex, vertex });
+                        }
+                    }
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "Character transformed surface: local client %d, player %d, model %d '%s', LOD 0 surface %d material '%s', mode %s, triangles %u, vertices %u, skin-map valid, influences %u invalid %u, nonfinite %u, root-space min=(%.3f %.3f %.3f) max=(%.3f %.3f %.3f), samples=(%.3f %.3f %.3f);(%.3f %.3f %.3f);(%.3f %.3f %.3f).\n",
+                        localClientNum, clientNum, modelIndex, XModelGetName(model), surfaceIndex, surfaceMaterialName,
+                        surfaces[surfaceIndex].deformed ? "blended" : "rigid", surfaces[surfaceIndex].triCount,
+                        surfaceDiagnostics.vertexCount, surfaceDiagnostics.influenceCount,
+                        surfaceDiagnostics.invalidInfluenceCount, surfaceDiagnostics.nonFiniteVertexCount,
+                        surfaceDiagnostics.mins[0], surfaceDiagnostics.mins[1], surfaceDiagnostics.mins[2],
+                        surfaceDiagnostics.maxs[0], surfaceDiagnostics.maxs[1], surfaceDiagnostics.maxs[2],
+                        surfaceDiagnostics.sampleVertices[0][0], surfaceDiagnostics.sampleVertices[0][1],
+                        surfaceDiagnostics.sampleVertices[0][2], surfaceDiagnostics.sampleVertices[1][0],
+                        surfaceDiagnostics.sampleVertices[1][1], surfaceDiagnostics.sampleVertices[1][2],
+                        surfaceDiagnostics.sampleVertices[2][0], surfaceDiagnostics.sampleVertices[2][1],
+                        surfaceDiagnostics.sampleVertices[2][2]);
+                    if (!I_stricmp(XModelGetName(model), "body_complete_sp_usmc_zach_as_mp_hitbox"))
+                    {
+                        for (unsigned int localBone = 0; localBone < model->numBones; ++localBone)
+                        {
+                            const char *boneName = SL_ConvertToString(model->boneNames[localBone]);
+                            if (!I_stricmp(boneName, "pelvis") || !I_stricmp(boneName, "j_mainroot")
+                                || !I_stricmp(boneName, "back_low") || !I_stricmp(boneName, "j_spinelower")
+                                || !I_stricmp(boneName, "back_mid") || !I_stricmp(boneName, "back_up")
+                                || !I_stricmp(boneName, "j_spineupper")
+                                || !I_stricmp(boneName, "neck") || !I_stricmp(boneName, "head")
+                                || !I_stricmp(boneName, "j_spine4") || !I_stricmp(boneName, "j_neck")
+                                || !I_stricmp(boneName, "j_head"))
+                            {
+                                Com_Printf(CON_CHANNEL_CLIENT,
+                                    "Character surface bone-use: model '%s', LOD 0 surface %d bone %u '%s', compiled influences %u.\n",
+                                    XModelGetName(model), surfaceIndex, localBone, boneName,
+                                    surfaceDiagnostics.boneInfluenceCounts[localBone]);
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    if (pairVertices)
+                        pairVertices->resize(firstVertex * 3u);
+                    if (pairSurfaceIndices)
+                        pairSurfaceIndices->resize(firstVertex);
+                    if (pairSeamBoneMasks)
+                        pairSeamBoneMasks->resize(firstVertex);
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "Character transformed surface: local client %d, player %d, model %d '%s', LOD 0 surface %d material '%s', mode %s, triangles %u, vertices %u, skin-map invalid, influences %u invalid %u, nonfinite %u.\n",
+                        localClientNum, clientNum, modelIndex, XModelGetName(model), surfaceIndex, surfaceMaterialName,
+                        surfaces[surfaceIndex].deformed ? "blended" : "rigid", surfaces[surfaceIndex].triCount,
+                        surfaceDiagnostics.vertexCount, surfaceDiagnostics.influenceCount,
+                        surfaceDiagnostics.invalidInfluenceCount, surfaceDiagnostics.nonFiniteVertexCount);
+                }
+            }
+            if (pairVertices && !pairVertices->empty())
+            {
+                const DObjAnimMat &modelRootPose = modelPoseMats[0];
+                for (size_t vertex = 0; vertex < pairVertices->size() / 3u; ++vertex)
+                {
+                    float local[3] = {
+                        (*pairVertices)[vertex * 3u + 0u],
+                        (*pairVertices)[vertex * 3u + 1u],
+                        (*pairVertices)[vertex * 3u + 2u] };
+                    float entitySpace[3];
+                    MatrixTransformVectorQuatTrans(local, &modelRootPose, entitySpace);
+                    (*pairVertices)[vertex * 3u + 0u] = entitySpace[0];
+                    (*pairVertices)[vertex * 3u + 1u] = entitySpace[1];
+                    (*pairVertices)[vertex * 3u + 2u] = entitySpace[2];
+                }
+            }
+        }
+        modelBoneBase += model->numBones;
+    }
+
+    if (!convertedTorsoVertices.empty() && !convertedHeadVertices.empty())
+    {
+        float closestDistanceSquared = FLT_MAX;
+        size_t closestTorso = 0;
+        size_t closestHead = 0;
+        for (size_t torsoIndex = 0; torsoIndex < convertedTorsoVertices.size(); ++torsoIndex)
+        {
+            const float *torso = convertedTorsoVertices[torsoIndex].point;
+            for (size_t headIndex = 0; headIndex < convertedHeadVertices.size(); ++headIndex)
+            {
+                const float *head = convertedHeadVertices[headIndex].point;
+                const float dx = torso[0] - head[0];
+                const float dy = torso[1] - head[1];
+                const float dz = torso[2] - head[2];
+                const float distanceSquared = dx * dx + dy * dy + dz * dz;
+                if (std::isfinite(distanceSquared) && distanceSquared < closestDistanceSquared)
+                {
+                    closestDistanceSquared = distanceSquared;
+                    closestTorso = torsoIndex;
+                    closestHead = headIndex;
+                }
+            }
+        }
+        if (closestDistanceSquared < FLT_MAX)
+        {
+            const ConvertedSeamVertex &torso = convertedTorsoVertices[closestTorso];
+            const ConvertedSeamVertex &head = convertedHeadVertices[closestHead];
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Character converted torso/head proximity: local client %d, player %d, sample %s, torso candidates %u, head candidates %u, closest weighted-vertex distance %.4f model units, torso surface %d vertex %u point=(%.3f %.3f %.3f), head surface %d vertex %u point=(%.3f %.3f %.3f). This is a proximity diagnostic, not a mesh-seam closure proof.\n",
+                localClientNum, clientNum, sample,
+                static_cast<unsigned>(convertedTorsoVertices.size()), static_cast<unsigned>(convertedHeadVertices.size()),
+                std::sqrt(closestDistanceSquared), torso.surfaceIndex, torso.vertexIndex,
+                torso.point[0], torso.point[1], torso.point[2], head.surfaceIndex, head.vertexIndex,
+                head.point[0], head.point[1], head.point[2]);
+        }
+    }
+
+    if (!zachBodyVertices.empty() && !zachHeadVertices.empty())
+    {
+        float closestDistanceSquared = FLT_MAX;
+        size_t closestBodyVertex = 0;
+        size_t closestHeadVertex = 0;
+        uint32_t seamBodyVertexCount = 0;
+        uint32_t seamHeadVertexCount = 0;
+        for (size_t headVertex = 0; headVertex < zachHeadVertices.size() / 3u; ++headVertex)
+        {
+            if (headVertex < zachHeadSeamBoneMasks.size()
+                && (zachHeadSeamBoneMasks[headVertex] & ((1u << 1) | (1u << 2)))
+                && zachHeadSurfaceIndices[headVertex] < 3)
+                ++seamHeadVertexCount;
+        }
+        for (size_t bodyVertex = 0; bodyVertex < zachBodyVertices.size() / 3u; ++bodyVertex)
+        {
+            if (bodyVertex >= zachBodySeamBoneMasks.size()
+                || !(zachBodySeamBoneMasks[bodyVertex] & ((1u << 0) | (1u << 1))))
+                continue;
+            ++seamBodyVertexCount;
+            const float bx = zachBodyVertices[bodyVertex * 3u + 0u];
+            const float by = zachBodyVertices[bodyVertex * 3u + 1u];
+            const float bz = zachBodyVertices[bodyVertex * 3u + 2u];
+            for (size_t headVertex = 0; headVertex < zachHeadVertices.size() / 3u; ++headVertex)
+            {
+                if (headVertex >= zachHeadSeamBoneMasks.size()
+                    || !(zachHeadSeamBoneMasks[headVertex] & ((1u << 1) | (1u << 2)))
+                    || zachHeadSurfaceIndices[headVertex] >= 3)
+                    continue;
+                const float dx = bx - zachHeadVertices[headVertex * 3u + 0u];
+                const float dy = by - zachHeadVertices[headVertex * 3u + 1u];
+                const float dz = bz - zachHeadVertices[headVertex * 3u + 2u];
+                const float distanceSquared = dx * dx + dy * dy + dz * dz;
+                if (std::isfinite(distanceSquared) && distanceSquared < closestDistanceSquared)
+                {
+                    closestDistanceSquared = distanceSquared;
+                    closestBodyVertex = bodyVertex;
+                    closestHeadVertex = headVertex;
+                }
+            }
+        }
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "Character Zach split seam candidates: local client %d, player %d, sample %s, body j_spineupper/j_spine4 vertices %u, head j_spine4/j_neck vertices %u, closest pair distance %.4f, body surface %d vertex %u point=(%.3f %.3f %.3f), head surface %d vertex %u point=(%.3f %.3f %.3f).\n",
+            localClientNum, clientNum, sample,
+            seamBodyVertexCount, seamHeadVertexCount,
+            std::sqrt(closestDistanceSquared),
+            zachBodySurfaceIndices[closestBodyVertex], static_cast<unsigned>(closestBodyVertex),
+            zachBodyVertices[closestBodyVertex * 3u + 0u],
+            zachBodyVertices[closestBodyVertex * 3u + 1u],
+            zachBodyVertices[closestBodyVertex * 3u + 2u],
+            zachHeadSurfaceIndices[closestHeadVertex], static_cast<unsigned>(closestHeadVertex),
+            zachHeadVertices[closestHeadVertex * 3u + 0u],
+            zachHeadVertices[closestHeadVertex * 3u + 1u],
+            zachHeadVertices[closestHeadVertex * 3u + 2u]);
+    }
+}
 
 void __cdecl CG_AddAllPlayerSpriteDrawSurfs(int32_t localClientNum)
 {
@@ -123,7 +581,7 @@ void  CG_AddPlayerSpriteDrawSurf(
     iassert(additionalRadiusSize >= 0);
     iassert(cg_headIconMinScreenRadius);
 
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
 
     snapshot_s *nextSnap = CG_GetLocalClientGlobals(localClientNum)->nextSnap;
 
@@ -197,6 +655,20 @@ void __cdecl CG_Player(int32_t localClientNum, centity_s *cent)
         v3 = (nextSnap->ps.otherFlags & 6) != 0 && p_nextState->number == nextSnap->ps.clientNum;
         if (!v3 || cgameGlob->renderingThirdPerson)
         {
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+            if(p_nextState->lerp.u.player.jsgCharacter==JSG_CHARACTER_T5)
+            {
+                T5CharacterFrame frame{};
+                frame.entity=p_nextState->number;
+                frame.time=cgameGlob->time;
+                memcpy(frame.origin,cent->pose.origin,sizeof(frame.origin));
+                memcpy(frame.angles,cent->pose.angles,sizeof(frame.angles));
+                frame.crouched=(p_nextState->lerp.eFlags&4)!=0;
+                frame.airborne=p_nextState->groundEntityNum==ENTITYNUM_NONE;
+                R_QueueT5Character(localClientNum,frame);
+                return;
+            }
+#endif
             iClientNum = p_nextState->clientNum;
             iassert((unsigned)p_nextState->clientNum < ARRAY_COUNT(cgameGlob->bgs.clientinfo));
             obj = Com_GetClientDObj(p_nextState->number, localClientNum);
@@ -208,9 +680,83 @@ void __cdecl CG_Player(int32_t localClientNum, centity_s *cent)
                 // snapshot processing and the client entity render pass.
                 bgs = &cgameGlob->bgs;
                 BG_PlayerAnimation(localClientNum, p_nextState, ci);
+                const int32_t diagnosticClientNum = p_nextState->clientNum;
+                const bool blackoutCharacterDiagnosticsEnabled = Dvar_GetBool("iw3_blackoutCharacterDiagnostics")
+                    && (!I_stricmp(Dvar_GetString("mapname"), "blackout")
+                        || !I_stricmp(Dvar_GetString("mapname"), "killhouse"));
+                const bool compatibilityCharacterDiagnosticsEnabled = Dvar_GetBool("iw3_characterCompatibilityDiagnostics")
+                    && !I_stricmp(Dvar_GetString("mapname"), "bog_b");
+                const bool campaignCharacterDiagnosticsEnabled = (blackoutCharacterDiagnosticsEnabled
+                    || compatibilityCharacterDiagnosticsEnabled)
+                    && localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS
+                    && diagnosticClientNum >= 0 && diagnosticClientNum < MAX_CLIENTS;
+                if (!campaignCharacterDiagnosticsEnabled
+                    && localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS
+                    && diagnosticClientNum >= 0 && diagnosticClientNum < MAX_CLIENTS)
+                {
+                    s_blackoutCharacterDObjLogged[localClientNum][diagnosticClientNum] = false;
+                    s_blackoutCharacterAnimationSecondSampled[localClientNum][diagnosticClientNum] = false;
+                    s_characterCompatibilityPitchBucketInitialized[localClientNum][diagnosticClientNum] = false;
+                }
                 if ((p_nextState->lerp.eFlags & 0x300) != 0)
                     CG_PlayerTurretPositionAndBlend(localClientNum, cent);
                 CG_Player_PreControllers(obj, cent);
+                if (campaignCharacterDiagnosticsEnabled && compatibilityCharacterDiagnosticsEnabled
+                    && diagnosticClientNum == nextSnap->ps.clientNum)
+                {
+                    const float pitch = AngleNormalize180(nextSnap->ps.viewangles[0]);
+                    const int pitchBucket = static_cast<int>(std::floor(pitch / 10.0f + 0.5f));
+                    const bool firstPitchSample = !s_characterCompatibilityPitchBucketInitialized[localClientNum][diagnosticClientNum];
+                    if (firstPitchSample || pitchBucket != s_characterCompatibilityPitchBucket[localClientNum][diagnosticClientNum])
+                    {
+                        char sample[64];
+                        Com_sprintf(sample, sizeof(sample), "pitch bucket %d (%+.1f deg)", pitchBucket * 10, pitch);
+                        CG_LogBlackoutDObjGeometry(localClientNum, diagnosticClientNum, obj, &cent->pose, sample);
+                        s_characterCompatibilityPitchBucket[localClientNum][diagnosticClientNum] = pitchBucket;
+                        s_characterCompatibilityPitchBucketInitialized[localClientNum][diagnosticClientNum] = true;
+                        s_blackoutCharacterDObjLogged[localClientNum][diagnosticClientNum] = true;
+                        s_blackoutCharacterAnimationSecondSampled[localClientNum][diagnosticClientNum] = true;
+                    }
+                }
+                else if (campaignCharacterDiagnosticsEnabled && blackoutCharacterDiagnosticsEnabled)
+                {
+                    if (!s_blackoutCharacterDObjLogged[localClientNum][diagnosticClientNum])
+                    {
+                        Com_Printf(CON_CHANNEL_CLIENT,
+                            "Character third-person player DObj: local client %d, entity %u/client %d, models %d, animation tree %s.\n",
+                            localClientNum, p_nextState->number, diagnosticClientNum,
+                            DObjGetNumModels(obj), DObjGetTree(obj) ? "present" : "missing");
+                        for (int modelIndex = 0; modelIndex < DObjGetNumModels(obj); ++modelIndex)
+                        {
+                            XModel *model = DObjGetModel(obj, modelIndex);
+                            Com_Printf(CON_CHANNEL_CLIENT,
+                                "Character third-person player model: local client %d, client %d, DObj model %d '%s', bones %u.\n",
+                                localClientNum, diagnosticClientNum, modelIndex,
+                                model ? XModelGetName(model) : "(none)", model ? model->numBones : 0);
+                        }
+                        if (DObjGetTree(obj))
+                        {
+                            char animBuffer[2048] = {};
+                            DObjDisplayAnimToBuffer(obj, "Character third-person player animation sample 1:\n",
+                                animBuffer, sizeof(animBuffer));
+                            Com_Printf(CON_CHANNEL_CLIENT, "%s\n", animBuffer);
+                        }
+                        CG_LogBlackoutDObjGeometry(localClientNum, diagnosticClientNum, obj, &cent->pose, "sample 1");
+                        s_blackoutCharacterDObjLogged[localClientNum][diagnosticClientNum] = true;
+                        s_blackoutCharacterAnimationFirstSampleTime[localClientNum][diagnosticClientNum] = cgameGlob->time;
+                    }
+                    else if (!s_blackoutCharacterAnimationSecondSampled[localClientNum][diagnosticClientNum]
+                        && cgameGlob->time - s_blackoutCharacterAnimationFirstSampleTime[localClientNum][diagnosticClientNum] >= 1000
+                        && DObjGetTree(obj))
+                    {
+                        char animBuffer[2048] = {};
+                        DObjDisplayAnimToBuffer(obj, "Character third-person player animation sample 2 (one second later):\n",
+                            animBuffer, sizeof(animBuffer));
+                        Com_Printf(CON_CHANNEL_CLIENT, "%s\n", animBuffer);
+                        CG_LogBlackoutDObjGeometry(localClientNum, diagnosticClientNum, obj, &cent->pose, "sample 2");
+                        s_blackoutCharacterAnimationSecondSampled[localClientNum][diagnosticClientNum] = true;
+                    }
+                }
                 KISAK_NULLSUB();
                 CG_UpdateWeaponVisibility(localClientNum, cent);
                 if (iClientNum > 0 && iClientNum < MAX_CLIENTS && !t4WeaponRenderLogged[iClientNum]

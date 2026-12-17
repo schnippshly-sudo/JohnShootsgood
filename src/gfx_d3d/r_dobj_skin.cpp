@@ -1,5 +1,6 @@
 #include <universal/q_shared.h>
 #include "r_dobj_skin.h"
+#include "r_model_surface_stream.h"
 
 #include <xanim/dobj.h>
 #include <xanim/xmodel.h>
@@ -11,7 +12,6 @@
 #include "r_buffers.h"
 #include "r_model_pose.h"
 #include "r_dpvs.h"
-
 static void __cdecl R_FlagXModelAsSkinned(GfxSceneEntity *sceneEnt, uint32_t surfaceCount)
 {
     iassert(sceneEnt->cull.state == CULL_STATE_SKINNED_PENDING);
@@ -34,7 +34,7 @@ static int __cdecl R_AllocSkinnedCachedVerts(int vertCount)
         return -1;
 
     offset = InterlockedExchangeAdd(&frontEndDataOut->skinnedCacheVb->used, 32 * vertCount);
-    if ((uint32_t)(32 * vertCount + offset) <= 0x480000)
+    if ((uint32_t)(32 * vertCount + offset) <= R_SKIN_CACHE_BYTES)
         return offset;
     R_WarnOncePerFrame(R_WARN_MAX_SKINNED_CACHE_VERTICES);
     return -1;
@@ -113,14 +113,14 @@ int  R_SkinSceneDObjModels(
 
     PROF_SCOPED("R_SkinXModel");
 
-    unsigned char surfsBuffer[150 * sizeof(GfxModelSkinnedSurface)]{0}; // ~3588
+    constexpr uint32_t kMaxModelSurfaces = 150;
+    alignas(GfxModelRigidSurface)
+        unsigned char surfsBuffer[kMaxModelSurfaces * sizeof(GfxModelRigidSurface)]{};
     GfxModelSkinnedSurface *surfPos = (GfxModelSkinnedSurface *)surfsBuffer;
     GfxModelSurfaceInfo targBoneIndexHigh;
 
     SkinXModelCmd skinCmd;
     memset(&skinCmd, 0, sizeof(skinCmd));
-
-    uint32 surfPartBits[7] = {};
 
     uint32_t NumModels = DObjGetNumModels(obj);
     if (!NumModels)
@@ -136,12 +136,8 @@ int  R_SkinSceneDObjModels(
     uint32_t boneCount = 0;
     int cullLod;
     uint32_t surfaceCount;
-    uint32_t boneIndex_div32;
-    uint32_t boneIndex_mod32;
-    uint32_t boneIndex_rem32;
-
-    uint32_t partbits[4];
-    uint32_t partBitsCheck[4] = {};
+    uint32_t partbits[DOBJ_MAX_PART_BITS];
+    uint32_t partBitsCheck[DOBJ_MAX_PART_BITS] = {};
     GfxModelRigidSurface *rigidSurf;
 
     while (lod < NumModels)
@@ -166,53 +162,46 @@ int  R_SkinSceneDObjModels(
             iassert(surfaces);
             iassert(surfaceCount);
 
+            if (surfaceCount > kMaxModelSurfaces - totalSurfaceCount)
+            {
+                R_WarnOncePerFrame(R_WARN_MAX_SCENE_SURFS_SIZE);
+                return 0;
+            }
             totalSurfaceCount += surfaceCount;
 
-            boneIndex_div32 = boneIndex >> 5;
-            boneIndex_mod32 = boneIndex & 0x1F;
-            boneIndex_rem32 = 32 - boneIndex_mod32;
-
-            DObjGetHidePartBits(obj, partbits);
+            DObjGetHidePartBitsWide(obj, partbits);
 
             for (uint32_t i = 0; i < surfaceCount; i++)
             {
                 XSurface *surface = &surfaces[i];
 
-                surfPartBits[3] = surface->partBits[0];
-                surfPartBits[4] = surface->partBits[1];
-                surfPartBits[5] = surface->partBits[2];
-                surfPartBits[6] = surface->partBits[3];
-
-                if (!boneIndex_mod32)
+                memset(partBitsCheck, 0, sizeof(partBitsCheck));
+                const uint32_t destinationWord = boneIndex >> 5;
+                const uint32_t destinationShift = boneIndex & 0x1F;
+                for (uint32_t sourceWord = 0; sourceWord < DOBJ_LEGACY_PART_BITS; ++sourceWord)
                 {
-                    partBitsCheck[0] = surfPartBits[3 - boneIndex_div32];
-                    partBitsCheck[1] = surfPartBits[4 - boneIndex_div32];
-                    partBitsCheck[2] = surfPartBits[5 - boneIndex_div32];
-                    partBitsCheck[3] = surfPartBits[6 - boneIndex_div32];
-                }
-                else
-                {
-                    partBitsCheck[0] = surfPartBits[3 - boneIndex_div32] >> boneIndex_mod32;
-                    partBitsCheck[1] = (surfPartBits[4 - boneIndex_div32] >> boneIndex_mod32) | (surfPartBits[3 - boneIndex_div32] << boneIndex_rem32);
-                    partBitsCheck[2] = (surfPartBits[5 - boneIndex_div32] >> boneIndex_mod32) | (surfPartBits[4 - boneIndex_div32] << boneIndex_rem32);
-                    partBitsCheck[3] = (surfPartBits[6 - boneIndex_div32] >> boneIndex_mod32) | (surfPartBits[5 - boneIndex_div32] << boneIndex_rem32);
+                    const uint32_t sourceBits = static_cast<uint32_t>(surface->partBits[sourceWord]);
+                    const uint32_t targetWord = destinationWord + sourceWord;
+                    if (!sourceBits || targetWord >= DOBJ_MAX_PART_BITS)
+                        continue;
+                    partBitsCheck[targetWord] |= sourceBits >> destinationShift;
+                    if (destinationShift && targetWord + 1 < DOBJ_MAX_PART_BITS)
+                        partBitsCheck[targetWord + 1] |= sourceBits << (32 - destinationShift);
                 }
 
-                if (partBitsCheck[3] & partbits[3]
-                    | partBitsCheck[2] & partbits[2]
-                    | partBitsCheck[1] & partbits[1]
-                    | partBitsCheck[0] & partbits[0])
+                bool hiddenByPartBits = false;
+                for (uint32_t word = 0; word < DOBJ_MAX_PART_BITS; ++word)
+                    hiddenByPartBits |= (partBitsCheck[word] & partbits[word]) != 0;
+                if (hiddenByPartBits)
                 {
                     surfPos->skinnedCachedOffset = -3;
-                    surfPos = (GfxModelSkinnedSurface *)((char *)surfPos + 4);
+                    surfPos = (GfxModelSkinnedSurface *)((char *)surfPos + sizeof(GfxModelHiddenSurface));
                     continue;
                 }
 
 
-                skinCmd.surfacePartBits[0] |= partBitsCheck[0];
-                skinCmd.surfacePartBits[1] |= partBitsCheck[1];
-                skinCmd.surfacePartBits[2] |= partBitsCheck[2];
-                skinCmd.surfacePartBits[3] |= partBitsCheck[3];
+                for (uint32_t word = 0; word < DOBJ_MAX_PART_BITS; ++word)
+                    skinCmd.surfacePartBits[word] |= partBitsCheck[word];
 
                 // Sets *surfPos to a Rigidsurface or SkinnedSurface
                 // returns either sizeof(GfxModelRigidSurface) [56] OR sizeof(GfxModelSkinnedSurface) [24] 
@@ -277,8 +266,7 @@ int  R_SkinSceneDObjModels(
                 }
                 else if (surfPos2->skinnedCachedOffset == -3)
                 {
-                    // idk
-                    surfPos2 = (GfxModelSkinnedSurface *)((char *)surfPos2 + 4);
+                    surfPos2 = (GfxModelSkinnedSurface *)((char *)surfPos2 + sizeof(GfxModelHiddenSurface));
                 }
                 else
                 {
@@ -295,7 +283,7 @@ int  R_SkinSceneDObjModels(
             uint32_t vertsSize = sizeof(GfxPackedVertex) * numSkinnedVerts;
             iassert(frontEndDataOut->tempSkinBuf);
             unsigned long firstSurf = InterlockedExchangeAdd(&frontEndDataOut->tempSkinPos, vertsSize);
-            if ((firstSurf + vertsSize) > 0x480000)
+            if ((firstSurf + vertsSize) > R_SKIN_CACHE_BYTES)
             {
                 R_WarnOncePerFrame(R_WARN_TEMP_SKIN_BUF_SIZE);
                 return 0;
@@ -310,12 +298,12 @@ int  R_SkinSceneDObjModels(
                 }
                 else if (surfPos2->skinnedCachedOffset == -3)
                 {
-                    // (Skip over the int)
-                    surfPos2 = (GfxModelSkinnedSurface *)((char *)surfPos2 + 4);
+                    surfPos2 = (GfxModelSkinnedSurface *)((char *)surfPos2 + sizeof(GfxModelHiddenSurface));
                 }
                 else
                 {
-                    surfPos2->oldSkinnedCachedOffset = (int)&frontEndDataOut->tempSkinBuf[sizeof(GfxPackedVertex) * surfPos2->skinnedCachedOffset + firstSurf];
+                    surfPos2->oldSkinnedCachedOffset = reinterpret_cast<intptr_t>(
+                        &frontEndDataOut->tempSkinBuf[sizeof(GfxPackedVertex) * surfPos2->skinnedCachedOffset + firstSurf]);
                     surfPos2->skinnedCachedOffset = -1;
                     ++surfPos2;
                 }
@@ -325,9 +313,13 @@ int  R_SkinSceneDObjModels(
     }
 
     uint32_t totalSurfSize = ((char *)surfPos - (char *)surfsBuffer);
-    uint32_t startSurfPos = InterlockedExchangeAdd(&frontEndDataOut->surfPos, totalSurfSize);
-
-    if (startSurfPos + totalSurfSize >= 0x20000)
+    uint32_t startSurfPos = 0;
+    if (!gfx::model_surface_stream::TryReserveAligned(
+            &frontEndDataOut->surfPos,
+            totalSurfSize,
+            sizeof(frontEndDataOut->surfsBuffer),
+            alignof(GfxModelRigidSurface),
+            &startSurfPos))
     {
         R_WarnOncePerFrame(R_WARN_MAX_SCENE_SURFS_SIZE);
         return 0;
@@ -347,8 +339,11 @@ int  R_SkinSceneDObjModels(
     {
         skinCmd.modelSurfs = &frontEndDataOut->surfsBuffer[startSurfPos];
         skinCmd.surfCount = totalSurfaceCount;
+        iassert(!(totalSurfSize & 3));
+        iassert((totalSurfSize >> 2) <= UINT16_MAX);
+        skinCmd.modelSurfWordCount = static_cast<uint16_t>(totalSurfSize >> 2);
         skinCmd.mat = boneMatrix;
-        R_AddWorkerCmd(WRKCMD_SKIN_XMODEL, (unsigned char *)&skinCmd);
+        R_AddWorkerCmd<WRKCMD_SKIN_XMODEL>(skinCmd);
     }
 
     return totalSurfaceCount;

@@ -8,6 +8,7 @@
 #include <qcommon/mem_track.h>
 #ifdef KISAK_UNIFIED_RUNTIME
 #include <unified/unified_runtime_internal.h>
+#include "ui_campaign_lobby.h"
 #endif
 #include <client_mp/client_mp.h>
 #include <gfx_d3d/r_rendercmds.h>
@@ -36,6 +37,16 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+
+namespace
+{
+    int campaignPauseOwner = -1;
+    itemDef_s campaignCameraItem;
+    itemDef_s campaignBotModeItem;
+    itemDef_s *campaignPauseItems[256];
+
+    bool UI_IsCampaignPauseMenuOpen(int localClientNum);
+}
 
 enum sscType_t : __int32
 {                                       // ...
@@ -270,9 +281,23 @@ LegacyHacks legacyHacks;
 static char g_mapname[64];
 static char g_gametype[64];
 static int ui_serverFilterType;
-static bool g_ingameMenusLoaded[2];
+static bool g_ingameMenusLoaded;
 
 uiInfo_s uiInfoArray; // On PC this array is just [1].
+
+namespace
+{
+    bool UI_IsCampaignPauseMenuOpen(int localClientNum)
+    {
+        if (!DB_IsIW3CampaignSession()
+            || uiInfoArray.currentMenuType != UIMENU_INGAME
+            || localClientNum != campaignPauseOwner)
+            return false;
+
+        menuDef_t *pauseMenu = Menus_FindByName(&uiInfoArray.uiDC, "pausedmenu");
+        return pauseMenu && Menus_MenuIsInStack(&uiInfoArray.uiDC, pauseMenu);
+    }
+}
 sharedUiInfo_t sharedUiInfo;
 
 const char *MonthAbbrev[12] =
@@ -1005,8 +1030,7 @@ uiInfo_s *UI_BuildFindPlayerList()
     result = &uiInfoArray;
     if (uiInfoArray.nextFindPlayerRefresh)
     {
-        result = (uiInfo_s *)uiInfo->nextFindPlayerRefresh;
-        if ((int)result <= uiInfo->uiDC.realTime)
+        if (uiInfo->nextFindPlayerRefresh <= uiInfo->uiDC.realTime)
         {
             UI_UpdateDisplayServers(uiInfo);
             for (i = 0; i < 16; ++i)
@@ -1017,17 +1041,17 @@ uiInfo_s *UI_BuildFindPlayerList()
                     ++numFound;
                     for (j = 0; j < info.numLines; ++j)
                     {
-                        if (*(_DWORD *)&info.text[16 * j - 2040])
+                        if (info.lines[j][2])
                         {
-                            if (**(_BYTE **)&info.text[16 * j - 2040])
+                            if (*info.lines[j][2])
                             {
-                                I_strncpyz(dest, *(char **)&info.text[16 * j - 2036], 34);
+                                I_strncpyz(dest, info.lines[j][3], 34);
                                 I_CleanStr(dest);
                                 if (stristr(dest, uiInfo->findPlayerName))
                                 {
                                     if (uiInfo->numFoundPlayerServers >= 15)
                                     {
-                                        sharedUiInfo.pendingServerStatus.num = *(_DWORD *)&sharedUiInfo.gap8EB4[72900];
+                                        sharedUiInfo.pendingServerStatus.num = sharedUiInfo.serverStatus.numDisplayServers;
                                     }
                                     else
                                     {
@@ -1062,17 +1086,17 @@ uiInfo_s *UI_BuildFindPlayerList()
                     UI_GetServerStatusInfo(sharedUiInfo.pendingServerStatus.server[i].adrstr, 0);
                     sharedUiInfo.pendingServerStatus.server[i].valid = 0;
                     UI_UpdateDisplayServers(uiInfo);
-                    if (sharedUiInfo.pendingServerStatus.num < *(int *)&sharedUiInfo.gap8EB4[72900])
+                    if (sharedUiInfo.pendingServerStatus.num < sharedUiInfo.serverStatus.numDisplayServers)
                     {
                         sharedUiInfo.pendingServerStatus.server[i].startTime = uiInfo->uiDC.realTime;
                         LAN_GetServerAddressString(
                             ui_netSource->current.integer,
-                            *(_DWORD *)&sharedUiInfo.gap8EB4[4 * sharedUiInfo.pendingServerStatus.num - 7100],
+                            sharedUiInfo.serverStatus.displayServers[sharedUiInfo.pendingServerStatus.num],
                             sharedUiInfo.pendingServerStatus.server[i].adrstr,
                             64);
                         LAN_GetServerInfo(
                             ui_netSource->current.integer,
-                            *(_DWORD *)&sharedUiInfo.gap8EB4[4 * sharedUiInfo.pendingServerStatus.num - 7100],
+                            sharedUiInfo.serverStatus.displayServers[sharedUiInfo.pendingServerStatus.num],
                             buf,
                             1024);
                         v1 = Info_ValueForKey(buf, "hostname");
@@ -1094,7 +1118,7 @@ uiInfo_s *UI_BuildFindPlayerList()
                 if (uiInfo->numFoundPlayerServers)
                 {
                     if (uiInfo->numFoundPlayerServers == 2)
-                        result = (uiInfo_s *)Com_sprintf(
+                        Com_sprintf(
                             uiInfo->foundPlayerServerAddresses[uiInfo->numFoundPlayerServers + 15],
                             0x40u,
                             "%d server%s found with player %s",
@@ -1102,7 +1126,7 @@ uiInfo_s *UI_BuildFindPlayerList()
                             "",
                             uiInfo->findPlayerName);
                     else
-                        result = (uiInfo_s *)Com_sprintf(
+                        Com_sprintf(
                             uiInfo->foundPlayerServerAddresses[uiInfo->numFoundPlayerServers + 15],
                             0x40u,
                             "%d server%s found with player %s",
@@ -1112,7 +1136,7 @@ uiInfo_s *UI_BuildFindPlayerList()
                 }
                 else
                 {
-                    result = (uiInfo_s *)Com_sprintf(
+                    Com_sprintf(
                         uiInfo->foundPlayerServerAddresses[uiInfo->numFoundPlayerServers + 15],
                         0x40u,
                         "no servers found");
@@ -1139,7 +1163,11 @@ void __cdecl UI_Refresh(int localClientNum)
     float h; // [esp+30h] [ebp-8h]
     float w; // [esp+34h] [ebp-4h]
 
-    if (localClientNum)
+    if (DB_IsIW3CampaignSession() && uiInfoArray.currentMenuType == UIMENU_INGAME
+        && localClientNum != UI_CampaignPauseOwner())
+        return;
+    uiInfoArray.uiDC.localClientNum = localClientNum;
+    if (localClientNum && !DB_IsIW3CampaignSession())
         MyAssertHandler(
             ".\\ui_mp\\ui_main_mp.cpp",
             332,
@@ -1160,7 +1188,8 @@ void __cdecl UI_Refresh(int localClientNum)
             loggedT4CoopMenuType = uiInfoArray.currentMenuType;
         }
     }
-    if (!loggedScriptPopupRefresh && uiInfoArray.currentMenuType == UIMENU_SCRIPT_POPUP)
+    if (Com_IsRuntimeDiagnosticsEnabled() && !loggedScriptPopupRefresh
+        && uiInfoArray.currentMenuType == UIMENU_SCRIPT_POPUP)
     {
         menuDef_t *focusedMenu = Menu_GetFocused(&uiInfoArray.uiDC);
         const char *topMenuName = UI_GetTopActiveMenuName(localClientNum);
@@ -1202,7 +1231,15 @@ void __cdecl UI_Refresh(int localClientNum)
     }
     if (!Menu_GetFocused(&uiInfoArray.uiDC))
     {
-        if (Key_IsCatcherActive(localClientNum, KEYCATCH_UI))
+        // Some campaign pause-menu items do not leave a focused item after a
+        // menu refresh. Keep the pause catcher while the actual pause menu is
+        // still on the stack so Escape can route back through UI_KeyEvent.
+        if (UI_IsCampaignPauseMenuOpen(localClientNum))
+        {
+            Key_SetCatcher(localClientNum, KEYCATCH_UI);
+            Dvar_SetIntByName("cl_paused", 1);
+        }
+        else if (Key_IsCatcherActive(localClientNum, KEYCATCH_UI))
             Key_RemoveCatcher(localClientNum, ~KEYCATCH_UI);
     }
 }
@@ -1329,7 +1366,18 @@ MenuList *__cdecl Load_ScriptMenuInternal(const char *pszMenu, int imageTrack)
 {
     char szMenuFile[260]; // [esp+0h] [ebp-108h] BYREF
 
-    strcpy(szMenuFile, "ui_mp/scriptmenus/");
+    // CoD4 SP's in-game control/difficulty prompts are shipped under ui/;
+    // MP's script-menu loader normally prefixes ui_mp/. Preserve the retail
+    // SP assets for campaign requests instead of probing nonexistent MP files.
+    const char *menuDirectory = "ui_mp/scriptmenus/";
+    if (DB_IsIW3CampaignSession()
+        && (!I_stricmp(pszMenu, "invert_axis")
+            || !I_stricmp(pszMenu, "invert_axis_pc")
+            || !I_stricmp(pszMenu, "select_difficulty")))
+    {
+        menuDirectory = "ui/scriptmenus/";
+    }
+    strcpy(szMenuFile, menuDirectory);
     I_strncat(szMenuFile, 256, pszMenu);
     I_strncat(szMenuFile, 256, ".menu");
     return UI_LoadMenu(szMenuFile, imageTrack);
@@ -1341,7 +1389,7 @@ char *__cdecl UI_GetMapDisplayName(const char *pszMap)
 
     for (i = 0; i < sharedUiInfo.mapCount; ++i)
     {
-        if (!I_stricmp(pszMap, (const char *)sharedUiInfo.serverHardwareIconList[40 * i - 5119]))
+        if (!I_stricmp(pszMap, sharedUiInfo.mapList[i].mapLoadName))
             return UI_SafeTranslateString((char *)sharedUiInfo.mapList[i].mapName);
     }
     return (char *)pszMap;
@@ -1355,8 +1403,8 @@ char *__cdecl UI_GetMapDisplayNameFromPartialLoadNameMatch(const char *mapName, 
         MyAssertHandler(".\\ui_mp\\ui_main_mp.cpp", 1043, 0, "%s", "mapLoadNameLen");
     for (i = 0; i < sharedUiInfo.mapCount; ++i)
     {
-        *mapLoadNameLen = strlen((const char *)sharedUiInfo.serverHardwareIconList[40 * i - 5119]);
-        if (!I_strnicmp(mapName, (const char *)sharedUiInfo.serverHardwareIconList[40 * i - 5119], *mapLoadNameLen))
+        *mapLoadNameLen = strlen(sharedUiInfo.mapList[i].mapLoadName);
+        if (!I_strnicmp(mapName, sharedUiInfo.mapList[i].mapLoadName, *mapLoadNameLen))
             return UI_SafeTranslateString((char *)sharedUiInfo.mapList[i].mapName);
     }
     return 0;
@@ -1467,19 +1515,12 @@ void __cdecl UI_LoadIngameMenus(int localClientNum)
 {
     MenuList *menuList; // [esp+4h] [ebp-4h]
 
-    if (!g_ingameMenusLoaded[localClientNum])
+    // These menus belong to the shared MP front end. Each CGame loads its HUD separately.
+    if (localClientNum == 0 && !g_ingameMenusLoaded)
     {
-        g_ingameMenusLoaded[localClientNum] = 1;
+        g_ingameMenusLoaded = true;
         const char *menuListName = DB_IsIW3CampaignSession() ? "ui/ingame.txt" : "ui_mp/ingame.txt";
         menuList = UI_LoadMenus((char*)menuListName, 3);
-        if (localClientNum)
-            MyAssertHandler(
-                ".\\ui_mp\\ui_main_mp.cpp",
-                332,
-                0,
-                "%s\n\t(localClientNum) = %i",
-                "(localClientNum == 0)",
-                localClientNum);
         UI_AddMenuList(&uiInfoArray.uiDC, menuList);
     }
 }
@@ -1899,7 +1940,7 @@ void __cdecl UI_DrawServerRefreshDate(
     const char *string; // [esp+94h] [ebp-8h]
     int serverCount; // [esp+98h] [ebp-4h]
 
-    if (*(_DWORD *)&sharedUiInfo.serverStatus.string[1124])
+    if (sharedUiInfo.serverStatus.refreshActive)
     {
         lowLight[0] = *color * 0.800000011920929f;
         lowLight[1] = color[1] * 0.800000011920929f;
@@ -2073,7 +2114,7 @@ void UI_CreatePlayerProfile()
 
     if (strlen(ui_playerProfileNameNew->current.string))
     {
-        I_strncpyz(name, (char *)ui_playerProfileNameNew->current.integer, 32);
+        I_strncpyz(name, ui_playerProfileNameNew->current.string, 32);
         Dvar_SetString((dvar_s *)ui_playerProfileNameNew, (char *)"");
 
         uiInfo_s *uiInfo = &uiInfoArray;
@@ -2238,7 +2279,7 @@ BOOL __cdecl UI_IsMapActive(int mapIndex)
             "%s\n\t(mapIndex) = %i",
             "(mapIndex >= 0 && mapIndex < sharedUiInfo.mapCount)",
             mapIndex);
-    return sharedUiInfo.serverHardwareIconList[40 * mapIndex - 5081] != 0;
+    return sharedUiInfo.mapList[mapIndex].active != 0;
 }
 
 void __cdecl UI_SelectListIndexForMapIndex(int mapIndex)
@@ -2255,7 +2296,7 @@ void UI_SelectFirstActiveMap()
 
     for (mapIndex = 0; mapIndex < sharedUiInfo.mapCount; ++mapIndex)
     {
-        if (sharedUiInfo.serverHardwareIconList[40 * mapIndex - 5081])
+        if (sharedUiInfo.mapList[mapIndex].active)
         {
             Menu_SetFeederSelection(&uiInfoArray.uiDC, 0, 4, 0, "createserver_maps");
             Dvar_SetInt(ui_currentNetMap, mapIndex);
@@ -2285,7 +2326,7 @@ void __cdecl UI_SelectCurrentMap(int localClientNum)
             iCount = 0;
             for (i = 0; i < sharedUiInfo.mapCount; ++i)
             {
-                if (sharedUiInfo.serverHardwareIconList[40 * i - 5081])
+                if (sharedUiInfo.mapList[i].active)
                 {
                     if (!I_stricmp(szMap, sharedUiInfo.mapList[i].mapName))
                     {
@@ -2628,9 +2669,8 @@ int __cdecl UI_GetPlayerProfileListIndexFromName(const char *name)
     return -1;
 }
 
-const char *UI_LoadMods()
+void UI_LoadMods()
 {
-    const char *result; // eax
     int numdirs; // [esp+20h] [ebp-818h]
     const char *dirptr; // [esp+24h] [ebp-814h]
     char dirlist[2048]; // [esp+28h] [ebp-810h] BYREF
@@ -2644,19 +2684,16 @@ const char *UI_LoadMods()
     dirptr = dirlist;
     for (i = 0; ; ++i)
     {
-        result = (const char *)i;
         if (i >= numdirs)
             break;
         dirlen = strlen(dirptr) + 1;
         descptr = (char *)&dirptr[dirlen];
         sharedUiInfo.modList[sharedUiInfo.modCount].modName = String_Alloc(dirptr);
         sharedUiInfo.modList[sharedUiInfo.modCount].modDescr = String_Alloc(descptr);
-        result = &dirptr[strlen(descptr) + 1 + dirlen];
-        dirptr = result;
+        dirptr = descptr + strlen(descptr) + 1;
         if (++sharedUiInfo.modCount >= 64)
             break;
     }
-    return result;
 }
 
 static int UI_PlayerProfilesQsortCompare(const void *a, const void *b)
@@ -2794,6 +2831,28 @@ void UI_SelectCurrentGameType()
     }
 }
 
+int UI_CampaignPauseOwner()
+{
+    return campaignPauseOwner;
+}
+
+void UI_OpenCampaignPause(int localClientNum)
+{
+    if (localClientNum < 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
+        return;
+    if (uiInfoArray.currentMenuType == UIMENU_INGAME && campaignPauseOwner >= 0)
+        return;
+    for (int client = 0; client < CLIENT_OBSERVER_CONTEXT_COUNT; ++client)
+        if (client != localClientNum && Key_IsCatcherActive(client, KEYCATCH_UI))
+            return;
+    campaignPauseOwner = localClientNum;
+    UI_SetActiveMenu(localClientNum, UIMENU_INGAME);
+    campaignCameraItem.text = CG_CampaignPrefersThirdPerson(localClientNum)
+        ? "Switch to First Person" : "Switch to Third Person";
+    campaignBotModeItem.text = CL_IsCampaignPlayerBotModeActive(localClientNum)
+        ? "Bot Mode: On" : "Bot Mode: Off";
+}
+
 void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char *actualScript)
 {
     char *v3; // eax
@@ -2830,8 +2889,8 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
     char name[1024]; // [esp+444h] [ebp-25E8h] BYREF
     char v35[32]; // [esp+844h] [ebp-21E8h] BYREF
     char v36[32]; // [esp+864h] [ebp-21C8h] BYREF
-    char addr; // [esp+884h] [ebp-21A8h] BYREF
-    _BYTE v38[3]; // [esp+885h] [ebp-21A7h] BYREF
+    char addr[32];
+
     char v39[1024]; // [esp+8A4h] [ebp-2188h] BYREF
 
     char pszAddress[32]; // [esp+CA4h] [ebp-1D88h] BYREF
@@ -2843,8 +2902,8 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
     char key[1024]; // [esp+15FCh] [ebp-1430h] BYREF
     char checksum[1028]; // [esp+19FCh] [ebp-1030h] BYREF
     char dest[20]; // [esp+1E00h] [ebp-C2Ch] BYREF
-    char buf; // [esp+1E14h] [ebp-C18h] BYREF
-    _BYTE v51[3]; // [esp+1E15h] [ebp-C17h] BYREF
+    char buf[17] = {};
+
     char src[4]; // [esp+1E18h] [ebp-C14h] BYREF
     char v53[4]; // [esp+1E1Ch] [ebp-C10h] BYREF
     char v54[1012]; // [esp+1E20h] [ebp-C0Ch] BYREF
@@ -2857,6 +2916,33 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
     if (String_Parse((const char **)args, out, 1024))
     {
 #ifdef KISAK_UNIFIED_RUNTIME
+        if (!I_stricmp(out, "campaignSwitchCamera") && DB_IsIW3CampaignSession()
+            && uiInfoArray.currentMenuType == UIMENU_INGAME)
+        {
+            CG_ToggleCampaignThirdPerson(campaignPauseOwner);
+            UI_SetActiveMenu(campaignPauseOwner, UIMENU_NONE);
+            return;
+        }
+        if (!I_stricmp(out, "campaignSwitchBotMode") && DB_IsIW3CampaignSession()
+            && uiInfoArray.currentMenuType == UIMENU_INGAME && campaignPauseOwner == 0)
+        {
+            const bool enable = !CL_IsCampaignPlayerBotModeActive(campaignPauseOwner);
+            if (CL_SetCampaignPlayerBotMode(campaignPauseOwner, enable))
+            {
+                campaignBotModeItem.text = enable ? "Bot Mode: On" : "Bot Mode: Off";
+                UI_SetActiveMenu(campaignPauseOwner, UIMENU_NONE);
+            }
+            else
+            {
+                Com_PrintWarning(CON_CHANNEL_UI, "Bot Mode is available only in the local War Pig campaign.\n");
+            }
+            return;
+        }
+        if (!I_stricmp(out, "campaignLobby"))
+        {
+            UI_RunCampaignLobbyAction(&uiInfoArray.uiDC, args);
+            return;
+        }
         if (Dvar_GetBool("kisak_cod4_sp_frontend") && !I_stricmp(out, "startMultiplayer"))
         {
             Unified_RequestMenuSwitch(KISAK_UNIFIED_MODE_MP);
@@ -3026,10 +3112,10 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                                                                                                                                                         testValue);
                                                                                                                                                                                 }
                                                                                                                                                                             }
-                                                                                                                                                                            else if (dc[1].realTime >= 0
-                                                                                                                                                                                && dc[1].realTime < sharedUiInfo.playerCount)
+                                                                                                                                                                            else if (uiInfoArray.playerIndex >= 0
+                                                                                                                                                                                && uiInfoArray.playerIndex < sharedUiInfo.playerCount)
                                                                                                                                                                             {
-                                                                                                                                                                                ClientNumForPlayerListNum = UI_GetClientNumForPlayerListNum(dc[1].realTime);
+                                                                                                                                                                                ClientNumForPlayerListNum = UI_GetClientNumForPlayerListNum(uiInfoArray.playerIndex);
                                                                                                                                                                                 CL_MutePlayer(
                                                                                                                                                                                     localClientNum,
                                                                                                                                                                                     ClientNumForPlayerListNum);
@@ -3093,20 +3179,20 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                                                                                                                 }
                                                                                                                                             }
                                                                                                                                             else if (ui_netSource->current.integer == 2
-                                                                                                                                                && *(int *)&sharedUiInfo.serverStatus.string[1128] >= 0
-                                                                                                                                                && *(int *)&sharedUiInfo.serverStatus.string[1128] < *(int *)&sharedUiInfo.gap8EB4[72900])
+                                                                                                                                                && sharedUiInfo.serverStatus.currentServer >= 0
+                                                                                                                                                && sharedUiInfo.serverStatus.currentServer < sharedUiInfo.serverStatus.numDisplayServers)
                                                                                                                                             {
                                                                                                                                                 UI_UpdateDisplayServers((uiInfo_s *)dc);
                                                                                                                                                 LAN_GetServerInfo(
                                                                                                                                                     ui_netSource->current.integer,
-                                                                                                                                                    *(_DWORD *)&sharedUiInfo.gap8EB4[4 * *(_DWORD *)&sharedUiInfo.serverStatus.string[1128] - 7100],
+                                                                                                                                                    sharedUiInfo.serverStatus.displayServers[sharedUiInfo.serverStatus.currentServer],
                                                                                                                                                     v39,
                                                                                                                                                     1024);
-                                                                                                                                                addr = 0;
+                                                                                                                                                addr[0] = 0;
                                                                                                                                                 v22 = Info_ValueForKey(v39, "addr");
-                                                                                                                                                I_strncpyz(&addr, v22, 32);
-                                                                                                                                                if (&v38[strlen(&addr)] != v38)
-                                                                                                                                                    LAN_RemoveServer(2, &addr);
+                                                                                                                                                I_strncpyz(addr, v22, sizeof(addr));
+                                                                                                                                                if (addr[0] != '\0')
+                                                                                                                                                    LAN_RemoveServer(2, addr);
                                                                                                                                             }
                                                                                                                                         }
                                                                                                                                         else if (ui_netSource->current.integer != 2)
@@ -3114,12 +3200,12 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                                                                                                             pszAddress[0] = 0;
                                                                                                                                             pszName[0] = 0;
                                                                                                                                             UI_UpdateDisplayServers((uiInfo_s *)dc);
-                                                                                                                                            if (*(int *)&sharedUiInfo.serverStatus.string[1128] >= 0
-                                                                                                                                                && *(int *)&sharedUiInfo.serverStatus.string[1128] < *(int *)&sharedUiInfo.gap8EB4[72900])
+                                                                                                                                            if (sharedUiInfo.serverStatus.currentServer >= 0
+                                                                                                                                                && sharedUiInfo.serverStatus.currentServer < sharedUiInfo.serverStatus.numDisplayServers)
                                                                                                                                             {
                                                                                                                                                 LAN_GetServerInfo(
                                                                                                                                                     ui_netSource->current.integer,
-                                                                                                                                                    *(_DWORD *)&sharedUiInfo.gap8EB4[4 * *(_DWORD *)&sharedUiInfo.serverStatus.string[1128] - 7100],
+                                                                                                                                                    sharedUiInfo.serverStatus.displayServers[sharedUiInfo.serverStatus.currentServer],
                                                                                                                                                     s,
                                                                                                                                                     1024);
                                                                                                                                                 v20 = Info_ValueForKey(s, "hostname");
@@ -3130,21 +3216,21 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                                                                                                             UI_AddServerToFavoritesList(pszName, pszAddress);
                                                                                                                                         }
                                                                                                                                     }
-                                                                                                                                    else if (dc[1].realTime >= 0
-                                                                                                                                        && dc[1].realTime < sharedUiInfo.playerCount)
+                                                                                                                                    else if (uiInfoArray.playerIndex >= 0
+                                                                                                                                        && uiInfoArray.playerIndex < sharedUiInfo.playerCount)
                                                                                                                                     {
                                                                                                                                         v19 = va(
                                                                                                                                             "callvote tempBanUser \"%s\"\n",
-                                                                                                                                            sharedUiInfo.playerNames[dc[1].realTime]);
+                                                                                                                                            sharedUiInfo.playerNames[uiInfoArray.playerIndex]);
                                                                                                                                         Cbuf_AddText(localClientNum, v19);
                                                                                                                                     }
                                                                                                                                 }
-                                                                                                                                else if (dc[1].realTime >= 0
-                                                                                                                                    && dc[1].realTime < sharedUiInfo.playerCount)
+                                                                                                                                else if (uiInfoArray.playerIndex >= 0
+                                                                                                                                    && uiInfoArray.playerIndex < sharedUiInfo.playerCount)
                                                                                                                                 {
                                                                                                                                     v18 = va(
                                                                                                                                         "callvote kick \"%s\"\n",
-                                                                                                                                        sharedUiInfo.playerNames[dc[1].realTime]);
+                                                                                                                                        sharedUiInfo.playerNames[uiInfoArray.playerIndex]);
                                                                                                                                     Cbuf_AddText(localClientNum, v18);
                                                                                                                                 }
                                                                                                                             }
@@ -3158,8 +3244,8 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                                                                                         }
                                                                                                                         else if (Int_Parse((const char **)args, &i))
                                                                                                                         {
-                                                                                                                            if (i == *(_DWORD *)&sharedUiInfo.serverStatus.string[1112])
-                                                                                                                                *(_DWORD *)&sharedUiInfo.serverStatus.string[1116] = *(_DWORD *)&sharedUiInfo.serverStatus.string[1116] == 0;
+                                                                                                                            if (i == sharedUiInfo.serverStatus.sortKey)
+                                                                                                                                sharedUiInfo.serverStatus.sortDir = sharedUiInfo.serverStatus.sortDir == 0;
                                                                                                                             UI_ServersSort(i, 1);
                                                                                                                         }
                                                                                                                     }
@@ -3192,17 +3278,15 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                                                                             // LWSS: Remove punkbuster crap
                                                                                                             //ServerPunkBuster = LAN_GetServerPunkBuster(
                                                                                                             //    ui_netSource->current.integer,
-                                                                                                            //    *(_DWORD *)&sharedUiInfo.gap8EB4[4 * *(_DWORD *)&sharedUiInfo.serverStatus.string[1128] - 7100]);
+                                                                                                            //    sharedUiInfo.serverStatus.displayServers[sharedUiInfo.serverStatus.currentServer]);
                                                                                                             //if (ServerPunkBuster != 1 || Dvar_GetBool("cl_punkbuster"))
                                                                                                             //{
-                                                                                                                if (*(int *)&sharedUiInfo.serverStatus.string[1128] >= 0
-                                                                                                                    && *(int *)&sharedUiInfo.serverStatus.string[1128] < *(int *)&sharedUiInfo.gap8EB4[72900])
+                                                                                                                if (sharedUiInfo.serverStatus.currentServer >= 0
+                                                                                                                    && sharedUiInfo.serverStatus.currentServer < sharedUiInfo.serverStatus.numDisplayServers)
                                                                                                                 {
                                                                                                                     LAN_GetServerAddressString(
                                                                                                                         ui_netSource->current.integer,
-                                                                                                                        *(_DWORD *)&sharedUiInfo.gap8EB4[4
-                                                                                                                        * *(_DWORD *)&sharedUiInfo.serverStatus.string[1128]
-                                                                                                                        - 7100],
+                                                                                                                        sharedUiInfo.serverStatus.displayServers[sharedUiInfo.serverStatus.currentServer],
                                                                                                                         v44,
                                                                                                                         1024);
                                                                                                                     v16 = va("connect %s\n", v44);
@@ -3226,14 +3310,12 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                                                                 else
                                                                                                 {
                                                                                                     UI_UpdateDisplayServers(&uiInfoArray);
-                                                                                                    if (*(int *)&sharedUiInfo.serverStatus.string[1128] >= 0
-                                                                                                        && *(int *)&sharedUiInfo.serverStatus.string[1128] < *(int *)&sharedUiInfo.gap8EB4[72900])
+                                                                                                    if (sharedUiInfo.serverStatus.currentServer >= 0
+                                                                                                        && sharedUiInfo.serverStatus.currentServer < sharedUiInfo.serverStatus.numDisplayServers)
                                                                                                     {
                                                                                                         LAN_GetServerAddressString(
                                                                                                             ui_netSource->current.integer,
-                                                                                                            *(_DWORD *)&sharedUiInfo.gap8EB4[4
-                                                                                                            * *(_DWORD *)&sharedUiInfo.serverStatus.string[1128]
-                                                                                                            - 7100],
+                                                                                                            sharedUiInfo.serverStatus.displayServers[sharedUiInfo.serverStatus.currentServer],
                                                                                                             sharedUiInfo.serverStatusAddress,
                                                                                                             64);
                                                                                                         UI_BuildServerStatus(&uiInfoArray, 1);
@@ -3243,17 +3325,17 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                                                             else
                                                                                             {
                                                                                                 UI_StopServerRefresh();
-                                                                                                *(_DWORD *)&sharedUiInfo.gap8EB4[72912] = 0;
+                                                                                                sharedUiInfo.serverStatus.nextDisplayRefresh = 0;
                                                                                                 sharedUiInfo.nextServerStatusRefresh = 0;
-                                                                                                dc[1].localVars.table[79].u.integer = 0;
+                                                                                                uiInfoArray.nextFindPlayerRefresh = 0;
                                                                                             }
                                                                                         }
-                                                                                        else if (*(_DWORD *)&sharedUiInfo.serverStatus.string[1124])
+                                                                                        else if (sharedUiInfo.serverStatus.refreshActive)
                                                                                         {
                                                                                             UI_StopServerRefresh();
-                                                                                            *(_DWORD *)&sharedUiInfo.gap8EB4[72912] = 0;
+                                                                                            sharedUiInfo.serverStatus.nextDisplayRefresh = 0;
                                                                                             sharedUiInfo.nextServerStatusRefresh = 0;
-                                                                                            dc[1].localVars.table[79].u.integer = 0;
+                                                                                            uiInfoArray.nextFindPlayerRefresh = 0;
                                                                                             UI_BuildServerDisplayList((uiInfo_s *)dc, 1);
                                                                                         }
                                                                                         else
@@ -3318,7 +3400,7 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                                             }
                                                             else
                                                             {
-                                                                dc[1].Menus[56] = (menuDef_t *)(dc[1].Menus[56] == 0);
+                                                                uiInfoArray.playerProfileStatus.sortDir = uiInfoArray.playerProfileStatus.sortDir == 0;
                                                                 UI_SortPlayerProfiles(0);
                                                             }
                                                         }
@@ -3361,8 +3443,7 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                     {
                                         v13 = va(
                                             "callvote map %s\n",
-                                            (const char *)sharedUiInfo.serverHardwareIconList[40 * ui_currentNetMap->current.integer
-                                            - 5119]);
+                                            sharedUiInfo.mapList[ui_currentNetMap->current.integer].mapLoadName);
                                         Cbuf_AddText(localClientNum, v13);
                                     }
                                 }
@@ -3371,8 +3452,7 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                                     v12 = va(
                                         "callvote typemap %s %s\n",
                                         sharedUiInfo.gameTypes[ui_netGameType->current.integer].gameType,
-                                        (const char *)sharedUiInfo.serverHardwareIconList[40 * ui_currentNetMap->current.integer
-                                        - 5119]);
+                                        sharedUiInfo.mapList[ui_currentNetMap->current.integer].mapLoadName);
                                     Cbuf_AddText(localClientNum, v12);
                                 }
                             }
@@ -3432,9 +3512,9 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
                 Dvar_SetStringByName("cdkey3", (char *)"");
                 Dvar_SetStringByName("cdkey4", (char *)"");
                 Dvar_SetStringByName("cdkey5", (char *)"");
-                if (&v51[strlen(&buf)] - v51 == 16)
+                if (strlen(buf) == 16)
                 {
-                    I_strncpyz(dest, &buf, 5);
+                    I_strncpyz(dest, buf, 5);
                     Dvar_SetStringByName("cdkey1", dest);
                     I_strncpyz(dest, src, 5);
                     Dvar_SetStringByName("cdkey2", dest);
@@ -3460,7 +3540,7 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
             Dvar_SetStringByName("g_gametype", (char *)sharedUiInfo.gameTypes[ui_netGameType->current.integer].gameType);
             v4 = va(
                 "wait ; wait ; map %s\n",
-                (const char *)sharedUiInfo.serverHardwareIconList[40 * ui_currentNetMap->current.integer - 5119]);
+                sharedUiInfo.mapList[ui_currentNetMap->current.integer].mapLoadName);
             Cbuf_AddText(localClientNum, v4);
         }
         else
@@ -3472,12 +3552,12 @@ void __cdecl UI_RunMenuScript(int localClientNum, const char **args, const char 
 
 void __cdecl UI_ServersSort(int column, int force)
 {
-    if (force || *(uint32_t *)&sharedUiInfo.serverStatus.string[1112] != column)
+    if (force || sharedUiInfo.serverStatus.sortKey != column)
     {
-        *(uint32_t *)&sharedUiInfo.serverStatus.string[1112] = column;
+        sharedUiInfo.serverStatus.sortKey = column;
         qsort(
-            &sharedUiInfo.serverStatus.string[1132],
-            *(uint32_t *)&sharedUiInfo.gap8EB4[72900],
+            &sharedUiInfo.serverStatus.displayServers,
+            sharedUiInfo.serverStatus.numDisplayServers,
             4u,
             (int(__cdecl *)(const void *, const void *))UI_ServersQsortCompare);
     }
@@ -3487,8 +3567,8 @@ int __cdecl UI_ServersQsortCompare(uint32_t *arg1, uint32_t *arg2)
 {
     return LAN_CompareServers(
         ui_netSource->current.integer,
-        *(int *)&sharedUiInfo.serverStatus.string[1112],
-        *(int *)&sharedUiInfo.serverStatus.string[1116],
+        sharedUiInfo.serverStatus.sortKey,
+        sharedUiInfo.serverStatus.sortDir,
         *arg1,
         *arg2);
 }
@@ -3515,12 +3595,12 @@ void __cdecl UI_UpdateDisplayServers(uiInfo_s *uiInfo)
     int serverCount; // [esp+0h] [ebp-4h]
 
     serverCount = LAN_GetServerCount(ui_netSource->current.integer);
-    if (*(uint32_t *)&sharedUiInfo.gap8EB4[72904] != serverCount)
+    if (sharedUiInfo.serverStatus.lastServerCount != serverCount)
     {
-        *(uint32_t *)&sharedUiInfo.gap8EB4[72904] = serverCount;
-        if (*(uint32_t *)&sharedUiInfo.gap8EB4[72900])
+        sharedUiInfo.serverStatus.lastServerCount = serverCount;
+        if (sharedUiInfo.serverStatus.numDisplayServers)
         {
-            *(uint32_t *)&sharedUiInfo.serverStatus.string[1128] = -1;
+            sharedUiInfo.serverStatus.currentServer = -1;
             UI_BuildServerDisplayList(uiInfo, 1);
         }
     }
@@ -3642,13 +3722,13 @@ void __cdecl UI_RemoveServerFromDisplayList(int num)
     int j; // [esp+0h] [ebp-8h]
     int i; // [esp+4h] [ebp-4h]
 
-    for (i = 0; i < *(int *)&sharedUiInfo.gap8EB4[72900]; ++i)
+    for (i = 0; i < sharedUiInfo.serverStatus.numDisplayServers; ++i)
     {
-        if (*(_DWORD *)&sharedUiInfo.gap8EB4[4 * i - 7100] == num)
+        if (sharedUiInfo.serverStatus.displayServers[i] == num)
         {
-            --*(_DWORD *)&sharedUiInfo.gap8EB4[72900];
-            for (j = i; j < *(int *)&sharedUiInfo.gap8EB4[72900]; ++j)
-                *(_DWORD *)&sharedUiInfo.gap8EB4[4 * j - 7100] = *(_DWORD *)&sharedUiInfo.gap8EB4[4 * j - 7096];
+            --sharedUiInfo.serverStatus.numDisplayServers;
+            for (j = i; j < sharedUiInfo.serverStatus.numDisplayServers; ++j)
+                sharedUiInfo.serverStatus.displayServers[j] = sharedUiInfo.serverStatus.displayServers[(j + 1)];
             return;
         }
     }
@@ -3686,42 +3766,42 @@ void __cdecl UI_BuildServerDisplayList(uiInfo_s *uiInfo, int force)
     int clients; // [esp+44Ch] [ebp-8h]
     int count; // [esp+450h] [ebp-4h]
 
-    if (force || uiInfo->uiDC.realTime > *(int *)&sharedUiInfo.gap8EB4[72912])
+    if (force || uiInfo->uiDC.realTime > sharedUiInfo.serverStatus.nextDisplayRefresh)
     {
         if (force == 2)
             force = 0;
         String = (char *)Dvar_GetString("cl_motdString");
-        I_strncpyz((char*)&sharedUiInfo.gap8EB4[72944], String, 1024);
-        len = strlen((char*)&sharedUiInfo.gap8EB4[72944]);
+        I_strncpyz((char*)&sharedUiInfo.serverStatus.motd, String, 1024);
+        len = strlen((char*)&sharedUiInfo.serverStatus.motd);
         if (!len)
         {
             v3 = UI_SafeTranslateString("EXE_COD_MULTIPLAYER");
             v20 = va("%s - %s", v3, "1.0");
-            v19 = &sharedUiInfo.gap8EB4[72944];
+            v19 = (uint8 *)sharedUiInfo.serverStatus.motd;
             do
             {
                 v18 = *v20;
                 *v19++ = *v20++;
             } while (v18);
-            len = strlen((char *)&sharedUiInfo.gap8EB4[72944]);
+            len = strlen((char *)&sharedUiInfo.serverStatus.motd);
         }
-        if (len != *(uint32_t *)&sharedUiInfo.gap8EB4[72920])
+        if (len != sharedUiInfo.serverStatus.motdLen)
         {
-            *(uint32_t *)&sharedUiInfo.gap8EB4[72920] = len;
-            *(uint32_t *)&sharedUiInfo.gap8EB4[72924] = -1;
+            sharedUiInfo.serverStatus.motdLen = len;
+            sharedUiInfo.serverStatus.motdWidth = -1;
         }
         if (force)
         {
             numclean = 0;
             UI_ClearDisplayedServers();
-            if (*(int *)&sharedUiInfo.serverStatus.string[1128] >= 0)
+            if (sharedUiInfo.serverStatus.currentServer >= 0)
                 Menu_SetFeederSelection(&uiInfo->uiDC, 0, 2, 0, 0);
             LAN_MarkServerDirty(ui_netSource->current.integer, 0xFFFFFFFF, 1u);
         }
         count = LAN_GetServerCount(ui_netSource->current.integer);
         if (!LAN_WaitServerResponse(ui_netSource->current.integer) && (ui_netSource->current.integer || count))
         {
-            UI_ServersSort(*(int *)&sharedUiInfo.serverStatus.string[1112], 1);
+            UI_ServersSort(sharedUiInfo.serverStatus.sortKey, 1);
             dirty = 0;
             for (i = 0; i < count; ++i)
             {
@@ -3734,7 +3814,7 @@ void __cdecl UI_BuildServerDisplayList(uiInfo_s *uiInfo, int force)
                         LAN_GetServerInfo(ui_netSource->current.integer, i, info, 1024);
                         v4 = Info_ValueForKey(info, "clients");
                         clients = atoi(v4);
-                        *(uint32_t *)&sharedUiInfo.gap8EB4[72908] += clients;
+                        sharedUiInfo.serverStatus.numPlayersOnServers += clients;
                         v5 = Info_ValueForKey(info, "addr");
                         if (!I_strnicmp(v5, "000.000.000.000", 15) || !ui_browserShowEmpty->current.enabled && !clients)
                             goto LABEL_55;
@@ -3802,12 +3882,12 @@ void __cdecl UI_BuildServerDisplayList(uiInfo_s *uiInfo, int force)
                     }
                 }
             }
-            *(uint32_t *)&sharedUiInfo.serverStatus.string[1104] = uiInfo->uiDC.realTime;
+            sharedUiInfo.serverStatus.refreshtime = uiInfo->uiDC.realTime;
         }
         else
         {
             UI_ClearDisplayedServers();
-            *(uint32_t *)&sharedUiInfo.gap8EB4[72912] = uiInfo->uiDC.realTime + 500;
+            sharedUiInfo.serverStatus.nextDisplayRefresh = uiInfo->uiDC.realTime + 500;
         }
     }
 }
@@ -3819,8 +3899,8 @@ void __cdecl UI_BinaryServerInsertion(uint32_t num)
     int res; // [esp+8h] [ebp-8h]
     int mid; // [esp+Ch] [ebp-4h]
 
-    len = *(uint32_t *)&sharedUiInfo.gap8EB4[72900];
-    mid = *(uint32_t *)&sharedUiInfo.gap8EB4[72900];
+    len = sharedUiInfo.serverStatus.numDisplayServers;
+    mid = sharedUiInfo.serverStatus.numDisplayServers;
     offset = 0;
     res = 0;
     while (mid > 0)
@@ -3828,15 +3908,15 @@ void __cdecl UI_BinaryServerInsertion(uint32_t num)
         mid = len >> 1;
         res = LAN_CompareServers(
             ui_netSource->current.integer,
-            *(int *)&sharedUiInfo.serverStatus.string[1112],
-            *(int *)&sharedUiInfo.serverStatus.string[1116],
+            sharedUiInfo.serverStatus.sortKey,
+            sharedUiInfo.serverStatus.sortDir,
             num,
-            *(uint32_t *)&sharedUiInfo.gap8EB4[4 * (len >> 1) - 7100 + 4 * offset]);
+            sharedUiInfo.serverStatus.displayServers[((len >> 1) + offset)]);
         if (res != -LAN_CompareServers(
             ui_netSource->current.integer,
-            *(int *)&sharedUiInfo.serverStatus.string[1112],
-            *(int *)&sharedUiInfo.serverStatus.string[1116],
-            *(uint32_t *)&sharedUiInfo.gap8EB4[4 * (len >> 1) - 7100 + 4 * offset],
+            sharedUiInfo.serverStatus.sortKey,
+            sharedUiInfo.serverStatus.sortDir,
+            sharedUiInfo.serverStatus.displayServers[((len >> 1) + offset)],
             num))
             MyAssertHandler(
                 ".\\ui_mp\\ui_main_mp.cpp",
@@ -3867,19 +3947,19 @@ void __cdecl UI_InsertServerIntoDisplayList(uint32_t num, int position)
 
     if (position < 0)
         MyAssertHandler(".\\ui_mp\\ui_main_mp.cpp", 3238, 0, "%s", "position >= 0");
-    if (position < *(int *)&sharedUiInfo.gap8EB4[72900])
+    if (position < sharedUiInfo.serverStatus.numDisplayServers)
     {
         res = LAN_CompareServers(
             ui_netSource->current.integer,
-            *(int *)&sharedUiInfo.serverStatus.string[1112],
-            *(int *)&sharedUiInfo.serverStatus.string[1116],
+            sharedUiInfo.serverStatus.sortKey,
+            sharedUiInfo.serverStatus.sortDir,
             num,
-            *(uint32_t *)&sharedUiInfo.gap8EB4[4 * position - 7100]);
+            sharedUiInfo.serverStatus.displayServers[position]);
         if (res != -LAN_CompareServers(
             ui_netSource->current.integer,
-            *(int *)&sharedUiInfo.serverStatus.string[1112],
-            *(int *)&sharedUiInfo.serverStatus.string[1116],
-            *(uint32_t *)&sharedUiInfo.gap8EB4[4 * position - 7100],
+            sharedUiInfo.serverStatus.sortKey,
+            sharedUiInfo.serverStatus.sortDir,
+            sharedUiInfo.serverStatus.displayServers[position],
             num))
             MyAssertHandler(
                 ".\\ui_mp\\ui_main_mp.cpp",
@@ -3895,15 +3975,15 @@ void __cdecl UI_InsertServerIntoDisplayList(uint32_t num, int position)
     {
         resa = LAN_CompareServers(
             ui_netSource->current.integer,
-            *(int *)&sharedUiInfo.serverStatus.string[1112],
-            *(int *)&sharedUiInfo.serverStatus.string[1116],
+            sharedUiInfo.serverStatus.sortKey,
+            sharedUiInfo.serverStatus.sortDir,
             num,
-            *(uint32_t *)&sharedUiInfo.gap8EB4[4 * position - 7104]);
+            sharedUiInfo.serverStatus.displayServers[(position - 1)]);
         if (resa != -LAN_CompareServers(
             ui_netSource->current.integer,
-            *(int *)&sharedUiInfo.serverStatus.string[1112],
-            *(int *)&sharedUiInfo.serverStatus.string[1116],
-            *(uint32_t *)&sharedUiInfo.gap8EB4[4 * position - 7104],
+            sharedUiInfo.serverStatus.sortKey,
+            sharedUiInfo.serverStatus.sortDir,
+            sharedUiInfo.serverStatus.displayServers[(position - 1)],
             num))
             MyAssertHandler(
                 ".\\ui_mp\\ui_main_mp.cpp",
@@ -3915,13 +3995,13 @@ void __cdecl UI_InsertServerIntoDisplayList(uint32_t num, int position)
         if (resa < 0)
             MyAssertHandler(".\\ui_mp\\ui_main_mp.cpp", 3250, 0, "%s", "res >= 0");
     }
-    if (position >= 0 && position <= *(int *)&sharedUiInfo.gap8EB4[72900])
+    if (position >= 0 && position <= sharedUiInfo.serverStatus.numDisplayServers)
     {
-        if (position <= *(int *)&sharedUiInfo.serverStatus.string[1128] && *(uint32_t *)&sharedUiInfo.gap8EB4[72900])
-            ++*(uint32_t *)&sharedUiInfo.serverStatus.string[1128];
-        for (i = ++ * (uint32_t *)&sharedUiInfo.gap8EB4[72900]; i > position; --i)
-            *(uint32_t *)&sharedUiInfo.gap8EB4[4 * i - 7100] = *(uint32_t *)&sharedUiInfo.gap8EB4[4 * i - 7104];
-        *(uint32_t *)&sharedUiInfo.gap8EB4[4 * position - 7100] = num;
+        if (position <= sharedUiInfo.serverStatus.currentServer && sharedUiInfo.serverStatus.numDisplayServers)
+            ++sharedUiInfo.serverStatus.currentServer;
+        for (i = ++ sharedUiInfo.serverStatus.numDisplayServers; i > position; --i)
+            sharedUiInfo.serverStatus.displayServers[i] = sharedUiInfo.serverStatus.displayServers[(i - 1)];
+        sharedUiInfo.serverStatus.displayServers[position] = num;
     }
 }
 
@@ -3929,10 +4009,10 @@ int UI_ClearDisplayedServers()
 {
     int result; // eax
 
-    *(uint32_t *)&sharedUiInfo.gap8EB4[72900] = 0;
-    *(uint32_t *)&sharedUiInfo.gap8EB4[72908] = 0;
+    sharedUiInfo.serverStatus.numDisplayServers = 0;
+    sharedUiInfo.serverStatus.numPlayersOnServers = 0;
     result = LAN_GetServerCount(ui_netSource->current.integer);
-    *(uint32_t *)&sharedUiInfo.gap8EB4[72904] = result;
+    sharedUiInfo.serverStatus.lastServerCount = result;
     return result;
 }
 
@@ -3951,9 +4031,9 @@ void __cdecl UI_BuildServerStatus(uiInfo_s *uiInfo, int force)
             return;
         }
         UI_UpdateDisplayServers(uiInfo);
-        if (*(int *)&sharedUiInfo.serverStatus.string[1128] >= 0
-            && *(int *)&sharedUiInfo.serverStatus.string[1128] <= *(int *)&sharedUiInfo.gap8EB4[72900]
-            && *(uint32_t *)&sharedUiInfo.gap8EB4[72900])
+        if (sharedUiInfo.serverStatus.currentServer >= 0
+            && sharedUiInfo.serverStatus.currentServer <= sharedUiInfo.serverStatus.numDisplayServers
+            && sharedUiInfo.serverStatus.numDisplayServers)
         {
             if (UI_GetServerStatusInfo(sharedUiInfo.serverStatusAddress, &sharedUiInfo.serverStatusInfo))
             {
@@ -3978,11 +4058,11 @@ int __cdecl UI_MapCountByGameType()
     c = 0;
     for (i = 0; i < sharedUiInfo.mapCount; ++i)
     {
-        sharedUiInfo.serverHardwareIconList[40 * i - 5081] = 0;
-        if (((int)sharedUiInfo.serverHardwareIconList[40 * i - 5115] & (1 << game)) != 0)
+        sharedUiInfo.mapList[i].active = 0;
+        if ((sharedUiInfo.mapList[i].typeBits & (1 << game)) != 0)
         {
             ++c;
-            sharedUiInfo.serverHardwareIconList[40 * i - 5081] = (Material *)1;
+            sharedUiInfo.mapList[i].active = 1;
         }
     }
     return c;
@@ -4005,7 +4085,7 @@ int __cdecl UI_FeederCount(int localClientNum, float feederID)
                 "(localClientNum == 0)",
                 localClientNum);
         UI_UpdateDisplayServers(&uiInfoArray);
-        return *(_DWORD *)&sharedUiInfo.gap8EB4[72900];
+        return sharedUiInfo.serverStatus.numDisplayServers;
     }
     else if (feederID == 13.0)
     {
@@ -4196,7 +4276,7 @@ const char *__cdecl UI_FeederItemText(
             localClientNum);
     uiInfo = (uiInfo_s *)&uiInfoArray;
     UI_UpdateDisplayServers((uiInfo_s *)&uiInfoArray);
-    if (index < 0 || index >= *(int *)&sharedUiInfo.gap8EB4[72900])
+    if (index < 0 || index >= sharedUiInfo.serverStatus.numDisplayServers)
     {
     LABEL_73:
         if (feederID != 24.0)
@@ -4217,7 +4297,7 @@ const char *__cdecl UI_FeederItemText(
     }
     if (lastColumn != column || lastTime > uiInfo->uiDC.realTime + 5000)
     {
-        LAN_GetServerInfo(ui_netSource->current.integer, *(uint32_t *)&sharedUiInfo.gap8EB4[4 * index - 7100], info, 1024);
+        LAN_GetServerInfo(ui_netSource->current.integer, sharedUiInfo.serverStatus.displayServers[index], info, 1024);
         lastColumn = column;
         lastTime = uiInfo->uiDC.realTime;
     }
@@ -4316,11 +4396,11 @@ Material *__cdecl UI_GetLevelShot(int index)
 {
     if (index < 0 || index >= sharedUiInfo.mapCount)
         index = 0;
-    if (!sharedUiInfo.serverHardwareIconList[40 * index - 5082])
-        sharedUiInfo.serverHardwareIconList[40 * index - 5082] = Material_RegisterHandle(
-            (char *)sharedUiInfo.serverHardwareIconList[40 * index - 5118],
+    if (!sharedUiInfo.mapList[index].levelShot)
+        sharedUiInfo.mapList[index].levelShot = Material_RegisterHandle(
+            (char *)sharedUiInfo.mapList[index].imageName,
             IMAGE_TRACK_UI);
-    return sharedUiInfo.serverHardwareIconList[40 * index - 5082];
+    return sharedUiInfo.mapList[index].levelShot;
 }
 
 Material *__cdecl UI_FeederItemImage(float feederID, int index)
@@ -4378,7 +4458,7 @@ int __cdecl UI_GetListIndexFromMapIndex(int testMapIndex)
     listIndex = 0;
     for (mapIndex = 0; mapIndex < sharedUiInfo.mapCount; ++mapIndex)
     {
-        if (sharedUiInfo.serverHardwareIconList[40 * mapIndex - 5081])
+        if (sharedUiInfo.mapList[mapIndex].active)
         {
             if (mapIndex == testMapIndex)
                 return listIndex;
@@ -4405,11 +4485,11 @@ void __cdecl UI_OverrideCursorPos(int localClientNum, itemDef_s *item)
         listPtr = item->typeData.listBox;
         if (listPtr->endPos[localClientNum])
         {
-            if (*(int *)&sharedUiInfo.serverStatus.string[1128] >= 0
+            if (sharedUiInfo.serverStatus.currentServer >= 0
                 && item->cursorPos[localClientNum] >= listPtr->startPos[localClientNum]
                 && item->cursorPos[localClientNum] <= listPtr->endPos[localClientNum])
             {
-                delta = *(uint32_t *)&sharedUiInfo.serverStatus.string[1128] - item->cursorPos[localClientNum];
+                delta = sharedUiInfo.serverStatus.currentServer - item->cursorPos[localClientNum];
                 max = Item_ListBox_MaxScroll(localClientNum, item);
                 if (delta + listPtr->startPos[localClientNum] < max)
                     v3 = delta + listPtr->startPos[localClientNum];
@@ -4421,7 +4501,7 @@ void __cdecl UI_OverrideCursorPos(int localClientNum, itemDef_s *item)
                     v2 = 0;
                 listPtr->startPos[localClientNum] = v2;
                 listPtr->endPos[localClientNum] += delta;
-                item->cursorPos[localClientNum] = *(uint32_t *)&sharedUiInfo.serverStatus.string[1128];
+                item->cursorPos[localClientNum] = sharedUiInfo.serverStatus.currentServer;
             }
         }
         else
@@ -4440,7 +4520,7 @@ char *__cdecl UI_SelectedMap(int index, int *actual)
     *actual = 0;
     for (i = 0; i < sharedUiInfo.mapCount; ++i)
     {
-        if (sharedUiInfo.serverHardwareIconList[40 * i - 5081])
+        if (sharedUiInfo.mapList[i].active)
         {
             if (c == index)
             {
@@ -4478,9 +4558,9 @@ void __cdecl UI_FeederSelection(int localClientNum, float feederID, int index)
     }
     else if (feederID == 2.0)
     {
-        if (*(int *)&sharedUiInfo.gap8EB4[72900] > 0)
-            *(uint32_t *)&sharedUiInfo.serverStatus.string[1128] = index;
-        LAN_GetServerInfo(ui_netSource->current.integer, *(uint32_t *)&sharedUiInfo.gap8EB4[4 * index - 7100], info_0, 1024);
+        if (sharedUiInfo.serverStatus.numDisplayServers > 0)
+            sharedUiInfo.serverStatus.currentServer = index;
+        LAN_GetServerInfo(ui_netSource->current.integer, sharedUiInfo.serverStatus.displayServers[index], info_0, 1024);
     }
     else if (feederID == 7.0)
     {
@@ -4811,7 +4891,8 @@ void __cdecl UI_Init(int localClientNum)
             "(localClientNum == 0)",
             localClientNum);
     uiInfoArray.uiDC.localClientNum = localClientNum;
-    g_ingameMenusLoaded[localClientNum] = 0;
+    if (localClientNum == 0)
+        g_ingameMenusLoaded = false;
     if (IsFastFileLoad())
         DB_ResetZoneSize(0);
     if (!IsFastFileLoad())
@@ -4913,6 +4994,12 @@ void __cdecl UI_Init(int localClientNum)
     }
     UI_AssetCache();
     Menus_CloseAll(&uiInfoArray.uiDC);
+#ifdef KISAK_UNIFIED_RUNTIME
+    // The structured campaign launcher configures its roster before issuing
+    // coopmap. Register its command even when the unified host has already
+    // initialized the normal MP fallback map (for example mp_crash).
+    UI_InstallCampaignLobby(&uiInfoArray.uiDC);
+#endif
     sharedUiInfo.serverHardwareIconList[0] = Material_RegisterHandle("server_hardware_unknown", IMAGE_TRACK_UI);
     sharedUiInfo.serverHardwareIconList[1] = Material_RegisterHandle("server_hardware_linux_dedicated", IMAGE_TRACK_UI);
     sharedUiInfo.serverHardwareIconList[2] = Material_RegisterHandle("server_hardware_win_dedicated", IMAGE_TRACK_UI);
@@ -5146,7 +5233,12 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
 {
     menuDef_t *menu; // [esp+8h] [ebp-4h]
 
-    if (localClientNum)
+    const bool campaignPause = DB_IsIW3CampaignSession()
+        && uiInfoArray.currentMenuType == UIMENU_INGAME;
+    if (campaignPause && localClientNum != campaignPauseOwner)
+        return;
+    uiInfoArray.uiDC.localClientNum = localClientNum;
+    if (localClientNum && !DB_IsIW3CampaignSession())
         MyAssertHandler(
             ".\\ui_mp\\ui_main_mp.cpp",
             332,
@@ -5158,17 +5250,36 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
     {
         menu = Menu_GetFocused(&uiInfoArray.uiDC);
         if (!menu)
-            goto LABEL_25;
+        {
+            // A pause menu can remain visible on the stack after its window
+            // loses focus. Continue routing campaign pause input to that menu
+            // instead of dropping the catcher and silently resuming gameplay.
+            menuDef_t *pauseMenu = UI_IsCampaignPauseMenuOpen(localClientNum)
+                ? Menus_FindByName(&uiInfoArray.uiDC, "pausedmenu") : nullptr;
+            if (pauseMenu)
+            {
+                menu = pauseMenu;
+                Key_SetCatcher(localClientNum, KEYCATCH_UI);
+                Dvar_SetIntByName("cl_paused", 1);
+            }
+            else
+                goto LABEL_25;
+        }
         if (Dvar_GetBool("cl_bypassMouseInput") || UI_GetActiveMenu(localClientNum) == UIMENU_SCOREBOARD)
             bypassKeyClear = 1;
         if (key == K_ESCAPE && down && !Menus_AnyFullScreenVisible(&uiInfoArray.uiDC) && !menu->onESC)
             Menus_CloseAll(&uiInfoArray.uiDC);
-        if (Key_IsCatcherActive(uiInfoArray.uiDC.localClientNum, KEYCATCH_UI))
+        if (Key_IsCatcherActive(localClientNum, KEYCATCH_UI))
             Menu_HandleKey(&uiInfoArray.uiDC, menu, key, down);
         if (!Menu_GetFocused(&uiInfoArray.uiDC))
         {
         LABEL_25:
-            if (Key_IsCatcherActive(uiInfoArray.uiDC.localClientNum, KEYCATCH_UI))
+            if (UI_IsCampaignPauseMenuOpen(localClientNum))
+            {
+                Key_SetCatcher(localClientNum, KEYCATCH_UI);
+                Dvar_SetIntByName("cl_paused", 1);
+            }
+            else if (Key_IsCatcherActive(localClientNum, KEYCATCH_UI))
             {
                 Key_RemoveCatcher(localClientNum, ~KEYCATCH_UI);
                 if (!bypassKeyClear)
@@ -5182,7 +5293,10 @@ void __cdecl UI_KeyEvent(int localClientNum, int key, int down)
 
 uiMenuCommand_t __cdecl UI_GetActiveMenu(int localClientNum)
 {
-  if ( localClientNum )
+  if (DB_IsIW3CampaignSession() && uiInfoArray.currentMenuType == UIMENU_INGAME
+      && localClientNum != campaignPauseOwner)
+    return UIMENU_NONE;
+  if ( localClientNum && !DB_IsIW3CampaignSession() )
     MyAssertHandler(
       ".\\ui_mp\\ui_main_mp.cpp",
       332,
@@ -5196,7 +5310,10 @@ const char *__cdecl UI_GetTopActiveMenuName(int localClientNum)
 {
     int topMenuStackIndex; // [esp+4h] [ebp-4h]
 
-    if (localClientNum)
+    if (DB_IsIW3CampaignSession() && uiInfoArray.currentMenuType == UIMENU_INGAME
+        && localClientNum != campaignPauseOwner)
+        return 0;
+    if (localClientNum && !DB_IsIW3CampaignSession())
         MyAssertHandler(
             ".\\ui_mp\\ui_main_mp.cpp",
             332,
@@ -5221,7 +5338,8 @@ int __cdecl UI_SetActiveMenu(int localClientNum, uiMenuCommand_t menu)
     const char *bufa; // [esp+40h] [ebp-4h]
     const char *bufb; // [esp+40h] [ebp-4h]
 
-    if (localClientNum)
+    if (localClientNum && (!DB_IsIW3CampaignSession()
+        || (menu != UIMENU_INGAME && menu != UIMENU_NONE)))
         MyAssertHandler(
             ".\\ui_mp\\ui_main_mp.cpp",
             332,
@@ -5244,19 +5362,63 @@ int __cdecl UI_SetActiveMenu(int localClientNum, uiMenuCommand_t menu)
     }
     if (DB_IsIW3CampaignSession() && menu == UIMENU_INGAME)
     {
+        if (UI_IsCampaignPauseMenuOpen(localClientNum)
+            && Key_IsCatcherActive(localClientNum, KEYCATCH_UI)
+            && Dvar_GetInt("cl_paused"))
+            return 1;
+        campaignPauseOwner = localClientNum;
         uiInfoArray.currentMenuType = menu;
         Dvar_SetIntByName("cl_paused", 1);
         Key_SetCatcher(localClientNum, KEYCATCH_UI);
         Menus_CloseAll(&uiInfoArray.uiDC);
-		Menus_OpenByName(&uiInfoArray.uiDC, "pausedmenu");
+        UiContext *dc = &uiInfoArray.uiDC;
+        dc->localClientNum = localClientNum;
+        menuDef_t *pause = Menus_FindByName(dc, "pausedmenu");
+        if (pause && pause->items != campaignPauseItems && pause->itemCount < 255)
+        {
+            itemDef_s *resume = Menu_FindItemByName(pause, "resumegame");
+            if (resume)
+            {
+                for (int i = 0; i < pause->itemCount; ++i)
+                    campaignPauseItems[i] = pause->items[i];
+                campaignCameraItem = *resume;
+                campaignCameraItem.window.name = "campaign_switch_camera";
+                campaignCameraItem.window.rectClient.x = -205;
+                campaignCameraItem.window.rectClient.y = 184;
+                campaignCameraItem.window.rectClient.w = 195;
+                campaignCameraItem.visibleExp = {};
+                campaignCameraItem.action = "play mouse_click ; uiScript campaignSwitchCamera ;";
+                campaignPauseItems[pause->itemCount++] = &campaignCameraItem;
+                campaignBotModeItem = *resume;
+                campaignBotModeItem.window.name = "campaign_bot_mode";
+                campaignBotModeItem.window.rectClient.x = -205;
+                campaignBotModeItem.window.rectClient.y = 210;
+                campaignBotModeItem.window.rectClient.w = 195;
+                campaignBotModeItem.visibleExp = {};
+                campaignBotModeItem.action = "play mouse_click ; uiScript campaignSwitchBotMode ;";
+                campaignPauseItems[pause->itemCount++] = &campaignBotModeItem;
+                pause->items = campaignPauseItems;
+                Menu_UpdatePosition(localClientNum, pause);
+            }
+        }
+        campaignCameraItem.text = CG_CampaignPrefersThirdPerson(localClientNum)
+            ? "Switch to First Person" : "Switch to Third Person";
+        campaignBotModeItem.text = CL_IsCampaignPlayerBotModeActive(localClientNum)
+            ? "Bot Mode: On" : "Bot Mode: Off";
+        Menus_OpenByName(dc, "pausedmenu");
         return 1;
     }
+    if (DB_IsIW3CampaignSession() && uiInfoArray.currentMenuType == UIMENU_INGAME
+        && localClientNum != campaignPauseOwner)
+        return 0;
     if (menu == UIMENU_NONE && Menu_Count(&uiInfoArray.uiDC) <= 0)
     {
         // UIMENU_NONE must release input even when no menu assets were loaded.
         uiInfoArray.currentMenuType = UIMENU_NONE;
         Key_RemoveCatcher(localClientNum, ~KEYCATCH_UI);
         Dvar_SetIntByName("cl_paused", 0);
+        if (DB_IsIW3CampaignSession())
+            campaignPauseOwner = -1;
         return 1;
     }
     if (Menu_Count(&uiInfoArray.uiDC) <= 0)
@@ -5270,6 +5432,8 @@ int __cdecl UI_SetActiveMenu(int localClientNum, uiMenuCommand_t menu)
         Key_RemoveCatcher(localClientNum, ~KEYCATCH_UI);
         Dvar_SetIntByName("cl_paused", 0);
         Menus_CloseAll(&uiInfoArray.uiDC);
+        if (DB_IsIW3CampaignSession())
+            campaignPauseOwner = -1;
         result = 1;
         break;
     case UIMENU_MAIN:
@@ -5359,7 +5523,10 @@ int __cdecl UI_SetActiveMenu(int localClientNum, uiMenuCommand_t menu)
 
 int __cdecl UI_IsFullscreen(int localClientNum)
 {
-    if (localClientNum)
+    if (DB_IsIW3CampaignSession() && uiInfoArray.currentMenuType == UIMENU_INGAME
+        && localClientNum != campaignPauseOwner)
+        return 0;
+    if (localClientNum && !DB_IsIW3CampaignSession())
         MyAssertHandler(
             ".\\ui_mp\\ui_main_mp.cpp",
             332,
@@ -5890,20 +6057,20 @@ void UI_StopServerRefresh()
 {
     int count; // [esp+0h] [ebp-4h]
 
-    if (*(uint32_t *)&sharedUiInfo.serverStatus.string[1124])
+    if (sharedUiInfo.serverStatus.refreshActive)
     {
-        *(uint32_t *)&sharedUiInfo.serverStatus.string[1124] = 0;
+        sharedUiInfo.serverStatus.refreshActive = 0;
         Com_Printf(
             CON_CHANNEL_UI,
             "%d servers listed in browser with %d players.\n",
-            *(uint32_t *)&sharedUiInfo.gap8EB4[72900],
-            *(uint32_t *)&sharedUiInfo.gap8EB4[72908]);
+            sharedUiInfo.serverStatus.numDisplayServers,
+            sharedUiInfo.serverStatus.numPlayersOnServers);
         count = LAN_GetServerCount(ui_netSource->current.integer);
-        if (count - *(uint32_t *)&sharedUiInfo.gap8EB4[72900] > 0)
+        if (count - sharedUiInfo.serverStatus.numDisplayServers > 0)
             Com_Printf(
                 CON_CHANNEL_UI,
                 "%d servers not listed (filtered out by game browser settings)\n",
-                count - *(uint32_t *)&sharedUiInfo.gap8EB4[72900]);
+                count - sharedUiInfo.serverStatus.numDisplayServers);
     }
 }
 
@@ -5912,7 +6079,7 @@ void __cdecl UI_DoServerRefresh(uiInfo_s *uiInfo)
     bool wait; // [esp+0h] [ebp-4h]
 
     wait = 0;
-    if (*(uint32_t *)&sharedUiInfo.serverStatus.string[1124])
+    if (sharedUiInfo.serverStatus.refreshActive)
     {
         if (ui_netSource->current.integer != 2)
         {
@@ -5921,12 +6088,12 @@ void __cdecl UI_DoServerRefresh(uiInfo_s *uiInfo)
             else
                 wait = LAN_GetServerCount(ui_netSource->current.integer) == 0;
         }
-        if (uiInfo->uiDC.realTime >= *(int *)&sharedUiInfo.serverStatus.string[1104] || !wait)
+        if (uiInfo->uiDC.realTime >= sharedUiInfo.serverStatus.refreshtime || !wait)
         {
             UI_UpdateDisplayServers(uiInfo);
             if (LAN_UpdateDirtyPings((netsrc_t)uiInfo->uiDC.localClientNum, ui_netSource->current.unsignedInt))
             {
-                *(uint32_t *)&sharedUiInfo.serverStatus.string[1104] = uiInfo->uiDC.realTime + 1000;
+                sharedUiInfo.serverStatus.refreshtime = uiInfo->uiDC.realTime + 1000;
             }
             else if (!wait)
             {
@@ -5973,14 +6140,14 @@ void __cdecl UI_StartServerRefresh(int localClientNum, int full)
     Dvar_SetStringByName(dvarName, v3);
     if (full)
     {
-        *(_DWORD *)&sharedUiInfo.serverStatus.string[1124] = 1;
-        *(_DWORD *)&sharedUiInfo.gap8EB4[72912] = uiInfoArray.uiDC.realTime + 1000;
+        sharedUiInfo.serverStatus.refreshActive = 1;
+        sharedUiInfo.serverStatus.nextDisplayRefresh = uiInfoArray.uiDC.realTime + 1000;
         UI_ClearDisplayedServers();
         LAN_MarkServerDirty(ui_netSource->current.integer, 0xFFFFFFFF, 1u);
         LAN_ResetPings(ui_netSource->current.integer);
         if (ui_netSource->current.integer)
         {
-            *(_DWORD *)&sharedUiInfo.serverStatus.string[1104] = uiInfoArray.uiDC.realTime + 5000;
+            sharedUiInfo.serverStatus.refreshtime = uiInfoArray.uiDC.realTime + 5000;
             if (ui_netSource->current.integer == 1)
             {
                 i = 0;
@@ -5997,7 +6164,7 @@ void __cdecl UI_StartServerRefresh(int localClientNum, int full)
         {
             v4 = CL_ControllerIndexFromClientNum(localClientNum);
             Cmd_ExecuteSingleCommand(localClientNum, v4, (char*)"localservers\n");
-            *(_DWORD *)&sharedUiInfo.serverStatus.string[1104] = uiInfoArray.uiDC.realTime + 1000;
+            sharedUiInfo.serverStatus.refreshtime = uiInfoArray.uiDC.realTime + 1000;
         }
     }
     else
@@ -6009,8 +6176,8 @@ void __cdecl UI_StartServerRefresh(int localClientNum, int full)
 void __cdecl UI_UpdatePendingPings(uiInfo_s *uiInfo)
 {
     LAN_ResetPings(ui_netSource->current.integer);
-    *(uint32_t *)&sharedUiInfo.serverStatus.string[1124] = 1;
-    *(uint32_t *)&sharedUiInfo.serverStatus.string[1104] = uiInfo->uiDC.realTime + 1000;
+    sharedUiInfo.serverStatus.refreshActive = 1;
+    sharedUiInfo.serverStatus.refreshtime = uiInfo->uiDC.realTime + 1000;
 }
 
 char errorString[1024];
@@ -6102,7 +6269,7 @@ void __cdecl UI_ReplaceConversions(
     char *outputString,
     int outputStringSize)
 {
-    int v4; // eax
+    const char *v4; // eax
     int v5; // edx
     signed int v6; // [esp+0h] [ebp-38h]
     int argIndex; // [esp+24h] [ebp-14h]
@@ -6113,7 +6280,7 @@ void __cdecl UI_ReplaceConversions(
 
     if (!sourceString)
         MyAssertHandler(".\\ui_mp\\ui_main_mp.cpp", 7349, 0, "%s", "sourceString");
-    v4 = (int)strstr(sourceString, "&&");
+    v4 = strstr(sourceString, "&&");
     if (v4)
     {
         if (!arguments)

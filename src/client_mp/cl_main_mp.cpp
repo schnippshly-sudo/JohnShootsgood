@@ -4,6 +4,8 @@
 
 #include <universal/q_shared.h>
 #include "client_mp.h"
+#include <server_mp/server_mp.h>
+#include "cl_gamepad.h"
 #ifdef KISAK_UNIFIED_RUNTIME
 #include <unified/unified_runtime_internal.h>
 #endif
@@ -14,6 +16,7 @@
 #include <qcommon/cmd.h>
 #include <qcommon/mem_track.h>
 #include <qcommon/com_fileaccess.h>
+#include <qcommon/session_roster.h>
 
 #include <universal/com_memory.h>
 #include <universal/q_parse.h>
@@ -44,6 +47,7 @@
 #include <ui_mp/ui_mp.h>
 
 extern uiInfo_s uiInfoArray;
+static void CL_ResetCampaignLocalHumans();
 
 #ifdef KISAK_UNIFIED_RUNTIME
 static bool s_returnToCampaignFrontendAfterDisconnect;
@@ -282,8 +286,15 @@ void __cdecl CL_ShutdownHunkUsers()
     Com_SyncThreads();
     if (cls.hunkUsersStarted)
     {
-        for (client = 0; client < 1; ++client)
-            CL_ShutdownCGame(client);
+        // Observer CGame contexts own client-hunk animation trees too. Shut
+        // down every initialized view before Com_Restart clears the shared
+        // client hunk; leaving clients 1..3 live preserves dangling XAnimTree
+        // pointers into memory that is about to be released.
+        for (client = 0; client < CLIENT_OBSERVER_CONTEXT_COUNT; ++client)
+        {
+            if (client == 0 || clientUIActives[client].cgameInitCalled)
+                CL_ShutdownCGame(client);
+        }
         Phys_Shutdown();
         if (cls.devGuiStarted)
         {
@@ -334,6 +345,17 @@ void __cdecl CL_MapLoading(const char *mapname)
 
     if (CL_AnyLocalClientsRunning())
     {
+        // A full campaign map load can replace the server snapshot without
+        // sending the in-map map_restart server command. Retire every CGame
+        // before the old snapshot's FX handles or DObjs can be observed while
+        // the new map is loading; FX_FreeElem requires its owning effect def
+        // and animation trees/cache entries are map-scoped as well.
+        CL_CampaignObserverReset();
+        for (localClientNum = 0; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
+        {
+            if (clientUIActives[localClientNum].cgameInitCalled)
+                CL_ShutdownCGame(localClientNum);
+        }
         g_waitingForServer = 0;
         for (localClientNum = 0; localClientNum < 1; ++localClientNum)
         {
@@ -413,7 +435,8 @@ void __cdecl CL_ResetSkeletonCache(int32_t localClientNum)
     v1 = &clients[localClientNum];
     if (!++v1->skelTimeStamp)
         ++v1->skelTimeStamp;
-    v1->skelMemoryStart = (char *)((uint32_t)&v1->skelMemory[15] & 0xFFFFFFF0);
+    v1->skelMemoryStart = reinterpret_cast<char *>(
+        reinterpret_cast<uintptr_t>(&v1->skelMemory[15]) & ~static_cast<uintptr_t>(0xF));
     v1->skelMemPos = 0;
 }
 
@@ -422,7 +445,7 @@ void __cdecl CL_ClearState(int32_t localClientNum)
     const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
     const bool observerProbeEnabled = campaignObserverProbe
         && campaignObserverProbe->type == DVAR_TYPE_BOOL && campaignObserverProbe->current.enabled;
-    const bool campaignObserverActive = localClientNum == 1
+    const bool campaignObserverActive = localClientNum > 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT
         && (observerProbeEnabled || CL_IsCampaignSplitScreenEnabled());
     if (localClientNum == 0 || campaignObserverActive)
     {
@@ -453,6 +476,8 @@ void __cdecl CL_Disconnect(int32_t localClientNum)
     clientConnection_t *clc; // [esp+8h] [ebp-8h]
 
     iassert(Sys_IsMainThread());
+    if (localClientNum == 0)
+        CL_ResetCampaignLocalHumans();
     
     clientUIActive_t *clUI = CL_GetLocalClientUIGlobals(localClientNum);
 
@@ -874,7 +899,7 @@ void __cdecl CL_Configstrings_f()
     if (clientUIActives[0].connectionState == 9)
     {
         LocalClientGlobals = CL_GetLocalClientGlobals(0);
-        for (i = 0; i < 2442; ++i)
+        for (i = 0; i < MAX_CONFIGSTRINGS; ++i)
         {
             ofs = LocalClientGlobals->gameState.stringOffsets[i];
             if (ofs)
@@ -1013,8 +1038,7 @@ void __cdecl CL_CheckForResend(int localClientNum)
     connstate_t connectionState; // [esp+52Ch] [ebp-C5Ch]
     char dest[1028]; // [esp+530h] [ebp-C58h] BYREF
     int32_t pktlen; // [esp+934h] [ebp-854h] BYREF
-    uint8_t src[1028]; // [esp+938h] [ebp-850h] BYREF
-    uint32_t count; // [esp+D3Ch] [ebp-44Ch]
+    uint8_t src[1024 + sizeof("connect \"\"")]; // [esp+938h] [ebp-850h] BYREF
     msg_t buf; // [esp+D40h] [ebp-448h] BYREF
     int32_t length; // [esp+D68h] [ebp-420h]
     void *data; // [esp+D6Ch] [ebp-41Ch]
@@ -1078,15 +1102,9 @@ void __cdecl CL_CheckForResend(int localClientNum)
                     MyAssertHandler(".\\client_mp\\cl_main_mp.cpp", 2980, 0, "%s", "clc->qport != 0");
                 v6 = va("%i", clc->qport);
                 Info_SetValueForKey(dest, "qport", v6);
-                qmemcpy(src, "connect \"", 9);
-                count = &dest[strlen(dest) + 1] - &dest[1];
-                memcpy(&src[9], dest, count);
-                src[count + 9] = 34;
-                src[count + 10] = 0;
-                pktlen = count + 10;
-                memcpy(pkt, src, count + 10);
-                //PbClientConnecting(2, pkt, &pktlen);
-                NET_OutOfBandData((netsrc_t)localClientNum, clc->serverAddress, src, count + 10);
+                Com_sprintf(reinterpret_cast<char *>(src), sizeof(src), "connect \"%s\"", dest);
+                NET_OutOfBandData(static_cast<netsrc_t>(localClientNum), clc->serverAddress,
+                    src, static_cast<int>(strlen(reinterpret_cast<const char *>(src))));
                 dvar_modifiedFlags &= ~2u;
                 break;
             case CA_SENDINGSTATS:
@@ -1445,8 +1463,10 @@ char __cdecl CL_DispatchConnectionlessPacket(int localClientNum, netadr_t from, 
     if (!I_stricmp(c, "vt"))
         return 1;
 
-    iassert(localClientNum == 0);
-    connstate = clientUIActives[0].connectionState;
+    const bool campaignLocalHuman = CL_IsCampaignLocalHuman(localClientNum);
+    if (localClientNum != 0 && !campaignLocalHuman)
+        return 0;
+    connstate = clientUIActives[localClientNum].connectionState;
     if (I_stricmp(c, "challengeResponse"))
     {
         if (I_stricmp(c, "connectResponse"))
@@ -1455,11 +1475,15 @@ char __cdecl CL_DispatchConnectionlessPacket(int localClientNum, netadr_t from, 
             {
                 if (!I_stricmp(c, "infoResponse"))
                 {
+                    if (campaignLocalHuman)
+                        return 1;
                     CL_ServerInfoPacket(from, msg, time);
                     return 1;
                 }
                 if (!I_stricmp(c, "statusResponse"))
                 {
+                    if (campaignLocalHuman)
+                        return 1;
                     CL_ServerStatusResponse(from, msg);
                     return 1;
                 }
@@ -1635,11 +1659,18 @@ char __cdecl CL_DispatchConnectionlessPacket(int localClientNum, netadr_t from, 
         }
         else if (connstate < CA_CONNECTED)
         {
-            if (connstate == CA_CHALLENGING)
+            if (connstate == CA_CHALLENGING
+                || (connstate == CA_CONNECTING && CL_IsCampaignLocalHuman(localClientNum)))
             {
                 clc = CL_GetLocalClientConnection(localClientNum);
+                if (CL_IsCampaignLocalHuman(localClientNum))
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "Campaign local connectResponse: local=%d state=%d fromPort=%d serverPort=%d clientSock=%d.\n",
+                        localClientNum, connstate, from.port, clc->serverAddress.port, clc->netchan.sock);
                 if (NET_CompareBaseAdr(from, clc->serverAddress))
                 {
+                    if (connstate == CA_CONNECTING)
+                        clientUIActives[localClientNum].connectionState = CA_CHALLENGING;
                     if (autoupdateChecked
                         && NET_CompareAdr(cls.autoupdateServer, clc->serverAddress)
                         && cl_updateavailable->current.enabled)
@@ -1647,10 +1678,10 @@ char __cdecl CL_DispatchConnectionlessPacket(int localClientNum, netadr_t from, 
                         autoupdateStarted = 1;
                     }
                     Netchan_Setup(
-                        (netsrc_t)localClientNum,
+                        NET_LocalClientSocket(localClientNum),
                         &clc->netchan,
                         from,
-                        localClientNum + g_qport,
+                        CL_IsCampaignLocalHuman(localClientNum) ? clc->qport : localClientNum + g_qport,
                         clc->netchanOutgoingBuffer,
                         2048,
                         clc->netchanIncomingBuffer,
@@ -1661,7 +1692,7 @@ char __cdecl CL_DispatchConnectionlessPacket(int localClientNum, netadr_t from, 
                         v18 = (char *)Cmd_Argv(1);
                     if (I_stricmp(v18, fs_gameDirVar->current.string))
                         LiveStorage_ReadStatsFromDir(v18);
-                    if (localClientNum)
+                    if (localClientNum && !CL_IsCampaignLocalHuman(localClientNum))
                         MyAssertHandler(
                             "c:\\trees\\cod3\\src\\client_mp\\client_mp.h",
                             1120,
@@ -1669,6 +1700,15 @@ char __cdecl CL_DispatchConnectionlessPacket(int localClientNum, netadr_t from, 
                             "client doesn't index STATIC_MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                             localClientNum,
                             1);
+                    if (CL_IsCampaignLocalHuman(localClientNum))
+                    {
+                        clientUIActives[localClientNum].connectionState = CA_CONNECTED;
+                        clc->lastPacketTime = cls.realtime;
+                        Com_Printf(CON_CHANNEL_CLIENT,
+                            "Campaign local connection established: local=%d serverPort=%d clientSock=%d.\n",
+                            localClientNum, clc->serverAddress.port, clc->netchan.sock);
+                        return 1;
+                    }
                     clientUIActives[localClientNum].connectionState = CA_SENDINGSTATS;
                     clc->statPacketSendTime[0] = 0;
                     clc->statPacketSendTime[1] = 0;
@@ -1703,7 +1743,7 @@ char __cdecl CL_DispatchConnectionlessPacket(int localClientNum, netadr_t from, 
             return 0;
         }
     }
-    else if (connstate == CA_CONNECTING)
+            else if (connstate == CA_CONNECTING)
     {
         clcc = CL_GetLocalClientConnection(localClientNum);
         v5 = Cmd_Argv(1);
@@ -1814,7 +1854,7 @@ void __cdecl CL_WriteDemoMessage(int32_t localClientNum, msg_t *msg, int32_t hea
     FS_Write((char *)&msg->data[headerBytes], len, clc->demofile);
 }
 
-static bool s_campaignObserverConnectionActive = false;
+static bool s_campaignObserverConnectionActive[CLIENT_OBSERVER_CONTEXT_COUNT] = {};
 
 bool __cdecl CL_IsCampaignSplitScreenEnabled()
 {
@@ -1823,24 +1863,140 @@ bool __cdecl CL_IsCampaignSplitScreenEnabled()
         && splitScreen->type == DVAR_TYPE_BOOL && splitScreen->current.enabled;
 }
 
+static void CL_CampaignObserverResetContext(int localClientNum, const char *reason)
+{
+    if (localClientNum <= 0 || localClientNum >= CLIENT_OBSERVER_CONTEXT_COUNT)
+        return;
+
+    clientUIActive_t &observerUi = clientUIActives[localClientNum];
+    const bool hadObserverState = s_campaignObserverConnectionActive[localClientNum]
+        || observerUi.active || observerUi.cgameInitialized;
+    if (!hadObserverState)
+        return;
+
+    const int oldClientNum = clientConnections[localClientNum].clientNum;
+    const int oldSnapshot = clients[localClientNum].snap.messageNum;
+    const int oldPlayerClientNum = clients[localClientNum].snap.ps.clientNum;
+    const int oldWeapon = clients[localClientNum].snap.ps.weapon;
+    Com_Printf(CON_CHANNEL_CLIENT,
+        "IW3 campaign observer reset: localClient=%d oldServerClient=%d state=%d snapshot=%d "
+        "psClient=%d weapon=%d reason=%s.\n",
+        localClientNum, oldClientNum, observerUi.connectionState, oldSnapshot,
+        oldPlayerClientNum, oldWeapon, reason ? reason : "unspecified");
+
+    if (observerUi.cgameInitialized)
+    {
+        // CGame shutdown releases per-view state that the renderer may still
+        // be consuming from the previous composed frame.
+        if (cls.rendererStarted)
+            R_SyncRenderThread();
+        CL_ShutdownCGame(localClientNum);
+    }
+    memset(&clients[localClientNum], 0, sizeof(clients[localClientNum]));
+    memset(&clientConnections[localClientNum], 0, sizeof(clientConnections[localClientNum]));
+    memset(&clientUIActives[localClientNum], 0, sizeof(clientUIActives[localClientNum]));
+    s_campaignObserverConnectionActive[localClientNum] = false;
+}
+
 bool __cdecl CL_IsCampaignBotViewActive(int localClientNum)
 {
-    return localClientNum == 1 && CL_IsCampaignSplitScreenEnabled()
-        && clientUIActives[1].active && clientUIActives[1].cgameInitialized
-        && clientUIActives[1].connectionState == CA_ACTIVE;
+    return localClientNum > 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT
+        && !CL_IsCampaignLocalHuman(localClientNum) && CL_IsCampaignSplitScreenEnabled()
+        && clientUIActives[localClientNum].active && clientUIActives[localClientNum].cgameInitialized
+        && clientUIActives[localClientNum].connectionState == CA_ACTIVE;
+}
+
+bool __cdecl CL_IsCampaignPlayerBotModeActive(int localClientNum)
+{
+    return localClientNum == 0 && DB_IsIW3CampaignSession()
+        && CL_GetLocalClientConnectionState(localClientNum) == CA_ACTIVE
+        && SV_IsCampaignPlayerBotModeEnabled(0);
+}
+
+bool __cdecl CL_SetCampaignPlayerBotMode(int localClientNum, bool enabled)
+{
+    if (localClientNum != 0 || !DB_IsIW3CampaignSession()
+        || CL_GetLocalClientConnectionState(localClientNum) != CA_ACTIVE
+        || !SV_SetCampaignPlayerBotMode(0, enabled))
+        return false;
+    if (!enabled)
+    {
+        clientActive_t *client = CL_GetLocalClientGlobals(localClientNum);
+        if (client)
+            memcpy(client->viewangles, client->snap.ps.viewangles, sizeof(client->viewangles));
+    }
+    return true;
 }
 
 void __cdecl CL_CampaignObserverReset()
 {
-    if (!s_campaignObserverConnectionActive)
+    for (int localClientNum = 1; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
+        if (!CL_IsCampaignLocalHuman(localClientNum))
+            CL_CampaignObserverResetContext(localClientNum, "observer disabled or map teardown");
+}
+
+bool CL_IsCampaignLocalHuman(int localClientNum)
+{
+    return localClientNum > 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT
+        && NET_IsSecondaryLocalSocket(clientConnections[localClientNum].netchan.sock);
+}
+
+bool CL_IsCampaignLocalHumanViewActive(int localClientNum)
+{
+    return CL_IsCampaignLocalHuman(localClientNum) && clientUIActives[localClientNum].cgameInitialized
+        && clientUIActives[localClientNum].connectionState == CA_ACTIVE;
+}
+
+static void CL_ResetCampaignLocalHumans()
+{
+    session::SessionRoster &roster = session::GetSessionRoster();
+    for (int local = 1; local < CLIENT_OBSERVER_CONTEXT_COUNT; ++local)
+    {
+        if (!CL_IsCampaignLocalHuman(local))
+            continue;
+        session::Participant member{};
+        if (com_sv_running->current.enabled
+            && roster.FindByLocalController(session::LocalControllerId{local}, &member)
+            && member.hasServerSlot && svs.clients[member.serverSlot.value].header.state >= CS_CONNECTED)
+            SV_DropClient(&svs.clients[member.serverSlot.value], "EXE_DISCONNECTED", false);
+        CL_CampaignObserverResetContext(local, "local campaign session teardown");
+    }
+}
+
+static void CL_StartCampaignLocalHumans()
+{
+    session::SessionRoster &roster = session::GetSessionRoster();
+    if (!roster.PartyAdmissionsEnabled() || !DB_IsIW3CampaignSession())
         return;
 
-    if (clientUIActives[1].cgameInitialized)
-        CL_ShutdownCGame(1);
-    memset(&clients[1], 0, sizeof(clients[1]));
-    memset(&clientConnections[1], 0, sizeof(clientConnections[1]));
-    memset(&clientUIActives[1], 0, sizeof(clientUIActives[1]));
-    s_campaignObserverConnectionActive = false;
+    for (int local = 1; local < CLIENT_OBSERVER_CONTEXT_COUNT; ++local)
+    {
+        session::Participant member{};
+        if (!roster.FindByLocalController(session::LocalControllerId{local}, &member)
+            || member.partyRole != session::PartyRole::LocalHuman || member.hasServerSlot
+            || CL_IsCampaignLocalHuman(local))
+            continue;
+
+        CL_CampaignObserverResetContext(local, "reserving context for local campaign human");
+        auto *connection = CL_GetLocalClientConnection(local);
+        connection->serverAddress.type = NA_LOOPBACK;
+        connection->serverAddress.port = NS_CLIENT1;
+        // The server reads qport from the netchan header with MSG_ReadShort.
+        connection->qport = static_cast<int16_t>(g_qport + local);
+        if (!connection->qport)
+            connection->qport = static_cast<int16_t>(g_qport + CLIENT_OBSERVER_CONTEXT_COUNT);
+        Netchan_Setup(NET_LocalClientSocket(local), &connection->netchan, connection->serverAddress,
+            connection->qport, connection->netchanOutgoingBuffer, sizeof(connection->netchanOutgoingBuffer),
+            connection->netchanIncomingBuffer, sizeof(connection->netchanIncomingBuffer));
+        clientUIActives[local].active = 1;
+        clientUIActives[local].isRunning = 1;
+        clientUIActives[local].connectionState = CA_CONNECTING;
+        if (!SV_AddCampaignLocalClient(local, connection->qport))
+        {
+            Com_PrintWarning(CON_CHANNEL_CLIENT, "Campaign guest %d could not start its local connection.\n", local + 1);
+            clientUIActives[local].isRunning = 0;
+        }
+    }
 }
 
 bool __cdecl CL_CampaignObserverProcessPacket(netadr_t from, msg_t *msg)
@@ -1852,42 +2008,109 @@ bool __cdecl CL_CampaignObserverProcessPacket(netadr_t from, msg_t *msg)
         || *(uint32_t *)msg->data == 0xFFFFFFFFu)
         return false;
 
-    clientConnection_t *observerConnection = &clientConnections[1];
-    if (!s_campaignObserverConnectionActive)
+    // Bot client netchan mirrors carry the authoritative server slot in the
+    // loopback source port. Keep each bot's netchan, sequence, fragments and
+    // snapshot ring attached to that same local-client index.
+    if (from.type != NA_LOOPBACK || from.port <= 0 || from.port >= CLIENT_OBSERVER_CONTEXT_COUNT)
+        return false;
+    const int localClientNum = from.port;
+    if (CL_IsCampaignLocalHuman(localClientNum))
+        return false;
+    uint32_t packetSequence = 0;
+    memcpy(&packetSequence, msg->data, sizeof(packetSequence));
+    const uint32_t netchanSequence = packetSequence & 0x7FFFFFFFu;
+
+    // The server reuses the same loopback source port when a Bot Warfare
+    // client disconnects and another bot takes that slot. A fresh client
+    // netchan starts at sequence one; treat that packet as a new connection
+    // generation instead of feeding its gamestate into the previous bot's
+    // sequence, snapshot ring, and CGame globals.
+    const clientUIActive_t &existingObserverUi = clientUIActives[localClientNum];
+    const bool observerIdentityEstablished = existingObserverUi.active
+        || existingObserverUi.cgameInitialized
+        || existingObserverUi.connectionState == CA_ACTIVE
+        || clientConnections[localClientNum].clientNum == localClientNum
+        || clients[localClientNum].snap.messageNum > 0;
+    if (s_campaignObserverConnectionActive[localClientNum] && netchanSequence == 1
+        && observerIdentityEstablished)
+        CL_CampaignObserverResetContext(localClientNum, "new netchan sequence after established server-slot reuse");
+
+    clientConnection_t *observerConnection = &clientConnections[localClientNum];
+    if (!s_campaignObserverConnectionActive[localClientNum])
     {
-        memset(&clients[1], 0, sizeof(clients[1]));
+        // Bind to the start of a new bot connection. A retained test client's
+        // snapshot or disconnect traffic after a map change has no gamestate.
+        if (netchanSequence != 1)
+            return false;
+        if (packetSequence & 0x80000000u)
+        {
+            int32_t fragmentStart;
+            if (msg->cursize < sizeof(packetSequence) + sizeof(fragmentStart))
+                return false;
+            memcpy(&fragmentStart, msg->data + sizeof(packetSequence), sizeof(fragmentStart));
+            if (fragmentStart != 0)
+                return false;
+        }
+        memset(&clients[localClientNum], 0, sizeof(clients[localClientNum]));
         memset(observerConnection, 0, sizeof(*observerConnection));
-        memset(&clientUIActives[1], 0, sizeof(clientUIActives[1]));
+        memset(&clientUIActives[localClientNum], 0, sizeof(clientUIActives[localClientNum]));
         observerConnection->serverAddress = from;
         observerConnection->clientNum = -1;
         observerConnection->challenge = 0; // test clients use the local direct-connect path
-        observerConnection->qport = 1;
-        clientUIActives[1].connectionState = CA_CONNECTED;
+        observerConnection->qport = static_cast<uint16_t>(localClientNum);
+        clientUIActives[localClientNum].connectionState = CA_CONNECTED;
         Netchan_Setup(NS_CLIENT1, &observerConnection->netchan, from, observerConnection->qport,
             observerConnection->netchanOutgoingBuffer, sizeof(observerConnection->netchanOutgoingBuffer),
             observerConnection->netchanIncomingBuffer, sizeof(observerConnection->netchanIncomingBuffer));
-        s_campaignObserverConnectionActive = true;
+        s_campaignObserverConnectionActive[localClientNum] = true;
         Com_Printf(CON_CHANNEL_CLIENT,
-            "IW3 campaign observer initialized for bot downlink source %s; parsing into a separate client snapshot store.\n",
-            NET_AdrToString(from));
+            "IW3 campaign observer initialized: serverClient=%d localClient=%d source=%s; independent snapshot store attached.\n",
+            localClientNum, localClientNum, NET_AdrToString(from));
     }
 
-    if (!NET_CompareAdr(from, observerConnection->netchan.remoteAddress))
+    if (!NET_CompareBaseAdr(from, observerConnection->netchan.remoteAddress))
         return false;
 
-    static unsigned int observerPacketCount = 0;
-    const char decoded = CL_PacketEvent(1, from, msg, Sys_Milliseconds());
-    ++observerPacketCount;
-    if (observerPacketCount == 1 || (observerPacketCount % 30) == 0)
+    static unsigned int observerPacketCount[CLIENT_OBSERVER_CONTEXT_COUNT] = {};
+    const char decoded = CL_PacketEvent(localClientNum, from, msg, Sys_Milliseconds());
+    ++observerPacketCount[localClientNum];
+    clientUIActive_t &observerUi = clientUIActives[localClientNum];
+    if (decoded && CL_IsCampaignSplitScreenEnabled()
+        && s_campaignObserverConnectionActive[localClientNum]
+        && observerUi.active && observerUi.connectionState == CA_ACTIVE
+        && observerConnection->clientNum == localClientNum
+        && clients[localClientNum].snap.messageNum > 0
+        && clients[localClientNum].snap.valid
+        && clients[localClientNum].snap.messageNum == observerConnection->serverMessageSequence
+        && clients[localClientNum].snap.ps.clientNum == observerConnection->clientNum
+        && !observerUi.cgameInitCalled && !observerUi.cgameInitialized)
+    {
+        // Map restart clears the client hunk, so CL_ShutdownHunkUsers tears
+        // down every observer CGame along with the primary view. Test clients
+        // are re-entered after the host initializes and send a fresh gamestate;
+        // require a current snapshot owned by this server slot before building
+        // CGame, never the previous occupant's cached snapshot.
+        CL_InitCGame(localClientNum);
+        observerUi.active = 1;
+        observerUi.isRunning = 1;
+        observerUi.connectionState = CA_ACTIVE;
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 campaign observer CGame restarted from accepted snapshot: serverClient=%d localClient=%d message=%d.\n",
+            observerConnection->clientNum, localClientNum, observerConnection->serverMessageSequence);
+    }
+    if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics")
+        && (observerPacketCount[localClientNum] == 1
+            || (netchanSequence == 1 && observerPacketCount[localClientNum] <= 4)
+            || (observerPacketCount[localClientNum] % 30) == 0))
     {
         const dvar_s *cgameProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
         Com_Printf(CON_CHANNEL_CLIENT,
-            "IW3 campaign observer decode: packet=%u accepted=%d cgameProbe=%d state=%d clientNum=%d serverMessage=%d snapshot=%d cgameInitialized=%d.\n",
-            observerPacketCount, decoded != 0,
+            "IW3 campaign observer decode: serverClient=%d localClient=%d packet=%u netchanSeq=%u accepted=%d cgameProbe=%d state=%d clientNum=%d serverMessage=%d snapshot=%d cgameInitialized=%d.\n",
+            localClientNum, localClientNum, observerPacketCount[localClientNum], netchanSequence, decoded != 0,
             cgameProbe && cgameProbe->type == DVAR_TYPE_BOOL && cgameProbe->current.enabled,
-            clientUIActives[1].connectionState, observerConnection->clientNum,
-            observerConnection->serverMessageSequence, clients[1].snap.messageNum,
-            clientUIActives[1].cgameInitialized);
+            clientUIActives[localClientNum].connectionState, observerConnection->clientNum,
+            observerConnection->serverMessageSequence, clients[localClientNum].snap.messageNum,
+            clientUIActives[localClientNum].cgameInitialized);
         Com_FlushLogFile(true);
     }
     return decoded != 0;
@@ -1905,6 +2128,11 @@ char __cdecl CL_PacketEvent(int localClientNum, netadr_t from, msg_t *msg, int32
         return CL_ConnectionlessPacket(localClientNum, from, msg, time);
 
     connstate = CL_GetLocalClientConnectionState(localClientNum);
+    if (CL_IsCampaignLocalHuman(localClientNum) && connstate < CA_CONNECTED)
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "Campaign local packet before connection: local=%d state=%d fromPort=%d packet=%08x bytes=%d.\n",
+            localClientNum, connstate, from.port, msg->cursize >= 4 ? *(uint32_t *)msg->data : 0,
+            msg->cursize);
     if (connstate >= CA_CONNECTED)
     {
         clc = CL_GetLocalClientConnection(localClientNum);
@@ -2061,7 +2289,7 @@ void __cdecl CL_WWWDownload()
         else if (ret == DL_DONE)
         {
             cls.download = 0;
-            FS_BuildOSPath((char*)fs_homepath->current.integer, cls.originalDownloadName, (char*)"", to_ospath);
+            FS_BuildOSPath(fs_homepath->current.string, cls.originalDownloadName, (char*)"", to_ospath);
             to_ospath[&to_ospath[strlen(to_ospath) + 1] - &to_ospath[1] - 1] = 0;
             if (rename(cls.downloadTempName, to_ospath))
             {
@@ -2116,10 +2344,26 @@ void __cdecl CL_Frame(int localClientNum)
 {
     clientUIActive_t *clUI = CL_GetLocalClientUIGlobals(localClientNum);
     connstate_t connstate = CL_GetLocalClientConnectionState(localClientNum);
+    if (CL_IsCampaignLocalHuman(localClientNum))
+    {
+        CL_CheckForResend(localClientNum);
+        if (connstate >= CA_CONNECTED)
+        {
+            CL_SetCGameTime(localClientNum);
+            CL_CreateCmdsDuringConnection(localClientNum);
+            if (connstate != CA_ACTIVE)
+                CL_SendCmd(localClientNum);
+        }
+        return;
+    }
+    if (localClientNum == 0 && connstate == CA_ACTIVE)
+        CL_StartCampaignLocalHumans();
     Hunk_CheckTempMemoryClear();
     Hunk_CheckTempMemoryHighClear();
     if (clUI->isRunning)
     {
+        if (localClientNum == 0)
+            CL_GamepadFrontendFrame();
         CL_DevGuiFrame(localClientNum);
         {
             PROF_SCOPED("CL_VoiceFrame");
@@ -2237,7 +2481,7 @@ bool __cdecl CL_IsLocalClientInGame(int32_t localClientNum)
 
 bool __cdecl CL_IsClientLocal(int32_t clientNum)
 {
-    for (int client = 0; client < STATIC_MAX_LOCAL_CLIENTS; ++client)
+    for (int client = 0; client < CLIENT_OBSERVER_CONTEXT_COUNT; ++client)
     {
         if (CL_GetLocalClientConnectionState(client) > CA_LOADING && CG_GetClientNum(client) == clientNum)
             return true;
@@ -2288,7 +2532,7 @@ void __cdecl CL_InitRenderer()
     R_BeginRegistration(&cls.vidConfig);
     ScrPlace_SetupUnsafeViewport(&scrPlaceFullUnsafe, 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
     ScrPlace_SetupViewport(&scrPlaceFull, 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
-    for (localClientNum = 0; localClientNum < STATIC_MAX_LOCAL_CLIENTS; ++localClientNum)
+    for (localClientNum = 0; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
         ScrPlace_SetupViewport(&scrPlaceView[localClientNum], 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
     cls.whiteMaterial = Material_RegisterHandle("white", IMAGE_TRACK_UI);
     cls.consoleMaterial = Material_RegisterHandle("console", IMAGE_TRACK_UI);
@@ -2311,7 +2555,7 @@ void __cdecl CL_UpdateWindowSize()
         CG_InitViewDimensions(0);
     ScrPlace_SetupUnsafeViewport(&scrPlaceFullUnsafe, 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
     ScrPlace_SetupViewport(&scrPlaceFull, 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
-    for (int localClientNum = 0; localClientNum < STATIC_MAX_LOCAL_CLIENTS; ++localClientNum)
+    for (int localClientNum = 0; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
         ScrPlace_SetupViewport(&scrPlaceView[localClientNum], 0, 0, cls.vidConfig.displayWidth, cls.vidConfig.displayHeight);
     g_console_field_width = cls.vidConfig.displayWidth - 48;
     g_consoleField.widthInPixels = cls.vidConfig.displayWidth - 48;
@@ -2458,7 +2702,7 @@ static void SetupGfxConfig(GfxConfiguration *config)
 {
     iassert(config);
 
-    config->maxClientViews = 2;
+    config->maxClientViews = CLIENT_OBSERVER_CONTEXT_COUNT;
     config->entCount = MAX_GENTITIES;
     config->entnumNone = ENTITYNUM_NONE;
     config->entnumOrdinaryEnd = ENTITYNUM_WORLD;
@@ -2916,11 +3160,26 @@ void UI_TestCampaignPauseAction_f()
 {
     if (!CL_CampaignTestCommandEnabled() || Cmd_Argc() != 2)
     {
-        Com_Printf(CON_CHANNEL_SYSTEM, "usage: jsg_campaignPauseAction <quit|confirm>\n");
+        Com_Printf(CON_CHANNEL_SYSTEM, "usage: jsg_campaignPauseAction <quit|confirm|camera>\n");
         return;
     }
     UiContext *ui = &uiInfoArray.uiDC;
     const char *phase = Cmd_Argv(1);
+    if (!I_stricmp(phase, "camera") && UnifiedRuntime_IsBackgroundAutomation()
+        && DB_IsIW3CampaignSession())
+    {
+        UI_OpenCampaignPause(0);
+        menuDef_t *pause = Menus_FindByName(ui, "pausedmenu");
+        itemDef_s *camera = pause ? Menu_FindItemByName(pause, "campaign_switch_camera") : nullptr;
+        if (camera && Menus_MenuIsInStack(ui, pause) && Item_IsVisible(0, camera))
+        {
+            Com_Printf(CON_CHANNEL_SYSTEM, "Campaign camera pause action: %s\n", camera->text);
+            Item_Action(ui, camera);
+        }
+        Com_Printf(CON_CHANNEL_SYSTEM, "Campaign camera pause result: thirdPerson=%d paused=%d\n",
+            CG_CampaignPrefersThirdPerson(0), Dvar_GetInt("cl_paused"));
+        return;
+    }
     if (!I_stricmp(phase, "quit"))
     {
         menuDef_t *pauseMenu = Menus_FindByName(ui, "pausedmenu");
@@ -3029,13 +3288,13 @@ void __cdecl CL_Record_f()
                 LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
                 MSG_WriteByte(&buf, 2u);
                 configStringCount = 0;
-                for (i = 0; i < 2442; ++i)
+                for (i = 0; i < MAX_CONFIGSTRINGS; ++i)
                 {
                     if (LocalClientGlobals->gameState.stringOffsets[i])
                         ++configStringCount;
                 }
                 MSG_WriteShort(&buf, configStringCount);
-                for (i = 0; i < 2442; ++i)
+                for (i = 0; i < MAX_CONFIGSTRINGS; ++i)
                 {
                     if (LocalClientGlobals->gameState.stringOffsets[i])
                     {
@@ -3532,6 +3791,10 @@ void __cdecl CL_OpenScriptMenu_f()
     int32_t menuIndex; // [esp+8h] [ebp-8h]
     const char *parentMenuName; // [esp+Ch] [ebp-4h]
 
+    if (DB_IsIW4WorldSession() && Cmd_Argc() == 3)
+        Com_Printf(CON_CHANNEL_CLIENT, "IW4 script response input: menu='%s' response='%s' allowed=%d uiStarted=%d.\n",
+            Cmd_Argv(1), Cmd_Argv(2), UI_AllowScriptMenuResponse(0) ? 1 : 0, cls.uiStarted ? 1 : 0);
+
     if (Cmd_Argc() == 3)
     {
         if (UI_AllowScriptMenuResponse(0))
@@ -3555,6 +3818,9 @@ void __cdecl CL_OpenScriptMenu_f()
                         }
                         if (menuIndex == 32)
                             menuIndex = -1;
+                        if (DB_IsIW4WorldSession())
+                            Com_Printf(CON_CHANNEL_CLIENT, "IW4 script response queued: menu='%s' index=%d response='%s' serverId=%d.\n",
+                                parentMenuName, menuIndex, menuResponse, Dvar_GetInt("sv_serverId"));
                         Cbuf_AddText(0, va("cmd mr %i %i %s\n", Dvar_GetInt("sv_serverId"), menuIndex, menuResponse));
                     }
                 }
@@ -3609,7 +3875,7 @@ void __cdecl Com_WriteLocalizedSoundAliasFiles()
     int32_t fileCount; // [esp+224h] [ebp-4h] BYREF
 
     FS_BuildOSPath(
-        (char*)fs_homepath->current.integer,
+        fs_homepath->current.string,
         (char*)"../source_data/string_resources/subtitle.st",
         (char*)"",
         stringEdExternalFileName);
@@ -3620,7 +3886,7 @@ void __cdecl Com_WriteLocalizedSoundAliasFiles()
     if (f)
     {
         fclose(f);
-        FS_BuildOSPath((char*)fs_basepath->current.integer, fs_gamedir, (char*)"soundaliases/subtitle.st", stringEdFileName);
+        FS_BuildOSPath(fs_basepath->current.string, fs_gamedir, (char*)"soundaliases/subtitle.st", stringEdFileName);
         FS_CopyFile(stringEdExternalFileName, stringEdFileName);
         if (FS_FileExists((char*)"soundaliases/subtitle.st"))
         {
@@ -3820,6 +4086,25 @@ void __cdecl CL_InitOnceForAllClients()
         "Parse the campaign Bot Warfare client's snapshots into an isolated observer context; does not render a second view");
     Dvar_RegisterBool("iw3_campaign_splitScreenCGameProbe", false, DVAR_NOFLAG,
         "Initialize the observer's isolated CGame context for development validation; does not render a second view");
+    if (UnifiedRuntime_IsBackgroundAutomation())
+        Dvar_RegisterBool("jsg_testSkipCompanionViewWeapon", false, DVAR_NOFLAG,
+            "Skip companion first-person weapon draw for background rendering comparison");
+    Dvar_RegisterBool("iw3_campaign_splitScreenDiagnostics", false, DVAR_NOFLAG,
+        "Enable rate-limited diagnostics for campaign split-screen renderer and viewmodel ownership");
+    Dvar_RegisterBool("iw3_blackoutCharacterDiagnostics", false, DVAR_NOFLAG,
+        "Log Blackout player DObjs, active animation samples, and first-person hand DObjs for validation");
+    Dvar_RegisterBool("iw3_characterCompatibilityDiagnostics", false, DVAR_NOFLAG,
+        "Log bog_b player DObj, animation, controller bones, and skinned geometry for compatibility validation");
+    Dvar_RegisterBool("iw3_campaign_splitScreenFrameCapture", false, DVAR_NOFLAG,
+        "Retain a bounded consecutive per-view renderer trace for campaign split-screen");
+    Dvar_RegisterBool("iw3_campaign_splitScreenSurfaceDiagnostics", false, DVAR_NOFLAG,
+        "Capture nearby BSP surface ids, materials, bounds, projection, and per-view DPVS inclusion in split-frame traces");
+    Dvar_RegisterBool("iw3_campaign_splitScreenDisableVisibilityFallback", false, DVAR_NOFLAG,
+        "Diagnostic: bypass the campaign camera-frustum fallback for unresolved scene entities");
+    Dvar_RegisterBool("iw3_campaign_splitScreenReverseRenderOrder", false, DVAR_NOFLAG,
+        "Diagnostic: render Player 2 first while retaining upper/lower viewport assignments");
+    Dvar_RegisterBool("iw3_campaign_splitScreenMatchedCamera", false, DVAR_NOFLAG,
+        "Diagnostic: render Player 2's world with Player 1's camera while preserving each client's state and viewport");
     Dvar_RegisterBool("iw3_campaign_splitScreen", false, DVAR_NOFLAG,
         "Render the human and campaign Bot Warfare companion in horizontal first-person split-screen on IW3 campaign maps");
     Con_Init();
@@ -4562,7 +4847,13 @@ float (*__cdecl CL_GetMapCenter())[3]
 
 int32_t __cdecl CL_GetLocalClientActiveCount()
 {
-    return 1;
+    int activeCount = 1;
+    for (int localClientNum = 1; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
+    {
+        if (CL_IsCampaignBotViewActive(localClientNum))
+            ++activeCount;
+    }
+    return activeCount;
 }
 
 void __cdecl CL_InitDedicated()

@@ -17,6 +17,7 @@
 #include "rb_state.h"
 #include "r_state.h"
 #include "r_outdoor.h"
+#include <win32/win_local.h>
 
 #include <algorithm>
 
@@ -683,6 +684,10 @@ void __cdecl R_SetPicmip()
     iassert( dx.device );
     texMemInMegs = R_AvailableTextureMemory();
     sysMemInMegs = Dvar_GetInt("sys_sysMB");
+    // The archived profile dvar may not have been initialized when the
+    // renderer first chooses texture detail; use detected physical memory.
+    if (!sysMemInMegs && sys_info.sysMB > 0)
+        sysMemInMegs = sys_info.sysMB;
     iassert( r_reflectionProbeGenerate );
     if (r_reflectionProbeGenerate->current.enabled)
     {

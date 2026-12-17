@@ -432,16 +432,17 @@ int __cdecl SV_AddDemoSave(SaveGame *savehandle, server_demo_save_t *save, int c
             SaveMemory_FinalizeSave(demohandle);
             return 0;
         }
-        unsigned char *seg0Size = MemFile_CopySegments(SaveMemory_GetMemoryFile(demohandle), 0, 0);
-        unsigned char *totalSize = &MemFile_CopySegments(SaveMemory_GetMemoryFile(savehandle), 1, 0)[(uintptr_t)seg0Size];
-        if (SV_HistoryAlloc(history, &save->buf, (int)(uintptr_t)totalSize) == 0)
+        const uint32_t seg0Size = MemFile_CopySegments(SaveMemory_GetMemoryFile(demohandle), 0, 0);
+        const uint32_t saveSegmentSize = MemFile_CopySegments(SaveMemory_GetMemoryFile(savehandle), 1, 0);
+        const uint64_t totalSize = (uint64_t)seg0Size + saveSegmentSize;
+        if (totalSize > 0x7FFFFFFFu || SV_HistoryAlloc(history, &save->buf, (int)totalSize) == 0)
         {
             SaveMemory_FinalizeSave(demohandle);
             return 0;
         }
-        save->bufLen = (int)(uintptr_t)totalSize;
+        save->bufLen = (int)totalSize;
         MemFile_CopySegments(SaveMemory_GetMemoryFile(demohandle), 0, save->buf);
-        MemFile_CopySegments(SaveMemory_GetMemoryFile(savehandle), 1, &save->buf[(uintptr_t)seg0Size]);
+        MemFile_CopySegments(SaveMemory_GetMemoryFile(savehandle), 1, &save->buf[seg0Size]);
         SaveMemory_FinalizeSave(demohandle);
         return 1;
     }
@@ -454,13 +455,13 @@ int __cdecl SV_AddDemoSave(SaveGame *savehandle, server_demo_save_t *save, int c
         SaveMemory_FinalizeSave(demohandle);
         return 0;
     }
-    unsigned char *seg0Size = MemFile_CopySegments(SaveMemory_GetMemoryFile(demohandle), 0, 0);
-    if (SV_HistoryAlloc(history, &save->buf, (int)(uintptr_t)seg0Size) == 0)
+    const uint32_t seg0Size = MemFile_CopySegments(SaveMemory_GetMemoryFile(demohandle), 0, 0);
+    if (seg0Size > 0x7FFFFFFFu || SV_HistoryAlloc(history, &save->buf, (int)seg0Size) == 0)
     {
         SaveMemory_FinalizeSave(demohandle);
         return 0;
     }
-    save->bufLen = (int)(uintptr_t)seg0Size;
+    save->bufLen = (int)seg0Size;
     MemFile_CopySegments(SaveMemory_GetMemoryFile(demohandle), 0, save->buf);
     SaveMemory_FinalizeSave(demohandle);
     return 1;

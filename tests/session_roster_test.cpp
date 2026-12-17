@@ -31,6 +31,15 @@ int main()
     Require(roster.BindView(participantA, session::ViewId{0}), "bind view 0");
     Require(roster.BindNetworkPeer(participantB, session::NetworkPeerId{91}), "bind network peer 91");
 
+    const session::InputDeviceId keyboard{1};
+    const session::InputDeviceId gamepad{2};
+    Require(roster.AssignInputDevice(keyboard, {}, participantA), "assign keyboard to A");
+    Require(roster.AssignInputDevice(gamepad, {}, participantA), "assign a second device to A");
+    Require(!roster.AssignInputDevice(gamepad, {}, participantB), "reject implicit device reassignment");
+    Require(roster.AssignInputDevice(gamepad, participantA, participantB), "explicitly transfer gamepad to B");
+    Require(roster.GetInputDeviceOwner(keyboard) == participantA
+        && roster.GetInputDeviceOwner(gamepad) == participantB, "devices have independent exclusive owners");
+
     session::Participant found{};
     Require(roster.FindByServerSlot(session::ServerSlotId{2}, &found) && found.id == participantA,
         "slot lookup resolves participant A");
@@ -60,6 +69,7 @@ int main()
     Require(!roster.FindById(session::ParticipantId{}, &found), "reject invalid participant identity lookup");
 
     roster.ClearEntityBindings();
+    Require(roster.GetInputDeviceOwner(gamepad) == participantB, "device assignment survives world shutdown");
     Require(roster.ActiveCount() == 2, "clearing entity bindings preserves both participants");
     Require(!roster.FindByEntity(session::EntityId{17}, &found)
         && !roster.FindByEntity(session::EntityId{23}, &found), "clearing bindings releases world entities");
@@ -71,8 +81,15 @@ int main()
         "network peer binding survives world shutdown");
     Require(roster.BindEntity(participantA, session::EntityId{17}), "same participant can reenter on the old entity slot");
     Require(roster.BindEntity(participantB, session::EntityId{23}), "other participant can reenter independently");
+    Require(!roster.ReleaseServerSlot(participantB, session::ServerSlotId{2}), "reject release of a different slot");
+    Require(roster.ReleaseServerSlot(participantB, session::ServerSlotId{5}), "release B's gameplay slot");
+    Require(!roster.FindByEntity(session::EntityId{23}, &found), "releasing slot also releases its entity");
+    Require(roster.GetInputDeviceOwner(gamepad) == participantB, "releasing slot preserves B's gamepad");
+    Require(roster.BindServerSlot(participantB, session::ServerSlotId{5}), "reserve B's slot again");
 
     Require(roster.RemoveParticipant(participantB), "remove participant B");
+    Require(!roster.GetInputDeviceOwner(gamepad), "removal releases the gamepad");
+    Require(!roster.AssignInputDevice(gamepad, {}, participantB), "reject assignment to a stale participant");
     Require(!roster.FindById(participantB, &found), "removed participant B identity is stale");
     Require(!roster.FindByServerSlot(session::ServerSlotId{5}, &found), "removed participant slot is released");
     Require(!roster.FindByEntity(session::EntityId{23}, &found), "removed participant entity is released");
@@ -90,6 +107,7 @@ int main()
 
     Require(roster.ActiveCount() == 2, "active count before reset");
     roster.Reset();
+    Require(!roster.GetInputDeviceOwner(keyboard), "reset releases the keyboard");
     Require(roster.ActiveCount() == 0, "reset removes all ownership");
     Require(!roster.FindById(participantA, &found), "reset invalidates old participant A identity");
     Require(!roster.FindByServerSlot(session::ServerSlotId{5}, &found), "reset clears slot ownership");
@@ -100,6 +118,22 @@ int main()
     Require(participantD != participantA && participantD != participantB && participantD != participantC,
         "reset does not create stale participant identity aliases");
     Require(roster.BindServerSlot(participantD, session::ServerSlotId{2}), "new session can allocate independently");
+
+    roster.Reset();
+    session::ParticipantId host;
+    session::ParticipantId companion;
+    Require(roster.RegisterPartyMember(session::PartyRole::LocalHuman, &host), "reserve lobby host");
+    Require(roster.RegisterPartyMember(session::PartyRole::Companion, &companion), "reserve lobby companion");
+    Require(roster.PartyMemberCount() == 2 && roster.PartyMemberCount(session::PartyRole::Companion) == 1,
+        "party count includes reservations before server slots exist");
+    Require(roster.FindUnboundPartyMember(session::PartyRole::Companion, &found) && found.id == companion,
+        "companion admission finds the reserved companion");
+    Require(roster.BindServerSlot(companion, session::ServerSlotId{7}), "materialize companion");
+    Require(!roster.FindUnboundPartyMember(session::PartyRole::Companion, &found),
+        "an admitted companion cannot satisfy a second admission");
+    Require(roster.ReleaseServerSlot(companion, session::ServerSlotId{7}), "retire companion slot");
+    Require(roster.FindUnboundPartyMember(session::PartyRole::Companion, &found) && found.id == companion,
+        "companion reservation survives server shutdown");
 
     std::puts("PASS: session roster ownership, reuse, conflict rejection, and reset");
     return 0;

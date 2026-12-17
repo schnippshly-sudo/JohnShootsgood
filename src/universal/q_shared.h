@@ -37,6 +37,7 @@
 #include <setjmp.h>
 #include <time.h>
 #include <ctype.h>
+#include <stddef.h>
 #include <cfloat> // FLT_MAX
 #include <cstdint>
 
@@ -62,12 +63,16 @@
 #ifdef NDEBUG
 #ifdef _M_IX86
 #define	CPUSTRING	"win-x86"
+#elif defined _M_X64
+#define	CPUSTRING	"win-x64"
 #elif defined _M_ALPHA
 #define	CPUSTRING	"win-AXP"
 #endif
 #else
 #ifdef _M_IX86
 #define	CPUSTRING	"win-x86-debug"
+#elif defined _M_X64
+#define	CPUSTRING	"win-x64-debug"
 #elif defined _M_ALPHA
 #define	CPUSTRING	"win-AXP-debug"
 #endif
@@ -122,6 +127,13 @@ typedef int		clipHandle_t;
 
 #ifdef KISAK_SP
 #define MAX_CONFIGSTRINGS 2815
+#elif defined(KISAK_T4_ACTOR_RUNTIME)
+// Preserve every stock MP configstring index and the T4 client-system tail,
+// with 511 spare slots for CoD4 SP campaign localized strings in the unified
+// MP host. T4 maps also need additional authored FX names beyond IW3 MP's 100
+// entries; these slots follow the localized-string extension and precede the
+// movable T4 client-system tail.
+#define MAX_CONFIGSTRINGS 3435
 #else //  KISAK_MP + KISAK_RADIANT
 #define MAX_CONFIGSTRINGS 2442
 #endif
@@ -213,15 +225,86 @@ enum ConstStringOffsets // not a real name
 // the stock MP configstring enum and wire layout while allowing names to be
 // replicated only when actor name metadata changes.
 constexpr int CS_T4_ACTOR_NAMES_BASE = CS_MAX;
-constexpr int CS_T4_ACTOR_NAME_SLOTS = 32;
+constexpr int CS_T4_ACTOR_NAME_SLOTS = 128;
+constexpr int CS_T4_ACTOR_LEGACY_NAME_SLOTS = 32;
 constexpr int CS_T4_ACTOR_NAME_LENGTH = 64;
 // Campaign vehicle target text uses the remaining MP configstring tail so the
 // stock MP indices and actor-name slots keep their existing wire layout.
-constexpr int CS_IW3_FRIEND_OVERLAY = CS_T4_ACTOR_NAMES_BASE + CS_T4_ACTOR_NAME_SLOTS;
+constexpr int CS_IW3_FRIEND_OVERLAY = CS_T4_ACTOR_NAMES_BASE + CS_T4_ACTOR_LEGACY_NAME_SLOTS;
 constexpr int CS_IW3_FRIEND_OVERLAY_LAST = CS_IW3_FRIEND_OVERLAY + 1;
 constexpr int CS_IW3_TARGETS_BASE = CS_IW3_FRIEND_OVERLAY_LAST + 1;
 constexpr int CS_IW3_TARGETS_LAST = CS_IW3_TARGETS_BASE + 31;
-static_assert(CS_IW3_TARGETS_LAST < MAX_CONFIGSTRINGS);
+constexpr int CS_T4_ACTOR_EXTRA_NAMES_BASE = CS_IW3_TARGETS_LAST + 1;
+constexpr int CS_T4_ActorNameConfigString(int actorIndex)
+{
+    return actorIndex < CS_T4_ACTOR_LEGACY_NAME_SLOTS
+        ? CS_T4_ACTOR_NAMES_BASE + actorIndex
+        : CS_T4_ACTOR_EXTRA_NAMES_BASE + actorIndex - CS_T4_ACTOR_LEGACY_NAME_SLOTS;
+}
+static_assert(CS_T4_ActorNameConfigString(CS_T4_ACTOR_NAME_SLOTS - 1) < MAX_CONFIGSTRINGS);
+// CoD4 SP has 1023 localized-string slots; MP has 512. The campaign-only
+// extension supplies the remaining 511 without moving any stock MP indices.
+constexpr int CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_BASE =
+    CS_T4_ActorNameConfigString(CS_T4_ACTOR_NAME_SLOTS - 1) + 1;
+constexpr int CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_COUNT = 511;
+static_assert(CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_BASE
+    + CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_COUNT <= MAX_CONFIGSTRINGS - 32);
+constexpr int CS_T4_EFFECT_NAMES_BASE = CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_BASE
+    + CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_COUNT;
+constexpr int CS_T4_EFFECT_NAMES_COUNT = 128;
+// IW4 campaign has pain and thermal vision presets beyond the stock CoD4 MP
+// channels. Keep these provider-specific configstrings after the first effect
+// extension so stock indices and existing unified extensions remain stable.
+constexpr int CS_IW4_VISIONSET_PAIN = CS_T4_EFFECT_NAMES_BASE + CS_T4_EFFECT_NAMES_COUNT;
+constexpr int CS_IW4_VISIONSET_THERMAL = CS_IW4_VISIONSET_PAIN + 1;
+constexpr int CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE = CS_IW4_VISIONSET_THERMAL + 1;
+// Slot zero remains the empty configstring sentinel; slots 1 through 28 carry
+// effect IDs 228 through 255.
+constexpr int CS_IW4_CAMPAIGN_EFFECT_NAMES_COUNT = 29;
+static_assert(CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE
+    + CS_IW4_CAMPAIGN_EFFECT_NAMES_COUNT <= MAX_CONFIGSTRINGS - 32);
+// IW4 campaign sound aliases can exceed the stock MP range. Keep the stock MP
+// range intact and place indices 256..511 in the unified extension.
+constexpr int CS_IW4_CAMPAIGN_SOUNDALIASES_BASE = CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE
+    + CS_IW4_CAMPAIGN_EFFECT_NAMES_COUNT;
+constexpr int CS_IW4_CAMPAIGN_SOUNDALIASES_COUNT = 256;
+constexpr int CS_IW4_SOUNDALIAS_INDEX_COUNT = CS_SOUNDALIASES_COUNT + CS_IW4_CAMPAIGN_SOUNDALIASES_COUNT;
+static_assert(CS_IW4_CAMPAIGN_SOUNDALIASES_BASE + CS_IW4_CAMPAIGN_SOUNDALIASES_COUNT <= MAX_CONFIGSTRINGS - 32);
+constexpr int CS_IW4SoundAliasConfigString(int index)
+{
+    return index < CS_SOUNDALIASES_COUNT ? CS_SOUNDALIASES + index
+        : CS_IW4_CAMPAIGN_SOUNDALIASES_BASE + index - CS_SOUNDALIASES_COUNT;
+}
+constexpr int CS_EFFECT_INDEX_COUNT = CS_EFFECT_NAMES_COUNT + CS_T4_EFFECT_NAMES_COUNT
+    + CS_IW4_CAMPAIGN_EFFECT_NAMES_COUNT - 1;
+static_assert(CS_EFFECT_INDEX_COUNT == 256);
+constexpr int CS_EffectConfigString(int effectIndex)
+{
+    if (effectIndex < CS_EFFECT_NAMES_COUNT)
+        return CS_EFFECT_NAMES + effectIndex;
+    if (effectIndex < CS_EFFECT_NAMES_COUNT + CS_T4_EFFECT_NAMES_COUNT)
+        return CS_T4_EFFECT_NAMES_BASE + effectIndex - CS_EFFECT_NAMES_COUNT;
+    return CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE
+        + effectIndex - (CS_EFFECT_NAMES_COUNT + CS_T4_EFFECT_NAMES_COUNT - 1);
+}
+constexpr bool CS_IsCampaignEffectConfigString(int configString)
+{
+    return (configString > CS_T4_EFFECT_NAMES_BASE
+            && configString < CS_T4_EFFECT_NAMES_BASE + CS_T4_EFFECT_NAMES_COUNT)
+        || (configString > CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE
+            && configString < CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE + CS_IW4_CAMPAIGN_EFFECT_NAMES_COUNT);
+}
+constexpr int CS_CampaignEffectIndexFromConfigString(int configString)
+{
+    if (configString > CS_T4_EFFECT_NAMES_BASE
+        && configString < CS_T4_EFFECT_NAMES_BASE + CS_T4_EFFECT_NAMES_COUNT)
+        return CS_EFFECT_NAMES_COUNT + configString - CS_T4_EFFECT_NAMES_BASE;
+    if (configString > CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE
+        && configString < CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE + CS_IW4_CAMPAIGN_EFFECT_NAMES_COUNT)
+        return CS_EFFECT_NAMES_COUNT + CS_T4_EFFECT_NAMES_COUNT - 1
+            + configString - CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE;
+    return -1;
+}
 #endif
 #elif KISAK_SP
 // PC SP configstring layout, derived from iw3sp_dump bootstrap (sub_4C4240) and
@@ -781,6 +864,13 @@ struct dvar_s {
 	bool (__cdecl *domainFunc)(dvar_s*, DvarValue);
 	dvar_s* hashNext;
 };
+static_assert(sizeof(DvarLimits_Enumeration) == (sizeof(void *) == 8 ? 0x10 : 0x8));
+static_assert(offsetof(DvarLimits_Enumeration, strings) == (sizeof(void *) == 8 ? 0x8 : 0x4));
+static_assert(sizeof(dvar_s) == (sizeof(void *) == 8 ? 0x68 : 0x4C));
+static_assert(offsetof(dvar_s, type) == (sizeof(void *) == 8 ? 0x12 : 0x0A));
+static_assert(offsetof(dvar_s, current) == (sizeof(void *) == 8 ? 0x18 : 0x0C));
+static_assert(offsetof(dvar_s, domain) == (sizeof(void *) == 8 ? 0x48 : 0x3C));
+static_assert(offsetof(dvar_s, domainFunc) == (sizeof(void *) == 8 ? 0x58 : 0x44));
 
 // lol
 using dvar_t = dvar_s;
@@ -1077,7 +1167,7 @@ struct StringTable // sizeof=0x10
 	int rowCount;
 	const char **values;
 };
-static_assert(sizeof(StringTable) == 16);
+static_assert(sizeof(StringTable) == (sizeof(void *) == 8 ? 24 : 16));
 
 const char *__cdecl StringTable_GetColumnValueForRow(const StringTable *table, int row, int column);
 const char *__cdecl StringTable_Lookup(

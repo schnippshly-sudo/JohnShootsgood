@@ -1,8 +1,19 @@
+extern int g_campaignCheckedSpawnerTestHandle;
+extern int g_campaignCancelSpawnerTestHandle;
 #ifndef KISAK_MP
 #error This File is MultiPlayer Only
 #endif
 
 #include <universal/q_shared.h>
+#include <qcommon/t5_gameplay_profile.h>
+#include <qcommon/t5_world_dispatch.h>
+#include <server_mp/t5_snapshot_probe.h>
+#include <server_mp/t5_local_visibility.h>
+#include <cstdlib>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_gameplay_session.h>
+#endif
+#include <qcommon/jsg_world_trace_scope.h>
 #ifdef KISAK_UNIFIED_RUNTIME
 #include "t4_path_data.h"
 #endif
@@ -11,6 +22,7 @@
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include "actor_runtime/game_mp/actor_mp.h"
 #include "actor_runtime/game/actor_threat.h"
+#include "actor_runtime/game/actor_spawner.h"
 #endif
 #include <game/g_vehicle_path.h>
 #include <game/g_bsp.h>
@@ -19,6 +31,7 @@
 #include "actor_runtime/game/actor_fields.h"
 #include "actor_runtime/game/actor_dvars.h"
 #include "actor_runtime/game/actor_corpse.h"
+#include "actor_runtime/game/actor_senses.h"
 #include "actor_runtime/game/pathnode.h"
 #endif
 
@@ -37,6 +50,9 @@
 #include <database/db_t4_oat_adapter.h>
 #include <gfx_d3d/r_t4_preview.h>
 #include <EffectsCore/fx_system.h>
+#ifdef KISAK_UNIFIED_RUNTIME
+#include "../unified/unified_runtime_internal.h"
+#endif
 
 #include <game/game_public.h>
 
@@ -48,6 +64,8 @@
 #include <script/scr_memorytree.h>
 #include <script/scr_variable.h>
 #include <script/scr_vm.h>
+#include <script/scr_stringlist.h>
+#include <server_mp/server_mp.h>
 
 #include <qcommon/cmd.h>
 #include <qcommon/mem_track.h>
@@ -59,6 +77,8 @@
 #include <universal/com_math.h>
 #include <universal/com_sndalias.h>
 #include <universal/profile.h>
+
+void G_ProcessIW3CampaignPendingParticipantSpawns();
 
 //struct entityHandler_t *entityHandlers 827b5088     g_main_mp.obj
 // 
@@ -149,6 +169,7 @@ const dvar_t *g_useholdspawndelay;
 const dvar_t *g_TeamColor_Free;
 const dvar_t *g_debugPlayerAnimScript;
 const dvar_t *g_fogColorReadOnly;
+const dvar_t *g_fogMaxOpacityReadOnly;
 const dvar_t *g_dropUpSpeedBase;
 const dvar_t *g_listEntity;
 const dvar_t *g_inactivity;
@@ -276,7 +297,7 @@ gclient_s *__cdecl G_GetPlayerState(int32_t clientNum)
 
 int32_t __cdecl G_GetClientSize()
 {
-    return 12676;
+    return static_cast<int32_t>(sizeof(gclient_s));
 }
 
 void __cdecl G_FreeEntities()
@@ -330,10 +351,312 @@ static bool G_SessionUsesActorRuntime()
 
 static cmd_function_s s_t4ActorDumpCommand;
 static bool s_t4ActorDumpCommandRegistered;
+static cmd_function_s s_iw3CampaignActorSpawnerTestCommand;
+static bool s_iw3CampaignActorSpawnerTestCommandRegistered;
 static cmd_function_s s_iw3CampaignMeleeTestCommand;
 static bool s_iw3CampaignMeleeTestCommandRegistered;
 static cmd_function_s s_iw3CampaignVehicleDumpCommand;
 static bool s_iw3CampaignVehicleDumpCommandRegistered;
+static cmd_function_s s_iw3CampaignVehicleFireTestCommand;
+static bool s_iw3CampaignVehicleFireTestCommandRegistered;
+static cmd_function_s s_campaignTeleportCommand;
+static bool s_campaignTeleportCommandRegistered;
+static cmd_function_s s_campaignBotSnapshotCommand;
+static bool s_campaignBotSnapshotCommandRegistered;
+static cmd_function_s s_campaignBotModeCommand;
+static cmd_function_s s_campaignInvincibleCommand;
+static bool s_campaignInvincibleCommandRegistered;
+static bool s_campaignBotModeCommandRegistered;
+static int s_campaignBotSnapshotNextTime;
+
+// Development console command: coordinates are the player's feet, not the camera.
+static void G_CampaignDebugTeleport_f()
+{
+    const bool campaignSession = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || DB_IsIW4CampaignSession() || DB_IsT4CampaignSession() || DB_IsT4WorldSession();
+    if (!Dvar_GetInt("developer") || !campaignSession)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "jsg_campaign_teleport requires developer 1 and an active campaign session.\n");
+        return;
+    }
+    if (Cmd_Argc() != 6)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Usage: jsg_campaign_teleport x y z yaw pitch\n");
+        return;
+    }
+    gentity_s *player = &g_entities[0];
+    if (!player->r.inuse || !player->client || player->client->sess.sessionState != SESS_STATE_PLAYING)
+        return;
+    float origin[3] = { (float)atof(Cmd_Argv(1)), (float)atof(Cmd_Argv(2)), (float)atof(Cmd_Argv(3)) - 1.0f };
+    float angles[3] = { (float)atof(Cmd_Argv(5)), (float)atof(Cmd_Argv(4)), 0.0f };
+    TeleportPlayer(player, origin, angles);
+    Com_Printf(CON_CHANNEL_SERVER, "JSG campaign teleport: player 0 origin [%.2f %.2f %.2f] pitch %.2f yaw %.2f\n",
+        player->client->ps.origin[0], player->client->ps.origin[1], player->client->ps.origin[2], angles[0], angles[1]);
+}
+
+static void G_CampaignBotSnapshot_f()
+{
+    if (!Dvar_GetInt("developer") || !DB_IsIW3CampaignSession())
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "jsg_campaign_bot_snapshot requires developer 1 in a local IW3 campaign session.\n");
+        return;
+    }
+    if (level.time < s_campaignBotSnapshotNextTime)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Campaign bot snapshot is rate limited.\n");
+        return;
+    }
+    s_campaignBotSnapshotNextTime = level.time + 1000;
+    Dvar_SetBoolByName("iw3_campaign_bot_snapshot_request", true);
+    if (!g_entities[0].r.inuse || !g_entities[0].client || !svs.clients
+        || svs.clients[0].header.state != CS_ACTIVE
+        || svs.clients[0].header.netchan.remoteAddress.type != NA_LOOPBACK)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Campaign bot snapshot requires active local player slot 0.\n");
+        return;
+    }
+
+    const gentity_s &player = g_entities[0];
+    const playerState_s &ps = player.client->ps;
+    int pendingWeaponSelection = 0;
+    const bool pendingSelection = SV_GetCampaignPendingWeaponSelection(0, &pendingWeaponSelection);
+    const bool movementReleased = ps.pm_type == PM_NORMAL && !(ps.pm_flags & PMF_FROZEN)
+        && !player.client->bFrozen && !player.tagInfo;
+    const bool weaponsDisabled = (ps.weapFlags & 0x80) != 0;
+    const bool weaponSelectionAllowed = movementReleased && !weaponsDisabled
+        && ps.weaponstate == WEAPON_READY && ps.weaponTime <= 0;
+    const WeaponDef *weaponDef = ps.weapon > 0 && ps.weapon < BG_GetNumWeapons() ? BG_GetWeaponDef(ps.weapon) : nullptr;
+    const char *weaponName = weaponDef ? weaponDef->szInternalName : "none";
+    const int clipAmmo = weaponDef ? ps.ammoclip[weaponDef->iClipIndex] : -1;
+    const int stockAmmo = weaponDef ? ps.ammo[weaponDef->iAmmoIndex] : -1;
+    Com_Printf(CON_CHANNEL_SERVER,
+        "Campaign bot snapshot: map=%s player=0 origin=[%.2f %.2f %.2f] velocity=[%.2f %.2f %.2f] "
+        "view=[%.2f %.2f %.2f] team=%d weapon=%u/%s clip=%d stock=%d health=%d session=%d connected=%d "
+        "weaponState=%d weaponTime=%d weaponDelay=%d weapFlags=0x%x pm_type=%d pm_flags=0x%08x "
+        "linked=%d playerFrozen=%d movementReleased=%d weaponsDisabled=%d weaponSelectionAllowed=%d "
+        "input_owner=%s bot_mode=%d lastAcceptedUsercmdWeapon=%u pendingSelection=%d pendingWeapon=%d\n",
+        Dvar_GetString("mapname"), ps.origin[0], ps.origin[1], ps.origin[2], ps.velocity[0], ps.velocity[1], ps.velocity[2],
+        ps.viewangles[0], ps.viewangles[1], ps.viewangles[2], player.client->sess.cs.team,
+        ps.weapon, weaponName, clipAmmo, stockAmmo, ps.stats[STAT_HEALTH], player.client->sess.sessionState,
+        player.client->sess.connected, ps.weaponstate, ps.weaponTime, ps.weaponDelay, ps.weapFlags,
+        ps.pm_type, ps.pm_flags, player.tagInfo != nullptr, player.client->bFrozen,
+        movementReleased, weaponsDisabled, weaponSelectionAllowed,
+        SV_IsCampaignPlayerBotModeEnabled(0) ? "bot" : "human",
+        SV_IsCampaignPlayerBotModeEnabled(0), svs.clients[0].lastUsercmd.weapon,
+        pendingSelection, pendingWeaponSelection);
+
+    for (int slot = 0; slot < 4; ++slot)
+    {
+        const gentity_s &participant = g_entities[slot];
+        const bool inUse = participant.r.inuse && participant.client && svs.clients
+            && svs.clients[slot].header.state == CS_ACTIVE;
+        if (!inUse)
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "Campaign participant snapshot: slot=%d active=0 role=%d leader=%d\n",
+                slot, SV_GetCampaignPlayerBotRole(slot), SV_GetCampaignPlayerBotLeader(slot));
+            continue;
+        }
+        const playerState_s &participantPs = participant.client->ps;
+        const WeaponDef *participantWeapon = participantPs.weapon > 0
+            && participantPs.weapon < BG_GetNumWeapons() ? BG_GetWeaponDef(participantPs.weapon) : nullptr;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign participant snapshot: slot=%d active=1 isbot=%d role=%d leader=%d origin=[%.1f %.1f %.1f] "
+            "velocity=[%.1f %.1f %.1f] health=%d team=%d invincible=%d weapon=%u/%s clip=%d reserve=%d lastcmdWeapon=%u\n",
+            slot, svs.clients[slot].bIsTestClient,
+            SV_GetCampaignPlayerBotRole(slot), SV_GetCampaignPlayerBotLeader(slot),
+            participantPs.origin[0], participantPs.origin[1], participantPs.origin[2],
+            participantPs.velocity[0], participantPs.velocity[1], participantPs.velocity[2],
+            participantPs.stats[STAT_HEALTH], participant.client->sess.cs.team,
+            SV_IsCampaignPlayerInvincible(slot), participantPs.weapon,
+            participantWeapon && participantWeapon->szInternalName ? participantWeapon->szInternalName : "none",
+            participantWeapon ? participantPs.ammoclip[participantWeapon->iClipIndex] : -1,
+            participantWeapon ? participantPs.ammo[participantWeapon->iAmmoIndex] : -1,
+            svs.clients[slot].lastUsercmd.weapon);
+    }
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+    extern void __cdecl CG_PrintCampaignWeaponSnapshot(int localClientNum);
+    CG_PrintCampaignWeaponSnapshot(0);
+#endif
+
+    for (uint32_t weaponIndex = 1; weaponIndex < BG_GetNumWeapons() && weaponIndex < 256; ++weaponIndex)
+    {
+        if (!Com_BitCheckAssert(ps.weapons, weaponIndex, 16))
+            continue;
+        const WeaponDef *ownedDef = BG_GetWeaponDef(weaponIndex);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign server owned weapon: index=%u name=%s clip=%d reserve=%d.\n",
+            weaponIndex, ownedDef && ownedDef->szInternalName ? ownedDef->szInternalName : "unknown",
+            ownedDef ? ps.ammoclip[ownedDef->iClipIndex] : -1,
+            ownedDef ? ps.ammo[ownedDef->iAmmoIndex] : -1);
+    }
+
+    for (int i = 0; i < MAX_OBJECTIVES; ++i)
+    {
+        const objective_t &objective = level.objectives[i];
+        if (objective.state != OBJST_EMPTY)
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Campaign objective snapshot: index=%d state=%d origin=[%.2f %.2f %.2f] entity=%d team=%d\n",
+                i, objective.state, objective.origin[0], objective.origin[1], objective.origin[2],
+                objective.entNum, objective.teamNum);
+    }
+
+    struct WarPigTriggerAnchor
+    {
+        const char *name;
+        float origin[3];
+    };
+    if (I_stricmp(Dvar_GetString("mapname"), "bog_b"))
+        return;
+    static constexpr WarPigTriggerAnchor triggerAnchors[] = {
+        { "truck_crush_player_in_position", { 3342.0f, 295.0f, 82.0f } },
+        { "vehicle_path_gate_0", { 4917.0f, 978.0f, 64.0f } },
+        { "vehicle_path_gate_1", { 3323.0f, 1297.0f, 64.0f } },
+        { "vehicle_path_gate_2", { 3082.0f, 751.0f, 64.0f } },
+        { "vehicle_path_gate_2_alternate", { 2736.0f, 952.0f, 64.0f } },
+        { "teams_split_up", { 3544.0f, -3321.0f, -88.0f } },
+        { "start_dumpster_push", { 3137.0f, -3724.0f, -91.0f } },
+        { "price_inside_split_up_house", { 3412.0f, -3552.0f, -88.0f } },
+        { "player_passed_dumpster", { 2718.0f, -4103.0f, -72.0f } },
+        { "tank_zone_1", { 4414.0f, -1142.0f, 120.0f } },
+        { "tank_zone_2", { 5225.0f, -1363.0f, 120.0f } },
+        { "door_block_trigger", { 4256.0f, -4834.0f, 74.0f } },
+        { "t72_kill_player_trigger", { 4462.0f, -4448.0f, -70.0f } },
+        { "player_in_seaknight", { 8444.6f, -4986.8f, -134.4f } },
+    };
+    int emitted = 0;
+    for (const WarPigTriggerAnchor &anchor : triggerAnchors)
+    {
+        bool found = false;
+        for (int i = MAX_CLIENTS; i < level.num_entities; ++i)
+        {
+            const gentity_s &ent = g_entities[i];
+            if (!ent.r.inuse || I_strnicmp(SL_ConvertToString(ent.classname), "trigger", 7)
+                || fabsf(ent.r.currentOrigin[0] - anchor.origin[0]) > 1.0f
+                || fabsf(ent.r.currentOrigin[1] - anchor.origin[1]) > 1.0f
+                || fabsf(ent.r.currentOrigin[2] - anchor.origin[2]) > 1.0f)
+                continue;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "War Pig trigger snapshot: name=%s ent=%d targetname=%s classname=%s origin=[%.2f %.2f %.2f] "
+                "worldBounds=[%.2f %.2f %.2f]-[%.2f %.2f %.2f] linked=%d contents=0x%x inuse=%d\n",
+                anchor.name, i, SL_ConvertToString(ent.targetname), SL_ConvertToString(ent.classname),
+                ent.r.currentOrigin[0], ent.r.currentOrigin[1], ent.r.currentOrigin[2],
+                ent.r.absmin[0], ent.r.absmin[1], ent.r.absmin[2], ent.r.absmax[0], ent.r.absmax[1],
+                ent.r.absmax[2], ent.r.linked, ent.r.contents, ent.r.inuse);
+            found = true;
+            ++emitted;
+            break;
+        }
+        if (!found)
+            Com_Printf(CON_CHANNEL_SERVER, "War Pig trigger snapshot: name=%s entity=not_found\n", anchor.name);
+    }
+    Com_Printf(CON_CHANNEL_SERVER,
+        "War Pig snapshot detail: %d named triggers matched compiled anchors; bounds are runtime broad-phase world bounds, not brush interiors.\n",
+        emitted);
+}
+
+static void G_CampaignBotMode_f()
+{
+    if (!Dvar_GetInt("developer") || !DB_IsIW3CampaignSession()
+        || I_stricmp(Dvar_GetString("mapname"), "bog_b"))
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "jsg_campaign_bot_mode requires developer 1 in local War Pig (bog_b).\n");
+        return;
+    }
+    if (Cmd_Argc() == 2)
+    {
+        const char *action = Cmd_Argv(1);
+        if (!I_stricmp(action, "status"))
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "War Pig Bot Mode status: enabled=%d client=0\n",
+                SV_IsCampaignPlayerBotModeEnabled(0) ? 1 : 0);
+            return;
+        }
+        if (!I_stricmp(action, "on") || !I_stricmp(action, "off"))
+        {
+            const bool enabled = !I_stricmp(action, "on");
+            if (SV_SetCampaignPlayerBotMode(0, enabled))
+                Com_Printf(CON_CHANNEL_SERVER, "War Pig Bot Mode result: enabled=%d client=0\n", enabled ? 1 : 0);
+            else
+                Com_Printf(CON_CHANNEL_SERVER, "War Pig Bot Mode change failed: client 0 is not active.\n");
+            return;
+        }
+    }
+
+    // Per-slot behavior configuration used by the four-player local campaign
+    // stress run: <slot> autonomous|follow|off [leaderSlot]. These role dvars
+    // survive the authored retry's map_restart and are consumed by GSC.
+    if (Cmd_Argc() >= 3 && Cmd_Argc() <= 4)
+    {
+        const int slot = atoi(Cmd_Argv(1));
+        const char *behavior = Cmd_Argv(2);
+        const int leader = Cmd_Argc() == 4 ? atoi(Cmd_Argv(3)) : -1;
+        if (slot < 0 || slot >= 4 || !svs.clients || !g_entities[slot].r.inuse
+            || !g_entities[slot].client || svs.clients[slot].header.state != CS_ACTIVE
+            || (!(svs.clients[slot].bIsTestClient
+                    && svs.clients[slot].header.netchan.remoteAddress.type == NA_BOT)
+                && (svs.clients[slot].bIsTestClient
+                    || svs.clients[slot].header.netchan.remoteAddress.type != NA_LOOPBACK)))
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "War Pig Bot Mode change failed: slot %d is not an active local participant.\n", slot);
+            return;
+        }
+        int role = 0;
+        if (!I_stricmp(behavior, "autonomous")) role = 1;
+        else if (!I_stricmp(behavior, "follow")) role = 2;
+        else if (I_stricmp(behavior, "off"))
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "Usage: jsg_campaign_bot_mode <slot> autonomous|follow|off [leaderSlot]\n");
+            return;
+        }
+        if (role == 2 && (Cmd_Argc() != 4 || leader < 0 || leader >= 4 || leader == slot))
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "Follower mode requires a distinct leader slot 0 through 3.\n");
+            return;
+        }
+        if (!SV_SetCampaignPlayerBotRole(slot, role, role == 2 ? leader : -1))
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "War Pig participant role change failed for slot %d.\n", slot);
+            return;
+        }
+        Com_Printf(CON_CHANNEL_SERVER, "War Pig participant role configured: slot=%d behavior=%s leader=%d identity=%s\n",
+            slot, behavior, role == 2 ? leader : -1,
+            svs.clients[slot].header.netchan.remoteAddress.type == NA_BOT ? "bot" : "host");
+        return;
+    }
+    Com_Printf(CON_CHANNEL_SERVER, "Usage: jsg_campaign_bot_mode status|on|off OR <slot> autonomous|follow|off [leaderSlot]\n");
+}
+
+static void G_CampaignInvincible_f()
+{
+    if (!Dvar_GetInt("developer") || !DB_IsIW3CampaignSession()
+        || I_stricmp(Dvar_GetString("mapname"), "bog_b"))
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "jsg_campaign_invincible is available only in developer War Pig sessions.\n");
+        return;
+    }
+    if (Cmd_Argc() != 3)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Usage: jsg_campaign_invincible <slot 0-3> on|off\n");
+        return;
+    }
+    const int slot = atoi(Cmd_Argv(1));
+    const char *action = Cmd_Argv(2);
+    if (slot < 0 || slot >= 4 || (I_stricmp(action, "on") && I_stricmp(action, "off")))
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Usage: jsg_campaign_invincible <slot 0-3> on|off\n");
+        return;
+    }
+    const bool enabled = !I_stricmp(action, "on");
+    if (!SV_SetCampaignPlayerInvincible(slot, enabled))
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Campaign participant invincibility change failed: slot %d is not active.\n", slot);
+        return;
+    }
+    Com_Printf(CON_CHANNEL_SERVER, "Campaign participant invincibility result: slot=%d enabled=%d.\n", slot, enabled ? 1 : 0);
+}
 static cmd_function_s s_t4DebugViewActorCommand;
 static bool s_t4DebugViewActorCommandRegistered;
 static cmd_function_s s_t4DebugRestoreViewCommand;
@@ -542,9 +865,10 @@ static void __cdecl G_DebugRestorePlayerView_f()
 
 static void __cdecl G_DumpIW3CampaignVehicles_f()
 {
-    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    const bool iw4Campaign = DB_IsIW4CampaignSession();
+    if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) && !iw4Campaign)
     {
-        Com_Printf(CON_CHANNEL_SERVER, "JSG campaign vehicle dump unavailable: this map is not CoD4 campaign co-op.\n");
+        Com_Printf(CON_CHANNEL_SERVER, "JSG campaign vehicle dump unavailable: this map is not a campaign session.\n");
         return;
     }
     if (Cmd_Argc() > 2)
@@ -567,19 +891,203 @@ static void __cdecl G_DumpIW3CampaignVehicles_f()
         if (targetFilter && I_stricmp(targetname, targetFilter))
             continue;
 
+        const DObj_s *obj = Com_GetServerDObj(entnum);
+        const XModel *dobjModel = obj && DObjGetNumModels(obj) ? DObjGetModel(obj, 0) : nullptr;
         const uint32_t packedTeam = static_cast<uint32_t>(ent->s.lerp.u.vehicle.teamAndOwnerIndex);
         const char *modelName = ent->model ? SL_ConvertToString(G_ModelName(ent->model)) : "<none>";
         ++vehicleCount;
         Com_Printf(CON_CHANNEL_SERVER,
-            "JSG campaign vehicle ent=%d target='%s' classname='%s' eType=%d packedTeam=%u owner=%u scriptTeam=%d moveState=%d info=%d speed=%.1f targetEnt=%d origin=(%.1f %.1f %.1f) model='%s'.\n",
+            "JSG campaign vehicle ent=%d target='%s' classname='%s' eType=%d packedTeam=%u owner=%u scriptTeam=%d moveState=%d info=%d speed=%.1f targetEnt=%d origin=(%.1f %.1f %.1f) model='%s' dobj=%d dobjModel='%s' models=%u bones=%u tree=%d snapshotModel=%u flags=0x%x solid=0x%x linked=%d clusters=%d.\n",
             entnum, targetname,
             ent->classname ? SL_ConvertToString(ent->classname) : "<none>",
             ent->s.eType, packedTeam & 3u, packedTeam >> 2,
             ent->scr_vehicle->team, ent->scr_vehicle->moveState, ent->scr_vehicle->infoIdx,
             ent->scr_vehicle->speed, ent->scr_vehicle->targetEnt,
-            ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2], modelName);
+            ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2], modelName,
+            obj != nullptr, dobjModel && dobjModel->name ? dobjModel->name : "<none>",
+            obj ? DObjGetNumModels(obj) : 0, obj ? DObjNumBones(obj) : 0,
+            obj && DObjGetTree(obj) ? 1 : 0, ent->s.un2.hintString,
+            ent->s.lerp.eFlags, ent->s.solid, ent->r.linked ? 1 : 0,
+            SV_SvEntityForGentity(const_cast<gentity_s *>(ent))->numClusters);
     }
     Com_Printf(CON_CHANNEL_SERVER, "JSG campaign vehicle dump end: vehicles=%u.\n", vehicleCount);
+}
+
+static void __cdecl G_TestIW3CampaignVehicleFire_f()
+{
+    if (!Dvar_GetInt("developer") || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "jsg_campaign_vehicle_fire_test requires developer 1 and a CoD4 campaign map.\n");
+        return;
+    }
+    if (Cmd_Argc() != 2 && Cmd_Argc() != 3)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Usage: jsg_campaign_vehicle_fire_test <vehicle_targetname> [target_entity_number|spawn_native_target]\n");
+        return;
+    }
+    if (!Scr_IsSystemActive())
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Campaign vehicle fire test unavailable: script VM is inactive.\n");
+        return;
+    }
+
+    const char *wantedName = Cmd_Argv(1);
+    for (int entnum = 0; entnum < level.num_entities; ++entnum)
+    {
+        gentity_s *vehicle = &level.gentities[entnum];
+        if (!vehicle->r.inuse || !vehicle->scr_vehicle || !vehicle->targetname
+            || I_stricmp(SL_ConvertToString(vehicle->targetname), wantedName))
+            continue;
+        if (vehicle->health <= 0 || !vehicle->s.weapon)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Campaign vehicle fire test refused: target '%s' has health=%d weapon=%u.\n",
+                wantedName, vehicle->health, vehicle->s.weapon);
+            return;
+        }
+        WeaponDef *weapon = BG_GetWeaponDef(vehicle->s.weapon);
+        if (!weapon || !weapon->szInternalName
+            || !I_stricmp(weapon->szInternalName, "m1a1_turret_blank"))
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Campaign vehicle fire test refused: target '%s' does not have an active weapon.\n",
+                wantedName);
+            return;
+        }
+
+        if (Cmd_Argc() == 3)
+        {
+            const char *targetArg = Cmd_Argv(2);
+            gentity_s *target = nullptr;
+            int targetEntityNum = -1;
+            if (!I_stricmp(targetArg, "spawn_native_target"))
+            {
+                gentity_s *testTurret = nullptr;
+                for (int candidateNum = 0; candidateNum < level.num_entities; ++candidateNum)
+                {
+                    gentity_s *candidate = &level.gentities[candidateNum];
+                    if (!candidate->r.inuse || !candidate->pTurretInfo || candidate->team != TEAM_ALLIES
+                        || (candidate->pTurretInfo->flags & TURRET_AUTO) == 0 || !candidate->s.weapon)
+                        continue;
+                    WeaponDef *candidateWeapon = BG_GetWeaponDef(candidate->s.weapon);
+                    if (candidateWeapon && candidateWeapon->szInternalName
+                        && !I_stricmp(candidateWeapon->szInternalName, "m1a1_coaxial_mg"))
+                    {
+                        testTurret = candidate;
+                        break;
+                    }
+                }
+                float muzzle[3];
+                if (!testTurret || !G_DObjGetWorldTagPos(testTurret, scr_const.tag_flash, muzzle))
+                {
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "Campaign vehicle fire test refused: no live allied M1A1 coaxial test anchor is available.\n");
+                    return;
+                }
+
+                float forward[3];
+                AngleVectors(testTurret->r.currentAngles, forward, nullptr, nullptr);
+                gentity_s *testTarget = G_Spawn();
+                if (!testTarget)
+                {
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "Campaign vehicle fire test refused: no free entity for its native target.\n");
+                    return;
+                }
+                const uint32_t testClassname = SL_GetString("actor_enemy_arab_AR_ak47", 0);
+                Scr_SetString(&testTarget->classname, testClassname);
+                SL_RemoveRefToString(testClassname);
+                testTarget->spawnflags = 0;
+                float spawnOrigin[3] = {
+                    muzzle[0] + forward[0] * 600.0f,
+                    muzzle[1] + forward[1] * 600.0f,
+                    testTurret->r.currentOrigin[2]
+                };
+                G_SetOrigin(testTarget, spawnOrigin);
+                Vec3Copy(testTurret->r.currentAngles, testTarget->r.currentAngles);
+                G_SetAngle(testTarget, testTarget->r.currentAngles);
+                if (!SP_actor(testTarget, nullptr) || !testTarget->actor || !testTarget->sentient)
+                {
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "Campaign vehicle fire test refused: native target actor initialization failed.\n");
+                    return;
+                }
+                Actor_FinishSpawning(testTarget->actor);
+                Actor_UpdateSight(testTarget->actor);
+                Actor_UpdateThreat(testTarget->actor);
+                Actor_InitAnimScript(testTarget->actor);
+                testTarget->maxHealth = 2000000000;
+                testTarget->health = 2000000000;
+                target = testTarget;
+                targetEntityNum = target->s.number;
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Campaign vehicle fire test spawned native target entity=%d team=%d hp=%d origin=[%.1f %.1f %.1f].\n",
+                    targetEntityNum, target->sentient->eTeam, target->health,
+                    target->r.currentOrigin[0], target->r.currentOrigin[1], target->r.currentOrigin[2]);
+            }
+            else
+                targetEntityNum = atoi(targetArg);
+
+            if (targetEntityNum < 0 || targetEntityNum >= level.num_entities)
+            {
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Campaign vehicle fire test refused: target entity %d is outside the live entity range.\n",
+                    targetEntityNum);
+                return;
+            }
+
+            if (!target)
+                target = &level.gentities[targetEntityNum];
+            if (!target->r.inuse || !target->sentient || target->health <= 0
+                || target->sentient->eTeam != Sentient_EnemyTeam(vehicle->scr_vehicle->team))
+            {
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Campaign vehicle fire test refused: entity %d is not a living opposing sentient.\n",
+                    targetEntityNum);
+                return;
+            }
+
+            float targetEye[3];
+            Sentient_GetEyePosition(target->sentient, targetEye);
+            vehicle->scr_vehicle->hasTarget = 1;
+            vehicle->scr_vehicle->targetEnt = target->s.number;
+            Vec3Sub(targetEye, target->r.currentOrigin, vehicle->scr_vehicle->targetOffset);
+            Vec3Copy(vec3_origin, vehicle->scr_vehicle->targetOrigin);
+            target->flags |= FL_VEHICLE_TARGET;
+
+            // Run the same per-frame campaign vehicle aim routine to convergence
+            // against this live target, then let the retail turret_fire listener
+            // invoke fireWeapon and the native projectile/hitscan implementation.
+            for (int aimStep = 0; aimStep < 24; ++aimStep)
+                VEH_UpdateAim(vehicle);
+            G_DObjUpdate(vehicle);
+            if (vehicle->scr_vehicle->turret.turretState != VEH_TURRET_STOPPED
+                || vehicle->scr_vehicle->turretHitNum != 0)
+            {
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Campaign vehicle fire test refused: target %d did not settle on a clear turret line (state=%d hit=%d).\n",
+                    targetEntityNum, vehicle->scr_vehicle->turret.turretState,
+                    vehicle->scr_vehicle->turretHitNum);
+                return;
+            }
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Campaign vehicle fire test aimed entity=%u at target=%d class='%s' targetEye=[%.1f %.1f %.1f] gunPitch=%.2f gunYaw=%.2f.\n",
+                vehicle->s.number, targetEntityNum,
+                target->classname ? SL_ConvertToString(target->classname) : "<unnamed>",
+                targetEye[0], targetEye[1], targetEye[2], vehicle->s.lerp.u.vehicle.gunPitch,
+                vehicle->s.lerp.u.vehicle.gunYaw);
+        }
+
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign vehicle fire test: requesting the retail turret_fire notification on entity=%u target='%s' weapon='%s'.\n",
+            vehicle->s.number, wantedName,
+            weapon->szInternalName ? weapon->szInternalName : "<unnamed>");
+        Scr_Notify(vehicle, scr_const.turret_fire, 0);
+        return;
+    }
+    Com_Printf(CON_CHANNEL_SERVER, "Campaign vehicle fire test: no live vehicle named '%s'.\n", wantedName);
 }
 
 static void __cdecl G_DumpT4Actors_f()
@@ -592,6 +1100,7 @@ static void __cdecl G_DumpT4Actors_f()
 
     unsigned actorCount = 0;
     unsigned corpseCount = 0;
+    unsigned spawnerCount = 0;
     Com_Printf(CON_CHANNEL_SERVER, "JSG actor dump begin: map '%s', entities %d.\n",
         Dvar_GetString("mapname"), level.num_entities);
 
@@ -600,6 +1109,18 @@ static void __cdecl G_DumpT4Actors_f()
         gentity_s *ent = &level.gentities[entnum];
         if (!ent->r.inuse)
             continue;
+
+        if (ent->s.eType == ET_T4_ACTOR_SPAWNER)
+        {
+            ++spawnerCount;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG actor spawner ent=%d class='%s' target='%s' origin=(%.1f %.1f %.1f) flags=0x%x linked=%d.\n",
+                entnum, ent->classname ? SL_ConvertToString(ent->classname) : "<unnamed>",
+                ent->targetname ? SL_ConvertToString(ent->targetname) : "<none>",
+                ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+                ent->spawnflags, ent->r.linked ? 1 : 0);
+            continue;
+        }
 
         if (ent->s.eType == ET_T4_ACTOR && ent->actor)
         {
@@ -623,17 +1144,20 @@ static void __cdecl G_DumpT4Actors_f()
             }
             ++actorCount;
             Com_Printf(CON_CHANNEL_SERVER,
-                "JSG actor ent=%d hp=%d team=%d class='%s' target='%s' state=%d sub=%d level=%u move=%d legsAnim=%d legsTimer=%d legsDuration=%d origin=(%.1f %.1f %.1f) model='%s' dobj=%d tree=%d attachments=%u hide=(%08x %08x %08x %08x) parts=(%08x %08x %08x %08x).\n",
+                "JSG actor ent=%d hp=%d team=%d class='%s' target='%s' state=%d sub=%d level=%u move=%d legsAnim=%d legsTimer=%d legsDuration=%d origin=(%.1f %.1f %.1f) model='%s' dobj=%d models=%u bones=%u tree=%d attachments=%u hide=(%08x %08x %08x %08x) parts=(%08x %08x %08x %08x) snapshotModel=%u flags=0x%x solid=0x%x linked=%d clusters=%d.\n",
                 entnum, ent->health, ent->s.lerp.u.actor.team, classname, targetname,
                 currentState, subState, stateLevel, ent->actor->moveMode,
                 ent->actor->legsAnim, ent->actor->legsTimer, ent->actor->legsAnimDuration,
                 ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
                 model && model->name ? model->name : "<none>",
-                obj != nullptr, obj && DObjGetTree(obj) != nullptr,
+                obj != nullptr, obj ? DObjGetNumModels(obj) : 0, obj ? DObjNumBones(obj) : 0,
+                obj && DObjGetTree(obj) != nullptr,
                 attachmentCount,
                 obj ? obj->hidePartBits[0] : 0, obj ? obj->hidePartBits[1] : 0,
                 obj ? obj->hidePartBits[2] : 0, obj ? obj->hidePartBits[3] : 0,
-                ent->s.partBits[0], ent->s.partBits[1], ent->s.partBits[2], ent->s.partBits[3]);
+                ent->s.partBits[0], ent->s.partBits[1], ent->s.partBits[2], ent->s.partBits[3],
+                ent->s.index.xmodel, ent->s.lerp.eFlags, ent->s.solid, ent->r.linked ? 1 : 0,
+                SV_SvEntityForGentity(const_cast<gentity_s *>(ent))->numClusters);
             continue;
         }
 
@@ -670,7 +1194,332 @@ static void __cdecl G_DumpT4Actors_f()
             ent->s.partBits[0], ent->s.partBits[1], ent->s.partBits[2], ent->s.partBits[3]);
     }
 
-    Com_Printf(CON_CHANNEL_SERVER, "JSG actor dump end: live=%u corpses=%u.\n", actorCount, corpseCount);
+    Com_Printf(CON_CHANNEL_SERVER, "JSG actor dump end: live=%u corpses=%u actorSpawners=%u.\n",
+        actorCount, corpseCount, spawnerCount);
+}
+
+// Exercise only spare pool slots synchronously; no partially initialized actor
+// can reach a server frame, and existing mission actors are never reclaimed.
+static cmd_function_s s_capacityTestCommand;
+static bool s_capacityTestRegistered;
+static void __cdecl G_TestActorCapacity_f()
+{
+    if (!Dvar_GetInt("developer") || !G_SessionUsesActorRuntime() || !level.actors || !level.sentients)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Capacity test requires developer 1 and an active actor map.\n");
+        return;
+    }
+    actor_s *actors[MAX_ACTORS]{};
+    sentient_s *sentients[MAX_SENTIENTS]{};
+    int actorCount = 0, sentientCount = 0;
+    while (actorCount < MAX_ACTORS && (actors[actorCount] = Actor_Alloc()) != nullptr)
+        ++actorCount;
+    const bool actorExhausted = Actor_Alloc() == nullptr;
+    while (sentientCount < MAX_SENTIENTS && (sentients[sentientCount] = Sentient_Alloc()) != nullptr)
+        ++sentientCount;
+    const bool sentientExhausted = Sentient_Alloc() == nullptr;
+    const int lastActor = actorCount ? G_GetActorIndex(actors[actorCount - 1]) : -1;
+    const int lastSentient = sentientCount ? int(sentients[sentientCount - 1] - level.sentients) : -1;
+    bool awareness = false;
+    if (actorCount && lastSentient >= 0)
+    {
+        actors[actorCount - 1]->sentientInfo[lastSentient].lastKnownPosTime = 123456;
+        awareness = actors[actorCount - 1]->sentientInfo[lastSentient].lastKnownPosTime == 123456;
+    }
+    for (int i = 0; i < actorCount; ++i)
+    {
+        T4Actor_FreeScriptExtension(actors[i]);
+        memset(actors[i], 0, sizeof(*actors[i]));
+    }
+    for (int i = 0; i < sentientCount; ++i)
+        Sentient_Free(sentients[i]);
+    actor_s *actorReuse = Actor_Alloc();
+    sentient_s *sentientReuse = Sentient_Alloc();
+    const bool reused = (!actorCount || actorReuse == actors[0]) && (!sentientCount || sentientReuse == sentients[0]);
+    if (actorReuse) { T4Actor_FreeScriptExtension(actorReuse); memset(actorReuse, 0, sizeof(*actorReuse)); }
+    if (sentientReuse) Sentient_Free(sentientReuse);
+    Com_Printf(CON_CHANNEL_SERVER, "Capacity test: allocated actors=%d last=%d exhausted=%d; sentients=%d last=%d exhausted=%d; awareness=%d reuse=%d actorBytes=%u sentientBytes=%u.\n",
+        actorCount, lastActor, actorExhausted, sentientCount, lastSentient, sentientExhausted,
+        awareness, reused, sizeof(actor_s), sizeof(sentient_s));
+    Com_FlushLogFile(true);
+}
+static cmd_function_s s_capacityLiveCommand;
+static bool s_capacityLiveRegistered;
+static EntHandle s_capacityLiveActors[MAX_ACTORS];
+static void __cdecl G_TestActorCapacityLive_f()
+{
+    if (!Dvar_GetInt("developer") || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || !level.gentities[0].client)
+        return;
+    const char *action = Cmd_Argc() > 1 ? Cmd_Argv(1) : "inspect";
+    const unsigned short marker = static_cast<unsigned short>(SL_GetString("jsg_capacity_test_actor", 0));
+    int count = 0, highest = -1, models = 0, trees = 0, threads = 0;
+    if (!I_stricmp(action, "spawn"))
+    {
+        const int requested = Cmd_Argc() > 2 ? atoi(Cmd_Argv(2)) : 1;
+        const int limit = requested < 0 ? 0 : (requested > MAX_ACTORS ? MAX_ACTORS : requested);
+        const gentity_s *player = &level.gentities[0];
+        for (int i = 0; i < limit; ++i)
+        {
+            actor_s *probe = Actor_Alloc();
+            if (!probe) break;
+            // Return the probe slot immediately; SP_actor must own its allocation.
+            T4Actor_FreeScriptExtension(probe);
+            memset(probe, 0, sizeof(*probe));
+            gentity_s *ent = G_Spawn();
+            const unsigned short cls = static_cast<unsigned short>(SL_GetString("actor_enemy_arab_AR_ak47", 0));
+            Scr_SetString(&ent->classname, cls);
+            SL_RemoveRefToString(cls);
+            Scr_SetString(&ent->targetname, marker);
+            float pos[3] = { player->r.currentOrigin[0] - 200.0f - float(i % 10) * 55.0f,
+                             player->r.currentOrigin[1] + float(i / 10) * 55.0f, player->r.currentOrigin[2] };
+            G_SetOrigin(ent, pos);
+            if (!SP_actor(ent, nullptr) || !ent->actor || !ent->sentient) break;
+            ent->spawnflags |= 4; // Keep bounded test actors from native reclamation.
+            const int actorIndex = G_GetActorIndex(ent->actor);
+            if (actorIndex == 32 || actorIndex == 64 || actorIndex == 96 || actorIndex == 127)
+            {
+                const float flatAngles[3] = { 0.0f, player->client->ps.viewangles[1], 0.0f };
+                float forward[3], right[3];
+                AngleVectors(flatAngles, forward, right, nullptr);
+                const float lateral = actorIndex == 32 ? -96.0f : actorIndex == 64 ? -32.0f
+                    : actorIndex == 96 ? 32.0f : 96.0f;
+                pos[0] = player->r.currentOrigin[0] + forward[0] * 180.0f + right[0] * lateral;
+                pos[1] = player->r.currentOrigin[1] + forward[1] * 180.0f + right[1] * lateral;
+                pos[2] = player->r.currentOrigin[2];
+                G_SetOrigin(ent, pos);
+            }
+            Actor_FinishSpawning(ent->actor);
+            Actor_InitAnimScript(ent->actor);
+            ent->spawnflags |= 4;
+            ent->takedamage = 0; // Keep the bounded actors alive long enough for client snapshot inspection.
+            const bool hasModel = ent->model && Com_GetServerDObj(ent->s.number);
+            const bool hasTree = ent->pAnimTree != nullptr;
+            models += hasModel;
+            trees += hasTree;
+            threads += ent->actor->eState[0] > AIS_INVALID && ent->actor->eState[0] < AIS_COUNT;
+            if (actorIndex == 32 || actorIndex == 64 || actorIndex == 96 || actorIndex == 127)
+                Com_Printf(CON_CHANNEL_SERVER, "Capacity live actor: index=%d entity=%d stateIndex=%d state=%d scriptState=%s model=%d tree=%d treeInfo=%d activeAnim=%d.\n",
+                    actorIndex, ent->s.number, ent->s.lerp.u.actor.actorNum, ent->actor->eState[0],
+                    ent->actor->scriptState ? SL_ConvertToString(ent->actor->scriptState, SCRIPTINSTANCE_SERVER) : "<none>",
+                    hasModel, hasTree, ent->pAnimTree ? ent->pAnimTree->info_usage : 0,
+                    ent->actor->AnimScriptHandle != 0 || ent->actor->pAnimScriptFunc != nullptr);
+            for (int slot = 0; slot < MAX_ACTORS; ++slot)
+                if (!s_capacityLiveActors[slot].isDefined()) { s_capacityLiveActors[slot].setEnt(ent); break; }
+            ++count;
+            highest = actorIndex;
+        }
+        Com_Printf(CON_CHANNEL_SERVER, "Capacity live spawn: created=%d highestActor=%d models=%d trees=%d initializedStates=%d.\n",
+            count, highest, models, trees, threads);
+    }
+    else
+    {
+        for (int i = 0; i < MAX_ACTORS; ++i)
+        {
+            if (!s_capacityLiveActors[i].isDefined()) continue;
+            gentity_s *ent = s_capacityLiveActors[i].ent();
+            if (!ent->r.inuse || !ent->actor) continue;
+            ++count;
+            const int index = G_GetActorIndex(ent->actor);
+            if (index > highest) highest = index;
+            if (index == 32 || index == 64 || index == 96 || index == 127)
+                Com_Printf(CON_CHANNEL_SERVER, "Capacity live actor: index=%d entity=%d stateIndex=%d state=%d scriptState=%s model=%d tree=%d treeInfo=%d activeAnim=%d.\n",
+                    index, ent->s.number, ent->s.lerp.u.actor.actorNum, ent->actor->eState[0],
+                    ent->actor->scriptState ? SL_ConvertToString(ent->actor->scriptState, SCRIPTINSTANCE_SERVER) : "<none>",
+                    ent->model != 0, ent->pAnimTree != nullptr, ent->pAnimTree ? ent->pAnimTree->info_usage : 0,
+                    ent->actor->AnimScriptHandle != 0 || ent->actor->pAnimScriptFunc != nullptr);
+            if (ent->model && Com_GetServerDObj(ent->s.number)) ++models;
+            if (ent->pAnimTree) ++trees;
+            if (ent->actor->AnimScriptHandle) ++threads;
+            if (!I_stricmp(action, "cleanup")) { s_capacityLiveActors[i].setEnt(nullptr); G_FreeEntity(ent); }
+        }
+        Com_Printf(CON_CHANNEL_SERVER, "Capacity live %s: actors=%d highestActor=%d models=%d trees=%d animThreads=%d.\n", action, count, highest, models, trees, threads);
+    }
+    SL_RemoveRefToString(marker);
+    Com_FlushLogFile(true);
+}
+// Developer-only support for validating native campaign turret targeting and
+// damage against a native enemy actor without advancing map scripts.
+static void __cdecl G_CampaignActorSpawnerTest_f()
+{
+    if (!Dvar_GetInt("developer") || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || !G_SessionUsesActorRuntime())
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "JSG campaign actor spawner test requires developer 1 on a campaign actor map.\n");
+        return;
+    }
+
+    if (Cmd_Argc() == 3 && (!I_stricmp(Cmd_Argv(1), "checked") || !I_stricmp(Cmd_Argv(1), "cancel")))
+    {
+        const int number = atoi(Cmd_Argv(2));
+        if (number < level.maxclients || number >= level.num_entities
+            || !CampaignSpawnIsSource(&g_entities[number]))
+            return;
+        const int handler = !I_stricmp(Cmd_Argv(1), "checked")
+            ? g_campaignCheckedSpawnerTestHandle : g_campaignCancelSpawnerTestHandle;
+        if (handler)
+            Scr_FreeThread(Scr_ExecEntThread(&g_entities[number], handler, 0));
+        return;
+    }
+
+    const bool spawnActor = Cmd_Argc() == 3 && !I_stricmp(Cmd_Argv(1), "spawn");
+    const bool spawnNativeTarget = Cmd_Argc() == 2
+        && !I_stricmp(Cmd_Argv(1), "spawn_native_target");
+    if (Cmd_Argc() != 1 && !spawnActor && !spawnNativeTarget)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Usage: jsg_campaign_actor_spawner_test [spawn <authored_enemy_spawner_targetname>|spawn_native_target]\n");
+        return;
+    }
+
+    if (!spawnActor && !spawnNativeTarget)
+    {
+        unsigned listed = 0;
+        Com_Printf(CON_CHANNEL_SERVER, "JSG authored campaign enemy spawners begin.\n");
+        for (int entnum = 0; entnum < level.num_entities && listed < 64; ++entnum)
+        {
+            const gentity_s *spawner = &level.gentities[entnum];
+            if (!spawner->r.inuse || spawner->s.eType != ET_T4_ACTOR_SPAWNER || !spawner->classname)
+                continue;
+
+            const char *classname = SL_ConvertToString(spawner->classname);
+            if (I_strnicmp(classname, "actor_enemy_", 12))
+                continue;
+
+            const char *targetname = spawner->targetname
+                ? SL_ConvertToString(spawner->targetname) : "<none>";
+            ++listed;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG authored enemy spawner ent=%d target='%s' class='%s' count=%d flags=0x%08x origin=[%.1f %.1f %.1f].\n",
+                entnum, targetname, classname, spawner->count, spawner->spawnflags,
+                spawner->r.currentOrigin[0], spawner->r.currentOrigin[1], spawner->r.currentOrigin[2]);
+        }
+        Com_Printf(CON_CHANNEL_SERVER, "JSG authored campaign enemy spawners end: listed=%u.\n", listed);
+        return;
+    }
+
+    if (spawnNativeTarget)
+    {
+        gentity_s *turret = nullptr;
+        for (int entnum = 0; entnum < level.num_entities; ++entnum)
+        {
+            gentity_s *candidate = &level.gentities[entnum];
+            if (!candidate->r.inuse || !candidate->pTurretInfo || candidate->team != TEAM_ALLIES
+                || (candidate->pTurretInfo->flags & TURRET_AUTO) == 0 || !candidate->s.weapon)
+                continue;
+            WeaponDef *weapon = BG_GetWeaponDef(candidate->s.weapon);
+            if (weapon && weapon->szInternalName
+                && !I_stricmp(weapon->szInternalName, "m1a1_coaxial_mg"))
+            {
+                turret = candidate;
+                break;
+            }
+        }
+        if (!turret)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG campaign turret test target refused: no allied autonomous M1A1 coaxial turret is active.\n");
+            return;
+        }
+
+        float muzzle[3];
+        if (!G_DObjGetWorldTagPos(turret, scr_const.tag_flash, muzzle))
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG campaign turret test target refused: coaxial turret muzzle tag is unavailable.\n");
+            return;
+        }
+
+        float turretForward[3];
+        float turretRight[3];
+        float turretUp[3];
+        AngleVectors(turret->r.currentAngles, turretForward, turretRight, turretUp);
+        gentity_s *testTarget = G_Spawn();
+        if (!testTarget)
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "JSG campaign turret test target refused: no free entity.\n");
+            return;
+        }
+
+        const uint32_t testClassname = SL_GetString("actor_enemy_arab_AR_ak47", 0);
+        Scr_SetString(&testTarget->classname, testClassname);
+        SL_RemoveRefToString(testClassname);
+        testTarget->spawnflags = 0;
+        float spawnOrigin[3] = {
+            muzzle[0] + turretForward[0] * 600.0f,
+            muzzle[1] + turretForward[1] * 600.0f,
+            turret->r.currentOrigin[2]
+        };
+        G_SetOrigin(testTarget, spawnOrigin);
+        Vec3Copy(turret->r.currentAngles, testTarget->r.currentAngles);
+        G_SetAngle(testTarget, testTarget->r.currentAngles);
+        if (!SP_actor(testTarget, nullptr) || !testTarget->actor || !testTarget->sentient)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG campaign turret test target failed to initialize the native enemy actor.\n");
+            return;
+        }
+
+        Actor_FinishSpawning(testTarget->actor);
+        Actor_UpdateSight(testTarget->actor);
+        Actor_UpdateThreat(testTarget->actor);
+        Actor_InitAnimScript(testTarget->actor);
+        testTarget->maxHealth = 100000000;
+        testTarget->health = 100000000;
+        Sentient_GetEyePosition(testTarget->sentient, spawnOrigin);
+
+        int hitEntity = ENTITYNUM_NONE;
+        SV_SightTrace(&hitEntity, muzzle, vec3_origin, vec3_origin, spawnOrigin,
+            turret->s.number, testTarget->s.number, 8394755);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "JSG campaign native turret test target spawned: entity=%d team=%d hp=%d class='%s' at=[%.1f %.1f %.1f] eye=[%.1f %.1f %.1f] turret=%d baseYaw=%.2f sightHit=%d.\n",
+            testTarget->s.number, testTarget->sentient->eTeam, testTarget->health,
+            testTarget->classname ? SL_ConvertToString(testTarget->classname) : "<unnamed>",
+            testTarget->r.currentOrigin[0], testTarget->r.currentOrigin[1], testTarget->r.currentOrigin[2],
+            spawnOrigin[0], spawnOrigin[1], spawnOrigin[2], turret->s.number,
+            turret->r.currentAngles[1], hitEntity);
+        return;
+    }
+
+    const char *wantedTargetname = Cmd_Argv(2);
+    for (int entnum = 0; entnum < level.num_entities; ++entnum)
+    {
+        gentity_s *spawner = &level.gentities[entnum];
+        if (!spawner->r.inuse || spawner->s.eType != ET_T4_ACTOR_SPAWNER
+            || !spawner->classname || !spawner->targetname)
+            continue;
+
+        const char *classname = SL_ConvertToString(spawner->classname);
+        if (I_strnicmp(classname, "actor_enemy_", 12)
+            || I_stricmp(SL_ConvertToString(spawner->targetname), wantedTargetname))
+            continue;
+        if (spawner->count <= 0)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG campaign actor spawn refused: authored enemy spawner '%s' has count=%d.\n",
+                wantedTargetname, spawner->count);
+            return;
+        }
+
+        gentity_s *actor = SpawnActor(spawner, 0, FORCE_SPAWN, 1);
+        if (!actor || !actor->actor || !actor->sentient)
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "JSG campaign actor spawn failed: authored enemy spawner '%s'.\n", wantedTargetname);
+            return;
+        }
+        Com_Printf(CON_CHANNEL_SERVER,
+            "JSG campaign actor test target spawned: entity=%u class='%s' team=%d hp=%d origin=[%.1f %.1f %.1f] from spawner='%s'.\n",
+            actor->s.number,
+            actor->classname ? SL_ConvertToString(actor->classname) : "<unnamed>",
+            actor->sentient->eTeam, actor->health,
+            actor->r.currentOrigin[0], actor->r.currentOrigin[1], actor->r.currentOrigin[2],
+            wantedTargetname);
+        return;
+    }
+
+    Com_Printf(CON_CHANNEL_SERVER,
+        "JSG campaign actor spawn failed: no authored enemy spawner named '%s'.\n", wantedTargetname);
 }
 
 // Test setup only: put the live client near the nearest living opposing human
@@ -750,8 +1599,115 @@ static void __cdecl G_TestPlayerNearNearestEnemyActor_f()
 
 #endif
 
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+#include "jsg_local_actor.h"
+bool g_jsgLocalActorConnecting=false;
+bool g_jsgLocalActorSlots[MAX_CLIENTS]{};
+static cmd_function_s s_jsgControllerCommand{};
+static cmd_function_s s_jsgCharacterCommand{};
+static cmd_function_s s_jsgActorAddCommand{},s_jsgActorMoveCommand{},s_jsgActorRemoveCommand{};
+static void __cdecl G_JsgActorAdd_f()
+{
+    if(!Dvar_GetInt("developer") || !UnifiedRuntime_IsLocalDevelopmentSession() || Cmd_Argc()!=1 ||
+       level.maxclients!=2 || !svs.clients || svs.clients[0].header.state!=CS_ACTIVE ||
+       svs.clients[1].header.state!=CS_FREE || !g_entities[0].client) return;
+    const auto &host=g_entities[0].client->ps;
+    float forward[3],right[3];
+    AngleVectors(host.viewangles,forward,right,nullptr);
+    const float mins[3]={-15,-15,0},maxs[3]={15,15,70};
+    float origin[3]{},angles[3]={0,host.viewangles[1]+180,0};
+    bool found=false;
+    for(int attempt=0;attempt<4 && !found;++attempt)
+    {
+        const float f=attempt==0?110.f:attempt==1?0.f:attempt==2?0.f:-110.f;
+        const float r=attempt==1?110.f:attempt==2?-110.f:0.f;
+        float start[3]={host.origin[0]+forward[0]*f+right[0]*r,
+                        host.origin[1]+forward[1]*f+right[1]*r,host.origin[2]+32};
+        float end[3]={start[0],start[1],host.origin[2]-128};
+        trace_t trace{};
+        G_TraceCapsule(&trace,start,mins,maxs,end,1,MASK_PLAYERSOLID);
+        if(trace.startsolid || trace.allsolid || trace.fraction>=1 || trace.normal[2]<0.7f) continue;
+        for(int i=0;i<3;++i) origin[i]=start[i]+trace.fraction*(end[i]-start[i]);
+        origin[2]+=0.125f; found=true;
+    }
+    if(!found) { Com_PrintWarning(CON_CHANNEL_SERVER,"No clear local test actor spawn.\n"); return; }
+    g_jsgLocalActorConnecting=true;
+    gentity_s *ent=SV_AddTestClient();
+    g_jsgLocalActorConnecting=false;
+    if(!ent || !ent->client) { Com_PrintWarning(CON_CHANNEL_SERVER,"Local test client creation failed.\n"); return; }
+    auto &client=*ent->client;
+    client.sess.connected=CON_CONNECTED;
+    client.sess.sessionState=SESS_STATE_PLAYING;
+    client.sess.cs.team=TEAM_ALLIES;
+    client.sess.maxHealth=host.stats[STAT_MAX_HEALTH]>0?host.stats[STAT_MAX_HEALTH]:100;
+    ClientSpawn(ent,origin,angles);
+    ent->maxHealth=ent->health=client.sess.maxHealth;
+    client.ps.stats[STAT_MAX_HEALTH]=client.ps.stats[STAT_HEALTH]=client.sess.maxHealth;
+    ent->r.svFlags &= ~1u;
+    ent->takedamage=1;
+    ent->handler=ENT_HANDLER_CLIENT;
+    client.ps.jsgController=JSG_CONTROLLER_T5;
+    client.ps.jsgCharacter=JSG_CHARACTER_T5;
+    SV_LinkEntity(ent);
+    BG_PlayerStateToEntityState(&client.ps,&ent->s,1,1u);
+    SV_BotSetUsercmdMovement(ent->s.number,0,0);
+    Com_Printf(CON_CHANNEL_SERVER,"JSG local test actor %d spawned with T5 controller and character.\n",ent->s.number);
+}
+static void __cdecl G_JsgActorMove_f()
+{
+    if(!Dvar_GetInt("developer") || !UnifiedRuntime_IsLocalDevelopmentSession() || (Cmd_Argc()!=3 && Cmd_Argc()!=4) ||
+       !svs.clients || level.maxclients!=2 || !svs.clients[1].bIsTestClient) return;
+    SV_BotSetUsercmdMovement(1,atoi(Cmd_Argv(1)),atoi(Cmd_Argv(2)));
+    SV_BotSetUsercmdButton(1,BUTTON_CROUCH,Cmd_Argc()==4 && atoi(Cmd_Argv(3))!=0);
+}
+static void __cdecl G_JsgActorRemove_f()
+{
+    if(!Dvar_GetInt("developer") || !UnifiedRuntime_IsLocalDevelopmentSession() ||
+       !svs.clients || level.maxclients!=2 || !svs.clients[1].bIsTestClient) return;
+    SV_DropClient(&svs.clients[1],"EXE_DISCONNECTED",false);
+}
+static void __cdecl G_JsgCharacter_f()
+{
+    if(!Dvar_GetInt("developer") || !UnifiedRuntime_IsLocalDevelopmentSession() || Cmd_Argc()!=3) return;
+    const int client=atoi(Cmd_Argv(1));
+    if(client<0 || client>=level.maxclients || !g_entities[client].r.inuse || !g_entities[client].client) return;
+    const char *name=Cmd_Argv(2);
+    if(strcmp(name,"iw3") && strcmp(name,"t5")) return;
+    g_entities[client].client->ps.jsgCharacter=strcmp(name,"t5")==0?JSG_CHARACTER_T5:JSG_CHARACTER_IW3;
+    Com_Printf(CON_CHANNEL_SERVER,"JSG client %d character=%s.\n",client,name);
+}
+static void __cdecl G_JsgController_f()
+{
+    if(!Dvar_GetInt("developer") || !UnifiedRuntime_IsLocalDevelopmentSession()) return;
+    if(Cmd_Argc()!=3)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,"Usage: jsg_controller <client> <iw3|t5>\n");
+        return;
+    }
+    const int client=atoi(Cmd_Argv(1));
+    if(client<0 || client>=level.maxclients || !g_entities[client].r.inuse || !g_entities[client].client) return;
+    const char *name=Cmd_Argv(2);
+    if(strcmp(name,"iw3") && strcmp(name,"t5")) return;
+    auto &ps=g_entities[client].client->ps;
+    ps.jsgController=strcmp(name,"t5")==0?JSG_CONTROLLER_T5:JSG_CONTROLLER_IW3;
+    Com_Printf(CON_CHANNEL_SERVER,"JSG client %d controller=%s at commandTime=%d.\n",client,name,ps.commandTime);
+}
+#endif
+
 void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, int32_t savepersist)
 {
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+    static bool registered=false;
+    if(!registered)
+    {
+        Cmd_AddCommandInternal("jsg_controller",G_JsgController_f,&s_jsgControllerCommand);
+        Cmd_AddCommandInternal("jsg_character",G_JsgCharacter_f,&s_jsgCharacterCommand);
+        Cmd_AddCommandInternal("jsg_actor_add",G_JsgActorAdd_f,&s_jsgActorAddCommand);
+        Cmd_AddCommandInternal("jsg_actor_move",G_JsgActorMove_f,&s_jsgActorMoveCommand);
+        Cmd_AddCommandInternal("jsg_actor_remove",G_JsgActorRemove_f,&s_jsgActorRemoveCommand);
+        registered=true;
+    }
+#endif
     com_parse_mark_t *v4; // edx
     char serverinfo[1028]; // [esp+4h] [ebp-810h] BYREF
     int32_t file; // [esp+408h] [ebp-40Ch]
@@ -760,14 +1716,34 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
 
     if (!Sys_IsMainThread())
         MyAssertHandler(".\\game_mp\\g_main_mp.cpp", 992, 0, "%s", "Sys_IsMainThread()");
+    // Bot Warfare test clients can survive a multiplayer game initialization in
+    // svs.clients without being restored to the new level.players list. The fill
+    // controller then mistakes them for missing bots and adds duplicates. Retire
+    // them while the old game level is still live; the server timeout path releases
+    // their zombie slots for the fresh roster. Campaign companions use a separate
+    // lifecycle and must remain connected across campaign map initialization.
+    if (!DB_IsIW3CampaignSession())
+    {
+        const int maxClients = sv_maxclients ? sv_maxclients->current.integer : 0;
+        for (int clientNum = 0; clientNum < maxClients; ++clientNum)
+        {
+            client_t *client = &svs.clients[clientNum];
+            if (client->bIsTestClient && client->header.state >= CS_CONNECTED)
+                SV_DropClient(client, "EXE_DISCONNECTED", false);
+        }
+    }
     Com_Printf(CON_CHANNEL_SERVER, "------- Game Initialization -------\n");
     Com_Printf(CON_CHANNEL_SERVER, "gamename: %s\n", "KisakCoD4");
     Com_Printf(CON_CHANNEL_SERVER, "gamedate: %s\n", __DATE__);
     Swap_Init();
     EntHandle::Init();
     memset((uint8_t *)&level, 0, sizeof(level));
-    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || (DB_IsT4CoopSession() && DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)))
+    {
         level.campaignLoading = IW3_CAMPAIGN_LOADING_LEVEL;
+        level.campaignLoadingStartFrame = level.framenum;
+    }
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     s_t4DebugViewRestoreValid = false;
 #endif
@@ -776,12 +1752,21 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     Cmd_UnregisterAllNotifications();
     G_InitSentients();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
+    CampaignSpawnResetGroups();
     if (G_SessionUsesActorRuntime())
     {
         if (!s_t4ActorDumpCommandRegistered)
         {
             Cmd_AddCommandInternal("jsg_actor_dump", G_DumpT4Actors_f, &s_t4ActorDumpCommand);
             s_t4ActorDumpCommandRegistered = true;
+        }
+        if (!s_iw3CampaignActorSpawnerTestCommandRegistered)
+        {
+            static cmd_function_s spawnReportCommand;
+            Cmd_AddCommandInternal("ai_spawnreport", CampaignSpawnReport_f, &spawnReportCommand);
+            Cmd_AddCommandInternal("jsg_campaign_actor_spawner_test", G_CampaignActorSpawnerTest_f,
+                &s_iw3CampaignActorSpawnerTestCommand);
+            s_iw3CampaignActorSpawnerTestCommandRegistered = true;
         }
         if (!s_iw3CampaignMeleeTestCommandRegistered)
         {
@@ -794,6 +1779,12 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
             Cmd_AddCommandInternal("jsg_vehicle_dump", G_DumpIW3CampaignVehicles_f, &s_iw3CampaignVehicleDumpCommand);
             s_iw3CampaignVehicleDumpCommandRegistered = true;
         }
+        if (!s_iw3CampaignVehicleFireTestCommandRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_campaign_vehicle_fire_test", G_TestIW3CampaignVehicleFire_f,
+                &s_iw3CampaignVehicleFireTestCommand);
+            s_iw3CampaignVehicleFireTestCommandRegistered = true;
+        }
         if (!s_t4DebugViewActorCommandRegistered)
         {
             Cmd_AddCommandInternal("jsg_debug_view_actor", G_DebugViewT4Actor_f, &s_t4DebugViewActorCommand);
@@ -804,10 +1795,47 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
             Cmd_AddCommandInternal("jsg_debug_restore_view", G_DebugRestorePlayerView_f, &s_t4DebugRestoreViewCommand);
             s_t4DebugRestoreViewCommandRegistered = true;
         }
+        if (!s_capacityTestRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_actor_capacity_test", G_TestActorCapacity_f, &s_capacityTestCommand);
+            s_capacityTestRegistered = true;
+        }
+        if (!s_capacityLiveRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_actor_capacity_live", G_TestActorCapacityLive_f, &s_capacityLiveCommand);
+            s_capacityLiveRegistered = true;
+        }
+        memset(s_capacityLiveActors, 0, sizeof(s_capacityLiveActors));
         G_InitActors();
         Actor_InitThreatBiasGroups();
     }
+    if (!s_campaignTeleportCommandRegistered
+        && (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || DB_IsIW4CampaignSession()
+            || DB_IsT4CampaignSession()
+#ifdef KISAK_UNIFIED_RUNTIME
+            || (DB_IsT4WorldSession() && UnifiedRuntime_IsLocalDevelopmentSession())
 #endif
+            ))
+    {
+        Cmd_AddCommandInternal("jsg_campaign_teleport", G_CampaignDebugTeleport_f, &s_campaignTeleportCommand);
+        s_campaignTeleportCommandRegistered = true;
+    }
+#endif
+    if (!s_campaignBotSnapshotCommandRegistered && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Cmd_AddCommandInternal("jsg_campaign_bot_snapshot", G_CampaignBotSnapshot_f, &s_campaignBotSnapshotCommand);
+        s_campaignBotSnapshotCommandRegistered = true;
+    }
+    if (!s_campaignBotModeCommandRegistered && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Cmd_AddCommandInternal("jsg_campaign_bot_mode", G_CampaignBotMode_f, &s_campaignBotModeCommand);
+        s_campaignBotModeCommandRegistered = true;
+    }
+    if (!s_campaignInvincibleCommandRegistered && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        Cmd_AddCommandInternal("jsg_campaign_invincible", G_CampaignInvincible_f, &s_campaignInvincibleCommand);
+        s_campaignInvincibleCommandRegistered = true;
+    }
     SentientHandle::Init();
     if (DB_IsT4CoopSession())
     {
@@ -818,7 +1846,8 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     level.startTime = levelTime;
     level.currentEntityThink = -1;
     level.scriptPrintChannel = 24;
-    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    const bool iw4Campaign = DB_IsIW4CampaignSession();
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || iw4Campaign)
     {
         // Campaign maps do not run the MP gametype's setmapcenter script.
         // The client clears its network origin center on every gamestate, so
@@ -838,19 +1867,19 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     if (!Dvar_GetBool("sv_cheats") && !restart)
         Dvar_SetCheatState();
     G_ProcessIPBans();
-    level_bgs.GetXModel = (XModel * (__cdecl *)(const char *))SV_XModelGet;
-    level_bgs.CreateDObj = (void(__cdecl *)(DObjModel_s *, uint16_t, XAnimTree_s *, int, int, clientInfo_t *))G_CreateDObj;
+    level_bgs.GetXModel = G_BgGetXModel; // KISAK: typed thunk; SV_XModelGet takes char *
+    level_bgs.CreateDObj = G_BgCreateDObj; // KISAK: typed thunk; G_CreateDObj takes no clientInfo_t
     level_bgs.AttachWeapon = 0;
     level_bgs.GetDObj = G_GetDObj;
     level_bgs.SafeDObjFree = G_SafeDObjFree;
     level_bgs.AllocXAnim = (void *(__cdecl *)(int))Hunk_AllocXAnimServer;
     level_bgs.anim_user = 1;
-    if (*(_BYTE *)g_log->current.integer)
+    if (g_log->current.string[0])
     {
         if (g_logSync->current.enabled)
-            FS_FOpenFileByMode((char *)g_log->current.integer, &level.logFile, FS_APPEND_SYNC);
+            FS_FOpenFileByMode(const_cast<char *>(g_log->current.string), &level.logFile, FS_APPEND_SYNC);
         else
-            FS_FOpenFileByMode((char *)g_log->current.integer, &level.logFile, FS_APPEND);
+            FS_FOpenFileByMode(const_cast<char *>(g_log->current.string), &level.logFile, FS_APPEND);
         if (level.logFile)
         {
             SV_GetServerinfo(serverinfo, 1024);
@@ -882,12 +1911,23 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     iassert(bgs == NULL);
     bgs = &level_bgs;
 
+    GScr_ResetPlayerAnimScriptEvents();
     if (!restart)
     {
         memset(&bgs->animScriptData, 0, sizeof(animScriptData_t));
         bgs->animScriptData.soundAlias = G_FindAnimScriptSoundAlias;
         bgs->animScriptData.playSoundAlias = G_AnimScriptSound;
         GScr_LoadScripts();
+        // Script loading can cross subsystem initialization paths that use
+        // the shared animation context. The server owns this load phase, so
+        // restore and diagnose its context before BG_LoadAnim reads bgs.
+        if (bgs != &level_bgs)
+        {
+            Com_PrintWarning(CON_CHANNEL_SERVER,
+                "Server animation context changed during script loading: observed %p, expected %p; restoring server ownership before BG_LoadAnim.\n",
+                bgs, &level_bgs);
+            bgs = &level_bgs;
+        }
         BG_LoadAnim();
         G_LoadAnimTreeInstances();
     }
@@ -941,10 +1981,11 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         Path_Init(restart);
         Path_PreSpawnInitPaths();
 #if defined(KISAK_UNIFIED_RUNTIME)
-        // Script functions are compiled before the T4 path graph is copied.
-        // Bind their handles only after Path_Init has created the live nodes.
-        if (DB_IsT4CoopSession())
-            T4Coop_BindTraversalScriptsToPathNodes();
+        // Campaign traversal scripts are compiled before imported path graphs
+        // are created. Bind their handles only after Path_Init has created the
+        // live T4 or IW4 nodes.
+        if (DB_IsT4CoopSession() || DB_IsIW4CampaignSession())
+            Campaign_BindTraversalScriptsToPathNodes();
 #endif
     }
 #endif
@@ -955,7 +1996,15 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     G_VehiclesInit(restart);
     G_InitTurrets();
     G_InitTargetsMP();
+    if (DB_IsIW4WorldSession())
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: spawning entities from translated MapEnts.\n");
     G_SpawnEntitiesFromString();
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (JSG_T5IsGameplayWorld())
+        Com_Printf(CON_CHANNEL_SERVER,"T5 authored entity initialization returned.\n");
+#endif
+    if (DB_IsIW4WorldSession())
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: MapEnts entity parsing completed.\n");
     G_SetupVehiclePaths();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     if (G_SessionUsesActorRuntime())
@@ -1013,7 +2062,8 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     Scr_InitSystem(1);
     Scr_SetLoading(1);
     Scr_AllocGameVariable();
-    G_LoadStructs();
+    if (!iw4Campaign)
+        G_LoadStructs();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     if (DB_IsIW3CampaignSession())
     {
@@ -1026,8 +2076,12 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: loading CoD4 gametype.\n");
     const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
-    if (!DB_IsT4CoopSession() && !iw3CampaignCoop)
+    if (DB_IsIW4WorldSession() && !iw4Campaign)
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: loading CoD4 Team Deathmatch scripts.\n");
+    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign)
         Scr_LoadGameType();
+    if (DB_IsIW4WorldSession() && !iw4Campaign)
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: CoD4 Team Deathmatch scripts loaded.\n");
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: CoD4 gametype loaded; loading map script.\n");
     if (iw3CampaignCoop)
@@ -1035,10 +2089,16 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         Com_Printf(CON_CHANNEL_SERVER,
             "CoD4 campaign retail map main is deferred until ClientConnect initializes the player before gamestate.\n");
     }
+    else if (iw4Campaign)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 campaign main is deferred until the local player spawns.\n");
+    }
     else
     {
         Scr_LoadLevel();
     }
+    if (DB_IsIW4WorldSession())
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: map script load returned.\n");
     if (iw3CampaignCoop)
         Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign map scripts compiled and awaiting player initialization.\n");
     if (DB_IsT4CoopSession())
@@ -1047,11 +2107,17 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         Com_Printf(CON_CHANNEL_SERVER, "T4 co-op game init: retail map startup returned to G_InitGame.\n");
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: map script load complete; starting CoD4 gametype.\n");
+    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign)
+        GScr_StartupIW3MultiplayerBotWarfare();
+    if (DB_IsIW4WorldSession() && !iw4Campaign)
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: CoD4 gametype startup callback begins.\n");
     // WaW's SP/co-op startup loads CodeCallback_StartGameType but does not
     // invoke it. The map main owns Zombies initialization; only IW3 MP runs
     // the competitive gametype startup callback here.
-    if (!DB_IsT4CoopSession() && !iw3CampaignCoop)
+    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign)
         Scr_StartupGameType();
+    if (DB_IsIW4WorldSession() && !iw4Campaign)
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: CoD4 gametype startup callback returned.\n");
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: CoD4 gametype startup complete.\n");
 
@@ -1103,14 +2169,26 @@ const dvar_s *G_RegisterDvars()
     DvarLimits minp; // [esp+8h] [ebp-14h]
 
     g_cheats = Dvar_RegisterBool("sv_cheats", true, DVAR_NOFLAG, "Enable cheats");
+    Dvar_RegisterBool("jsg_campaign_script_diagnostics", false, DVAR_NOFLAG,
+        "Compile the active campaign script closure with unresolved native placeholders, report resolver misses, then stop before script execution.");
     if (DB_IsIW3CampaignSession())
     {
+        Dvar_RegisterInt("jsg_campaign_enemy_count_scale", 1, 1, 4, DVAR_SAVED,
+            "Scale authored hostile campaign reinforcement allowances for the next map load.");
+        Dvar_RegisterInt("jsg_campaign_enemy_concurrency_scale", 1, 1, 4, DVAR_SAVED,
+            "Scale simultaneous hostile campaign descendants for the next map load.");
         Dvar_RegisterBool("hud_gasMaskOverlay", 0, DVAR_SAVED,
             "Signals the original FacemaskOverlay HUD menu to draw, controlled by campaign script.");
+        Dvar_RegisterBool("iw3_campaignScriptTrace", false, DVAR_NOFLAG,
+            "Trace campaign script parsing and compilation");
         Dvar_RegisterBool("iw3_campaignIntroDiagnostics", false, DVAR_NOFLAG,
             "Trace original IW3 campaign player loadout, weapon animation, and player-link initialization.");
         Dvar_RegisterBool("iw3_campaignDialogueDiagnostics", false, DVAR_NOFLAG,
             "Trace CoD4 campaign dialogue alias delivery, playback, completion, and subtitles.");
+        Dvar_RegisterBool("iw3_campaignRideTrace", false, DVAR_NOFLAG,
+            "Write a buffered trace of the authored Cargoship opening ride.");
+        Dvar_RegisterBool("iw3_cargoshipFireTrace", false, DVAR_NOFLAG,
+            "Trace Cargoship actor fire receipt and weapon effect dispatch.");
         Dvar_RegisterBool("iw3_campaignMotionDiagnostics", false, DVAR_NOFLAG,
             "Sample Cargo client interpolation, player-camera attachment, and crew transform timing.");
         Dvar_RegisterBool("iw3_campaignPlayerCollisionDiagnostics", false, DVAR_NOFLAG,
@@ -1123,6 +2201,58 @@ const dvar_s *G_RegisterDvars()
             "Dump live actor entities after campaign actor initialization and before retail map startup.");
         Dvar_RegisterBool("iw3_campaignNameTagDiagnostics", false, DVAR_NOFLAG,
             "Trace authored CoD4 friendly actor names as they enter the campaign client configstrings.");
+        Dvar_RegisterBool("iw3_campaign_fng_quick_training", false, DVAR_NOFLAG,
+            "Development-only Killhouse training shortcut; preserves physical weapon pickups and melee.");
+    }
+    if (DB_IsIW4CampaignSession())
+    {
+        // Team Player's campaign player lifecycle reads the SP health limit
+        // during connect and again during ClientBegin. Match the original
+        // CoD4 SP contract before either callback runs.
+        const dvar_t *maxHealth = Dvar_RegisterInt("g_player_maxhealth", 100, 10, 2000, 0x62u,
+            "Player's maximum health");
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 campaign player health setting: %d.\n",
+            maxHealth->current.integer);
+        Dvar_RegisterBool("iw4_campaignPlayerDiagnostics", true, DVAR_NOFLAG,
+            "Capture bounded Team Player player, collision, and rendered-camera state during campaign startup.");
+        // MW2 campaign scripts set this before starting their vehicle work.
+        // The unified runtime currently uses the shared script_vehicle solver,
+        // so that solver consumes the value as a trace-mask selector. The
+        // separate retail PhysVeh body simulation remains outside this path.
+        Dvar_RegisterBool("physVeh_collideWithClipOnly", false, DVAR_SAVED,
+            "Limit unified campaign script_vehicle movement traces to vehicle clip when true.");
+        Dvar_RegisterBool("iw4_campaignVehicleMotionDiagnostics", false, DVAR_NOFLAG,
+            "Log IW4 campaign vehicle spawn, grounding, collision, and last valid position state.");
+        Dvar_RegisterBool("sv_saveOnStartMap", false, DVAR_SAVED | DVAR_SERVERINFO,
+            "Save at the start of a level");
+        // MW2's _art script sets this saved renderer control during campaign
+        // startup. CoD4 SP registers the same saved/cheat/userinfo dvar; keep
+        // it available in the IW4 provider before scripts execute.
+        Dvar_RegisterBool("scr_dof_enable", true,
+            DVAR_SAVED | DVAR_CHEAT | DVAR_USERINFO, "enable dof");
+        Dvar_RegisterString("ui_campaign", (char *)"american", DVAR_SAVED,
+            "The current campaign");
+        // The IW4 _gameskill scripts write these saved campaign tuning
+        // values. Their defaults and ranges match the original SP contracts.
+        Dvar_RegisterFloat("ai_accuracyDistScale", 1.0f, FLT_MIN, FLT_MAX, 0x1082u,
+            "Distance scale for AI accuracy calculations. Higher = less accurate");
+        Dvar_RegisterFloat("player_damageMultiplier", 1.0f, 0.0f, 1000.0f, 0x1082u,
+            "Player damage is scaled by this amount; used by script for setting difficulty level");
+        Dvar_RegisterFloat("player_radiusDamageMultiplier", 1.0f, 0.0f, 1000.0f, 0x1082u,
+            "Radius damage to the player is scaled by this amount; used by script for setting difficulty level");
+        Dvar_RegisterFloat("player_meleeDamageMultiplier", 1.0f, 0.0f, 1000.0f, 0x1082u,
+            "Melee damage to the player is scaled by this amount; used by script for setting difficulty level");
+        Dvar_RegisterBool("ufoHitsTriggers", false, DVAR_SAVED,
+            "Whether ufo/noclip movement interacts with triggers");
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+        // IW4 campaign scripts use the same unified actor runtime for authored
+        // actor spawners. Register its shared controls before the first script
+        // can call SpawnActor; the T4 actor path checks zombiemode for its
+        // collision and path behavior, which is disabled for MW2 campaign.
+        Dvar_RegisterBool("zombiemode", false, DVAR_SAVED,
+            "Whether the shared actor runtime applies WaW Zombies behavior");
+        T4Actor_RegisterDvars();
+#endif
     }
     if (DB_IsT4CoopSession() || DB_IsIW3CampaignSession())
         Dvar_RegisterBool("g_debugScriptModelSpawn", 0, DVAR_CHEAT,
@@ -1161,6 +2291,9 @@ const dvar_s *G_RegisterDvars()
     Dvar_RegisterString("gamedate", __DATE__, DVAR_ROM, "The date compiled");
     Dvar_RegisterString("sv_mapname", (char *)"", DVAR_SERVERINFO | DVAR_ROM, "The current map name");
     g_gametype = Dvar_RegisterString("g_gametype", "war", DVAR_SERVERINFO | DVAR_LATCH, "The current campaign");
+    if (DB_IsT4CoopSession() || DB_IsIW3CampaignSession())
+        Dvar_RegisterInt("ui_nextMission", 0, 0, 3, DVAR_SAVED, "Next mission");
+
     if (DB_IsT4CoopSession())
     {
         // WaW's retail _gameskill script writes these saved difficulty values
@@ -1205,6 +2338,7 @@ const dvar_s *G_RegisterDvars()
         // settings directly. Keep them out of ordinary IW3 multiplayer.
         const dvar_t *maxHealth = Dvar_RegisterInt("g_player_maxhealth", 100, 10, 2000, 0x62u,
             "Player's maximum health");
+        Dvar_RegisterInt("iw3_actorShotTrace", 0, 0, 256, DVAR_NOFLAG, "Trace a bounded number of native campaign shot decisions");
         Com_Printf(CON_CHANNEL_SERVER, "CoD4 campaign player health setting: %d.\n", maxHealth->current.integer);
         Dvar_RegisterBool("ai_friendlySuppression", true, 0x1082u,
             "Whether AI fire will suppress teammates or not.");
@@ -1232,6 +2366,16 @@ const dvar_s *G_RegisterDvars()
             "Melee damage to the player is scaled by this amount; used by script for setting difficulty level");
         Dvar_RegisterInt("player_deathInvulnerableTime", 1000, 0, 0x7FFFFFFF, 0x1082u,
             "The time that the player is invulnerable before dying");
+        Dvar_RegisterBool("player_deathInvulnerableToMelee", false, 0x82u,
+            "The campaign player is invulnerable to melee attacks during death invulnerability");
+        Dvar_RegisterBool("player_deathInvulnerableToProjectile", true, 0x82u,
+            "The campaign player is invulnerable to projectile attacks during death invulnerability");
+        Dvar_RegisterFloat("iw3_campaign_coop_revive_distance", 96.0f, 48.0f, 256.0f, DVAR_NOFLAG,
+            "Maximum campaign co-op distance in units for a held-use revival");
+        Dvar_RegisterFloat("iw3_campaign_coop_revive_time", 4.0f, 1.0f, 10.0f, DVAR_NOFLAG,
+            "Continuous use duration in seconds required for a campaign co-op revival");
+        Dvar_RegisterFloat("iw3_campaign_coop_revive_health", 0.5f, 0.1f, 1.0f, DVAR_NOFLAG,
+            "Fraction of normal maximum health restored by a campaign co-op revival");
         Dvar_RegisterFloat("player_maxGrenadeCatchHeight", 80.0f, 0.0f, 200.0f, 0x1082u,
             "Maximum height difference at which the player can catch a grenade");
         Dvar_RegisterBool("zombiemode", false, DVAR_SAVED,
@@ -1582,6 +2726,34 @@ const dvar_s *G_RegisterDvars()
     G_RegisterMissileDvars();
     G_RegisterMissileDebugDvars();
     BG_RegisterDvars();
+    // The SP Javelin script saves its HUD target layout before the client
+    // game registers its display-side copies. Keep the server registrations
+    // so SetSavedDvar can apply the retail layout during campaign startup.
+    // Coup also saves the SP entity equalization switch; the MP actor frame
+    // does not run SP's entity-EQ worker, so retain the saved setting and its
+    // value across the campaign scripts without registering SP-only runtime
+    // consumers.
+    Dvar_RegisterBool("g_entEqEnable", 1, DVAR_SAVED, 0);
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    // Retail T4 campaign FX scripts save these renderer settings during
+    // startup. Keep their authored state changes valid in the unified host.
+    Dvar_RegisterBool("r_motionblur_enable", true, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("r_motionblur_positionFactor", 0.17f, 0.0f, 1.0f, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("r_motionblur_directionFactor", 0.17f, 0.0f, 1.0f, DVAR_SAVED, 0);
+#endif
+    Dvar_RegisterFloat("vehHudTargetSize", 30.0, 0.0099999998, 10000.0, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("vehHudTargetScreenEdgeClampBufferLeft", 0.0, -10000.0, 10000.0, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("vehHudTargetScreenEdgeClampBufferRight", 0.0, -10000.0, 10000.0, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("vehHudTargetScreenEdgeClampBufferTop", 0.0, -10000.0, 10000.0, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("vehHudTargetScreenEdgeClampBufferBottom", 0.0, -10000.0, 10000.0, DVAR_SAVED, 0);
+    // CoD4 campaign scripts execute on the server before the active CGame/UI
+    // clients register their copies. Register the script-owned saved dvars
+    // here with the same client types, defaults, and ranges so SetSavedDvar
+    // can apply the authentic Sniper Escape presentation and turret layout.
+    Dvar_RegisterBool("ui_hideMap", false, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("turretScopeZoom", 20.0f, 0.0099999998f, 180.0f, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("turretScopeZoomMin", 5.0f, 0.0099999998f, 180.0f, DVAR_SAVED, 0);
+    Dvar_RegisterFloat("turretScopeZoomMax", 20.0f, 0.0099999998f, 180.0f, DVAR_SAVED, 0);
     g_fogColorReadOnly = Dvar_RegisterColor(
         "g_fogColorReadOnly",
         1.0f,
@@ -1590,6 +2762,13 @@ const dvar_s *G_RegisterDvars()
         1.0f,
         DVAR_ROM | DVAR_CHEAT | DVAR_TEMP | DVAR_SAVED,
         "Fog color that was set in the most recent call to \"setexpfog\"");
+    g_fogMaxOpacityReadOnly = Dvar_RegisterFloat(
+        "g_fogMaxOpacityReadOnly",
+        1.0f,
+        0.0f,
+        1.0f,
+        DVAR_ROM | DVAR_CHEAT | DVAR_TEMP | DVAR_SAVED,
+        "Fog max opacity that was set in the most recent call to \"setexpfog\"");
     mino.value.max = FLT_MAX;
     mino.value.min = 0.0f;
     g_fogStartDistReadOnly = Dvar_RegisterFloat(
@@ -1685,6 +2864,17 @@ void G_PrintAllFastFileErrors()
             DB_GetMapSessionDescriptor().gameplayAssetZone.c_str());
         return;
     }
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (T5GameplaySession::Active())
+    {
+        T5GameplaySession::Descriptor profile;
+        std::string error;
+        if (!T5GameplaySession::Describe(sv_mapname->current.string,profile,error) || !profile.gameplayZone)
+            Com_Error(ERR_DROP,"T5 gameplay support zone is unavailable");
+        G_PrintFastFileErrors(profile.gameplayZone);
+        return;
+    }
+#endif
     if (DB_IsT4WorldWithIW3Gameplay())
     {
         const std::string &gameplayZone = DB_GetMapSessionDescriptor().gameplayAssetZone;
@@ -2034,7 +3224,8 @@ void __cdecl G_RunThink(gentity_s *ent)
     int32_t thinktime; // [esp+4h] [ebp-4h]
 
     if (ent->scripted && !ent->actor
-        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && (DB_IsT4CoopSession() || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            || DB_IsIW4CampaignSession())
         && ent->s.eType != ET_SCRIPTMOVER
         && ent->s.eType != ET_PLANE
         && ent->s.eType != ET_PRIMARY_LIGHT)
@@ -2094,6 +3285,7 @@ void __cdecl CheckTeamStatus()
 
 void __cdecl G_RunFrame(int32_t levelTime)
 {
+    T5GameplayProfileScope<0> t5ProfileScope;
     trigger_info_t *v1; // ecx
     float dtime; // [esp+4h] [ebp-530h]
     gentity_s *other; // [esp+110h] [ebp-424h]
@@ -2111,6 +3303,51 @@ void __cdecl G_RunFrame(int32_t levelTime)
     level.previousTime = level.time;
     level.time = levelTime;
     level.frametime = levelTime - level.previousTime;
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // Opt-in local validation uses the ordinary entity allocator and linker.
+    // The probe has no model, contents, script or network authority.
+    static const bool snapshotProbe=std::getenv("JSG_T5_SNAPSHOT_TEST")!=nullptr;
+    if(snapshotProbe && SV_T5LocalVisibilityActive() && JSG_T5IsGameplayWorld())
+    {
+        using namespace T5SnapshotProbe;
+        static const void *world=nullptr;
+        static int next=0,lastTime=-1;
+        const void *current=JSG_T5GameplayWorldIdentity();
+        if(current!=world || levelTime<lastTime)
+        {
+            world=current; entity=removed=stage=-1; next=0;
+        }
+        lastTime=levelTime;
+        if(g_entities[0].r.inuse && g_entities[0].client &&
+           g_entities[0].client->sess.connected==CON_CONNECTED && levelTime>=next && stage<5)
+        {
+            if(stage<0)
+            {
+                auto *e=G_Spawn();
+                G_SetOrigin(e,g_entities[0].client->ps.origin);
+                e->s.eType=ET_GENERAL;
+                SV_LinkEntity(e);
+                entity=e->s.number; stage=0;
+            }
+            else if(stage<4)
+            {
+                ++stage;
+                auto &e=g_entities[entity];
+                e.r.svFlags=stage==1 || stage>=3?1:0;
+                e.r.clientMask[0]=stage>=2?1:0;
+                if(stage==3) e.r.broadcastTime=levelTime+500;
+            }
+            else
+            {
+                removed=entity; G_FreeEntity(&g_entities[entity]); entity=-1; stage=5;
+            }
+            ++serial; next=levelTime+1000;
+            Com_Printf(CON_CHANNEL_SERVER,"T5 snapshot probe stage=%d entity=%d removed=%d.\n",stage,entity,removed);
+        }
+    }
+#endif
+    if (DB_IsIW3CampaignSession())
+        G_ProcessIW3CampaignPendingParticipantSpawns();
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     if (DB_IsT4CoopSession())
         G_UpdateActorCorpses();
@@ -2118,12 +3355,15 @@ void __cdecl G_RunFrame(int32_t levelTime)
     if (DB_IsT4CoopSession()) T4Coop_CheckMissionFailure();
     if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
         GScr_CheckIW3CampaignMissionFailure();
+    if (DB_IsIW4CampaignSession())
+        GScr_CheckIW4CampaignMissionFailure();
     level_bgs.time = levelTime;
     level_bgs.latestSnapshotTime = levelTime;
     level_bgs.frametime = levelTime - level.previousTime;
     iassert(bgs == 0);
     bgs = &level_bgs;
     iassert(level.frametime >= 0);
+    GScr_RunPlayerAnimScriptEvents();
     ent = g_entities;
     i = 0;
     while (i < level.maxclients)
@@ -2250,6 +3490,7 @@ void __cdecl G_RunFrame(int32_t levelTime)
         level.currentEntityThink = -1;
     }
     G_T4Barrels_RunFrame();
+    G_T4Flame_RunFrame();
     {
         PROF_SCOPED("G_UpdateObjectiveToClients");
         G_UpdateObjectiveToClients();
@@ -2366,24 +3607,21 @@ bool __cdecl DoPerFrameNotify(
     return isCurrently;
 }
 
-const dvar_s *ShowEntityInfo()
+void ShowEntityInfo()
 {
 #ifndef DEDICATED
-    const dvar_s *result; // eax
     const char *EntityTypeName; // eax
     float origin[3]; // [esp+14h] [ebp-18h] BYREF
     const char *text; // [esp+20h] [ebp-Ch]
     gentity_s *ent; // [esp+24h] [ebp-8h]
     int32_t i; // [esp+28h] [ebp-4h]
 
-    result = g_entinfo;
     if (g_entinfo->current.integer)
     {
         ent = g_entities;
         i = 0;
         while (1)
         {
-            result = (const dvar_s *)i;
             if (i >= level.num_entities)
                 break;
             if (ent->s.eType < ET_EVENTS && ent->r.inuse && ent->r.linked)
@@ -2409,9 +3647,8 @@ const dvar_s *ShowEntityInfo()
             ++ent;
         }
     }
-    return result;
 #else
-    return NULL;
+    return;
 #endif
 }
 
@@ -2498,6 +3735,18 @@ void __cdecl G_RunFrameForEntity(gentity_s *ent)
             case ET_PLAYER_CORPSE:
                 G_RunCorpse(ent);
                 return;
+            case ET_T4_ACTOR_CORPSE:
+                // Campaign corpses hold the actor's final position, or
+                // retain its ragdoll trajectory for client simulation.
+                // G_RunItem would apply gravity to a clone with no ground entity.
+                if (DB_IsIW3CampaignSession() || DB_IsT4CoopSession())
+                {
+                    if (ent->tagInfo)
+                        G_GeneralLink(ent);
+                    G_RunThink(ent);
+                    return;
+                }
+                break;
             }
             if (ent->physicsObject)
                 goto LABEL_33;
@@ -2531,6 +3780,9 @@ void __cdecl G_TraceCapsule(
     int32_t passEntityNum,
     int32_t contentmask)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (JsgWorldTrace::Try(results,start,mins,maxs,end,passEntityNum,contentmask)) return;
+#endif
     IgnoreEntParams ignoreEntParams; // [esp+0h] [ebp-Ch] BYREF
 
     SV_SetupIgnoreEntParams(&ignoreEntParams, passEntityNum);
@@ -2635,4 +3887,17 @@ bool __cdecl OnSameTeam(struct gentity_s *ent1, struct gentity_s *ent2)
     if (ent1->client->sess.cs.team != TEAM_FREE)
         return ent1->client->sess.cs.team == ent2->client->sess.cs.team;
     return 0;
+}
+
+// KISAK: the bgame callbacks, with the exact signatures bgs_t declares, so
+// the calls through level_bgs match the callee's type.
+XModel *__cdecl G_BgGetXModel(const char *name)
+{
+    return SV_XModelGet(const_cast<char *>(name));
+}
+
+void __cdecl G_BgCreateDObj(DObjModel_s *dobjModels, uint16_t numModels, XAnimTree_s *tree, int32_t handle,
+    int32_t localClientNum, clientInfo_t *)
+{
+    G_CreateDObj(dobjModels, numModels, tree, static_cast<uint32_t>(handle), localClientNum);
 }

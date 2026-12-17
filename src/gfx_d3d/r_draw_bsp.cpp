@@ -9,6 +9,99 @@
 #include "rb_tess.h"
 #include "r_pretess.h"
 
+#ifdef KISAK_MP
+static uint64_t R_SplitBspTraceHash(const void *data, size_t size)
+{
+    const uint8_t *bytes = static_cast<const uint8_t *>(data);
+    uint64_t hash = 1469598103934665603ull;
+    for (size_t index = 0; index < size; ++index)
+    {
+        hash ^= bytes[index];
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+static void R_TraceSplitBspSurface(
+    const char *stage,
+    uint32_t surfaceIndex,
+    uint32_t baseIndex,
+    uint32_t triangleCount,
+    const GfxSurface *surface,
+    GfxCmdBufContext context)
+{
+    static uint32_t traceCount[GFX_MAX_CLIENT_VIEWS] = {};
+    const dvar_s *trace = Dvar_FindVar("iw3_campaign_splitScreenBackendSurfaceTrace");
+    const dvar_s *traceIndex = Dvar_FindVar("iw3_campaign_splitScreenBackendSurfaceTraceIndex");
+    const GfxBackEndData *data = backEndData;
+    const uint32_t viewIndex = data ? data->viewInfoIndex : UINT32_MAX;
+    const int client = data && viewIndex < data->viewInfoCount
+        ? static_cast<int>(data->viewInfo[viewIndex].localClientNum) : -1;
+    if (!trace || trace->type != DVAR_TYPE_BOOL || !trace->current.enabled
+        || !traceIndex || traceIndex->type != DVAR_TYPE_INT
+        || traceIndex->current.integer < 0
+        || surfaceIndex != static_cast<uint32_t>(traceIndex->current.integer)
+        || client < 0 || client >= ARRAY_COUNT(traceCount) || traceCount[client] >= 8
+        || !context.state || !context.state->prim.device)
+        return;
+
+    ++traceCount[client];
+    IDirect3DDevice9 *device = context.state->prim.device;
+    D3DVIEWPORT9 viewport{};
+    RECT scissor{};
+    DWORD scissorEnabled = 0;
+    DWORD depthEnabled = 0;
+    DWORD depthWrite = 0;
+    DWORD depthFunction = 0;
+    DWORD cullMode = 0;
+    DWORD alphaBlend = 0;
+    IDirect3DSurface9 *colorTarget = nullptr;
+    IDirect3DSurface9 *depthTarget = nullptr;
+    const HRESULT viewportHr = device->GetViewport(&viewport);
+    const HRESULT scissorHr = device->GetScissorRect(&scissor);
+    device->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissorEnabled);
+    device->GetRenderState(D3DRS_ZENABLE, &depthEnabled);
+    device->GetRenderState(D3DRS_ZWRITEENABLE, &depthWrite);
+    device->GetRenderState(D3DRS_ZFUNC, &depthFunction);
+    device->GetRenderState(D3DRS_CULLMODE, &cullMode);
+    device->GetRenderState(D3DRS_ALPHABLENDENABLE, &alphaBlend);
+    device->GetRenderTarget(0, &colorTarget);
+    device->GetDepthStencilSurface(&depthTarget);
+    const GfxBackEndData *backend = data;
+    const GfxViewInfo *view = backend && viewIndex < backend->viewInfoCount
+        ? &backend->viewInfo[viewIndex] : nullptr;
+    const uint64_t viewProjectionHash = view
+        ? R_SplitBspTraceHash(&view->viewParms.viewProjectionMatrix, sizeof(view->viewParms.viewProjectionMatrix)) : 0;
+    const uint64_t vertexConstantsHash = R_SplitBspTraceHash(
+        context.state->vertexShaderConstState, sizeof(context.state->vertexShaderConstState));
+    const uint64_t pixelConstantsHash = R_SplitBspTraceHash(
+        context.state->pixelShaderConstState, sizeof(context.state->pixelShaderConstState));
+    const srfTriangles_t &tris = surface->tris;
+    Com_Printf(CON_CHANNEL_GFX,
+        "Split BSP target stage=%s view=%u client=%d frame=%u surface=%u material='%s' tris=%u firstVertex=%d vertexCount=%u baseIndex=%u worldBaseIndex=%d bounds=[%.1f %.1f %.1f]-[%.1f %.1f %.1f] target=%p depth=%p viewportHr=0x%08X viewport=[%u,%u %ux%u] scissorHr=0x%08X scissor=[%ld,%ld-%ld,%ld] scissorOn=%u z=%u/%u/%u cull=%u alpha=%u viewProj=%016llX constants=%016llX/%016llX drawMaterial=%p pass=%p passIndex=%u shaders=%p/%p state=%08X/%08X VB=%p+%u stride=%u IB=%p.\n",
+        stage, viewIndex, client, backend ? backend->frameCount : 0, surfaceIndex,
+        surface->material && surface->material->info.name ? surface->material->info.name : "<unnamed>",
+        triangleCount, tris.firstVertex, tris.vertexCount, baseIndex, tris.baseIndex,
+        surface->bounds[0][0], surface->bounds[0][1], surface->bounds[0][2],
+        surface->bounds[1][0], surface->bounds[1][1], surface->bounds[1][2],
+        colorTarget, depthTarget, static_cast<unsigned int>(viewportHr),
+        viewport.X, viewport.Y, viewport.Width, viewport.Height,
+        static_cast<unsigned int>(scissorHr), scissor.left, scissor.top, scissor.right, scissor.bottom,
+        scissorEnabled, depthEnabled, depthWrite, depthFunction, cullMode, alphaBlend,
+        static_cast<unsigned long long>(viewProjectionHash),
+        static_cast<unsigned long long>(vertexConstantsHash),
+        static_cast<unsigned long long>(pixelConstantsHash), context.state->material,
+        context.state->pass, context.state->passIndex, context.state->vertexShader,
+        context.state->pixelShader, context.state->activeStateBits[0], context.state->activeStateBits[1],
+        context.state->prim.streams[0].vb, context.state->prim.streams[0].offset,
+        context.state->prim.streams[0].stride, context.state->prim.indexBuffer);
+    if (colorTarget)
+        colorTarget->Release();
+    if (depthTarget)
+        depthTarget->Release();
+}
+#endif
+
 const int g_layerDataStride[16] = { 0, 0, 0, 8, 12, 16, 20, 24, 24, 28, 32, 32, 36, 40, 0, 0 }; // idb
 
 void __cdecl R_SetStreamSource(
@@ -440,6 +533,10 @@ void __cdecl R_DrawBspDrawSurfsPreTess(const uint32_t *primDrawSurfPos, GfxCmdBu
                     rgp.world->surfaceCount);
             bspSurf = &rgp.world->dpvs.surfaces[surfIndex];
             tris = &bspSurf->tris;
+#ifdef KISAK_MP
+            R_TraceSplitBspSurface("depth/pre-tess", surfIndex, baseIndex,
+                list[index].totalTriCount, bspSurf, context);
+#endif
             if (baseVertex != bspSurf->tris.firstVertex)
             {
                 if (triCount)
@@ -470,6 +567,21 @@ void __cdecl R_DrawBspDrawSurfsLitPreTess(const uint32_t *primDrawSurfPos, GfxCm
     uint32_t lightmapIndex; // [esp+24h] [ebp-8h]
     uint32_t count; // [esp+28h] [ebp-4h] BYREF
 
+#ifdef KISAK_MP
+    static uint32_t splitBackendTraceCount[GFX_MAX_CLIENT_VIEWS] = {};
+    const dvar_s *splitBackendTrace = Dvar_FindVar("iw3_campaign_splitScreenBackendSurfaceTrace");
+    const GfxBackEndData *splitBackendData = backEndData;
+    const uint32_t splitBackendView = splitBackendData ? splitBackendData->viewInfoIndex : UINT32_MAX;
+    const int splitBackendClient = splitBackendData && splitBackendView < splitBackendData->viewInfoCount
+        ? static_cast<int>(splitBackendData->viewInfo[splitBackendView].localClientNum) : -1;
+    const bool traceSplitBackend = splitBackendTrace && splitBackendTrace->type == DVAR_TYPE_BOOL
+        && splitBackendTrace->current.enabled && splitBackendClient >= 0 && splitBackendClient < GFX_MAX_CLIENT_VIEWS
+        && splitBackendTraceCount[splitBackendClient] < 8;
+    uint64_t splitBackendHash = 1469598103934665603ull;
+    uint32_t splitBackendSurfaceCount = 0;
+    uint32_t splitBackendTriangleCount = 0;
+#endif
+
     if (sc_enable->current.enabled)
         R_SetCodeImageTexture(context.source, TEXTURE_SRC_CODE_DYNAMIC_SHADOWS, gfxRenderTargets[R_RENDERTARGET_DYNAMICSHADOWS].image);
     else
@@ -492,6 +604,28 @@ void __cdecl R_DrawBspDrawSurfsLitPreTess(const uint32_t *primDrawSurfPos, GfxCm
                     rgp.world->surfaceCount);
             bspSurf = &rgp.world->dpvs.surfaces[surfIndex];
             tris = &bspSurf->tris;
+#ifdef KISAK_MP
+            R_TraceSplitBspSurface("lit/pre-tess", surfIndex, baseIndex,
+                list[index].totalTriCount, bspSurf, context);
+            if (traceSplitBackend)
+            {
+                const uint32_t values[] = { surfIndex, list[index].totalTriCount,
+                    baseIndex, static_cast<uint32_t>(tris->firstVertex),
+                    static_cast<uint32_t>(tris->vertexCount), static_cast<uint32_t>(tris->baseIndex),
+                    static_cast<uint32_t>(bspSurf->reflectionProbeIndex),
+                    static_cast<uint32_t>(bspSurf->lightmapIndex) };
+                for (uint32_t valueIndex = 0; valueIndex < ARRAY_COUNT(values); ++valueIndex)
+                {
+                    for (uint32_t byteIndex = 0; byteIndex < sizeof(uint32_t); ++byteIndex)
+                    {
+                        splitBackendHash ^= static_cast<uint8_t>(values[valueIndex] >> (byteIndex * 8));
+                        splitBackendHash *= 1099511628211ull;
+                    }
+                }
+                ++splitBackendSurfaceCount;
+                splitBackendTriangleCount += list[index].totalTriCount;
+            }
+#endif
             if (reflectionProbeIndex != bspSurf->reflectionProbeIndex || lightmapIndex != bspSurf->lightmapIndex)
             {
                 reflectionProbeIndex = bspSurf->reflectionProbeIndex;
@@ -505,4 +639,40 @@ void __cdecl R_DrawBspDrawSurfsLitPreTess(const uint32_t *primDrawSurfPos, GfxCm
             baseIndex += 3 * list[index].totalTriCount;
         }
     }
+
+#ifdef KISAK_MP
+    if (traceSplitBackend && splitBackendSurfaceCount)
+    {
+        D3DVIEWPORT9 viewport{};
+        RECT scissor{};
+        DWORD scissorEnabled = 0;
+        DWORD depthEnabled = 0;
+        DWORD depthWrite = 0;
+        DWORD depthFunction = 0;
+        IDirect3DSurface9 *colorTarget = nullptr;
+        IDirect3DSurface9 *depthTarget = nullptr;
+        IDirect3DDevice9 *device = context.state->prim.device;
+        const HRESULT viewportHr = device->GetViewport(&viewport);
+        const HRESULT scissorHr = device->GetScissorRect(&scissor);
+        device->GetRenderState(D3DRS_SCISSORTESTENABLE, &scissorEnabled);
+        device->GetRenderState(D3DRS_ZENABLE, &depthEnabled);
+        device->GetRenderState(D3DRS_ZWRITEENABLE, &depthWrite);
+        device->GetRenderState(D3DRS_ZFUNC, &depthFunction);
+        device->GetRenderTarget(0, &colorTarget);
+        device->GetDepthStencilSurface(&depthTarget);
+        Com_Printf(CON_CHANNEL_GFX,
+            "Split BSP backend lit view=%u client=%d frame=%u surfaces=%u tris=%u hash=%016llX target=%p depth=%p viewportHr=0x%08X viewport=[%u,%u %ux%u] scissorHr=0x%08X scissor=[%ld,%ld-%ld,%ld] scissorOn=%u z=%u/%u/%u.\n",
+            splitBackendView, splitBackendClient, splitBackendData->frameCount,
+            splitBackendSurfaceCount, splitBackendTriangleCount,
+            static_cast<unsigned long long>(splitBackendHash), colorTarget, depthTarget,
+            static_cast<unsigned int>(viewportHr), viewport.X, viewport.Y, viewport.Width, viewport.Height,
+            static_cast<unsigned int>(scissorHr), scissor.left, scissor.top, scissor.right, scissor.bottom,
+            scissorEnabled, depthEnabled, depthWrite, depthFunction);
+        if (colorTarget)
+            colorTarget->Release();
+        if (depthTarget)
+            depthTarget->Release();
+        ++splitBackendTraceCount[splitBackendClient];
+    }
+#endif
 }

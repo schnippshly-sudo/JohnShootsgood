@@ -172,7 +172,7 @@ void __cdecl Mantle_Check(pmove_t *pm, pml_t *pml)
     MantleResults mresults; // [esp+40h] [ebp-3Ch] BYREF
     playerState_s *ps; // [esp+78h] [ebp-4h]
 
-    const dvar_s *campaignCGameProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+    const dvar_s *campaignCGameProbe = Dvar_FindVar("iw3_campaign_splitScreenDiagnostics");
     if (campaignCGameProbe && campaignCGameProbe->type == DVAR_TYPE_BOOL
         && campaignCGameProbe->current.enabled)
     {

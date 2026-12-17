@@ -1,5 +1,9 @@
 #include <universal/q_shared.h>
 #include "rb_draw3d.h"
+#include <qcommon/t5_world_dispatch.h>
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include "t5_native_draw.h"
+#endif
 #include "rb_logfile.h"
 #include "r_dvars.h"
 #include "r_state.h"
@@ -23,6 +27,113 @@
 #include "rb_spotshadow.h"
 #include "rb_shade.h"
 #include "r_meshdata.h"
+#include <d3dx9tex.h>
+#include <filesystem>
+#include <cstdlib>
+#include <chrono>
+#include <algorithm>
+
+namespace
+{
+    class T5RenderFrameProfile
+    {
+        using Clock=std::chrono::steady_clock;
+        bool enabled;
+        Clock::time_point begin;
+    public:
+        T5RenderFrameProfile()
+        {
+            static const bool requested=std::getenv("JSG_T5_PROFILE_FRAME")!=nullptr;
+            enabled=requested && JSG_T5IsGameplayWorld();
+            if(enabled) begin=Clock::now();
+        }
+        ~T5RenderFrameProfile()
+        {
+            if(!enabled) return;
+            struct Totals
+            {
+                Clock::time_point since=Clock::now();
+                unsigned frames=0;
+                double total=0,worst=0;
+            };
+            static thread_local Totals t;
+            const auto now=Clock::now();
+            const double ms=std::chrono::duration<double,std::milli>(now-begin).count();
+            ++t.frames; t.total+=ms; t.worst=(std::max)(t.worst,ms);
+            if(std::chrono::duration<double>(now-t.since).count()>=2)
+            {
+                Com_Printf(CON_CHANNEL_GFX,"T5 render command frame CPU frames=%u total=%.3fms worst=%.3fms.\n",
+                    t.frames,t.total,t.worst);
+                t=Totals{};
+            }
+        }
+    };
+}
+
+// Capture the same frame at successive boundaries on the render thread.
+// The switch is edge-triggered so an enabled diagnostic cannot fill the disk.
+static void RB_CaptureIw4SceneStage(const char *stage, bool beginFrame = false)
+{
+    // T5's native display pass runs before the compatibility scene draws.
+    // Capture those boundaries without enabling the IW4 diagnostic dvar.
+    if (JSG_T5IsGameplayWorld())
+    {
+        const char *requested=std::getenv("JSG_T5_CAPTURE_FRAME");
+        const char *root=std::getenv("JSG_T5_DRAW_OUTPUT");
+        static unsigned frame=0;
+        static bool armed=false;
+        if (!requested || !root || !*root) return;
+        if (beginFrame) armed=++frame==std::strtoul(requested,nullptr,10);
+        if (!armed) return;
+        IDirect3DSurface9 *surface=nullptr;
+        HRESULT hr=dx.device?dx.device->GetRenderTarget(0,&surface):E_FAIL;
+        if(SUCCEEDED(hr) && surface)
+        {
+            std::error_code error;
+            const auto directory=std::filesystem::path(root)/"gameplay";
+            std::filesystem::create_directories(directory,error);
+            if(!error)
+            {
+                const auto path=directory/(std::string("composition_")+stage+".png");
+                hr=D3DXSaveSurfaceToFileW(path.c_str(),D3DXIFF_PNG,surface,nullptr,nullptr);
+                Com_Printf(CON_CHANNEL_GFX,"T5 composition stage %s capture 0x%08x.\n",stage,unsigned(hr));
+            }
+        }
+        if(surface) surface->Release();
+        return;
+    }
+    static bool armed = true;
+    static const GfxBackEndData *capturedData = nullptr;
+    static unsigned capturedFrame = UINT_MAX;
+    if (!DB_IsIW4WorldSession()) return;
+    const bool enabled = Dvar_GetBool("iw4preview_captureStages");
+    if (beginFrame)
+    {
+        if (!enabled) { armed = true; capturedData = nullptr; return; }
+        if (!armed) return;
+        armed = false;
+        capturedData = backEndData;
+        capturedFrame = backEndData->frameCount;
+    }
+    if (!enabled || capturedData != backEndData || !backEndData || capturedFrame != backEndData->frameCount)
+        return;
+    IDirect3DSurface9 *surface = nullptr;
+    HRESULT hr = dx.device ? dx.device->GetRenderTarget(0, &surface) : E_FAIL;
+    if (SUCCEEDED(hr) && surface)
+    {
+        std::error_code error;
+        const std::filesystem::path directory = std::filesystem::path(Dvar_GetString("fs_homepath")) / "iw4_stage_capture";
+        std::filesystem::create_directories(directory, error);
+        if (!error)
+        {
+            const auto path = directory / (std::to_string(capturedFrame) + "_" + stage + ".png");
+            hr = D3DXSaveSurfaceToFileA(path.string().c_str(), D3DXIFF_PNG, surface, nullptr, nullptr);
+            Com_Printf(CON_CHANNEL_GFX, "IW4 stage capture %s: %s (0x%08x).\n", stage,
+                path.string().c_str(), static_cast<unsigned>(hr));
+        }
+    }
+    if (surface) surface->Release();
+}
 
 void __cdecl R_HW_InsertFence(IDirect3DQuery9 **fence)
 {
@@ -70,7 +181,7 @@ void __cdecl RB_Draw3DInternal(const GfxViewInfo *viewInfo)
 {
     PROF_SCOPED("RB_Draw3D");
 
-    iassert(rgp.world || DB_IsT4WorldSession());
+    iassert(rgp.world || DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld());
     if (DB_IsT4WorldSession())
     {
         static bool loggedNativeSurfaces = false;
@@ -140,7 +251,7 @@ void __cdecl RB_FullbrightDrawCommands(const GfxViewInfo *viewInfo)
     R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_SCENE);
     R_BeginView(gfxCmdBufContext.source, &viewInfo->sceneDef, &viewInfo->viewParms);
     R_SetViewportStruct(gfxCmdBufContext.source, &viewInfo->sceneViewport);
-    if (!DB_IsT4WorldSession())
+    if (!DB_IsT4WorldSession() && !DB_IsIW4WorldSession() && !JSG_T5IsGameplayWorld())
         RB_DrawSun(viewInfo->localClientNum);
     memcpy(&gfxCmdBufState, gfxCmdBufContext.state, sizeof(gfxCmdBufState));
     RB_EndSceneRendering(gfxCmdBufContext, &viewInfo->input, viewInfo);
@@ -331,7 +442,7 @@ void __cdecl RB_DebugShaderDrawCommands(const GfxViewInfo *viewInfo)
 
     data = backEndData;
     R_SetAndClearSceneTarget(0);
-    if (DB_IsT4WorldSession() && !R_T4Scene_HasSubmitted(data))
+    if ((DB_IsT4WorldSession() || DB_IsIW4WorldSession()) && !R_T4Scene_HasSubmitted(data))
         R_T4Preview_DrawGameScene(true, viewInfo);
     R_InitContext(data, &cmdBuf);
     R_DrawDebugShader(viewInfo, &cmdBuf);
@@ -378,13 +489,13 @@ void __cdecl RB_StandardDrawCommands(const GfxViewInfo *viewInfo)
     data = backEndData;
     dynamicShadowType = viewInfo->dynamicShadowType;
     isRenderingFullScreen = viewInfo->isRenderingFullScreen;
-    if (dynamicShadowType == SHADOW_MAP)
+    if (dynamicShadowType == SHADOW_MAP && !JSG_T5IsGameplayWorld())
     {
         const uint32_t sunShadowLightIndex = DB_IsT4WorldSession()
             ? 1u : rgp.world->sunPrimaryLightIndex;
         if (Com_BitCheckAssert(backEndData->shadowableLightHasShadowMap, sunShadowLightIndex, 32))
             RB_SunShadowMaps(data, viewInfo);
-        if (!DB_IsT4WorldSession())
+        if (!DB_IsT4WorldSession() && !DB_IsIW4WorldSession())
             RB_SpotShadowMaps(data, viewInfo);
     }
     needsDepthPrepass = r_depthPrepass->current.enabled;
@@ -419,7 +530,7 @@ void __cdecl RB_StandardDrawCommands(const GfxViewInfo *viewInfo)
             // Float-Z shares the scene depth stencil without MSAA. T4's Float-Z
             // compatibility shader and material shaders transform vertices differently,
             // so the color pass must build its own depth. The Float-Z texture is retained.
-            if (!viewInfo->needsFloatZ || !DB_IsT4WorldSession())
+            if (!viewInfo->needsFloatZ || (!DB_IsT4WorldSession() && !DB_IsIW4WorldSession()))
                 whichToClearForScene = 1;
             needsDepthPrepass = 0;
         }
@@ -436,11 +547,11 @@ void __cdecl RB_StandardDrawCommands(const GfxViewInfo *viewInfo)
         // color and depth already submitted for its sibling.
         const GfxViewport *clearViewport = !viewInfo->isRenderingFullScreen
             ? &viewInfo->sceneViewport : nullptr;
-        static unsigned int splitClearDiagnosticCount[2] = {};
+        static unsigned int splitClearDiagnosticCount[GFX_MAX_CLIENT_VIEWS] = {};
         const dvar_s *splitRenderProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
         const int localClientNum = static_cast<int>(viewInfo->localClientNum);
         if (splitRenderProbe && splitRenderProbe->type == DVAR_TYPE_BOOL
-            && splitRenderProbe->current.enabled && localClientNum >= 0 && localClientNum < 2
+            && splitRenderProbe->current.enabled && localClientNum >= 0 && localClientNum < GFX_MAX_CLIENT_VIEWS
             && splitClearDiagnosticCount[localClientNum] < 2)
         {
             Com_Printf(CON_CHANNEL_GFX,
@@ -471,17 +582,29 @@ void __cdecl RB_StandardDrawCommands(const GfxViewInfo *viewInfo)
             R_SetViewport(&gfxCmdBufState, &savedSceneViewport);
     }
     memcpy(&gfxCmdBufState, &gfxCmdBufState, sizeof(gfxCmdBufState));
-    if (DB_IsT4WorldSession() && !R_T4Scene_HasSubmitted(data))
+    if ((DB_IsT4WorldSession() || DB_IsIW4WorldSession()) && !R_T4Scene_HasSubmitted(data))
         R_T4Preview_DrawGameScene(true, viewInfo);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (JSG_T5IsGameplayWorld())
+        R_T5RenderGameplay(gfxCmdBufState.prim.device,viewInfo->t5GameplayCamera);
+#endif
     if (needsDepthPrepass)
     {
         R_InitContext(data, &cmdBuf);
         R_DepthPrepass(R_RENDERTARGET_SCENE, viewInfo, &cmdBuf);
     }
     R_InitContext(data, &cmdBuf);
+    RB_CaptureIw4SceneStage("00_clear", true);
     R_DrawLit(viewInfo, &cmdBuf, 0);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(viewInfo->t5CharacterCount)
+        R_DrawT5Characters(gfxCmdBufState.prim.device,viewInfo->t5GameplayCamera,
+                           viewInfo->t5Characters,viewInfo->t5CharacterCount,viewInfo->localClientNum);
+#endif
+    RB_CaptureIw4SceneStage("01_lit");
     R_InitContext(data, &cmdBuf);
     R_DrawDecal(viewInfo, &cmdBuf, 0);
+    RB_CaptureIw4SceneStage("02_decal");
     KISAK_NULLSUB();
     KISAK_NULLSUB();
     iassert(viewInfo->isRenderingFullScreen == isRenderingFullScreen);
@@ -493,7 +616,7 @@ void __cdecl RB_StandardDrawCommands(const GfxViewInfo *viewInfo)
     R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_SCENE);
     R_BeginView(&gfxCmdBufSourceState, &viewInfo->sceneDef, &viewInfo->viewParms);
     R_SetViewportStruct(&gfxCmdBufSourceState, &viewInfo->sceneViewport);
-    if (!DB_IsT4WorldSession())
+    if (!DB_IsT4WorldSession() && !DB_IsIW4WorldSession() && !JSG_T5IsGameplayWorld())
         RB_DrawSun(viewInfo->localClientNum);
     memcpy(&gfxCmdBufState, &gfxCmdBufState, sizeof(gfxCmdBufState));
     R_InitContext(data, &cmdBuf);
@@ -509,6 +632,7 @@ void __cdecl RB_StandardDrawCommands(const GfxViewInfo *viewInfo)
     R_InitContext(data, &cmdBuf);
     KISAK_NULLSUB();
     R_DrawEmissive(viewInfo, &cmdBuf);
+    RB_CaptureIw4SceneStage("03_emissive");
     RB_EndSceneRendering(gfxCmdBufContext, &viewInfo->input, viewInfo);
 }
 
@@ -756,7 +880,7 @@ void __cdecl RB_Draw3DCommon()
 {
     PROF_SCOPED("RB_Draw3D");
 
-    iassert(rgp.world || DB_IsT4WorldSession());
+    iassert(rgp.world || DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld());
 
     if (gfxDrawMethod.drawScene)
     {
@@ -785,14 +909,12 @@ void __cdecl R_SetResolvedScene(GfxCmdBufContext context)
     R_SetRenderTarget(context, R_RENDERTARGET_SCENE);
 }
 
-GfxCmdBufSourceState *RB_DebugShaderDrawCommandsCommon()
+void RB_DebugShaderDrawCommandsCommon()
 {
-    GfxCmdBufSourceState *result; // eax
     const GfxBackEndData *data; // [esp+10h] [ebp-Ch]
     GfxViewInfo *viewInfo; // [esp+14h] [ebp-8h]
     uint32_t viewInfoIndex; // [esp+18h] [ebp-4h]
 
-    result = gfxCmdBufContext.source;
     data = backEndData;
     for (viewInfoIndex = 0; viewInfoIndex < data->viewInfoCount; ++viewInfoIndex)
     {
@@ -809,13 +931,12 @@ GfxCmdBufSourceState *RB_DebugShaderDrawCommandsCommon()
         if (viewInfo->cmds)
             RB_ExecuteRenderCommandsLoop(viewInfo->cmds);
         memcpy(&gfxCmdBufState, gfxCmdBufContext.state, sizeof(gfxCmdBufState));
-        result = (GfxCmdBufSourceState *)(viewInfoIndex + 1);
     }
-    return result;
 }
 
 void RB_StandardDrawCommandsCommon()
 {
+    T5RenderFrameProfile t5FrameProfile;
     const GfxBackEndData *data; // [esp+1Ch] [ebp-Ch]
     GfxViewInfo *viewInfo; // [esp+20h] [ebp-8h]
     GfxViewInfo *viewInfoa; // [esp+20h] [ebp-8h]
@@ -842,6 +963,11 @@ void RB_StandardDrawCommandsCommon()
                 // already the presentable image. Skip only image effects; the framebuffer
                 // transition below is retained for normal 2D/UI command execution.
             }
+            else if (JSG_T5IsGameplayWorld())
+            {
+                // The T5 world has already passed through its native display
+                // pipeline. Keep the normal framebuffer transition and UI.
+            }
             else if (viewInfo->isRenderingFullScreen)
             {
                 RB_ApplyLatePostEffects(viewInfo);
@@ -854,7 +980,8 @@ void RB_StandardDrawCommandsCommon()
             }
             R_SetRenderTargetSize(&gfxCmdBufSourceState, R_RENDERTARGET_FRAME_BUFFER);
             R_SetRenderTarget(gfxCmdBufContext, R_RENDERTARGET_FRAME_BUFFER);
-            if (!DB_IsT4WorldSession())
+            RB_CaptureIw4SceneStage("04_post");
+            if (!DB_IsT4WorldSession() && !DB_IsIW4WorldSession() && !JSG_T5IsGameplayWorld())
                 RB_DrawSunPostEffects(viewInfo->localClientNum);
             memcpy(&gfxCmdBufState, &gfxCmdBufState, sizeof(gfxCmdBufState));
             R_InitCmdBufSourceState(&gfxCmdBufSourceState, &gfxCmdBufInput, 0);
@@ -882,11 +1009,15 @@ void RB_StandardDrawCommandsCommon()
         memset(gfxCmdBufState.pixelShaderConstState, 0, sizeof(gfxCmdBufState.pixelShaderConstState));
         if (viewInfoa->dynamicShadowType == SHADOW_COOKIE && sc_showOverlay->current.enabled)
             RB_ShadowCookieOverlay();
-        if (viewInfoa->dynamicShadowType == SHADOW_MAP && sm_showOverlay->current.integer)
+        const bool showSunShadowDebugOverlay = Dvar_GetBool("iw3_shadowOverlay");
+        if (viewInfoa->dynamicShadowType == SHADOW_MAP
+            && (sm_showOverlay->current.integer || showSunShadowDebugOverlay))
         {
-            iassert(sm_showOverlay->current.integer == GFX_SM_OVERLAY_SUN || sm_showOverlay->current.integer == GFX_SM_OVERLAY_SPOT);
+            iassert(showSunShadowDebugOverlay
+                || sm_showOverlay->current.integer == GFX_SM_OVERLAY_SUN
+                || sm_showOverlay->current.integer == GFX_SM_OVERLAY_SPOT);
 
-            if (sm_showOverlay->current.integer == GFX_SM_OVERLAY_SUN)
+            if (showSunShadowDebugOverlay || sm_showOverlay->current.integer == GFX_SM_OVERLAY_SUN)
                 RB_DrawSunShadowOverlay();
             else
                 RB_DrawSpotShadowOverlay();

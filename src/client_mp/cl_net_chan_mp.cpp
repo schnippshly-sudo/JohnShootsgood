@@ -35,15 +35,15 @@ void __cdecl CL_Netchan_Decode(int32_t localClientNum, uint8_t *data, int size)
     }
 }
 
-void __cdecl CL_Netchan_Encode(uint8_t *data, int size)
+void __cdecl CL_Netchan_Encode(int localClientNum, uint8_t *data, int size)
 {
     int i, index;
     byte key, * string;
     
-    clientActive_t* gl = CL_GetLocalClientGlobals(0);
-    clientConnection_t* clc = CL_GetLocalClientConnection(0);
+    clientActive_t* gl = CL_GetLocalClientGlobals(localClientNum);
+    clientConnection_t* clc = CL_GetLocalClientConnection(localClientNum);
 
-    string = (byte*)clc->serverCommands[clc->serverCommandSequence & (MAX_RELIABLE_COMMANDS - 1)];
+    string = (byte*)clc->serverCommands[clc->serverCommandSequence & clientConnection_t::SERVER_COMMAND_HISTORY_MASK];
     key = clc->challenge ^ (byte)gl->serverId ^ clc->serverMessageSequence;
 
     for (i = 0, index = 0; i < size; i++)
@@ -70,7 +70,8 @@ void __cdecl CL_Netchan_TransmitNextFragment(netchan_t *chan)
 
 void __cdecl CL_Netchan_Transmit(netchan_t *chan, uint8_t *data, int length)
 {
-    CL_Netchan_Encode(data + 9, length - 9);
+    const int localClientNum = NET_LocalClientFromSocket(chan->sock);
+    CL_Netchan_Encode(localClientNum >= 0 ? localClientNum : 0, data + 9, length - 9);
     Netchan_Transmit(chan, length, (char *)data);
 }
 

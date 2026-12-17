@@ -44,6 +44,7 @@ static_assert(sizeof(MemoryNode) == 12);
 #define MEMORY_NODE_BITS 16
 #define MEMORY_NODE_COUNT 0x10000
 #define NUM_BUCKETS 256
+#define MT_STORAGE_UNIT_SIZE 32
 
 struct __declspec(align(128)) scrMemTreeGlob_t // sizeof=0xC0380
 {                                       // XREF: .data:scrMemTreeGlob/r
@@ -95,7 +96,7 @@ int MT_GetSubTreeSize(int nodeNum);
 void MT_DumpTree(void);
 void MT_FreeIndex(uint32_t nodeNum, int numBytes);
 
-void MT_Free(unsigned char* p, int numBytes);
+void MT_Free(void* p, int numBytes);
 bool MT_Realloc(int oldNumBytes, int newNumbytes);
 
 void MT_Init(void);

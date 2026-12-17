@@ -7,6 +7,7 @@
 
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #elif KISAK_SP
 #include "cg_main.h"
 #include "cg_newdraw.h"
@@ -21,6 +22,52 @@ const dvar_t *hud_flash_time_offhand;
 const dvar_t *hud_flash_period_offhand;
 
 const char *offhandStrings[4] = { "", "WEAPON_FRAGGRENADE", "WEAPON_SMOKEGRENADE", "WEAPON_FLASHGRENADE"}; // idb
+
+#ifdef KISAK_MP
+static void CG_CampaignOffhandDiagnostic(int32_t localClientNum, const cg_s *cg, int32_t ownerDraw)
+{
+    if (!DB_IsIW3CampaignSession() || !Dvar_GetBool("iw3_campaignHudDiagnostics") || !cg)
+        return;
+    static int32_t lastLogTime[MAX_LOCAL_CLIENTS] = {};
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
+        return;
+    const int32_t now = Sys_Milliseconds();
+    if (now - lastLogTime[localClientNum] < 1000)
+        return;
+    lastLogTime[localClientNum] = now;
+
+    const playerState_s *predicted = &cg->predictedPlayerState;
+    const playerState_s *snapshot = cg->snap ? &cg->snap->ps : nullptr;
+    const uint32_t frag = BG_GetWeaponIndexForName("fraggrenade", nullptr);
+    const uint32_t flash = BG_GetWeaponIndexForName("flash_grenade", nullptr);
+    const auto owned = [](const playerState_s *ps, uint32_t weapon)
+    {
+        return ps && weapon && Com_BitCheckAssert(ps->weapons, weapon, 16);
+    };
+    const auto stock = [](const playerState_s *ps, uint32_t weapon)
+    {
+        return ps && weapon ? ps->ammo[BG_AmmoForWeapon(weapon)] : -1;
+    };
+    const auto clip = [](const playerState_s *ps, uint32_t weapon)
+    {
+        return ps && weapon ? ps->ammoclip[BG_ClipForWeapon(weapon)] : -1;
+    };
+    const int bestFrag = GetBestOffhand(predicted, OFFHAND_CLASS_FRAG_GRENADE);
+    const int bestFlash = GetBestOffhand(predicted, OFFHAND_CLASS_FLASH_GRENADE);
+    Com_Printf(CON_CHANNEL_DONT_FILTER,
+        "Campaign offhand HUD: viewport=%d ownerDraw=%d psClient=%d pm=%d drawHud=%d hudDvar=%d hudEnable=%d hudOwner=%d visible=%d "
+        "frag{idx=%u own=%d stock=%d clip=%d predicted=%d/%d snapshot=%d/%d} flash{idx=%u own=%d stock=%d clip=%d predicted=%d/%d snapshot=%d/%d} equipped=%u.\n",
+        localClientNum, ownerDraw, cg->clientNum, predicted->pm_type, cg->drawHud,
+        Dvar_GetBool("cg_draw2D"), Dvar_GetBool("hud_enable"), CL_ShouldDisplayHud(localClientNum),
+        IsOffHandDisplayVisible(cg),
+        frag, owned(predicted, frag), stock(predicted, frag), clip(predicted, frag), bestFrag,
+        CalcOffHandAmmo(predicted, OFFHAND_CLASS_FRAG_GRENADE),
+        owned(snapshot, frag), stock(snapshot, frag), flash, owned(predicted, flash),
+        stock(predicted, flash), clip(predicted, flash), bestFlash,
+        CalcOffHandAmmo(predicted, OFFHAND_CLASS_FLASH_GRENADE),
+        owned(snapshot, flash), stock(snapshot, flash), cg->equippedOffHand);
+}
+#endif
 
 void __cdecl CG_OffhandRegisterDvars()
 {
@@ -65,6 +112,10 @@ void __cdecl CG_DrawOffHandIcon(
     iassert(weaponType < OFFHAND_CLASS_COUNT);
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+
+#ifdef KISAK_MP
+    CG_CampaignOffhandDiagnostic(localClientNum, cgameGlob, 103 + weaponType - OFFHAND_CLASS_FRAG_GRENADE);
+#endif
 
     if (IsOffHandDisplayVisible(cgameGlob))
     {
@@ -154,6 +205,10 @@ void __cdecl CG_DrawOffHandHighlight(
     iassert(weaponType < OFFHAND_CLASS_COUNT);
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+
+#ifdef KISAK_MP
+    CG_CampaignOffhandDiagnostic(localClientNum, cgameGlob, 105 + weaponType - OFFHAND_CLASS_FRAG_GRENADE);
+#endif
 
     if (IsOffHandDisplayVisible(cgameGlob))
     {

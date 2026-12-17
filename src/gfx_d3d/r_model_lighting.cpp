@@ -1,4 +1,5 @@
 #include <universal/q_shared.h>
+#include <qcommon/t5_world_dispatch.h>
 #include "r_model_lighting.h"
 #include "r_image.h"
 #include "r_dvars.h"
@@ -10,6 +11,9 @@
 #include <universal/profile.h>
 #include "r_state.h"
 #include <database/db_t4_oat_adapter.h>
+#ifdef KISAK_MP
+#include "r_t4_preview.h"
+#endif
 
 struct $D83B18AC5ED51685DB5F92059A920C50 // sizeof=0x4
 {                                       // ...
@@ -41,10 +45,10 @@ struct $616C0C4E0125F5DAA7F70C1AB2F0F42D // sizeof=0x6C
     _D3DLOCKED_BOX lockedBox;           // ...
 };
 
-struct GfxSmodelLightGlob_s // sizeof=0x6080
+struct GfxSmodelLightGlob_s
 {                                       // ...
-    uint16_t smodelIndex[4096]; // ...
-    uint32_t usedFrameCount[4096];  // ...
+    uint16_t smodelIndex[GFX_STATIC_MODEL_LIGHTING_CAPACITY];
+    uint32_t usedFrameCount[GFX_STATIC_MODEL_LIGHTING_CAPACITY];
     uint32_t entryLimit;            // ...
     uint32_t assignedCount;         // ...
     uint32_t freeableCount;         // ...
@@ -52,9 +56,9 @@ struct GfxSmodelLightGlob_s // sizeof=0x6080
     int anyNewLighting;                 // ...
     uint32_t pad[27];
 };
-struct GfxSmodelLightGlob // sizeof=0xA080
+struct GfxSmodelLightGlob
 {                                       // ...
-    uint16_t freeableHandles[4096]; // ...
+    uint16_t freeableHandles[GFX_STATIC_MODEL_LIGHTING_CAPACITY];
     uint32_t lightingBits[2048];    // ...
     GfxSmodelLightGlob_s local; // ...
 };
@@ -76,11 +80,18 @@ struct GfxFindLightForSphere // sizeof=0x14
 $616C0C4E0125F5DAA7F70C1AB2F0F42D modelLightGlob;
 
 GfxSmodelLightGlob smodelLightGlob;
+static uint32_t s_staticModelLightingAllocationFailures;
+
+bool R_CanPackStaticModelLightingCoords()
+{
+    return modelLightGlob.imageHeight <= 256;
+}
 
 int s_modelLightingSampleDelta[64];
 // A cached dynamic entry belongs to the world provider that generated it.
 // Handles can survive a provider transition in client-owned poses.
 uint64_t *s_modelLightingProviderKey;
+uint8_t *s_modelLightingPrimaryLightKey;
 
 void __cdecl R_SetModelLightingCoords(uint16_t handle, float *out)
 {
@@ -171,7 +182,10 @@ char __cdecl R_AllocStaticModelLighting(GfxStaticModelDrawInst *smodelDrawInst, 
             do
             {
                 if (!smodelLightGlob.local.freeableCount)
+                {
+                    ++s_staticModelLightingAllocationFailures;
                     return 0;
+                }
                 handle = smodelLightGlob.freeableHandles[--smodelLightGlob.local.freeableCount];
                 entryIndex = R_ModelLightingIndexFromHandle(handle);
             } while (smodelLightGlob.local.frameCount == smodelLightGlob.local.usedFrameCount[entryIndex]);
@@ -195,6 +209,16 @@ char __cdecl R_AllocStaticModelLighting(GfxStaticModelDrawInst *smodelDrawInst, 
     }
     smodelLightGlob.local.usedFrameCount[entryIndex] = smodelLightGlob.local.frameCount;
     return 1;
+}
+
+void __cdecl R_GetStaticModelLightingStats(GfxStaticModelLightingStats *stats)
+{
+    iassert(stats);
+    stats->assignedCount = smodelLightGlob.local.assignedCount;
+    stats->capacity = smodelLightGlob.local.entryLimit;
+    stats->freeableCount = smodelLightGlob.local.freeableCount;
+    stats->frameCount = smodelLightGlob.local.frameCount;
+    stats->allocationFailures = s_staticModelLightingAllocationFailures;
 }
 
 uint32_t __cdecl R_AllocModelLighting_PrimaryLight(
@@ -229,18 +253,23 @@ uint32_t __cdecl R_AllocModelLighting(
     uint16_t lightingHandle; // [esp+28h] [ebp-8h]
     uint16_t lightingHandlea; // [esp+28h] [ebp-8h]
     uint32_t nonSunPrimaryLightIndex; // [esp+2Ch] [ebp-4h]
-    const uint8_t provider = DB_IsT4WorldSession() ? 1 : 0;
+    // Both external providers render into a native CoD4 scene without an IW3
+    // GfxWorld. Keep their model-light cache off the IW3 reflection-cell path.
+    const bool t5World=JSG_T5IsGameplayWorld();
+    const uint8_t provider = t5World?3:(DB_IsT4WorldSession() || DB_IsIW4WorldSession()) ? 1 : 0;
     uint8_t providerPrimaryLightIndex = 0;
+    uint8_t providerNonSunPrimaryLightIndex = 0;
     GfxLightGrid providerLightGrid{};
-    const bool providerLightGridAvailable = provider && DB_T4OatCopyLightGrid(&providerLightGrid);
-    const T4OatGfxWorldView *providerWorldView = provider ? DB_T4OatGetWorldView() : nullptr;
-    const void *providerWorld = provider
+    const bool providerLightGridAvailable = provider && !t5World && DB_T4OatCopyLightGrid(&providerLightGrid);
+    const T4OatGfxWorldView *providerWorldView = provider && !t5World ? DB_T4OatGetWorldView() : nullptr;
+    const void *providerWorld = t5World ? JSG_T5GameplayWorldIdentity()
+        : DB_IsT4WorldSession()
         ? (providerWorldView ? static_cast<const void *>(providerWorldView->world) : nullptr)
         : static_cast<const void *>(rgp.world);
     const uint64_t providerKey = (static_cast<uint64_t>(provider) << 32)
         | static_cast<uint64_t>(reinterpret_cast<uintptr_t>(providerWorld));
 
-    if (provider)
+    if (provider && !t5World)
     {
         float providerSunColor[3], providerSunDirection[3];
         if (DB_T4OatGetSun(providerSunColor, providerSunDirection))
@@ -248,6 +277,16 @@ uint32_t __cdecl R_AllocModelLighting(
                 && providerLightGrid.sunPrimaryLightIndex <= UINT8_MAX
                 ? static_cast<uint8_t>(providerLightGrid.sunPrimaryLightIndex)
                 : 1;
+
+        // The T4 provider's scene DObjs and scene models use box/sphere
+        // callbacks. The IW3 dynamic-entity callback is deliberately excluded:
+        // those arrays belong to rgp.world and are not the T4 provider world.
+        if (GetPrimaryLightCallback && GetPrimaryLightCallback != R_DynEntPrimaryLightCallback)
+        {
+            const uint32_t primaryLightIndex = GetPrimaryLightCallback(userData);
+            if (primaryLightIndex <= UINT8_MAX)
+                providerNonSunPrimaryLightIndex = static_cast<uint8_t>(primaryLightIndex);
+        }
     }
 
     iassert( cachedLightingHandle );
@@ -255,7 +294,8 @@ uint32_t __cdecl R_AllocModelLighting(
     if (*cachedLightingHandle
         && r_cacheModelLighting->current.enabled
         && (usedIndex = R_ModelLightingIndexFromHandle(lightingHandle) - modelLightGlob.xmodel.baseIndex,
-            usedIndex < modelLightGlob.xmodelEntryLimit && s_modelLightingProviderKey[usedIndex] == providerKey)
+            usedIndex < modelLightGlob.xmodelEntryLimit && s_modelLightingProviderKey[usedIndex] == providerKey
+            && (!provider || s_modelLightingPrimaryLightKey[usedIndex] == providerNonSunPrimaryLightIndex))
         && (v10 = modelLightGlob.lightingOrigins[usedIndex],
             v10[0] == lightingOrigin[0]
             && v10[1] == lightingOrigin[1]
@@ -263,9 +303,10 @@ uint32_t __cdecl R_AllocModelLighting(
     {
         modelLightGlob.currPixelFreeBits[usedIndex >> 5] &= ~(0x80000000 >> (usedIndex & 0x1F));
         *lightingInfoOut = modelLightGlob.lightingInfo[usedIndex];
-        // Provider cache entries retain the primary-light index selected by
-        // the original T4 light grid. Do not replace it with the sun: local
-        // spot and omni lights select distinct native material techniques.
+        // Provider cache entries retain the local primary-light index selected
+        // from the T4 bounds and light regions. Local spot and omni lights
+        // select distinct native material techniques; do not replace them
+        // with the sun index from the light grid.
         return lightingHandle;
     }
     else if (modelLightGlob.allocModelFail)
@@ -309,12 +350,27 @@ uint32_t __cdecl R_AllocModelLighting(
         v9[2] = lightingOrigin[2];
         *cachedLightingHandle = lightingHandlea;
         s_modelLightingProviderKey[usedIndexa] = providerKey;
-        if (provider)
+        s_modelLightingPrimaryLightKey[usedIndexa] = provider
+            ? providerNonSunPrimaryLightIndex
+            : UINT8_MAX;
+        if(t5World)
         {
-            lightingInfoOut->reflectionProbeIndex = 0;
+            // The T5 world does not expose an IW3/T4 light grid to this
+            // compatibility model path. Native T5 static models use their
+            // own lighting bindings in the T5 renderer.
+            const uint8_t fallbackLighting[4]={128,128,128,255};
+            R_SetModelGroundLighting(entryIndex,fallbackLighting);
+            lightingInfoOut->reflectionProbeIndex=0;
+            lightingInfoOut->primaryLightIndex=0;
+        }
+        else if (provider)
+        {
+            lightingInfoOut->reflectionProbeIndex = DB_IsT4WorldSession()
+                ? static_cast<uint8_t>(R_T4Preview_CalcReflectionProbeIndex(lightingOrigin)) : 0;
             uint8_t sampledPrimaryLightIndex = providerPrimaryLightIndex;
             if (!providerLightGridAvailable
                 || !R_GetT4LightingAtPoint(&providerLightGrid, lightingOrigin, providerPrimaryLightIndex,
+                    providerNonSunPrimaryLightIndex,
                     &sampledPrimaryLightIndex, static_cast<uint16_t>(entryIndex), GFX_MODELLIGHT_SHOW_MISSING))
             {
                 // The original T4 light grid is required for model lighting.
@@ -376,6 +432,11 @@ uint32_t __cdecl R_GetPrimaryLightForBoxCallback(const void *userData)
 {
     GfxFindLightForBox *boxWork = (GfxFindLightForBox *)userData;
 
+    if (DB_IsT4WorldSession())
+        return DB_T4OatFindPrimaryLightForBox(boxWork->midPoint, boxWork->halfSize);
+    if (DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
+        return 0;
+
     return R_GetNonSunPrimaryLightForBox(boxWork->viewInfo, boxWork->midPoint, boxWork->halfSize);
 }
 
@@ -406,7 +467,12 @@ uint32_t __cdecl R_AllocModelLighting_Sphere(
 uint32_t __cdecl R_GetPrimaryLightForSphereCallback(const void *userData)
 {
     GfxFindLightForSphere *sphereWork = (GfxFindLightForSphere *)userData;
-    
+
+    if (DB_IsT4WorldSession())
+        return DB_T4OatFindPrimaryLightForSphere(sphereWork->origin, sphereWork->radius);
+    if (DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
+        return 0;
+
     return R_GetNonSunPrimaryLightForSphere(sphereWork->viewInfo, sphereWork->origin, sphereWork->radius);
 }
 
@@ -600,6 +666,7 @@ void __cdecl R_ShutdownModelLightingGlobals()
     R_FreeGlobalVariable(modelLightGlob.lightingOrigins);
     R_FreeGlobalVariable(modelLightGlob.lightingInfo);
     R_FreeGlobalVariable(s_modelLightingProviderKey);
+    R_FreeGlobalVariable(s_modelLightingPrimaryLightKey);
 }
 
 void __cdecl R_InitModelLightingGlobals()
@@ -608,18 +675,12 @@ void __cdecl R_InitModelLightingGlobals()
     uint32_t totalBitsNeeded; // [esp+Ch] [ebp-8h]
     uint32_t i; // [esp+10h] [ebp-4h]
 
-    modelLightGlob.xmodelEntryLimit = gfxCfg.maxClientViews << 10;
-    if (!_BitScanReverse(&v1, gfxCfg.maxClientViews << 10))
-        v1 = 63;// `CountLeadingZeros'::`2': : notFound;
-    totalBitsNeeded = 32 - (v1 ^ 31);
-    for (smodelLightGlob.local.entryLimit = (1 << totalBitsNeeded) - modelLightGlob.xmodelEntryLimit;
-        smodelLightGlob.local.entryLimit < 0x800;
-        smodelLightGlob.local.entryLimit += 1 << totalBitsNeeded++)
-    {
-        ;
-    }
-
-    iassert(smodelLightGlob.local.entryLimit <= 4096);
+    modelLightGlob.xmodelEntryLimit = gfxCfg.maxClientViews * GFX_DYNAMIC_MODEL_LIGHTING_CAPACITY_PER_CLIENT;
+    smodelLightGlob.local.entryLimit = ARRAY_COUNT(smodelLightGlob.local.smodelIndex);
+    const uint32_t requiredEntries = smodelLightGlob.local.entryLimit + modelLightGlob.xmodelEntryLimit;
+    _BitScanReverse(&v1, requiredEntries - 1);
+    totalBitsNeeded = v1 + 1;
+    iassert(requiredEntries <= UINT16_MAX);
 
     modelLightGlob.totalEntryLimit = 1 << totalBitsNeeded;
     modelLightGlob.entryBitsY = totalBitsNeeded - 6;
@@ -634,8 +695,12 @@ void __cdecl R_InitModelLightingGlobals()
     modelLightGlob.lightingOrigins = (float (*)[3])R_AllocModelLightingGlobal(12 * modelLightGlob.xmodelEntryLimit);
     s_modelLightingProviderKey = (uint64_t *)R_AllocModelLightingGlobal(
         sizeof(*s_modelLightingProviderKey) * modelLightGlob.xmodelEntryLimit);
+    s_modelLightingPrimaryLightKey = (uint8_t *)R_AllocModelLightingGlobal(
+        sizeof(*s_modelLightingPrimaryLightKey) * modelLightGlob.xmodelEntryLimit);
     Com_Memset(s_modelLightingProviderKey, 0xFF,
         sizeof(*s_modelLightingProviderKey) * modelLightGlob.xmodelEntryLimit);
+    Com_Memset(s_modelLightingPrimaryLightKey, 0xFF,
+        sizeof(*s_modelLightingPrimaryLightKey) * modelLightGlob.xmodelEntryLimit);
 
     for (i = 0; i < 4; ++i)
         modelLightGlob.pixelFreeBits[i] = (uint32_t *)R_AllocModelLightingGlobal(modelLightGlob.pixelFreeBitsSize);
@@ -666,7 +731,10 @@ void __cdecl R_ResetModelLighting()
         v1[0] = FLT_MAX;
         v1[1] = FLT_MAX;
         v1[2] = FLT_MAX;
+        s_modelLightingPrimaryLightKey[usedIndex] = UINT8_MAX;
     }
+
+    s_staticModelLightingAllocationFailures = 0;
 
     iassert(smodelLightGlob.local.assignedCount == 0 || rgp.world != NULL);
 

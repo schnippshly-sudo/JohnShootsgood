@@ -3,6 +3,10 @@
 #include "game_public.h"
 
 #include <script/scr_vm.h>
+#if defined(KISAK_UNIFIED_RUNTIME)
+#include <database/db_t4_oat_adapter.h>
+#include <script/scr_main.h>
+#endif
 #ifdef KISAK_SP
 #include "g_main.h"
 #include "g_local.h"
@@ -29,6 +33,21 @@ float s_dir[3] = { 0.0, 0.0, 0.0 };
 float s_invalidAngles[3] = { M_PI, M_PI, M_PI };
 
 vehicle_node_t s_nodes[4000] = { 0 };
+
+static bool VP_ScriptStringsEqual(uint16_t left, uint16_t right)
+{
+    if (left == right)
+        return true;
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession() && left && right)
+    {
+        const char *leftText = SL_ConvertToString(left);
+        const char *rightText = SL_ConvertToString(right);
+        return leftText && rightText && !strcmp(leftText, rightText);
+    }
+#endif
+    return false;
+}
 
 vn_field_t vn_fields[9] =
 {
@@ -272,7 +291,7 @@ int __cdecl VP_GetNodeIndex(unsigned __int16 name, float *origin)
     while (1)
     {
         v5 = &s_nodes[v4];
-        if (v5->name == v2
+        if (VP_ScriptStringsEqual(v5->name, static_cast<uint16_t>(v2))
             && (!origin || v5->origin[0] == *origin && v5->origin[1] == origin[1] && v5->origin[2] == origin[2]))
         {
             break;
@@ -849,7 +868,7 @@ void __cdecl VP_BeginSwitchNode(const vehicle_pathpos_t *vpp)
     if (name && (v3 = 0, s_numNodes > 0))
     {
         v4 = 0;
-        while (s_nodes[v4].name != name)
+        while (!VP_ScriptStringsEqual(s_nodes[v4].name, static_cast<uint16_t>(name)))
         {
             v3 = v4 + 1;
             v4 = (__int16)(v4 + 1);
@@ -874,7 +893,7 @@ void __cdecl VP_EndSwitchNode(const vehicle_pathpos_t *vpp)
     if (vpp->switchNode[0].name && (v1 = 0, s_numNodes > 0))
     {
         v2 = 0;
-        while (s_nodes[v2].name != vpp->switchNode[0].name)
+        while (!VP_ScriptStringsEqual(s_nodes[v2].name, vpp->switchNode[0].name))
         {
             v1 = v2 + 1;
             v2 = (__int16)(v2 + 1);
@@ -937,6 +956,11 @@ void __cdecl G_SetupVehiclePaths()
 {
     // AKA G_SetupSplinePaths()
 
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession() && Dvar_GetInt("developer") != 0)
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 vehicle path registry setup: %d authored nodes.\n", s_numNodes);
+#endif
+
     for (int i = 0; i < s_numNodes; ++i)
     {
         vehicle_node_t *node = &s_nodes[i];
@@ -945,7 +969,7 @@ void __cdecl G_SetupVehiclePaths()
             node->nextIdx = VP_GetNodeIndex(node->target, 0);
         for (int j = 0; j < s_numNodes; ++j)
         {
-            if (node->name && i != j && node->name == s_nodes[j].target)
+            if (node->name && i != j && VP_ScriptStringsEqual(node->name, s_nodes[j].target))
             {
                 node->prevIdx = j;
                 break;
@@ -1419,6 +1443,7 @@ void __cdecl GScr_GetVehicleNode()
     int v7; // r30
     int ofs; // r8
     vehicle_node_t *v9; // r31
+    static unsigned int iw4VehicleNodeLookupTraceCount = 0;
 
     ConstString = Scr_GetConstString(0);
     String = Scr_GetString(1);
@@ -1446,8 +1471,8 @@ void __cdecl GScr_GetVehicleNode()
             {
                 ofs = v4->ofs;
                 v9 = &s_nodes[v7];
-                if (*(unsigned __int16 *)((char *)&v9->name + ofs)
-                    && *(unsigned __int16 *)((char *)&v9->name + ofs) == ConstString)
+                const uint16_t candidateName = *(unsigned __int16 *)((char *)&v9->name + ofs);
+                if (candidateName && VP_ScriptStringsEqual(candidateName, static_cast<uint16_t>(ConstString)))
                 {
                     if (v5)
                     {
@@ -1460,6 +1485,17 @@ void __cdecl GScr_GetVehicleNode()
             } while (v7 < v6);
             if (v5)
                 Scr_AddEntityNum(v5->index, CLASS_NUM_VEHICLENODE);
+#if defined(KISAK_UNIFIED_RUNTIME)
+            if (DB_IsIW4CampaignSession() && Dvar_GetInt("developer") != 0
+                && iw4VehicleNodeLookupTraceCount < 32)
+            {
+                ++iw4VehicleNodeLookupTraceCount;
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW4 vehicle node lookup: key=%s field=%s nodes=%d result=%d resultName=%s.\n",
+                    SL_ConvertToString(static_cast<uint16_t>(ConstString)), String, s_numNodes,
+                    v5 ? v5->index : -1, v5 ? SL_ConvertToString(v5->name) : "<none>");
+            }
+#endif
         }
     }
 }
@@ -1500,9 +1536,10 @@ void __cdecl GScr_GetVehicleNodeArray()
             v7 = s_nodes;
             do
             {
-                if (*(unsigned __int16 *)((char *)&v7->name + v4->ofs))
+                const uint16_t candidateName = *(unsigned __int16 *)((char *)&v7->name + v4->ofs);
+                if (candidateName)
                 {
-                    if (*(unsigned __int16 *)((char *)&v7->name + v4->ofs) == ConstString)
+                    if (VP_ScriptStringsEqual(candidateName, static_cast<uint16_t>(ConstString)))
                     {
                         Scr_AddEntityNum(v7->index, CLASS_NUM_VEHICLENODE);
                         Scr_AddArray();

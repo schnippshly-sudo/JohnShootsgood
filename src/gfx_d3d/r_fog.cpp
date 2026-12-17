@@ -23,9 +23,9 @@ void __cdecl R_ClearT4VolumetricFog()
     s_t4VolumetricFogActive = false;
 }
 
-void __cdecl R_SetFogFromServer(float start, uint8_t r, uint8_t g, uint8_t b, float density)
+void __cdecl R_SetFogFromServer(float start, uint8_t r, uint8_t g, uint8_t b, float density, uint8_t maxOpacity)
 {
-    rg.fogSettings[FOG_SERVER].color.packed = (r << 16) | (g << 8) | b | 0xFF000000;
+    rg.fogSettings[FOG_SERVER].color.packed = (r << 16) | (g << 8) | b | (static_cast<uint32_t>(maxOpacity) << 24);
     rg.fogSettings[FOG_SERVER].fogStart = start;
     rg.fogSettings[FOG_SERVER].density = density;
 }

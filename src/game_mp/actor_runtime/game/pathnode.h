@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <qcommon/qcommon.h>
 #include <game/game_public.h>
 #include "../../../game/pathnode.h"
@@ -46,6 +47,9 @@ struct pathnode_parent_t // sizeof=0x18
     pathnode_t *m_node;                 // XREF: get_pathnode_parent(pathnode_t const *)+49/w
     pathnode_parent_t *m_next;          // XREF: get_pathnode_parent(pathnode_t const *)+53/w
 };
+static_assert(sizeof(pathnode_parent_t) == (sizeof(void *) == 8 ? 0x20 : 0x18));
+static_assert(offsetof(pathnode_parent_t, m_node) == 0x10);
+static_assert(offsetof(pathnode_parent_t, m_next) == (sizeof(void *) == 8 ? 0x18 : 0x14));
 
 struct path_trim_t // sizeof=0x8
 {                                       // XREF: actor_s/r
@@ -105,7 +109,9 @@ struct pathstatic_t // sizeof=0xC
     unsigned __int8 *pathbuf;           // XREF: Path_CreateNodes(void)+F/w
 };
 
-static_assert(sizeof(SentientHandle) == sizeof(void *));
+// The retail actor runtime stores this 32-bit sentient handle in the low word
+// of pOwner. The remaining word is padding on x64 and is not a native pointer.
+static_assert(sizeof(SentientHandle) == sizeof(uint32_t));
 inline SentientHandle &PathNodeOwner(pathnode_dynamic_t *dynamic)
 {
     return *reinterpret_cast<SentientHandle *>(&dynamic->pOwner);

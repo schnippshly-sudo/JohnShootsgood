@@ -1,8 +1,14 @@
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+#include "actor_runtime/game/actor_spawner.h"
+#endif
 #ifndef KISAK_MP
 #error This File is MultiPlayer Only
 #endif
 
 #include <universal/q_shared.h>
+#include <qcommon/t5_world_dispatch.h>
+#include <qcommon/t5_inline_brush.h>
+#include <map>
 #include "g_public_mp.h"
 #include <game/g_vehicle_path.h>
 
@@ -11,6 +17,7 @@
 #include <universal/com_files.h>
 
 #include <script/scr_const.h>
+#include <script/scr_main.h>
 #include <script/scr_vm.h>
 #include <script/scr_stringlist.h>
 #include <script/scr_variable.h>
@@ -18,6 +25,10 @@
 #include <server/sv_game.h>
 #include <server/sv_world.h>
 #include <database/db_t4_oat_adapter.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_gameplay_session.h>
+#include <gfx_d3d/t5_gameplay_world.h>
+#endif
 #include <game/pathnode.h>
 #include <game/sentient.h>
 #if defined(KISAK_T4_ACTOR_RUNTIME)
@@ -28,12 +39,15 @@
 #include <game_mp/actor_runtime/game/sentient_fields.h>
 #endif
 #if defined(KISAK_UNIFIED_RUNTIME)
+#include <database/db_iw4_collision.h>
 #include <game_mp/t4_path_data.h>
 #endif
 
 #include <array>
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <charconv>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -175,16 +189,16 @@ struct ent_field_t // sizeof=0x10
 
 const ent_field_t fields_1[14] =
 {
-  { "classname", 368, F_STRING, &Scr_ReadOnlyField },
-  { "origin", 316, F_VECTOR, &Scr_SetOrigin },
-  { "model", 360, F_MODEL, &Scr_ReadOnlyField },
-  { "spawnflags", 380, F_INT, &Scr_ReadOnlyField },
-  { "target", 370, F_STRING, NULL },
-  { "targetname", 372, F_STRING, NULL },
-  { "count", 428, F_INT, NULL },
-  { "health", 416, F_INT, &Scr_SetHealth },
-  { "dmg", 424, F_INT, NULL },
-  { "angles", 328, F_VECTOR, &Scr_SetAngles },
+  { "classname", offsetof(gentity_s, classname), F_STRING, &Scr_ReadOnlyField },
+  { "origin", offsetof(gentity_s, r.currentOrigin), F_VECTOR, &Scr_SetOrigin },
+  { "model", offsetof(gentity_s, model), F_MODEL, &Scr_ReadOnlyField },
+  { "spawnflags", offsetof(gentity_s, spawnflags), F_INT, &Scr_ReadOnlyField },
+  { "target", offsetof(gentity_s, target), F_STRING, NULL },
+  { "targetname", offsetof(gentity_s, targetname), F_STRING, NULL },
+  { "count", offsetof(gentity_s, count), F_INT, NULL },
+  { "health", offsetof(gentity_s, health), F_INT, &Scr_SetHealth },
+  { "dmg", offsetof(gentity_s, damage), F_INT, NULL },
+  { "angles", offsetof(gentity_s, r.currentAngles), F_VECTOR, &Scr_SetAngles },
   { "maxhealth", offsetof(gentity_s, maxHealth), F_INT, NULL },
   { "anglelerprate", offsetof(gentity_s, angleLerpRate), F_FLOAT, NULL },
   { "activator", offsetof(gentity_s, activator), F_ENTITY, &Scr_ReadOnlyField },
@@ -197,38 +211,37 @@ namespace
     {
         if (value == requestedValue)
             return true;
-        if (!DB_IsIW3CampaignSession() || !value || !requestedValue)
+        if ((!DB_IsIW3CampaignSession() && !DB_IsIW4CampaignSession()) || !value || !requestedValue)
             return false;
 
-        // CoD4 campaign and WaW co-op parse map fields into the MP host's
-        // string table, while script literals are read from the VM's
-        // canonical string table. Compare their text after the fast ID test
-        // so authored targetname/classname/target lookups work across those
-        // scopes without changing ordinary MP lookup behavior.
+        // Campaign entity strings can come from a different string pool than
+        // script literals. Compare their text after the fast ID test so
+        // authored targetname/classname/code_classname lookups work across
+        // those scopes without changing ordinary MP lookup behavior.
         const char *fieldText = SL_ConvertToString(value);
         const char *queryText = SL_ConvertToString(requestedValue);
         return fieldText && queryText && !strcmp(fieldText, queryText);
     }
 
-    struct T4PathnodeScriptField
+    struct CampaignPathnodeScriptField
     {
         std::string name;
         std::string value;
     };
 
-    struct T4PathnodeSpawnFields
+    struct CampaignPathnodeSpawnFields
     {
         uint32_t pathNodeIndex = 0;
-        std::vector<T4PathnodeScriptField> fields;
+        std::vector<CampaignPathnodeScriptField> fields;
     };
 
-    std::vector<T4PathnodeSpawnFields> s_t4PathnodeSpawnFields;
-    uint32_t s_actorPathnodeEntityCount = 0;
+    std::vector<CampaignPathnodeSpawnFields> s_campaignPathnodeSpawnFields;
+    uint32_t s_campaignPathnodeEntityCount = 0;
 
-    void T4Coop_CapturePathnodeSpawnFields(const SpawnVar &spawnVar)
+    void Campaign_CapturePathnodeSpawnFields(const SpawnVar &spawnVar)
     {
-        T4PathnodeSpawnFields record{};
-        record.pathNodeIndex = s_actorPathnodeEntityCount++;
+        CampaignPathnodeSpawnFields record{};
+        record.pathNodeIndex = s_campaignPathnodeEntityCount++;
         record.fields.reserve(static_cast<size_t>(spawnVar.numSpawnVars));
         for (int i = 0; i < spawnVar.numSpawnVars; ++i)
         {
@@ -237,7 +250,7 @@ namespace
             if (name && value)
                 record.fields.push_back({ name, value });
         }
-        s_t4PathnodeSpawnFields.push_back(std::move(record));
+        s_campaignPathnodeSpawnFields.push_back(std::move(record));
     }
 
     // SP reserves this range for sentient fields. The team is gameplay state,
@@ -248,6 +261,17 @@ namespace
     {
         if (!ent->sentient)
             return nullptr;
+        if (DB_IsIW4CampaignSession())
+        {
+            switch (static_cast<int>(ent->sentient->eTeam))
+            {
+            case TEAM_FREE: return "neutral";
+            case TEAM_AXIS: return "axis";
+            case TEAM_ALLIES: return "allies";
+            case TEAM_SPECTATOR: return "team3";
+            default: return nullptr;
+            }
+        }
         switch (static_cast<int>(ent->sentient->eTeam))
         {
         case 1: return "axis";
@@ -262,6 +286,9 @@ namespace
     {
         std::string scriptLinkname;
         std::string scriptNoteworthy;
+        // IW4 keeps its engine code_classname separately from the editor
+        // classname. The unified MP gentity layout has no field for it.
+        std::string codeClassname;
         std::unordered_map<std::string, std::string> customFields;
     };
 
@@ -311,16 +338,68 @@ void __cdecl T4Actor_DuplicateScriptFieldsImpl(gentity_s *dest, const gentity_s 
     std::vector<std::string> s_customEntityScriptFieldNames;
     std::unordered_map<std::string, uint32_t> s_t4CoopCustomScriptFieldOffsets;
 
-    void T4Coop_DuplicateEntityScriptFieldStorage(const uint32_t destEntnum, const uint32_t sourceEntnum)
+    const char *G_IW4CodeClassnameForAuthoredName(const char *classname)
+    {
+        if (!classname)
+            return nullptr;
+
+        // MW2 map entity names such as script_vehicle_hummer_minigun are
+        // editor-facing classes in the script_vehicle code family. The map
+        // entity lump stores classname; code_classname is an engine-derived
+        // value. Keep the two exceptional vehicle helpers in their own code
+        // classes because they are not live vehicle spawners.
+        if (!strcmp(classname, "script_vehicle_collmap")
+            || !strcmp(classname, "script_vehicle_corpse"))
+            return classname;
+        if (!strncmp(classname, "script_vehicle_", 15))
+            return "script_vehicle";
+        return classname;
+    }
+
+    void G_SetIW4EntityCodeClassname(const uint32_t entnum, const char *value)
+    {
+        if (entnum >= s_entityScriptFields.size())
+            return;
+
+        std::string &codeClassname = s_entityScriptFields[entnum].codeClassname;
+        if (value && *value)
+            codeClassname = value;
+        else
+            codeClassname.clear();
+    }
+
+    const char *G_GetIW4EntityCodeClassname(const uint32_t entnum)
+    {
+        if (entnum >= s_entityScriptFields.size())
+            return nullptr;
+
+        const std::string &codeClassname = s_entityScriptFields[entnum].codeClassname;
+        if (!codeClassname.empty())
+            return codeClassname.c_str();
+
+        // Dynamically-created MP entities have no separate IW4 map property;
+        // authored MW2 classname families are resolved to their engine class.
+        const gentity_s &ent = g_entities[entnum];
+        const char *classname = ent.classname ? SL_ConvertToString(ent.classname) : nullptr;
+        return G_IW4CodeClassnameForAuthoredName(classname);
+    }
+
+    bool G_IW4CodeClassnameMatches(const uint32_t entnum, const uint16_t requestedValue)
+    {
+        const char *codeClassname = G_GetIW4EntityCodeClassname(entnum);
+        const char *requestedText = requestedValue ? SL_ConvertToString(requestedValue) : nullptr;
+        return codeClassname && requestedText && !strcmp(codeClassname, requestedText);
+    }
+
+    void G_DuplicateEntityScriptFieldStorage(const uint32_t destEntnum, const uint32_t sourceEntnum)
     {
         if (destEntnum >= s_entityScriptFields.size()
             || sourceEntnum >= s_entityScriptFields.size())
             return;
 
-        // Script-visible campaign metadata such as script_noteworthy and
-        // script_friendname lives beside, not inside, the VM entity object.
-        // Dynamic actor spawns must inherit it along with Scr_CopyEntityNum;
-        // otherwise isHero() misses Griggs and never starts his bullet shield.
+        // Map-authored campaign metadata lives beside, not inside, the VM
+        // entity object. Dynamic entities must inherit it along with the
+        // VM-owned fields copied by Scr_CopyEntityNum.
         s_entityScriptFields[destEntnum] = s_entityScriptFields[sourceEntnum];
     }
 
@@ -359,43 +438,44 @@ void __cdecl G_DuplicateEntityFields(gentity_s *dest, const gentity_s *source)
 void __cdecl G_DuplicateScriptFields(gentity_s *dest, const gentity_s *source)
 {
     T4Actor_DuplicateScriptFieldsImpl(dest, source);
-    T4Coop_DuplicateEntityScriptFieldStorage(dest->s.number, source->s.number);
+    G_DuplicateEntityScriptFieldStorage(dest->s.number, source->s.number);
 }
 #endif
 
-void G_T4Coop_ApplyPathnodeScriptFields()
+void G_Campaign_ApplyPathnodeScriptFields()
 {
 #if defined(KISAK_T4_ACTOR_RUNTIME) && defined(KISAK_UNIFIED_RUNTIME)
     Com_Printf(CON_CHANNEL_SERVER,
-        "T4 pathnode script metadata handoff entered: session=%d captured=%u.\n",
-        DB_IsT4CoopSession() ? 1 : 0, s_actorPathnodeEntityCount);
-    if (!DB_IsT4CoopSession())
+        "Campaign pathnode script metadata handoff entered: T4=%d IW4=%d captured=%u.\n",
+        DB_IsT4CoopSession() ? 1 : 0, DB_IsIW4CampaignSession() ? 1 : 0,
+        s_campaignPathnodeEntityCount);
+    if (!DB_IsT4CoopSession() && !DB_IsIW4CampaignSession())
         return;
 
     PathData *path = T4Path_Get();
     if (!path || !path->nodes)
     {
         Com_PrintWarning(CON_CHANNEL_SERVER,
-            "T4 pathnode script metadata was not applied: the live WaW path graph is unavailable.\n");
+            "Campaign pathnode script metadata was not applied: the imported path graph is unavailable.\n");
         return;
     }
 
-    if (s_actorPathnodeEntityCount != path->nodeCount)
+    if (s_campaignPathnodeEntityCount != path->nodeCount)
     {
         Com_PrintWarning(CON_CHANNEL_SERVER,
-            "T4 pathnode script metadata count mismatch: map entities %u, live path nodes %u.\n",
-            s_actorPathnodeEntityCount, path->nodeCount);
+            "Campaign pathnode script metadata count mismatch: map entities %u, live path nodes %u.\n",
+            s_campaignPathnodeEntityCount, path->nodeCount);
     }
 
     uint32_t appliedFieldCount = 0;
     uint32_t appliedColorFieldCount = 0;
     uint32_t colorKeyRecords = 0;
-    for (const T4PathnodeSpawnFields &record : s_t4PathnodeSpawnFields)
+    for (const CampaignPathnodeSpawnFields &record : s_campaignPathnodeSpawnFields)
     {
         if (record.pathNodeIndex >= path->nodeCount)
             continue;
         pathnode_t *node = &path->nodes[record.pathNodeIndex];
-        for (const T4PathnodeScriptField &field : record.fields)
+        for (const CampaignPathnodeScriptField &field : record.fields)
         {
             if (!_stricmp(field.name.c_str(), "script_color_allies")
                 || !_stricmp(field.name.c_str(), "script_color_axis"))
@@ -404,7 +484,7 @@ void G_T4Coop_ApplyPathnodeScriptFields()
                 ++colorKeyRecords;
                 if (colorKeyRecords <= 8)
                     Com_Printf(CON_CHANNEL_SERVER,
-                        "T4 pathnode color source: node %u %s='%s'.\n",
+                        "Campaign pathnode color source: node %u %s='%s'.\n",
                         record.pathNodeIndex, field.name.c_str(), field.value.c_str());
             }
             G_ParsePathnodeScriptField(field.name.c_str(), const_cast<char *>(field.value.c_str()), node);
@@ -413,9 +493,9 @@ void G_T4Coop_ApplyPathnodeScriptFields()
     }
 
     Com_Printf(CON_CHANNEL_SERVER,
-        "T4 co-op pathnode script metadata: applied %u fields (%u AI color fields) to %u/%u retail nodes after script compilation.\n",
+        "Campaign pathnode script metadata: applied %u fields (%u AI color fields) to %u/%u imported nodes after script compilation.\n",
         appliedFieldCount, appliedColorFieldCount,
-        static_cast<uint32_t>(s_t4PathnodeSpawnFields.size()), path->nodeCount);
+        static_cast<uint32_t>(s_campaignPathnodeSpawnFields.size()), path->nodeCount);
 #endif
 }
 
@@ -442,6 +522,7 @@ void G_ClearEntityScriptFields()
     {
         fields.scriptLinkname.clear();
         fields.scriptNoteworthy.clear();
+        fields.codeClassname.clear();
         fields.customFields.clear();
     }
     s_customEntityScriptFieldNames.clear();
@@ -454,6 +535,9 @@ void G_SetEntityCustomScriptField(const uint32_t entnum, const char *fieldName, 
         return;
 
     std::string normalized = T4Coop_NormalizeEntityFieldName(fieldName);
+    if (DB_IsIW4CampaignSession() && Dvar_GetInt("developer") != 0 && normalized == "script_visionset")
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 MapEnts field capture: entity %u script_visionset='%s'.\n",
+            entnum, value ? value : "<undefined>");
     if (normalized == "zombie_weapon_upgrade")
         Com_Printf(CON_CHANNEL_SERVER, "T4 field capture: entity %u zombie_weapon_upgrade='%s'\n", entnum, value ? value : "<null>");
     auto field = s_t4CoopCustomScriptFieldOffsets.find(normalized);
@@ -496,13 +580,12 @@ const char *G_GetEntityCustomScriptField(const uint32_t entnum, const uint32_t f
 
 const char *G_GetEntityCustomScriptFieldByName(const uint32_t entnum, const char *fieldName)
 {
-    if (!fieldName)
+    if (entnum >= s_entityScriptFields.size() || !fieldName)
         return nullptr;
     const std::string normalized = T4Coop_NormalizeEntityFieldName(fieldName);
-    const auto field = s_t4CoopCustomScriptFieldOffsets.find(normalized);
-    if (field == s_t4CoopCustomScriptFieldOffsets.end())
-        return nullptr;
-    return G_GetEntityCustomScriptField(entnum, field->second);
+    const auto &fields = s_entityScriptFields[entnum].customFields;
+    const auto value = fields.find(normalized);
+    return value == fields.end() ? nullptr : value->second.c_str();
 }
 
 void G_AddEntityCustomScriptFields()
@@ -522,12 +605,48 @@ void G_AddEntityCustomScriptFields()
         std::string &name = s_customEntityScriptFieldNames[i];
         Scr_AddClassField(CLASS_NUM_ENTITY, const_cast<char *>(name.c_str()), GAME_ENTITY_SCRIPT_FIELD_CUSTOM_BEGIN + i);
     }
+    if (DB_IsIW4CampaignSession() && Dvar_GetInt("developer") != 0)
+    {
+        const auto visionField = s_t4CoopCustomScriptFieldOffsets.find("script_visionset");
+        size_t populatedEntities = 0;
+        if (visionField != s_t4CoopCustomScriptFieldOffsets.end())
+        {
+            for (const EntityScriptFields &fields : s_entityScriptFields)
+                populatedEntities += fields.customFields.count("script_visionset") != 0;
+        }
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW4 MapEnts field registration: script_visionset offset=%d class_map_offset=%d populated_entities=%zu.\n",
+            visionField == s_t4CoopCustomScriptFieldOffsets.end() ? -1 : static_cast<int>(visionField->second),
+            [&]() {
+                const uint32_t canonicalName = Scr_FindCanonicalStringId("script_visionset");
+                const uint32_t fieldId = FindArrayVariable(g_classMap[CLASS_NUM_ENTITY].id, canonicalName);
+                return fieldId ? static_cast<int>(scrVarGlob.variableList[fieldId + VARIABLELIST_CHILD_BEGIN].u.u.entityOffset) : -1;
+            }(),
+            populatedEntities);
+    }
 }
 
 void G_ClearEntityCustomScriptFields(const uint32_t entnum)
 {
     if (entnum < s_entityScriptFields.size())
+    {
+        s_entityScriptFields[entnum].codeClassname.clear();
         s_entityScriptFields[entnum].customFields.clear();
+    }
+}
+
+void G_CopyEntityScriptState(gentity_s *destination, const gentity_s *source)
+{
+    if (!destination || !source || destination == source
+        || destination->s.number >= MAX_GENTITIES || source->s.number >= MAX_GENTITIES)
+        return;
+
+    // Dynamic GSC fields are owned by the VM entity object. Map-authored
+    // entity fields that were captured before script startup live in the
+    // companion string table below; copy both representations without copying
+    // native entity pointers or runtime state.
+    Scr_CopyEntityNum(source->s.number, destination->s.number, CLASS_NUM_ENTITY);
+    G_DuplicateEntityScriptFieldStorage(destination->s.number, source->s.number);
 }
 
 void __cdecl GScr_AddFieldsForEntity()
@@ -582,6 +701,70 @@ void __cdecl GScr_AddFieldsForRadiant()
 		return;
 	}
     Scr_AddFields("radiant", "txt");
+
+    if (!DB_IsIW4CampaignSession())
+        return;
+
+    // MW2's campaign key schema is not shipped as a RawFile in its fastfiles.
+    // These fields are used by retail Team Player scripts and are absent from
+    // the CoD4 radiant schema loaded above. Preserve their actual value types:
+    // map-authored shutter angle limits are integers, while the actor method
+    // writes its default aim limits as floats through Scr_FindField.
+    struct IW4CampaignScriptField
+    {
+        const char *typeName;
+        const char *fieldName;
+        int type;
+    };
+    static const IW4CampaignScriptField fields[] = {
+        { "int", "script_max_left_angle", VAR_INTEGER },
+        { "int", "script_max_right_angle", VAR_INTEGER },
+        { "float", "upAimLimit", VAR_FLOAT },
+        { "float", "downAimLimit", VAR_FLOAT },
+        { "float", "rightAimLimit", VAR_FLOAT },
+        { "float", "leftAimLimit", VAR_FLOAT },
+    };
+
+    std::string missingDefinitions;
+    for (const IW4CampaignScriptField &field : fields)
+    {
+        int existingType = 0;
+        if (Scr_FindField(field.fieldName, &existingType))
+        {
+            if (existingType != field.type)
+            {
+                Com_Error(ERR_DROP, "IW4 campaign script field %s has type %d; expected %d",
+                    field.fieldName, existingType, field.type);
+                return;
+            }
+            continue;
+        }
+
+        missingDefinitions += field.typeName;
+        missingDefinitions += ' ';
+        missingDefinitions += field.fieldName;
+        missingDefinitions += '\n';
+    }
+
+    if (!missingDefinitions.empty())
+    {
+        Scr_AddFieldsFromSource("IW4 campaign script fields", missingDefinitions.c_str());
+    }
+
+    for (const IW4CampaignScriptField &field : fields)
+    {
+        int registeredType = 0;
+        if (!Scr_FindField(field.fieldName, &registeredType) || registeredType != field.type)
+        {
+            Com_Error(ERR_DROP, "IW4 campaign failed to register script field %s (type %d, expected %d)",
+                field.fieldName, registeredType, field.type);
+            return;
+        }
+    }
+
+    if (!missingDefinitions.empty())
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 campaign registered %zu missing typed script fields.\n",
+            static_cast<size_t>(std::count(missingDefinitions.begin(), missingDefinitions.end(), '\n')));
 }
 
 void __cdecl Scr_SetGenericField(uint8_t *b, fieldtype_t type, int32_t ofs)
@@ -630,6 +813,13 @@ int32_t __cdecl Scr_SetObjectField(uint32_t classnum, uint32_t entnum, uint32_t 
 
     if (classnum == CLASS_NUM_ENTITY)
         return Scr_SetEntityField(entnum, offset);
+    if (classnum == CLASS_NUM_PATHNODE
+        && (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            || DB_IsIW4CampaignSession()))
+    {
+        Scr_SetPathnodeField(entnum, offset);
+        return 1;
+    }
     if (classnum == CLASS_NUM_PATHNODE && DB_IsT4CoopSession())
     {
         if (offset != 5)
@@ -660,6 +850,29 @@ int32_t __cdecl Scr_SetEntityField(uint32_t entnum, uint32_t offset)
     ent = &g_entities[entnum];
     if (!ent->r.inuse)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 564, 0, "%s\n\t(ent->s.number) = %i", "(ent->r.inuse)", ent->s.number);
+    if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_SLIDE_VELOCITY)
+    {
+        float velocity[3];
+        Scr_GetVector(0, velocity);
+        if (!ScriptMover_SetSlideVelocity(entnum, velocity))
+            Scr_Error("slideVelocity requires a finite vector and an active MoveSlide entity");
+        return 1;
+    }
+    if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_CODE_CLASSNAME)
+    {
+        Scr_Error("code_classname is read-only");
+        return 1;
+    }
+    if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_VEH_SPEED)
+    {
+        Scr_Error("veh_speed is a read-only vehicle state field");
+        return 1;
+    }
+    if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_VELOCITY)
+    {
+        Scr_Error("velocity is a read-only entity state field");
+        return 1;
+    }
     if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         && offset == T4_COOP_SENTIENT_TEAM_FIELD)
     {
@@ -671,9 +884,12 @@ int32_t __cdecl Scr_SetEntityField(uint32_t entnum, uint32_t offset)
         else if (!I_stricmp(team, "allies"))
             ent->sentient->eTeam = TEAM_ALLIES;
         else if (!I_stricmp(team, "neutral"))
-            ent->sentient->eTeam = static_cast<team_t>(3);
+            ent->sentient->eTeam = DB_IsIW4CampaignSession() ? TEAM_FREE : static_cast<team_t>(3);
+        else if (DB_IsIW4CampaignSession() && !I_stricmp(team, "team3"))
+            ent->sentient->eTeam = TEAM_SPECTATOR;
         else
-            Scr_Error(va("unknown team '%s', should be axis, allies, or neutral", team));
+            Scr_Error(va("unknown team '%s', should be axis, allies, neutral%s", team,
+                DB_IsIW4CampaignSession() ? " or team3" : ""));
         return 1;
     }
     if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
@@ -689,6 +905,16 @@ int32_t __cdecl Scr_SetEntityField(uint32_t entnum, uint32_t offset)
     if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         && offset >= GAME_ENTITY_SCRIPT_FIELD_CUSTOM_BEGIN && offset < 0x4000)
     {
+        // CoD4 campaign entity script fields retain their VM types. WaW's
+        // map-authored custom fields are string-backed, but campaign scripts
+        // also assign arrays and other values to entity fields (for example
+        // _spawner.gsc stores spawn function tables on spawn entities). Let
+        // those values use the script VM's normal entity-variable storage.
+        if ((DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+            && scrVmPub.top->type != VAR_STRING
+            && scrVmPub.top->type != VAR_ISTRING)
+            return 0;
+
         const uint32_t stringId = Scr_GetConstStringIncludeNull(0);
         G_SetEntityCustomScriptFieldByOffset(entnum, offset, stringId ? SL_ConvertToString(stringId) : nullptr);
         return 1;
@@ -747,6 +973,38 @@ void __cdecl Scr_GetEntityField(uint32_t entnum, uint32_t offset)
     ent = &g_entities[entnum];
     if (!ent->r.inuse)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 667, 0, "%s\n\t(ent->s.number) = %i", "(ent->r.inuse)", ent->s.number);
+    if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_SLIDE_VELOCITY)
+    {
+        float velocity[3];
+        ScriptMover_GetSlideVelocity(entnum, velocity);
+        Scr_AddVector(velocity);
+        return;
+    }
+    if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_CODE_CLASSNAME)
+    {
+        const char *codeClassname = G_GetIW4EntityCodeClassname(entnum);
+        if (codeClassname)
+            Scr_AddString(codeClassname);
+        return;
+    }
+    if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_VEH_SPEED)
+    {
+        // Retail IW4 exposes this value in inches per second. The authored
+        // vehicle scripts convert it to mph with the matching 18 in/s factor.
+        if (ent->scr_vehicle)
+            Scr_AddFloat(ent->scr_vehicle->speed);
+        return;
+    }
+    if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_VELOCITY)
+    {
+        if (ent->actor && ent->actor->inuse)
+            Scr_AddVector(ent->actor->Physics.vVelocity);
+        else if (ent->client)
+            Scr_AddVector(ent->client->ps.velocity);
+        else
+            Scr_AddVector(ent->s.lerp.pos.trDelta);
+        return;
+    }
     if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         && offset == T4_COOP_SENTIENT_TEAM_FIELD)
     {
@@ -771,6 +1029,14 @@ void __cdecl Scr_GetEntityField(uint32_t entnum, uint32_t offset)
     if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
         && offset >= GAME_ENTITY_SCRIPT_FIELD_CUSTOM_BEGIN && offset < 0x4000)
     {
+        const auto visionField = s_t4CoopCustomScriptFieldOffsets.find("script_visionset");
+        if (DB_IsIW4CampaignSession() && Dvar_GetInt("developer") != 0
+            && visionField != s_t4CoopCustomScriptFieldOffsets.end() && offset == visionField->second)
+        {
+            const char *value = G_GetEntityCustomScriptField(entnum, offset);
+            Com_Printf(CON_CHANNEL_SERVER, "IW4 MapEnts field read: entity %u offset=%u value='%s'.\n",
+                entnum, offset, value ? value : "<undefined>");
+        }
         const char *value = G_GetEntityCustomScriptField(entnum, offset);
         if (value)
             Scr_AddString(value);
@@ -873,11 +1139,22 @@ void __cdecl Scr_FreeEntityConstStrings(gentity_s *pEnt)
     for (f = fields_1; f->name; ++f)
     {
         if (f->type == F_STRING)
+        {
+            const uint16_t value = *reinterpret_cast<uint16_t *>(reinterpret_cast<char *>(pEnt) + f->ofs);
+            if (value && !MT_GetAllocationCapacity(GetRefString(value)))
+                Com_PrintError(CON_CHANNEL_PARSERSCRIPT,
+                    "Stale entity script string before cleanup: entity %d field %s token %u address %p\n",
+                    pEnt->s.number, f->name, value, GetRefString(value));
             Scr_SetString((uint16_t *)((char *)pEnt + f->ofs), 0);
+        }
     }
     for (i = 0; i < ARRAY_COUNT(pEnt->attachModelNames); ++i)
     {
         pEnt->attachModelNames[i] = 0;
+        if (pEnt->attachTagNames[i] && !MT_GetAllocationCapacity(GetRefString(pEnt->attachTagNames[i])))
+            Com_PrintError(CON_CHANNEL_PARSERSCRIPT,
+                "Stale entity script string before cleanup: entity %d field attachTagNames[%d] token %u address %p\n",
+                pEnt->s.number, i, pEnt->attachTagNames[i], GetRefString(pEnt->attachTagNames[i]));
         Scr_SetString(&pEnt->attachTagNames[i], 0);
     }
 }
@@ -1032,6 +1309,26 @@ void __cdecl Scr_GetEnt()
     offset = Scr_GetOffset(0, key);
     if (offset >= 0)
     {
+        if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_CODE_CLASSNAME)
+        {
+            result = nullptr;
+            for (i = 0; i < level.num_entities; ++i)
+            {
+                ent = &g_entities[i];
+                if (ent->r.inuse && G_IW4CodeClassnameMatches(i, name))
+                {
+                    if (result)
+                    {
+                        Scr_Error("getent used with more than one entity");
+                        return;
+                    }
+                    result = ent;
+                }
+            }
+            if (result)
+                Scr_AddEntity(result);
+            return;
+        }
         if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
             && (offset == GAME_ENTITY_SCRIPT_FIELD_SCRIPT_LINKNAME || offset == GAME_ENTITY_SCRIPT_FIELD_SCRIPT_NOTE_WORTHY
                 || offset == T4_COOP_SENTIENT_TEAM_FIELD
@@ -1151,6 +1448,20 @@ void __cdecl Scr_GetEntArray()
         offset = Scr_GetOffset(0, key);
         if (offset >= 0)
         {
+            if (DB_IsIW4CampaignSession() && offset == GAME_ENTITY_SCRIPT_FIELD_IW4_CODE_CLASSNAME)
+            {
+                Scr_MakeArray();
+                for (ia = 0; ia < level.num_entities; ++ia)
+                {
+                    enta = &g_entities[ia];
+                    if (enta->r.inuse && G_IW4CodeClassnameMatches(ia, name))
+                    {
+                        Scr_AddEntity(enta);
+                        Scr_AddArray();
+                    }
+                }
+                return;
+            }
             if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
                 && (offset == GAME_ENTITY_SCRIPT_FIELD_SCRIPT_LINKNAME || offset == GAME_ENTITY_SCRIPT_FIELD_SCRIPT_NOTE_WORTHY
                     || offset == T4_COOP_SENTIENT_TEAM_FIELD
@@ -1174,8 +1485,9 @@ void __cdecl Scr_GetEntArray()
                         Scr_AddArray();
                     }
                 }
+                if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
                 Com_Printf(CON_CHANNEL_SERVER,
-                    "T4 co-op getentarray query: field '%s', value '%s', matched %d entities.\n",
+                    "Campaign getentarray query: field '%s', value '%s', matched %d entities.\n",
                     key, searchValue ? searchValue : "<null>", matches);
                 return;
             }
@@ -1329,6 +1641,7 @@ static void G_CheckSpawnAngles(const gentity_s *ent)
 {
     const char *classname;
     G_LevelSpawnString("classname", "", &classname);
+
     if (strncmp(classname, "mp_", 3) && strcmp(classname, "info_player_start"))
         return;
     for (int32_t i = 0; i < 3; ++i)
@@ -1346,16 +1659,54 @@ static void G_CheckSpawnAngles(const gentity_s *ent)
 }
 // LWSS END
 
+namespace
+{
+    std::map<std::string,unsigned> t5UnsupportedClasses;
+    unsigned t5AuthoredEntityIndex=0;
+
+    bool T5IsWarSpawnClass(const char *name)
+    {
+        return name && (!strcmp(name,"mp_tdm_spawn") ||
+            !strcmp(name,"mp_tdm_spawn_allies_start") ||
+            !strcmp(name,"mp_tdm_spawn_axis_start") ||
+            !strcmp(name,"mp_dm_spawn") || !strcmp(name,"mp_global_intermission"));
+    }
+}
+
 void __cdecl G_SpawnEntitiesFromString()
 {
 	s_offGridSpawns = 0; // LWSS ADD
 	G_T4Barrels_Reset();
 	if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
 		Actor_Grenade_ResetHints();
-	if (DB_IsT4CoopSession())
+	// CoD4 SP scans authored turret entities during script loading and
+	// registers their weapon definitions before spawning any map entities.
+	// The unified campaign host runs through the MP entity loader, so restore
+	// that initialization order here for campaign maps. In particular, turret
+	// WeaponDefs come from the resident CoD4 common zone rather than MP mod text.
+	if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
 	{
-		s_t4PathnodeSpawnFields.clear();
-		s_actorPathnodeEntityCount = 0;
+		const char *classname;
+		const char *weaponInfo;
+		while (G_ParseSpawnVars(&level.spawnVar))
+		{
+			G_LevelSpawnString("classname", "", &classname);
+			if (!I_stricmp(classname, "misc_mg42") || !I_stricmp(classname, "misc_turret"))
+			{
+				G_LevelSpawnString("weaponinfo", "", &weaponInfo);
+				if (weaponInfo[0])
+					G_GetWeaponIndexForName(weaponInfo);
+			}
+		}
+		G_ResetEntityParsePoint();
+	}
+    if (DB_IsT4CoopSession() || DB_IsIW4CampaignSession())
+	{
+        s_campaignPathnodeSpawnFields.clear();
+        s_campaignPathnodeEntityCount = 0;
+    }
+    if (DB_IsT4CoopSession())
+    {
 		G_T4Coop_InitThreatBiasGroups();
 	}
 	if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
@@ -1367,6 +1718,8 @@ void __cdecl G_SpawnEntitiesFromString()
     SP_worldspawn();
     
     uint32_t campaignSpawnVarCount = 0;
+    t5UnsupportedClasses.clear();
+    t5AuthoredEntityIndex=1; // worldspawn occupies authored index zero
     while (G_ParseSpawnVars(&level.spawnVar))
     {
         if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
@@ -1386,6 +1739,7 @@ void __cdecl G_SpawnEntitiesFromString()
                 campaignSpawnVarCount, classname, level.num_entities);
         }
         G_CallSpawn();
+        ++t5AuthoredEntityIndex;
         if ((Dvar_GetInt("developer") != 0) && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
             && campaignSpawnVarCount >= 101u && campaignSpawnVarCount <= 160u)
         {
@@ -1394,19 +1748,29 @@ void __cdecl G_SpawnEntitiesFromString()
                 campaignSpawnVarCount, level.num_entities);
         }
     }
+    if (JSG_T5IsGameplayWorld())
+        for (const auto &entry:t5UnsupportedClasses)
+            Com_Printf(CON_CHANNEL_SERVER,"T5 unsupported entity class '%s': %u records skipped.\n",
+                       entry.first.c_str(),entry.second);
     if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
         Com_Printf(CON_CHANNEL_SERVER,
             "CoD4 campaign entity parse completed: %u map entries, %d allocated entities.\n",
             campaignSpawnVarCount, level.num_entities);
-	if (DB_IsT4CoopSession())
+    if (DB_IsIW4CampaignSession())
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW4 campaign pathnode entity capture complete: %u node_* records.\n",
+            s_campaignPathnodeEntityCount);
+    }
+    else if (DB_IsT4CoopSession())
 	{
 		Com_Printf(CON_CHANNEL_SERVER,
-			"T4 pathnode entity capture complete: %u node_* entities.\n", s_actorPathnodeEntityCount);
+            "T4 pathnode entity capture complete: %u node_* entities.\n", s_campaignPathnodeEntityCount);
 	}
 	else if (DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
 	{
-		Com_Printf(CON_CHANNEL_SERVER,
-			"IW3 campaign pathnode entity capture complete: %u node_* entities.\n", s_actorPathnodeEntityCount);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 campaign pathnode entity capture complete: %u node_* entities.\n", s_campaignPathnodeEntityCount);
 	}
 
     // Map-authored script fields are only known after parsing the entity lump.
@@ -1427,7 +1791,8 @@ void __cdecl G_SpawnEntitiesFromString()
 
 bool G_GetIW3CampaignSpawnPoint(float *origin, float *angles)
 {
-    if (!origin || !angles || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    const bool iw4Campaign = DB_IsIW4CampaignSession();
+    if (!origin || !angles || (!iw4Campaign && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))))
         return false;
 
     for (int entityNum = level.maxclients; entityNum < level.num_entities; ++entityNum)
@@ -1439,14 +1804,14 @@ bool G_GetIW3CampaignSpawnPoint(float *origin, float *angles)
         memcpy(origin, ent.r.currentOrigin, sizeof(ent.r.currentOrigin));
         memcpy(angles, ent.r.currentAngles, sizeof(ent.r.currentAngles));
         Com_Printf(CON_CHANNEL_SERVER,
-            "CoD4 campaign player spawn selected authored info_player_start entity %d at [%.1f %.1f %.1f], angles [%.1f %.1f %.1f].\n",
-            entityNum, origin[0], origin[1], origin[2], angles[0], angles[1], angles[2]);
+            "%s campaign player spawn selected authored info_player_start entity %d at [%.1f %.1f %.1f], angles [%.1f %.1f %.1f].\n",
+            iw4Campaign ? "IW4" : "CoD4", entityNum, origin[0], origin[1], origin[2], angles[0], angles[1], angles[2]);
         return true;
     }
 
     Com_PrintWarning(CON_CHANNEL_SERVER,
-        "CoD4 campaign map %s has no authored info_player_start for automatic player initialization.\n",
-        Dvar_GetString("mapname"));
+        "%s campaign map %s has no authored info_player_start for automatic player initialization.\n",
+        iw4Campaign ? "IW4" : "CoD4", Dvar_GetString("mapname"));
     return false;
 }
 
@@ -1460,14 +1825,95 @@ void G_CallSpawn()
     if (!level.spawnVar.spawnVarsValid)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 437, 1, "%s", "level.spawnVar.spawnVarsValid");
     G_LevelSpawnString("classname", "", &classname);
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(JSG_T5IsGameplayWorld() && std::getenv("JSG_T5_ENTITY_INVENTORY") && classname &&
+       (!strcmp(classname,"script_model") || !strcmp(classname,"script_brushmodel") || !strcmp(classname,"glass")))
+    {
+        const char *model="",*origin="",*angles="",*flags="";
+        G_LevelSpawnString("model","",&model); G_LevelSpawnString("origin","",&origin);
+        G_LevelSpawnString("angles","",&angles); G_LevelSpawnString("spawnflags","",&flags);
+        Com_Printf(CON_CHANNEL_SERVER,"T5 authored record index=%u class=%s model='%s' origin='%s' angles='%s' flags='%s'.\n",
+                   t5AuthoredEntityIndex,classname,model,origin,angles,flags);
+    }
+#endif
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (JSG_T5IsGameplayWorld() && classname && !strcmp(classname,"script_brushmodel"))
+    {
+        const char *model="";
+        G_LevelSpawnString("model","",&model);
+        unsigned index=0;
+        const auto world=T5GameplaySession::Snapshot();
+        if(world && std::getenv("JSG_T5_ENTITY_INVENTORY") && T5InlineBrush::Parse(model,index))
+            world->LogBrushMetadata(index);
+        // The shared mover accepts *N inline models. Other encodings remain
+        // unsupported until their mapping to native collision is established.
+        if (!T5InlineBrush::Parse(model,index) ||
+            !world || !world->IsInlineBrush(index))
+        {
+            ++t5UnsupportedClasses[std::string(classname)+" model="+model];
+            return;
+        }
+        auto *ent=G_Spawn();
+        G_ParseEntityFields(ent);
+        SP_script_brushmodel(ent);
+        if(ent->r.inuse && ent->r.linked)
+            Com_Printf(CON_CHANNEL_SERVER,
+                "T5 authored brush index=%u model=*%u entity=%u contents=0x%08x origin=[%.3f %.3f %.3f] angles=[%.3f %.3f %.3f].\n",
+                t5AuthoredEntityIndex,index,ent->s.number,ent->r.contents,
+                ent->r.currentOrigin[0],ent->r.currentOrigin[1],ent->r.currentOrigin[2],
+                ent->r.currentAngles[0],ent->r.currentAngles[1],ent->r.currentAngles[2]);
+        return;
+    }
+#endif
+
+    // T5 scripted models and brush models reference T5 assets. The IW3
+    // entity initializers would resolve them in the IW3 database, causing
+    // load errors. Preserve the original text and report these unsupported
+    // runtime entities until a native model/brush adapter is available.
+    if (JSG_T5IsGameplayWorld() && classname &&
+        (!strcmp(classname,"script_model") || !strcmp(classname,"script_brushmodel") ||
+         !strcmp(classname,"trigger_radius")))
+    {
+        ++t5UnsupportedClasses[classname];
+        return;
+    }
+    // Nuketown's neutral and team-start classes already match the IW3 war
+    // lookup names. Preserve their authored fields and identity in live entities.
+    if (JSG_T5IsGameplayWorld() && T5IsWarSpawnClass(classname))
+    {
+        gentity_s *spawn=G_Spawn();
+        G_ParseEntityFields(spawn);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "T5 authored spawn index=%u class=%s entity=%u origin=[%.3f %.3f %.3f] angles=[%.3f %.3f %.3f].\n",
+            t5AuthoredEntityIndex,classname,spawn->s.number,
+            spawn->r.currentOrigin[0],spawn->r.currentOrigin[1],spawn->r.currentOrigin[2],
+            spawn->r.currentAngles[0],spawn->r.currentAngles[1],spawn->r.currentAngles[2]);
+        return;
+    }
+    const char *iw4CodeClassname = nullptr;
+    if (DB_IsIW4CampaignSession())
+        G_LevelSpawnString("code_classname", "", &iw4CodeClassname);
+    if (DB_IsIW4CampaignSession() && (!iw4CodeClassname || !iw4CodeClassname[0]))
+        iw4CodeClassname = G_IW4CodeClassnameForAuthoredName(classname);
+    const bool iw4ScriptVehicle = DB_IsIW4CampaignSession() && iw4CodeClassname
+        && !strcmp(iw4CodeClassname, "script_vehicle");
     if (classname)
     {
         if (strncmp(classname, "dyn_", 4u))
         {
-            // Keep the authored CoD4 SP player start intact. Campaign co-op
+            if (DB_IsIW4CampaignSession() && !strncmp(classname, "node_", 5u))
+            {
+                // Campaign path nodes come from GameWorldSp. The entity
+                // records describe the same nodes, carry additional authored
+                // script fields, and do not occupy gentity slots.
+                Campaign_CapturePathnodeSpawnFields(level.spawnVar);
+                return;
+            }
+
+            // Keep the authored campaign player start intact. Campaign co-op
             // selects it directly when initializing its single player, with
             // no MP team-spawn emulation.
-            if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            if ((Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || DB_IsIW4CampaignSession())
                 && !strcmp(classname, "info_player_start"))
             {
                 ent = G_Spawn();
@@ -1495,7 +1941,7 @@ void G_CallSpawn()
                 ent = G_Spawn();
                 if ((Dvar_GetInt("developer") != 0))
                     Com_Printf(CON_CHANNEL_SERVER, "Co-op actor field parsing allocated entity %u.\n", ent->s.number);
-                G_ParseEntityFields(ent);
+                G_ParseEntityFields(ent, Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")));
                 if ((Dvar_GetInt("developer") != 0))
                     Com_Printf(CON_CHANNEL_SERVER, "Co-op actor field parsing completed for entity %u.\n", ent->s.number);
                 if (isSpawner)
@@ -1529,6 +1975,16 @@ void G_CallSpawn()
                     ent->r.contents = 0;
                     ent->r.svFlags = 1;
                     ent->s.eType = static_cast<entityType_t>(0x12); // T4 ET_ACTOR_SPAWNER
+                    const char *actorClass = ent->classname
+                        ? SL_ConvertToString(ent->classname, SCRIPTINSTANCE_SERVER) : "";
+                    bool eligible = DB_IsIW3CampaignSession()
+                        && !strncmp(actorClass, "actor_enemy_", 12);
+                    for (const char *excluded : {"vehicle", "pilot", "gunner", "operator", "driver", "rider", "tank"})
+                        eligible = eligible && !strstr(actorClass, excluded);
+                    const int authoredCount = ent->count;
+                    if (eligible && authoredCount > 0)
+                        ent->count = authoredCount * Dvar_GetInt("jsg_campaign_enemy_count_scale");
+                    CampaignSpawnRegisterSource(ent, authoredCount, eligible);
                     ent->item[0].ammoCount = 0;
                     ent->item[0].clipAmmoCount = -1;
                     return;
@@ -1562,11 +2018,12 @@ void G_CallSpawn()
                 if (isSpawner)
                 {
                     ent = G_Spawn();
-                    G_ParseEntityFields(ent);
+                    G_ParseEntityFields(ent, Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")));
                     ent->clipmask = 0;
                     ent->r.contents = 0;
                     ent->r.svFlags = 1;
                     ent->s.eType = static_cast<entityType_t>(0x12); // T4 ET_ACTOR_SPAWNER
+                    CampaignSpawnRegisterSource(ent);
                     ent->item[0].ammoCount = 0;
                     ent->item[0].clipAmmoCount = -1;
                 }
@@ -1580,7 +2037,8 @@ void G_CallSpawn()
                 return;
             }
 
-            if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            if ((DB_IsT4CoopSession() || DB_IsT4CampaignSession() || DB_IsIW4CampaignSession()
+                    || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
                 && (!strcmp(classname, "info_vehicle_node")
                     || !strcmp(classname, "info_vehicle_node_rotate")))
             {
@@ -1594,33 +2052,79 @@ void G_CallSpawn()
             // motion. Aircraft have a separate scripted model/controller
             // contract and do not carry the wheel tags required by MP vehicle
             // presentation, so preserve those entities for their own scripts.
-            if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
-                && !strcmp(classname, "script_vehicle"))
+            if ((DB_IsT4CoopSession() || DB_IsT4CampaignSession() || DB_IsIW4CampaignSession()
+                    || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+                && (!strcmp(classname, "script_vehicle") || iw4ScriptVehicle))
             {
                 ent = G_Spawn();
                 G_ParseEntityFields(ent);
+                // IW4 vehicle spawn templates carry spawnflags bit 1. The
+                // script calls Vehicle_DoSpawn on these entities later; keep
+                // the template as an inert script object rather than
+                // initializing it as a second live vehicle at map load.
+                if (DB_IsIW4CampaignSession() && (ent->spawnflags & 2u) != 0)
+                {
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "IW4 campaign vehicle spawner retained: entity %d targetname '%s', model '%s'.\n",
+                        ent->s.number,
+                        ent->targetname ? SL_ConvertToString(ent->targetname) : "<unnamed>",
+                        ent->model ? SL_ConvertToString(G_ModelName(ent->model)) : "<none>");
+                    return;
+                }
+                // T4's shared maps/_vehicle.gsc stop/move monitor calls
+                // ConnectPaths and DisconnectPaths on every authored
+                // script_vehicle. Give T4 campaign boats the shared native
+                // vehicle path state required by attachpath/startpath while
+                // leaving their authored GSC controller threads in place.
+                if (DB_IsT4CoopSession() || DB_IsT4CampaignSession())
+                    ent->flags |= static_cast<gentityFlags_t>(0x800u);
                 const char *vehicleTypeName = nullptr;
                 G_LevelSpawnString("vehicletype", "", &vehicleTypeName);
                 const int vehicleInfo = vehicleTypeName && vehicleTypeName[0]
                     ? VEH_GetVehicleInfoFromName(vehicleTypeName) : -1;
                 if (vehicleInfo >= 0
                     && (s_vehicleInfos[vehicleInfo].type == VEH_WHEELS_4
-                        || s_vehicleInfos[vehicleInfo].type == VEH_TANK))
+                        || s_vehicleInfos[vehicleInfo].type == VEH_TANK
+                        // CoD4 SP's camera vehicle is a scripted plane. It
+                        // uses the regular script-vehicle state/path helpers,
+                        // while the SP initializer does not require wheel
+                        // tags or ground planting for this vehicle type.
+                        || s_vehicleInfos[vehicleInfo].type == VEH_PLANE
+                        || (DB_IsT4CoopSession() && s_vehicleInfos[vehicleInfo].type == VEH_ARTILLERY)
+                        || (DB_IsT4CampaignSession() && s_vehicleInfos[vehicleInfo].type == VEH_BOAT)))
                 {
                     G_VehSpawner(ent);
                     Com_Printf(CON_CHANNEL_SERVER,
-                        "CoD4 campaign land vehicle initialized: entity %d targetname '%s', model '%s', type '%s'.\n",
+                        "Campaign vehicle initialized: entity %d targetname '%s', model '%s', type '%s', nativeType=%d.\n",
                         ent->s.number,
                         ent->targetname ? SL_ConvertToString(ent->targetname) : "<unnamed>",
                         ent->model ? SL_ConvertToString(G_ModelName(ent->model)) : "<none>",
-                        vehicleTypeName);
+                        vehicleTypeName, s_vehicleInfos[vehicleInfo].type);
+                }
+                else if (vehicleInfo >= 0 && s_vehicleInfos[vehicleInfo].type == VEH_HELICOPTER && ent->model)
+                {
+                    // Retail SP's maps/_vehicle.gsc treats every authored
+                    // script_vehicle as a vehicle component, including
+                    // helicopters. Use the MP helicopter initializer here:
+                    // it sets VEH_HELICOPTER before shared tag validation,
+                    // so aircraft do not require wheel tags, and preserves
+                    // their helicopter entity/controller contract.
+                    const char *const modelName = SL_ConvertToString(G_ModelName(ent->model));
+                    G_SpawnHelicopter(ent, nullptr, vehicleTypeName, const_cast<char *>(modelName));
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "Campaign helicopter initialized: entity %d targetname '%s', model '%s', type '%s', nativeType=%d.\n",
+                        ent->s.number,
+                        ent->targetname ? SL_ConvertToString(ent->targetname) : "<unnamed>",
+                        modelName ? modelName : "<none>", vehicleTypeName,
+                        s_vehicleInfos[vehicleInfo].type);
                 }
                 else
                 {
                     Com_Printf(CON_CHANNEL_SERVER,
-                        "CoD4 campaign scripted vehicle '%s' keeps its content-specific controller (type '%s').\n",
+                        "Campaign scripted vehicle '%s' keeps its content-specific controller (type '%s', nativeType=%d).\n",
                         ent->targetname ? SL_ConvertToString(ent->targetname) : "<unnamed>",
-                        vehicleTypeName ? vehicleTypeName : "<none>");
+                        vehicleTypeName ? vehicleTypeName : "<none>",
+                        vehicleInfo >= 0 ? s_vehicleInfos[vehicleInfo].type : -1);
                 }
                 return;
             }
@@ -1634,9 +2138,11 @@ void G_CallSpawn()
             }
             else
             {
-                spawnFunc = G_FindSpawnFunc(classname, s_bspOrDynamicSpawns, ARRAY_COUNT(s_bspOrDynamicSpawns));
+                const char *spawnClassname = DB_IsIW4CampaignSession()
+                    && iw4CodeClassname && iw4CodeClassname[0] ? iw4CodeClassname : classname;
+                spawnFunc = G_FindSpawnFunc(spawnClassname, s_bspOrDynamicSpawns, ARRAY_COUNT(s_bspOrDynamicSpawns));
                 if (!spawnFunc)
-                    spawnFunc = G_FindSpawnFunc(classname, s_bspOnlySpawns, ARRAY_COUNT(s_bspOnlySpawns));
+                    spawnFunc = G_FindSpawnFunc(spawnClassname, s_bspOnlySpawns, ARRAY_COUNT(s_bspOnlySpawns));
 #if defined(KISAK_T4_ACTOR_RUNTIME)
                 if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) && !strncmp(classname, "node_", 5))
                 {
@@ -1657,13 +2163,19 @@ void G_CallSpawn()
                         // attach them to the corresponding imported node after
                         // the map script has registered those field names.
 #if defined(KISAK_T4_ACTOR_RUNTIME)
-                        T4Coop_CapturePathnodeSpawnFields(level.spawnVar);
+                        Campaign_CapturePathnodeSpawnFields(level.spawnVar);
 #endif
                         return;
                     }
                     if (strcmp(classname, "node_pathnode"))
                         Com_PrintWarning(CON_CHANNEL_SERVER,
                             "G_CallSpawn: '%s' has no spawn function; skipping entity.\n", classname);
+                    return;
+                }
+
+                if (JSG_T5IsGameplayWorld() && !spawnFunc)
+                {
+                    ++t5UnsupportedClasses[classname ? classname : "<missing>"];
                     return;
                 }
 
@@ -1710,12 +2222,14 @@ void G_CallSpawn()
     }
 }
 
-void __cdecl G_ParseEntityFields(gentity_s *ent)
+void __cdecl G_ParseEntityFields(gentity_s *ent, bool ignoreModel)
 {
     int32_t i; // [esp+0h] [ebp-4h]
 
     if (!level.spawnVar.spawnVarsValid)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 293, 0, "%s", "level.spawnVar.spawnVarsValid");
+    if (DB_IsIW4CampaignSession())
+        G_SetIW4EntityCodeClassname(ent->s.number, nullptr);
     if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         G_SetEntityScriptField(ent->s.number, GAME_ENTITY_SCRIPT_FIELD_SCRIPT_LINKNAME, nullptr);
@@ -1723,7 +2237,13 @@ void __cdecl G_ParseEntityFields(gentity_s *ent)
         G_ClearEntityCustomScriptFields(ent->s.number);
     }
     for (i = 0; i < level.spawnVar.numSpawnVars; ++i)
+    {
+        // IW3 SP ignores the map editor's model field on actor entities;
+        // the actor's character script supplies the actual runtime model.
+        if (ignoreModel && !I_stricmp(level.spawnVar.spawnVars[i][0], "model"))
+            continue;
         G_ParseEntityField(level.spawnVar.spawnVars[i][0], level.spawnVar.spawnVars[i][1], ent);
+    }
     // LWSS ADD     
 #ifdef _DEBUG        
     G_CheckSpawnAngles(ent);
@@ -1739,6 +2259,12 @@ void __cdecl G_ParseEntityField(const char *key, char *value, gentity_s *ent)
     const ent_field_t *f; // [esp+Ch] [ebp-14h]
     float vec[3]; // [esp+10h] [ebp-10h] BYREF
     int32_t modelIndex; // [esp+1Ch] [ebp-4h]
+
+    if (DB_IsIW4CampaignSession() && !I_stricmp(key, "code_classname"))
+    {
+        G_SetIW4EntityCodeClassname(ent->s.number, value);
+        return;
+    }
 
     if (DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
@@ -1762,6 +2288,13 @@ void __cdecl G_ParseEntityField(const char *key, char *value, gentity_s *ent)
             {
                 int32_t type = 0;
                 const uint32_t fieldIndex = Scr_FindField(key, &type);
+                if (DB_IsIW4CampaignSession() && Dvar_GetInt("developer") != 0
+                    && !I_stricmp(key, "script_visionset"))
+                {
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "IW4 MapEnts field parse: entity %u value='%s' radiant_index=%u radiant_type=%d.\n",
+                        ent->s.number, value, fieldIndex, type);
+                }
                 if (!fieldIndex)
                 {
                     G_SetEntityCustomScriptField(ent->s.number, key, value);
@@ -1797,6 +2330,21 @@ void __cdecl G_ParseEntityField(const char *key, char *value, gentity_s *ent)
         *(float *)((char *)ent + f->ofs + 8) = vec[2];
         break;
     case F_MODEL:
+#if defined(KISAK_UNIFIED_RUNTIME)
+        if (*value == '?' && DB_IsIW4CampaignSession())
+        {
+            unsigned int triggerIndex = 0;
+            const char *end = value + strlen(value);
+            const auto parsed = std::from_chars(value + 1, end, triggerIndex);
+            if (parsed.ec != std::errc{} || parsed.ptr != end)
+                Com_Error(ERR_DROP, "Invalid IW4 trigger model reference '%s'", value);
+            const int clipHandle = DB_IW4OatCampaignTriggerClipHandle(triggerIndex);
+            if (clipHandle < 0)
+                Com_Error(ERR_DROP, "IW4 trigger model '%s' is outside the loaded MapEnts range", value);
+            ent->s.index.brushmodel = static_cast<uint16_t>(clipHandle);
+            break;
+        }
+#endif
         if (*value == 42)
         {
             modelIndex = atoi(value + 1);
@@ -1893,6 +2441,22 @@ int32_t G_SpawnStruct()
 
     if (!level.spawnVar.spawnVarsValid)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 315, 0, "%s", "level.spawnVar.spawnVarsValid");
+    if (DB_IsIW4CampaignSession() && Dvar_GetBool("iw4_campaignPlayerDiagnostics"))
+    {
+        const char *targetname = "";
+        if (G_LevelSpawnString("targetname", "", &targetname)
+            && !I_stricmp(targetname, "shepherd_get_in_fight"))
+        {
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 campaign intro struct shepherd_get_in_fight: %d authored fields.\n",
+                level.spawnVar.numSpawnVars);
+            for (int fieldIndex = 0; fieldIndex < level.spawnVar.numSpawnVars; ++fieldIndex)
+            {
+                Com_Printf(CON_CHANNEL_SERVER, "  intro struct %s = '%s'.\n",
+                    level.spawnVar.spawnVars[fieldIndex][0], level.spawnVar.spawnVars[fieldIndex][1]);
+            }
+        }
+    }
     if (!g_scr_data.createstruct)
         MyAssertHandler(".\\game_mp\\g_spawn_mp.cpp", 317, 0, "%s", "g_scr_data.createstruct");
     Scr_AddExecThread(g_scr_data.createstruct, 0);
@@ -1913,12 +2477,11 @@ void __cdecl Scr_GetObjectField(uint32_t classnum, int entnum, int offset)
 {
     const char *v3; // eax
 
-    // IW3 campaign maps run in the shared MP VM, but their pathnode objects
-    // still use the IW3 GameWorld path array. T4 actor capability can be
-    // enabled alongside those maps; that must not redirect pathnode reads to
-    // the separate WaW GameWorldSp provider (which may have no pathnodes).
+    // IW3 and IW4 campaign pathnode objects use the imported CoD4-layout
+    // GameWorld path array. T4 co-op keeps its separate provider below.
     if (classnum == CLASS_NUM_PATHNODE
-        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        && (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            || DB_IsIW4CampaignSession()))
     {
         Scr_GetPathnodeField(static_cast<uint32_t>(entnum), static_cast<uint32_t>(offset));
         return;

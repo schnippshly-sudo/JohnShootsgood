@@ -30,8 +30,7 @@ namespace checkpoint
             };
             return !identity.mapName.empty() && identity.mapName.size() <= MaxIdentityText
                 && std::all_of(identity.mapName.begin(), identity.mapName.end(), isMapCharacter)
-                && ValidIdentityText(identity.contentProfile)
-                && std::any_of(identity.contentDigest.begin(), identity.contentDigest.end(), [](uint8_t b) { return b != 0; });
+                && ValidIdentityText(identity.contentProfile);
         }
 
         void WriteU16(std::vector<uint8_t> &out, uint16_t value)
@@ -224,6 +223,11 @@ namespace checkpoint
         return m_state == CaptureState::Pending ? m_lastIssuedId : 0;
     }
 
+    int32_t Store::StagedId() const
+    {
+        return m_state == CaptureState::Staged ? m_lastIssuedId : 0;
+    }
+
     bool Store::Capture(uint64_t epoch, int32_t id, const Identity &identity, const Sections &sections)
     {
         if (!epoch || epoch != m_epoch || !id || id != PendingId()) return false;
@@ -239,6 +243,16 @@ namespace checkpoint
     bool Store::FailCapture(uint64_t epoch, int32_t id)
     {
         if (!epoch || epoch != m_epoch || !id || id != PendingId()) return false;
+        m_state = CaptureState::Failed;
+        return true;
+    }
+
+    bool Store::FailCommit(uint64_t epoch, int32_t id)
+    {
+        if (!epoch || epoch != m_epoch || !id || id != m_lastIssuedId
+            || m_state != CaptureState::Staged)
+            return false;
+        m_staged.clear();
         m_state = CaptureState::Failed;
         return true;
     }

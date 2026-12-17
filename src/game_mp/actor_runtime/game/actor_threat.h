@@ -39,6 +39,8 @@ struct threat_bias_t // sizeof=0x424
 extern threat_bias_t g_threatBias;
 bool __fastcall Actor_CheckIgnore(sentient_s *self, sentient_s *enemy);
 bool __fastcall Actor_IsSuppressed(actor_s *self);
+bool __fastcall Actor_IsMoveSuppressed(actor_s *self);
+bool __fastcall Actor_IsSuppressionWaiting(actor_s *self);
 void __cdecl Actor_InitThreatBiasGroups();
 int __fastcall Actor_GetThreatBias(int groupSelf, int groupEnemy);
 void __fastcall Actor_FlagEnemyUnattackable(actor_s *self);

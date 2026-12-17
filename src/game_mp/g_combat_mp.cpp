@@ -6,11 +6,13 @@
 #include "g_public_mp.h"
 #include <qcommon/mem_track.h>
 #include <script/scr_vm.h>
+#include <script/scr_stringlist.h>
 #include "g_utils_mp.h"
 #include <server/sv_world.h>
 #include <server_mp/server_mp.h>
 #include <xanim/dobj.h>
 #include <database/db_t4_oat_adapter.h>
+#include <game/bullet.h>
 #include "iw3_campaign_coop.h"
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include "actor_runtime/game_mp/actor_mp.h"
@@ -18,6 +20,7 @@
 #endif
 
 #include <array>
+#include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdlib>
@@ -54,6 +57,87 @@ const char *g_HitLocNames[19] =
   "left_foot",
   "gun"
 }; // idb
+
+namespace
+{
+    // SP stores these beside gclient_s. The unified MP ABI cannot grow that
+    // structure without changing its engine layout, so campaign-only values
+    // live in a client-slot sidecar and are reset at ClientBegin.
+    std::array<bool, MAX_CLIENTS> s_iw3CampaignInvulnerableEnabled{};
+    std::array<bool, MAX_CLIENTS> s_iw3CampaignInvulnerableActivated{};
+    std::array<int, MAX_CLIENTS> s_iw3CampaignInvulnerableExpireTime{};
+#if defined(KISAK_UNIFIED_RUNTIME)
+    // IW4's death shield is independent of HealthShield/otherFlags. Keep the
+    // session-only switch beside the MP damage adapter state rather than
+    // changing the retail gclient/playerstate layout.
+    std::array<bool, MAX_CLIENTS> s_iw4CampaignDeathShieldEnabled{};
+
+    void G_NotifyIW4CampaignDeathShield(
+        gentity_s *targ,
+        gentity_s *attacker,
+        const float *dir,
+        const float *point,
+        int damage,
+        int dflags,
+        uint32_t mod,
+        uint32_t weapon)
+    {
+        // Match the PC campaign damage/deathshield notification payload used
+        // by the IW4 campaign adapter: damage, attacker, direction, point,
+        // means, three empty model/part strings, flags, and weapon.
+        if (weapon)
+            Scr_AddString((char *)BG_GetWeaponDef(weapon)->szInternalName);
+        else
+            Scr_AddUndefined();
+        Scr_AddInt(dflags);
+        Scr_AddString((char *)"");
+        Scr_AddString((char *)"");
+        Scr_AddString((char *)"");
+        if (mod < MOD_NUM)
+            Scr_AddConstString(*modNames[mod]);
+        else
+            Scr_AddString((char *)"badMOD");
+        Scr_AddVector(point ? const_cast<float *>(point) : (float *)vec3_origin);
+        Scr_AddVector(dir ? const_cast<float *>(dir) : (float *)vec3_origin);
+        Scr_AddEntity(attacker ? attacker : &g_entities[ENTITYNUM_WORLD]);
+        Scr_AddInt(damage);
+
+        const uint16_t notify = static_cast<uint16_t>(SL_GetString("deathshield", 0));
+        Scr_Notify(targ, notify, 10u);
+        SL_RemoveRefToString(notify);
+    }
+#endif
+}
+
+void __cdecl G_ResetIW3CampaignDamageState(int clientNum)
+{
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS)
+        return;
+    s_iw3CampaignInvulnerableEnabled[clientNum] = true;
+    s_iw3CampaignInvulnerableActivated[clientNum] = false;
+    s_iw3CampaignInvulnerableExpireTime[clientNum] = 0;
+}
+
+void __cdecl G_SetIW3CampaignHealthShield(int clientNum, bool enabled)
+{
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS)
+        return;
+    s_iw3CampaignInvulnerableEnabled[clientNum] = enabled;
+    if (!enabled)
+    {
+        s_iw3CampaignInvulnerableActivated[clientNum] = false;
+        s_iw3CampaignInvulnerableExpireTime[clientNum] = 0;
+    }
+}
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+void __cdecl G_SetIW4CampaignDeathShield(int clientNum, bool enabled)
+{
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS)
+        return;
+    s_iw4CampaignDeathShieldEnabled[clientNum] = enabled;
+}
+#endif
 
 namespace
 {
@@ -428,6 +512,176 @@ void G_T4Barrels_DevTest()
     s_t4TestDamageTime = level.time + 2000;
 }
 
+namespace
+{
+    // WaW MOD_BURNED is 0x11 in the T4 actor/runtime enum. IW3's ordinary
+    // means-of-death enum stops at 0x10, so keep the T4 value local rather
+    // than changing the legacy shared enum/layout.
+    constexpr int T4_MOD_BURNED = 0x11;
+    constexpr int T4_FLAME_RAY_COUNT = 5;
+
+    struct T4FlameBurnState
+    {
+        bool active = false;
+        int attackerEntNum = ENTITYNUM_NONE;
+        int attackerUseCount = 0;
+        int weaponIndex = 0;
+        int expiresAt = 0;
+        int nextDamageAt = 0;
+        int damage = 0;
+        int damageInterval = 0;
+        float direction[3]{};
+        float point[3]{};
+    };
+
+    std::array<T4FlameBurnState, MAX_GENTITIES> s_t4FlameBurns{};
+
+    void G_T4FlameTickBurn(unsigned victimNum, T4FlameBurnState &burn)
+    {
+        if (!burn.active) return;
+        if (level.time >= burn.expiresAt)
+        {
+            burn = {};
+            return;
+        }
+        gentity_s *victim = &g_entities[victimNum];
+        if (!victim->r.inuse || (!victim->client && !victim->takedamage && !victim->actor))
+        {
+            burn = {};
+            return;
+        }
+        if (level.time < burn.nextDamageAt) return;
+
+        gentity_s *attacker = &g_entities[burn.attackerEntNum];
+        if (!attacker->r.inuse || attacker->useCount != burn.attackerUseCount)
+            attacker = &g_entities[ENTITYNUM_WORLD];
+        G_Damage(victim, attacker, attacker, burn.direction, burn.point,
+            burn.damage, 0, T4_MOD_BURNED, burn.weaponIndex, HITLOC_NONE, 0, 0, 0);
+        burn.nextDamageAt = level.time + burn.damageInterval;
+    }
+}
+
+void G_T4Flame_Reset()
+{
+    s_t4FlameBurns.fill({});
+}
+
+void G_T4Flame_RunFrame()
+{
+    static int lastFrameTime = -1;
+    if (lastFrameTime >= 0 && level.time < lastFrameTime)
+        G_T4Flame_Reset();
+    lastFrameTime = level.time;
+    if (!DB_IsT4CoopSession() && !DB_IsT4WorldWithIW3Gameplay())
+    {
+        s_t4FlameBurns.fill({});
+        return;
+    }
+    for (unsigned i = 0; i < MAX_GENTITIES; ++i)
+        G_T4FlameTickBurn(i, s_t4FlameBurns[i]);
+}
+
+void G_T4FlameWeaponFire(gentity_s *attacker, weaponParms *wp)
+{
+    if ((!DB_IsT4CoopSession() && !DB_IsT4WorldWithIW3Gameplay())
+        || !attacker || !attacker->r.inuse || !wp
+        || !wp->weapDef || wp->weapDef->weapType != WEAPTYPE_GAS)
+        return;
+
+    T4OatWeaponGameplayData source;
+    if (!DB_T4OatGetWeaponGameplayData(wp->weapDef->szInternalName, source)
+        || !source.flameTableThirdPerson.source)
+    {
+        Com_PrintError(CON_CHANNEL_SERVER,
+            "T4 gas weapon '%s' has no retained third-person FlameTable; refusing bullet/projectile fallback.\n",
+            wp->weapDef->szInternalName ? wp->weapDef->szInternalName : "<unnamed>");
+        return;
+    }
+
+    const T4OatFlameTableData &table = source.flameTableThirdPerson;
+    float streamLength = (std::max)(table.streamFuelLength, table.streamFlameLength);
+    // These values are T4 FlameTable data. The 768-unit fallback only covers
+    // malformed third-party T4 definitions with an authored zero-length
+    // stream; the original pel1a asset is expected to supply both tables.
+    if (!std::isfinite(streamLength) || streamLength <= 0.0f)
+        streamLength = 768.0f;
+    streamLength = (std::min)(streamLength, 4096.0f);
+
+    const float authoredWidth = table.streamChunkMaxSize > 0.0f
+        ? table.streamChunkMaxSize * (std::max)(0.1f, table.collisionVolumeScale) * 0.5f
+        : 8.0f;
+    const float radius = std::clamp(authoredWidth, 3.0f, 48.0f);
+    const float mins[3] = { -radius, -radius, -radius };
+    const float maxs[3] = { radius, radius, radius };
+    const int interval = std::clamp(source.damageInterval > 0 ? source.damageInterval : 100, 1, 10000);
+    const int duration = std::clamp(source.damageDuration > 0 ? source.damageDuration : interval,
+        interval, 60000);
+    const int weaponIndex = BG_GetWeaponIndex(wp->weapDef);
+    const int damage = source.damage > 0 ? source.damage : wp->weapDef->damage;
+    static unsigned int traceFireCount = 0;
+    const bool traceThisFire = Dvar_GetInt("developer") != 0 && traceFireCount < 24;
+    if (traceThisFire)
+    {
+        ++traceFireCount;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "T4 flame trace: attacker=%u weapon=%s origin=[%.1f %.1f %.1f] forward=[%.3f %.3f %.3f] length=%.1f damage=%d playerDamage=%d assetIntervalMs=%d assetDurationMs=%d interval=%d duration=%d.\n",
+            attacker->s.number, wp->weapDef->szInternalName ? wp->weapDef->szInternalName : "<unnamed>",
+            wp->muzzleTrace[0], wp->muzzleTrace[1], wp->muzzleTrace[2],
+            wp->forward[0], wp->forward[1], wp->forward[2], streamLength,
+            damage, source.playerDamage, source.damageInterval, source.damageDuration, interval, duration);
+    }
+    unsigned int hitCount = 0;
+    float rayOffsets[T4_FLAME_RAY_COUNT][2] = {
+        { 0.0f, 0.0f }, { 1.0f, 0.0f }, { -1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, -1.0f }
+    };
+
+    for (int ray = 0; ray < T4_FLAME_RAY_COUNT; ++ray)
+    {
+        float start[3], end[3];
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            start[axis] = wp->muzzleTrace[axis]
+                + wp->right[axis] * rayOffsets[ray][0] * radius * 0.65f
+                + wp->up[axis] * rayOffsets[ray][1] * radius * 0.65f;
+            end[axis] = start[axis] + wp->forward[axis] * streamLength;
+        }
+
+        trace_t trace{};
+        G_TraceCapsule(&trace, start, mins, maxs, end, attacker->s.number, MASK_SHOT);
+        const unsigned victimNum = trace.hitId;
+        if (trace.fraction >= 1.0f || victimNum >= MAX_GENTITIES || victimNum == attacker->s.number
+            || victimNum == ENTITYNUM_WORLD || victimNum == ENTITYNUM_NONE)
+            continue;
+
+        gentity_s *victim = &g_entities[victimNum];
+        if (!victim->r.inuse || (!victim->client && !victim->takedamage && !victim->actor))
+            continue;
+        ++hitCount;
+
+        T4FlameBurnState &burn = s_t4FlameBurns[victimNum];
+        if (!burn.active || burn.attackerEntNum != attacker->s.number
+            || burn.attackerUseCount != attacker->useCount || burn.weaponIndex != weaponIndex)
+        {
+            burn = {};
+            burn.active = true;
+            burn.attackerEntNum = attacker->s.number;
+            burn.attackerUseCount = attacker->useCount;
+            burn.weaponIndex = weaponIndex;
+            burn.nextDamageAt = level.time;
+        }
+        burn.damage = victim->client && source.playerDamage > 0 ? source.playerDamage : damage;
+        burn.damageInterval = interval;
+        burn.expiresAt = level.time + duration;
+        Vec3Copy(wp->forward, burn.direction);
+        for (int axis = 0; axis < 3; ++axis)
+            burn.point[axis] = start[axis] + (end[axis] - start[axis]) * trace.fraction;
+        G_T4FlameTickBurn(victimNum, burn);
+    }
+    if (traceThisFire)
+        Com_Printf(CON_CHANNEL_SERVER, "T4 flame trace: valid burn contacts=%u of %d capsule rays.\n",
+            hitCount, T4_FLAME_RAY_COUNT);
+}
+
 void __cdecl TRACK_g_combat()
 {
     track_static_alloc_internal(g_fHitLocDamageMult, 76, "g_fHitLocDamageMult", 9);
@@ -530,8 +784,24 @@ void __cdecl player_die(
         if (attacker->s.eType == ET_MG42 && attacker->r.ownerNum.isDefined())
             attacker = attacker->r.ownerNum.ent();
         DeathGrenadeDrop(self, meansOfDeath);
-        Scr_AddEntity(attacker);
-        Scr_Notify(self, scr_const.death, 1u);
+        // CoD4 campaign scripts use the SP death(attacker, meansOfDeath,
+        // weapon) notification even though the host runtime is MP. Keep the
+        // ordinary MP signature unchanged for public/non-campaign sessions.
+        if (DB_IsT4CoopSession() || DB_IsIW3CampaignSession())
+        {
+            if (iWeapon)
+                Scr_AddString((char *)BG_GetWeaponDef(iWeapon)->szInternalName);
+            else
+                Scr_AddUndefined();
+            Scr_AddConstString(*modNames[meansOfDeath]);
+            Scr_AddEntity(attacker);
+            Scr_Notify(self, scr_const.death, 3u);
+        }
+        else
+        {
+            Scr_AddEntity(attacker);
+            Scr_Notify(self, scr_const.death, 1u);
+        }
         iassert((self->client->ps.pm_type == PM_NORMAL_LINKED || self->client->ps.pm_type == PM_NORMAL || self->client->ps.pm_type == PM_LASTSTAND));
 
         self->client->ps.pm_type = (self->client->ps.pm_type == PM_NORMAL_LINKED) ? PM_DEAD_LINKED : PM_DEAD;
@@ -720,10 +990,227 @@ void __cdecl G_DamageClient(
         }
         if ((uint32_t)hitLoc > HITLOC_GUN)
             MyAssertHandler(".\\game_mp\\g_combat_mp.cpp", 489, 0, "%s", "(hitLoc >= HITLOC_NONE) && (hitLoc < HITLOC_NUM)");
+
+        // CoD4 campaign co-op is hosted by the MP game module, but its
+        // player-damage semantics are the native SP semantics: weapon damage
+        // (including bullet falloff/radius calculation) arrives here once,
+        // difficulty scaling is applied once, and the engine owns health,
+        // feedback, notifications and pain. The ordinary MP path below is
+        // intentionally left intact for MP and WaW co-op.
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        {
+            gentity_s *damageAttacker = attacker ? attacker : &g_entities[ENTITYNUM_WORLD];
+            gentity_s *damageInflictor = inflictor ? inflictor : &g_entities[ENTITYNUM_WORLD];
+            const int rawDamage = damage;
+
+            if (targ->scr_vehicle && G_IsVehicleImmune(targ, mod, dflags, weapon))
+                return;
+            if (G_IsPlayerDrivingVehicle(targ)
+                || targ->client->sess.sessionState != SESS_STATE_PLAYING
+                || (targ->client->ps.otherFlags & 1u))
+                return;
+
+            // Retail SP's ignoreRandomBulletDamage guard is deliberately
+            // narrow: intended targets and either participant's scripted
+            // animation state are allowed through.
+            if (targ->sentient && targ->sentient->ignoreRandomBulletDamage && damageAttacker->actor)
+            {
+                const bool intendedTarget = damageAttacker->sentient
+                    && damageAttacker->sentient->targetEnt.isDefined()
+                    && damageAttacker->sentient->targetEnt.ent() == targ;
+                const bool targetScripted = targ->actor
+                    && targ->actor->eState[targ->actor->stateLevel] == AIS_SCRIPTEDANIM;
+                const bool attackerScripted = damageAttacker->actor->eState[damageAttacker->actor->stateLevel]
+                    == AIS_SCRIPTEDANIM;
+                if (!intendedTarget && !targetScripted && !attackerScripted)
+                    return;
+            }
+
+            // The campaign participants share the Allies team. SP had no
+            // player-vs-player co-op path; keep friendly fire disabled for
+            // this new cooperative route without changing competitive MP.
+            if (damageAttacker != targ && damageAttacker->client
+                && damageAttacker->client->sess.cs.team == targ->client->sess.cs.team
+                && targ->client->sess.cs.team != TEAM_FREE)
+                return;
+
+            if (mod != MOD_FALLING)
+            {
+                const char *scaleName = (dflags & DAMAGE_RADIUS)
+                    ? "player_radiusDamageMultiplier"
+                    : (mod == MOD_MELEE ? "player_meleeDamageMultiplier" : "player_damageMultiplier");
+                const dvar_s *scaleDvar = Dvar_FindVar(scaleName);
+                const float scale = scaleDvar ? scaleDvar->current.value : 1.0f;
+                damage = static_cast<int>(scale * static_cast<float>(damage));
+            }
+            if (damage <= 0)
+                damage = 1;
+
+            // Match the SP knockback calculation (5% of damage, stance
+            // scaling, 60-unit cap) before recording the damage direction.
+            float knockbackDir[3]{};
+            float knockbackScale = 0.05f;
+            int knockback = damage;
+            int knockbackFlags = dflags;
+            if (dir)
+                Vec3NormalizeTo(dir, knockbackDir);
+            else
+                knockbackFlags |= DAMAGE_NO_KNOCKBACK;
+            if ((targ->client->ps.pm_flags & PMF_PRONE) != 0)
+                knockbackScale = 0.01f;
+            else if ((targ->client->ps.pm_flags & PMF_DUCKED) != 0)
+                knockbackScale = 0.025f;
+            knockback = static_cast<int>(knockbackScale * static_cast<float>(knockback));
+            if (knockback > 60)
+                knockback = 60;
+            if ((targ->flags & FL_NO_KNOCKBACK) != 0)
+                knockback = 0;
+            if ((knockbackFlags & DAMAGE_NO_KNOCKBACK) == 0 && knockback
+                && (targ->client->ps.eFlags & 0x300) == 0)
+            {
+                const float impulse = g_knockback->current.value * static_cast<float>(knockback) * 0.004f;
+                for (int axis = 0; axis < 3; ++axis)
+                    targ->client->ps.velocity[axis] += knockbackDir[axis] * impulse;
+                if (targ == damageAttacker
+                    && (mod == MOD_PROJECTILE || mod == MOD_PROJECTILE_SPLASH
+                        || mod == MOD_GRENADE || mod == MOD_GRENADE_SPLASH))
+                    targ->client->ps.velocity[2] *= 0.25f;
+                if (!targ->client->ps.pm_time)
+                {
+                    targ->client->ps.pm_time = std::clamp(2 * knockback, 50, 200);
+                    targ->client->ps.pm_flags |= PMF_TIME_KNOCKBACK;
+                }
+            }
+
+            if ((targ->flags & FL_GODMODE) != 0)
+                return;
+            if ((targ->flags & FL_DEMI_GODMODE) != 0 && targ->health - damage <= 0)
+                damage = targ->health - 1;
+            if (damage <= 0)
+                return;
+
+            const int previousHealth = targ->health;
+            targ->client->damage_blood += damage;
+            if (dir)
+            {
+                Vec3Copy(knockbackDir, targ->client->damage_from);
+                targ->client->damage_fromWorld = 0;
+            }
+            else
+            {
+                Vec3Copy(targ->r.currentOrigin, targ->client->damage_from);
+                targ->client->damage_fromWorld = 1;
+            }
+            targ->health -= damage;
+
+            // Native SP death-invulnerability is still honored before the
+            // cooperative down state. These campaign dvars are registered
+            // alongside the original difficulty controls.
+            const int clientNum = static_cast<int>(targ - g_entities);
+            if (clientNum >= 0 && clientNum < MAX_CLIENTS
+                && s_iw3CampaignInvulnerableEnabled[clientNum] && targ->health <= 0)
+            {
+                if (previousHealth == targ->client->ps.stats[STAT_MAX_HEALTH])
+                    s_iw3CampaignInvulnerableActivated[clientNum] = false;
+                bool eligible = mod == MOD_PISTOL_BULLET || mod == MOD_RIFLE_BULLET || mod == MOD_HEAD_SHOT;
+                const dvar_s *projectileDvar = Dvar_FindVar("player_deathInvulnerableToProjectile");
+                const dvar_s *meleeDvar = Dvar_FindVar("player_deathInvulnerableToMelee");
+                eligible |= projectileDvar && projectileDvar->current.enabled
+                    && (mod == MOD_PROJECTILE || mod == MOD_PROJECTILE_SPLASH);
+                eligible |= meleeDvar && meleeDvar->current.enabled && mod == MOD_MELEE;
+                if (eligible)
+                {
+                    if (!s_iw3CampaignInvulnerableActivated[clientNum])
+                    {
+                        s_iw3CampaignInvulnerableActivated[clientNum] = true;
+                        const dvar_s *timeDvar = Dvar_FindVar("player_deathInvulnerableTime");
+                        const int duration = timeDvar ? timeDvar->current.integer : 1000;
+                        s_iw3CampaignInvulnerableExpireTime[clientNum] = level.time + duration;
+                    }
+                    if (s_iw3CampaignInvulnerableActivated[clientNum]
+                        && level.time < s_iw3CampaignInvulnerableExpireTime[clientNum])
+                        targ->health = 1;
+                }
+            }
+
+            DamageNotify(scr_const.damage, targ, damageAttacker,
+                dir ? knockbackDir : nullptr, const_cast<float *>(point),
+                damage, mod, dflags, 0, 0);
+
+            if (targ->health <= 0 && !targ->client->lastStand)
+            {
+                // Cooperative campaign players remain real clients and use
+                // the MP PM_LASTSTAND movement/animation state. Unlike the
+                // retail MP perk callback, this route never bleeds out or
+                // discards the rest of the loadout.
+                targ->health = 1;
+                targ->client->lastStand = 1;
+                targ->client->lastStandTime = 0x7fffffff;
+                Scr_PlayerLastStand(targ, damageInflictor, damageAttacker,
+                    damage, mod, weapon, knockbackDir, hitLoc, timeOffset);
+            }
+            else if (targ->health <= 0)
+            {
+                // Keep an already downed participant at one health until the
+                // cooperative all-down mission-failure policy runs.
+                targ->health = 1;
+            }
+            else if (!targ->client->lastStand)
+            {
+                void(__cdecl *pain)(gentity_s *, gentity_s *, int, const float *, const int,
+                    const float *, const hitLocation_t, const int) = entityHandlers[targ->handler].pain;
+                if (pain)
+                    pain(targ, damageAttacker, damage, point, mod, knockbackDir, hitLoc, weapon);
+            }
+            targ->client->ps.stats[STAT_HEALTH] = targ->health;
+
+            if (g_debugDamage->current.enabled)
+            {
+                const dvar_s *scaleDvar = Dvar_FindVar((dflags & DAMAGE_RADIUS)
+                    ? "player_radiusDamageMultiplier"
+                    : (mod == MOD_MELEE ? "player_meleeDamageMultiplier" : "player_damageMultiplier"));
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW3 campaign player damage: target=%d weapon=%u mod=%d raw=%d scale=%.4f applied=%d health=%d->%d lastStand=%d\n",
+                    targ->s.number, weapon, mod, rawDamage,
+                    (mod == MOD_FALLING || !scaleDvar) ? 1.0f : scaleDvar->current.value,
+                    damage, previousHealth, targ->health, targ->client->lastStand);
+                const WeaponDef *resolvedWeapon = weapon ? BG_GetWeaponDef(weapon) : nullptr;
+                if (resolvedWeapon)
+                {
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "IW3 campaign resolved weapon: name=%s damage=%d minDamage=%d range=%.1f..%.1f playerDamage=%d minPlayerDamage=%d melee=%d explosion=%d/%d radius=%d/%d hitLoc=%d multiplier=%.4f\n",
+                        resolvedWeapon->szInternalName, resolvedWeapon->damage, resolvedWeapon->minDamage,
+                        resolvedWeapon->fMaxDamageRange, resolvedWeapon->fMinDamageRange,
+                        resolvedWeapon->playerDamage, resolvedWeapon->minPlayerDamage,
+                        resolvedWeapon->iMeleeDamage, resolvedWeapon->iExplosionInnerDamage,
+                        resolvedWeapon->iExplosionOuterDamage, resolvedWeapon->iExplosionRadius,
+                        resolvedWeapon->iExplosionRadiusMin, static_cast<int>(hitLoc),
+                        resolvedWeapon->locationDamageMultipliers[hitLoc]);
+                }
+            }
+            return;
+        }
         if (mod != MOD_MELEE)
             damage = (int)(G_GetWeaponHitLocationMultiplier(hitLoc, weapon) * (double)damage);
         if (damage <= 0)
             damage = 1;
+#if defined(KISAK_UNIFIED_RUNTIME)
+        if (DB_IsIW4CampaignSession() && targ->health > 0)
+        {
+            const int clientNum = static_cast<int>(targ - g_entities);
+            if (clientNum >= 0 && clientNum < MAX_CLIENTS
+                && s_iw4CampaignDeathShieldEnabled[clientNum]
+                && damage >= targ->health)
+            {
+                // The retail deathshield event precedes the ordinary damage
+                // callback. Cap its damage argument at health-1 so that the
+                // callback cannot enter the normal lethal/death path.
+                G_NotifyIW4CampaignDeathShield(
+                    targ, attacker, dir, point, damage, dflags, mod, weapon);
+                damage = targ->health - 1;
+            }
+        }
+#endif
         Scr_PlayerDamage(targ, inflictor, attacker, damage, dflags, mod, weapon, point, dir, hitLoc, timeOffset, modelIndex);
     }
 }
@@ -765,8 +1252,14 @@ void __cdecl G_Damage(
     void(__cdecl * die)(gentity_s *, gentity_s *, gentity_s *, int, int, const int, const float *, const hitLocation_t, int); // [esp+Ch] [ebp-8h]
     void(__cdecl * pain)(gentity_s *, gentity_s *, int, const float *, const int, const float *, const hitLocation_t, const int); // [esp+10h] [ebp-4h]
 
+    if ((dFlags & DAMAGE_RADIUS) != 0 && (targ->flags & FL_NO_RADIUS_DAMAGE) != 0)
+        return;
+
     if (targ->client)
     {
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            && SV_IsCampaignPlayerInvincible(targ->s.number))
+            return;
         G_DamageClient(targ, inflictor, attacker, dir, point, damage, dFlags, mod, weapon, hitLoc, timeOffset, modelIndex);
     }
     else if (targ->takedamage)
@@ -854,10 +1347,13 @@ void __cdecl G_Damage(
                 {
                     if (targ->health < -999)
                         targ->health = -999;
-                    // WaW SP/co-op scripts receive death(attacker, meansOfDeath,
-                    // weapon-or-undefined). The IW3 MP notification has only
-                    // the attacker. Values are pushed in reverse script order.
-                    if (DB_IsT4CoopSession())
+                    // WaW co-op and CoD4 campaign scripts receive
+                    // death(attacker, meansOfDeath, weapon-or-undefined).
+                    // Ordinary IW3 MP scripts receive only the attacker.
+                    // Values are pushed in reverse script order.
+                    const bool campaignDeathNotification =
+                        DB_IsT4CoopSession() || DB_IsIW3CampaignSession();
+                    if (campaignDeathNotification)
                     {
                         if (weapon)
                             Scr_AddString((char *)BG_GetWeaponDef(weapon)->szInternalName);
@@ -866,7 +1362,7 @@ void __cdecl G_Damage(
                         Scr_AddConstString(*modNames[mod]);
                     }
                     Scr_AddEntity(attacker);
-                    Scr_Notify(targ, scr_const.death, DB_IsT4CoopSession() ? 3u : 1u);
+                    Scr_Notify(targ, scr_const.death, campaignDeathNotification ? 3u : 1u);
                     die = entityHandlers[targ->handler].die;
                     if (die)
                         die(targ, inflictor, attacker, damage, mod, weapon, localdir, hitLoc, timeOffset);
@@ -1713,7 +2209,8 @@ int32_t __cdecl G_RadiusDamage(
     for (j = 0; j < v21; ++j)
     {
         ent = &g_entities[entityList[j]];
-        if (ent != ignore && ent->takedamage && (!ent->client || !level.bPlayerIgnoreRadiusDamage))
+        if (ent != ignore && ent->takedamage && (ent->flags & FL_NO_RADIUS_DAMAGE) == 0
+            && (!ent->client || !level.bPlayerIgnoreRadiusDamage))
         {
             RadiusDamageDistanceSquared = G_GetRadiusDamageDistanceSquared(origin, ent);
             if (v18 > RadiusDamageDistanceSquared)

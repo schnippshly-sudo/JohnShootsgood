@@ -1,4 +1,6 @@
+#include <qcommon/jsg_trace_origin.h>
 #include <universal/q_shared.h>
+#include <qcommon/jsg_world_trace_scope.h>
 #include "cg_local.h"
 #include "cg_public.h"
 
@@ -132,6 +134,16 @@ void __cdecl CG_GetEntityBModelBounds(const centity_s *cent, float *mins, float 
         maxs[0] = maxs[1];
         mins[2] = 1.0f - (float)zd;
         maxs[2] = (float)zu - 1.0f;
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        if(JsgWorldTrace::exactPlayerBounds && es->eType==ET_PLAYER)
+        {
+            // Undo the legacy prediction shrink for T5 controller traces.
+            // The server links the original integer player bounds.
+            mins[0]=mins[1]=-float(x); maxs[0]=maxs[1]=float(x);
+            mins[2]=float(BYTE1(es->solid))-1.0f;
+            mins[2]=-mins[2]; maxs[2]=float(BYTE2(es->solid))-32.0f;
+        }
+#endif
     }
     radius = RadiusFromBounds(mins, maxs);
 
@@ -217,7 +229,7 @@ void __cdecl CG_Trace(
     iassert(!IS_NAN((maxs)[0]) && !IS_NAN((maxs)[1]) && !IS_NAN((maxs)[2]));
     iassert(!IS_NAN((end)[0]) && !IS_NAN((end)[1]) && !IS_NAN((end)[2]));
     PROF_SCOPED("CG_Trace");
-    CM_BoxTrace(results, start, end, mins, maxs, 0, contentMask);
+    JSG_TRACE_SITE(CM_BoxTrace(results, start, end, mins, maxs, 0, contentMask));
     iassert(!IS_NAN(results->fraction));
     if (results->fraction == 1.0)
     {
@@ -661,7 +673,7 @@ void __cdecl CG_PointTraceToEntity(const pointtrace_t *clip, uint32_t entIndex, 
     const centity_s *cent; // [esp+90h] [ebp-28h]
     int32_t localClientNum; // [esp+94h] [ebp-24h]
     const entityState_s *p_nextState; // [esp+98h] [ebp-20h]
-    int32_t partBits[4]; // [esp+9Ch] [ebp-1Ch] BYREF
+    int32_t partBits[DOBJ_MAX_PART_BITS];
     float absMins[3]; // [esp+ACh] [ebp-Ch] BYREF
 
     iassert(clip);
@@ -860,6 +872,9 @@ void __cdecl CG_TraceCapsule(
     int32_t passEntityNum,
     int32_t contentMask)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (JsgWorldTrace::Try(results,start,mins,maxs,end,passEntityNum,contentMask)) return;
+#endif
     iassert(results);
     iassert(start);
     iassert(mins);

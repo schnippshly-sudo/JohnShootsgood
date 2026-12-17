@@ -100,6 +100,7 @@ struct NetFieldList // sizeof=0x8
 
 void __cdecl TRACK_msg();
 const NetFieldList* __cdecl MSG_GetStateFieldListForEntityType(int eType);
+const NetField* __cdecl MSG_GetArchivedEntityFieldList(bool t4Coop, uint32_t *numFields);
 void __cdecl MSG_WriteReliableCommandToBuffer(const char* pszCommand, char* pszBuffer, int iBufferSize);
 void __cdecl MSG_WriteEntityIndex(SnapshotInfo_s *snapInfo, msg_t *msg, int index, int indexBits);
 void __cdecl MSG_WriteOriginFloat(const int clientNum, msg_t *msg, int bits, double value, double oldValue);
@@ -107,7 +108,7 @@ void __cdecl MSG_WriteOriginZFloat(const int clientNum, msg_t *msg, double value
 bool __cdecl MSG_ValuesAreEqual(const SnapshotInfo_s* snapInfo, int bits, const int* fromF, const int* toF);
 void __cdecl MSG_WriteLastChangedField(msg_t* msg, int lastChangedFieldNum, uint32_t numFields);
 void __cdecl MSG_WriteEventNum(int clientNum, msg_t* msg, uint8_t eventNum);
-void __cdecl MSG_WriteEventParam(int clientNum, msg_t* msg, uint8_t eventParam);
+void __cdecl MSG_WriteEventParam(int clientNum, msg_t* msg, uint32_t eventParam);
 PacketEntityType __cdecl MSG_GetPacketEntityTypeForEType(int eType);
 uint32_t __cdecl MSG_GetBitCount(int bits, bool* estimate, int from, int to);
 void __cdecl MSG_WriteEntity(

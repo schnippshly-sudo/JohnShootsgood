@@ -20,7 +20,7 @@ static const float maxScalingDownMultiplier = 0.0099999998f;
 static const float maxScalingUpMultiplier = 0.0099999998f;
 
 
-struct dsound_sample_t // sizeof=0x48
+struct dsound_sample_t // sizeof=0x48 on Win32, 0x50 on native x64
 {                                       // ...
     IDirectSoundCaptureBuffer *DSCB;
     IDirectSoundBuffer *DSB;
@@ -47,9 +47,9 @@ struct dsound_sample_t // sizeof=0x48
     // padding byte
     // padding byte
 };
-static_assert(sizeof(dsound_sample_t) == 0x48);
+static_assert(sizeof(dsound_sample_t) == (sizeof(void *) == 8 ? 0x50 : 0x48));
 
-struct audioSample_t // sizeof=0x20
+struct audioSample_t // sizeof=0x20 on Win32, 0x28 on native x64
 {                                       // ...
     uint8_t *buffer;            // ...
     int32_t lengthInBytes;                  // ...
@@ -63,7 +63,7 @@ struct audioSample_t // sizeof=0x20
     int32_t channels;                       // ...
     int32_t sampleOffset;                   // ...
 };
-static_assert(sizeof(audioSample_t) == 0x20);
+static_assert(sizeof(audioSample_t) == (sizeof(void *) == 8 ? 0x28 : 0x20));
 
 
 // play_dsound

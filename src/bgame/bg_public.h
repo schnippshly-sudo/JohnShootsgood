@@ -143,7 +143,8 @@ enum entity_event_t : __int32
     EV_SOUND_ALIAS_ADD_NOTIFY = 0x89,
     // Keep IW3 campaign events separate from WaW's event-number assignments.
     EV_IW3_BULLET_TRACER = 0x8A,
-    EV_MAX_EVENTS = 0x8B,
+    EV_STOP_FX_ON_TAG = 0x8B,
+    EV_MAX_EVENTS = 0x8C,
 };
 #elif KISAK_SP
 enum entity_event_t : __int32
@@ -286,7 +287,11 @@ static const char *entityTypeNames[17] =
 };
 #endif
 
+#ifdef KISAK_MP
+static const char *eventnames[EV_MAX_EVENTS] =
+#else
 static const char *eventnames[135] =
+#endif
 {
   "EV_NONE",
   "EV_FOLIAGE_SOUND",
@@ -423,6 +428,13 @@ static const char *eventnames[135] =
   "EV_LANDING_PAIN_CUSHION",
   "EV_LANDING_PAIN_FRUIT",
   "EV_LANDING_PAIN_PAINTEDMETAL"
+#ifdef KISAK_MP
+  , "EV_SOUND_ALIAS_NOTIFY"
+  , "EV_SOUND_ALIAS_NOTIFY_AS_MASTER"
+  , "EV_SOUND_ALIAS_ADD_NOTIFY"
+  , "EV_IW3_BULLET_TRACER"
+  , "EV_STOP_FX_ON_TAG"
+#endif
 };
 
 #ifdef KISAK_SP
@@ -703,9 +715,16 @@ enum gentityFlags_t : __int32 // LWSS: not a real enum name, used to force usage
     FL_MISSILE_ATTRACTOR    = 0x800'000,
     FL_WEAPON_BEING_GRABBED = 0x1'000'000,
     FL_BADPLACE_VOLUME     = 0x2'000'000,
+    // IW4 campaign entities can opt out of radius damage independently of
+    // direct damage. Keep this in a server-only gentity flag so it naturally
+    // follows the entity through the campaign checkpoint's field snapshot.
+    FL_NO_RADIUS_DAMAGE     = 0x1000'0000,
     // Keep the CoD4 scripted-model capability distinct from MP's
     // FL_NO_AUTO_ANIM_UPDATE bit, which occupies the SP numeric value 0x2000.
     FL_SUPPORTS_ANIMSCRIPTED = 0x2000'0000,
+    // IW4 campaign actor thermal presentation state; this flag is part of
+    // the MP entity snapshot and survives a shared campaign checkpoint.
+    FL_IW4_THERMAL_DRAW      = 0x0800'0000,
 };
 
 // Enable bitwise operators for gentityFlags_t ( All Enum operators generated with Aislop )
@@ -837,6 +856,8 @@ struct gentity_s
     // SP script entity field used by authored trigger and mission logic.
     // Append to preserve the offsets consumed by the existing MP runtime.
     gentity_s *activator;
+    uint16_t lookAtText0;
+    uint16_t lookAtText1;
 };
 #elif KISAK_SP
 

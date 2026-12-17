@@ -10,8 +10,8 @@
 #include <client/client.h>
 #include <universal/profile.h>
 
-CompassActor s_compassActors[2][64];
-CompassVehicle s_compassVehicles[2][8];
+CompassActor s_compassActors[MAX_LOCAL_CLIENTS][64];
+CompassVehicle s_compassVehicles[MAX_LOCAL_CLIENTS][8];
 
 void __cdecl TRACK_cg_compassfriendlies()
 {
@@ -21,7 +21,7 @@ void __cdecl TRACK_cg_compassfriendlies()
 
 void __cdecl CG_ClearCompassPingData(int32_t localClientNum)
 {
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
     memset(s_compassActors[localClientNum], 0, sizeof(s_compassActors[localClientNum]));
     memset(s_compassVehicles[localClientNum], 0, sizeof(s_compassVehicles[localClientNum]));
 }

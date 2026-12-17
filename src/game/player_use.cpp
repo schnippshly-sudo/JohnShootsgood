@@ -186,9 +186,9 @@ void __cdecl Player_UpdateActivate(gentity_s *ent)
     ent->client->useButtonDone = 1;
 }
 
-int __cdecl compare_use(float *pe1, float *pe2)
+int __cdecl compare_use(const void *pe1, const void *pe2)
 {
-    return (int)(float)(pe1[1] - pe2[1]);
+    return (int)(float)(static_cast<const useList_t *>(pe1)->score - static_cast<const useList_t *>(pe2)->score);
 }
 
 int __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int prevHintEntIndex)
@@ -421,7 +421,7 @@ int __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int prevHintEn
             ++v13;
         }
     }
-    qsort(useList, v11, 8u, (int(__cdecl *)(const void *, const void *))compare_use);
+    qsort(useList, v11, sizeof(*useList), compare_use);
     v31 = v11 - v6;
     v33 = (int)(v11 - v6) <= 0;
     v32 = 0;
@@ -456,7 +456,7 @@ int __cdecl Player_GetUseList(gentity_s *ent, useList_t *useList, int prevHintEn
                 p_score = &use->score;
         } while (v35);
     }
-    qsort(useList, v31, 8u, (int(__cdecl *)(const void *, const void *))compare_use);
+    qsort(useList, v31, sizeof(*useList), compare_use);
     return v31 - v32;
 }
 

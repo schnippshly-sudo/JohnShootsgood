@@ -1,4 +1,5 @@
 #pragma once
+#include <climits>
 #include <string>
 #include <map>
 
@@ -363,27 +364,28 @@ struct CStringEdPackage // sizeof=0x78
 
     int ReadLine(char **psParsePos, char *psDest)
     {
-        int v3; // eax
-        int v4; // eax
+        char *newline; // eax
         char v5; // cl
         char *v7; // [esp+28h] [ebp-18h]
         char *v8; // [esp+2Ch] [ebp-14h]
         int iWhiteSpaceScanPos; // [esp+34h] [ebp-Ch]
-        uint32_t iCharsToCopy; // [esp+38h] [ebp-8h]
+        int iCharsToCopy; // [esp+38h] [ebp-8h]
 
         if (!**psParsePos)
             return 0;
-        v3 = (int)strchr(*psParsePos, '\n');
-        if (v3)
+        newline = strchr(*psParsePos, '\n');
+        if (newline)
         {
-            iCharsToCopy = v3 - (_DWORD)*psParsePos;
+            const auto lineLength = newline - *psParsePos;
+            if (lineLength > INT_MAX)
+                return 0;
+            iCharsToCopy = static_cast<int>(lineLength);
             I_strncpyz(psDest, *psParsePos, iCharsToCopy);
             //strncpy(psDest, *psParsePos, iCharsToCopy);
             psDest[iCharsToCopy] = 0;
             for (*psParsePos += iCharsToCopy; **psParsePos; ++*psParsePos)
             {
-                v4 = (int)strchr("\r\n", **psParsePos);
-                if (!v4)
+                if (!strchr("\r\n", **psParsePos))
                     break;
             }
         }

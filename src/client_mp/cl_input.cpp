@@ -4,6 +4,7 @@
 
 #include <universal/q_shared.h>
 #include "client_mp.h"
+#include "cl_gamepad.h"
 #include <qcommon/mem_track.h>
 #include <universal/com_memory.h>
 #include <client/client.h>
@@ -13,6 +14,8 @@
 #include <cgame_mp/cg_local_mp.h>
 #include <devgui/devgui.h>
 #include <game_mp/iw3_campaign_coop.h>
+#include <database/db_t4_oat_adapter.h>
+#include <unified/unified_runtime_internal.h>
 
 
 const dvar_t *cl_stanceHoldTime;
@@ -56,7 +59,340 @@ const dvar_t *cl_anglespeedkey;
 
 #define KEY_TALK 29
 
-static kbutton_t playersKb[1][30];
+// Each observer context can build a connection usercmd before its snapshot
+// stream becomes active. Keep its button bookkeeping in a real per-client row
+// so those setup commands cannot overwrite adjacent shared input state.
+static kbutton_t playersKb[CLIENT_OBSERVER_CONTEXT_COUNT][30];
+
+// Bounded automation is mixed into the local player's normal usercmd. It is
+// available only to the explicitly opted-in local background session.
+static int s_jsgInputUntil;
+static int s_jsgForward;
+static int s_jsgRight;
+static int s_jsgButtons;
+static cmd_function_s s_jsgInputCommand;
+static cmd_function_s s_jsgNativeKeyCommand;
+static cmd_function_s s_jsgNativeKeyPulseCommand;
+static cmd_function_s s_jsgNativeMousePulseCommand;
+static bool s_mpInputHandlersInitialized;
+
+struct JSGNativeKeyPulse
+{
+    bool keyDownSent;
+    bool keyUpSent;
+    int key;
+    int downAt;
+    int releaseAt;
+};
+
+static constexpr int JSG_MAX_NATIVE_KEY_PULSES = 16;
+static JSGNativeKeyPulse s_jsgNativeKeyPulses[JSG_MAX_NATIVE_KEY_PULSES]{};
+static int s_jsgNativeKeyPulseCount;
+static int s_jsgNativeMouseDelta[2];
+static int s_jsgNativeMouseAt;
+static bool s_jsgNativeMousePending;
+static int s_jsgInputDiagnosticsDisableAt;
+static bool s_jsgNativeKeyPulseServiceLogged;
+
+static bool JSG_InputDiagnosticsEnabled()
+{
+    const dvar_s *dvar = Dvar_FindVar("iw3_inputDiagnostics");
+    return dvar && dvar->type == DVAR_TYPE_BOOL && dvar->current.enabled;
+}
+
+static void JSG_NativeKeyEvent_f()
+{
+    if (!JSG_InputDiagnosticsEnabled())
+    {
+        Com_PrintWarning(CON_CHANNEL_SYSTEM, "jsg_nativekey requires iw3_inputDiagnostics 1.\n");
+        return;
+    }
+    if (Cmd_Argc() != 3)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "Usage: jsg_nativekey <key> <0|1>\n");
+        return;
+    }
+
+    const int key = Key_StringToKeynum(Cmd_Argv(1));
+    const int down = atoi(Cmd_Argv(2));
+    if (key < 0 || key >= 256 || (down != 0 && down != 1))
+    {
+        Com_PrintWarning(CON_CHANNEL_SYSTEM, "jsg_nativekey rejected key/state: %s %s\n", Cmd_Argv(1), Cmd_Argv(2));
+        return;
+    }
+
+    Com_Printf(CON_CHANNEL_SYSTEM,
+        "IW3 inputdiag enqueue native key: key=%s keynum=%d down=%d via=Sys_QueEvent(SE_KEY)\n",
+        Cmd_Argv(1), key, down);
+    Sys_QueEvent(0, SE_KEY, key, down, 0, nullptr);
+}
+
+static bool JSG_TimeReached(int now, int target)
+{
+    return (int32_t)(now - target) >= 0;
+}
+
+static void JSG_ReleaseActiveNativeKeyPulses()
+{
+    for (int pulseIndex = 0; pulseIndex < s_jsgNativeKeyPulseCount;)
+    {
+        JSGNativeKeyPulse *pulse = &s_jsgNativeKeyPulses[pulseIndex];
+        if (!pulse->keyDownSent || pulse->keyUpSent)
+        {
+            ++pulseIndex;
+            continue;
+        }
+
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "IW3 inputdiag pulse release on key clear: key=%d via=Sys_QueEvent(SE_KEY)\n", pulse->key);
+        Sys_QueEvent(0, SE_KEY, pulse->key, 0, 0, nullptr);
+        memmove(pulse, pulse + 1, sizeof(*pulse) * (s_jsgNativeKeyPulseCount - pulseIndex - 1));
+        --s_jsgNativeKeyPulseCount;
+    }
+}
+
+static void JSG_ClearNativeKeyPulses(bool enqueueRelease)
+{
+    if (enqueueRelease)
+        JSG_ReleaseActiveNativeKeyPulses();
+    s_jsgNativeKeyPulseCount = 0;
+    s_jsgNativeMouseDelta[0] = 0;
+    s_jsgNativeMouseDelta[1] = 0;
+    s_jsgNativeMousePending = false;
+    s_jsgNativeMouseAt = 0;
+    s_jsgInputDiagnosticsDisableAt = 0;
+    s_jsgNativeKeyPulseServiceLogged = false;
+}
+
+static void JSG_NativeKeyPulse_f()
+{
+    if (!JSG_InputDiagnosticsEnabled())
+    {
+        Com_PrintWarning(CON_CHANNEL_SYSTEM, "jsg_nativekeypulse requires iw3_inputDiagnostics 1.\n");
+        return;
+    }
+    if (Cmd_Argc() < 4 || (Cmd_Argc() - 1) % 3 != 0
+        || (Cmd_Argc() - 1) / 3 > JSG_MAX_NATIVE_KEY_PULSES)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Usage: jsg_nativekeypulse <key> <delay_ms> <hold_ms> [<key> <delay_ms> <hold_ms> ...] (max %d)\n",
+            JSG_MAX_NATIVE_KEY_PULSES);
+        return;
+    }
+
+    const int count = (Cmd_Argc() - 1) / 3;
+    JSGNativeKeyPulse pending[JSG_MAX_NATIVE_KEY_PULSES]{};
+    int latestReleaseOffset = 0;
+    for (int index = 0; index < count; ++index)
+    {
+        const int argIndex = 1 + index * 3;
+        const int key = Key_StringToKeynum(Cmd_Argv(argIndex));
+        const int delay = atoi(Cmd_Argv(argIndex + 1));
+        const int hold = atoi(Cmd_Argv(argIndex + 2));
+        if (key < 0 || key >= 256 || delay < 1 || delay > 60000 || hold < 1 || hold > 10000)
+        {
+            Com_PrintWarning(CON_CHANNEL_SYSTEM, "jsg_nativekeypulse rejected key/delay/hold: %s %s %s\n",
+                Cmd_Argv(argIndex), Cmd_Argv(argIndex + 1), Cmd_Argv(argIndex + 2));
+            return;
+        }
+        pending[index].key = key;
+        pending[index].downAt = delay;
+        pending[index].releaseAt = delay + hold;
+        if (pending[index].releaseAt > latestReleaseOffset)
+            latestReleaseOffset = pending[index].releaseAt;
+    }
+
+    JSG_ClearNativeKeyPulses(true);
+    const int now = Sys_Milliseconds();
+    s_jsgNativeKeyPulseCount = count;
+    for (int index = 0; index < count; ++index)
+    {
+        s_jsgNativeKeyPulses[index] = pending[index];
+        s_jsgNativeKeyPulses[index].downAt += now;
+        s_jsgNativeKeyPulses[index].releaseAt += now;
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "IW3 inputdiag pulse scheduled: key=%s keynum=%d delay=%d hold=%d\n",
+            Cmd_Argv(1 + index * 3), pending[index].key, pending[index].downAt,
+            pending[index].releaseAt - pending[index].downAt);
+    }
+    s_jsgInputDiagnosticsDisableAt = now + latestReleaseOffset + 5000;
+    Com_Printf(CON_CHANNEL_SYSTEM,
+        "IW3 inputdiag pulse sequence armed: count=%d service=active CL_Input; diagnostics auto-disable in %d ms\n",
+        count, latestReleaseOffset + 5000);
+}
+
+static void JSG_NativeMousePulse_f()
+{
+    if (!JSG_InputDiagnosticsEnabled())
+    {
+        Com_PrintWarning(CON_CHANNEL_SYSTEM, "jsg_nativemouse requires iw3_inputDiagnostics 1.\n");
+        return;
+    }
+    if (Cmd_Argc() != 4)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "Usage: jsg_nativemouse <delay_ms> <dx> <dy>\n");
+        return;
+    }
+
+    const int delay = atoi(Cmd_Argv(1));
+    const int dx = atoi(Cmd_Argv(2));
+    const int dy = atoi(Cmd_Argv(3));
+    if (delay < 1 || delay > 60000 || dx < -512 || dx > 512 || dy < -512 || dy > 512
+        || (!dx && !dy))
+    {
+        Com_PrintWarning(CON_CHANNEL_SYSTEM,
+            "jsg_nativemouse rejected delay/delta: %s %s %s\n",
+            Cmd_Argv(1), Cmd_Argv(2), Cmd_Argv(3));
+        return;
+    }
+
+    const int now = Sys_Milliseconds();
+    s_jsgNativeMouseDelta[0] = dx;
+    s_jsgNativeMouseDelta[1] = dy;
+    s_jsgNativeMouseAt = now + delay;
+    s_jsgNativeMousePending = true;
+    const int diagnosticsDisableAt = now + delay + 5000;
+    if (!s_jsgInputDiagnosticsDisableAt
+        || JSG_TimeReached(diagnosticsDisableAt, s_jsgInputDiagnosticsDisableAt))
+        s_jsgInputDiagnosticsDisableAt = diagnosticsDisableAt;
+    Com_Printf(CON_CHANNEL_SYSTEM,
+        "IW3 inputdiag mouse delta scheduled: delay=%d dx=%d dy=%d via=CL_MouseEvent(local=0)\n",
+        delay, dx, dy);
+}
+
+static void JSG_ServiceNativeKeyPulse(int localClientNum)
+{
+    if (localClientNum != 0
+        || (!s_jsgNativeKeyPulseCount && !s_jsgNativeMousePending && !s_jsgInputDiagnosticsDisableAt))
+        return;
+
+    if (!s_jsgNativeKeyPulseServiceLogged)
+    {
+        s_jsgNativeKeyPulseServiceLogged = true;
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "IW3 inputdiag pulse service reached: local=0 conn=%d\n",
+            CL_GetLocalClientConnectionState(0));
+    }
+
+    if (!JSG_InputDiagnosticsEnabled())
+    {
+        JSG_ClearNativeKeyPulses(true);
+        return;
+    }
+
+    const int now = Sys_Milliseconds();
+    for (int pulseIndex = 0; pulseIndex < s_jsgNativeKeyPulseCount;)
+    {
+        JSGNativeKeyPulse *pulse = &s_jsgNativeKeyPulses[pulseIndex];
+        if (!pulse->keyDownSent && JSG_TimeReached(now, pulse->downAt))
+        {
+            pulse->keyDownSent = true;
+            Com_Printf(CON_CHANNEL_SYSTEM,
+                "IW3 inputdiag pulse key down: key=%d via=Sys_QueEvent(SE_KEY)\n", pulse->key);
+            Sys_QueEvent(0, SE_KEY, pulse->key, 1, 0, nullptr);
+        }
+        if (pulse->keyDownSent && !pulse->keyUpSent && JSG_TimeReached(now, pulse->releaseAt))
+        {
+            pulse->keyUpSent = true;
+            Com_Printf(CON_CHANNEL_SYSTEM,
+                "IW3 inputdiag pulse key up: key=%d via=Sys_QueEvent(SE_KEY)\n", pulse->key);
+            Sys_QueEvent(0, SE_KEY, pulse->key, 0, 0, nullptr);
+        }
+        if (pulse->keyUpSent)
+        {
+            memmove(pulse, pulse + 1, sizeof(*pulse) * (s_jsgNativeKeyPulseCount - pulseIndex - 1));
+            --s_jsgNativeKeyPulseCount;
+        }
+        else
+        {
+            ++pulseIndex;
+        }
+    }
+
+    if (s_jsgNativeMousePending && JSG_TimeReached(now, s_jsgNativeMouseAt))
+    {
+        const int dx = s_jsgNativeMouseDelta[0];
+        const int dy = s_jsgNativeMouseDelta[1];
+        s_jsgNativeMousePending = false;
+        s_jsgNativeMouseDelta[0] = 0;
+        s_jsgNativeMouseDelta[1] = 0;
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "IW3 inputdiag mouse delta dispatch: dx=%d dy=%d via=CL_MouseEvent(local=0)\n", dx, dy);
+        CL_MouseEvent(0, 0, dx, dy);
+    }
+
+    if (!s_jsgNativeKeyPulseCount && !s_jsgNativeMousePending && s_jsgInputDiagnosticsDisableAt
+        && JSG_TimeReached(now, s_jsgInputDiagnosticsDisableAt))
+    {
+        Dvar_SetBoolByName("iw3_inputDiagnostics", false);
+        s_jsgInputDiagnosticsDisableAt = 0;
+        Com_Printf(CON_CHANNEL_SYSTEM, "IW3 inputdiag automatically disabled after pulse sequence.\n");
+    }
+}
+
+static void JSG_BackgroundInput_f()
+{
+	if (!UnifiedRuntime_IsBackgroundAutomation() && !UnifiedRuntime_IsLocalDevelopmentSession())
+        return;
+    if (Cmd_Argc() == 2 && !I_stricmp(Cmd_Argv(1), "state"))
+    {
+        clientActive_t *cl = CL_GetLocalClientGlobals(0);
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG player snapshot: origin [%.2f %.2f %.2f] view [%.2f %.2f %.2f] serverTime %d\n",
+            cl->snap.ps.origin[0], cl->snap.ps.origin[1], cl->snap.ps.origin[2],
+            cl->viewangles[0], cl->viewangles[1], cl->viewangles[2], cl->snap.serverTime);
+        cg_s *cg=CG_GetLocalClientGlobals(0);
+        if (cl->snap.valid && cg && cg->snap)
+        {
+            const playerState_s &ps=cl->snap.ps;
+            const playerState_s &pred=cg->predictedPlayerState;
+            Com_Printf(CON_CHANNEL_SYSTEM,
+                "JSG movement: velocity=[%.2f %.2f %.2f] pm_type=%d flags=0x%X height=%.2f "
+                "predicted=[%.2f %.2f %.2f] predVelocity=[%.2f %.2f %.2f] commandTime=%d "
+                "refdef=[%.2f %.2f %.2f]\n",
+                ps.velocity[0],ps.velocity[1],ps.velocity[2],ps.pm_type,ps.pm_flags,ps.viewHeightCurrent,
+                pred.origin[0],pred.origin[1],pred.origin[2],pred.velocity[0],pred.velocity[1],pred.velocity[2],
+                pred.commandTime,cg->refdef.vieworg[0],cg->refdef.vieworg[1],cg->refdef.vieworg[2]);
+            Com_Printf(CON_CHANNEL_SYSTEM,
+                "JSG view angles: server=[%.2f %.2f %.2f] predicted=[%.2f %.2f %.2f] refdef=[%.2f %.2f %.2f]\n",
+                ps.viewangles[0],ps.viewangles[1],ps.viewangles[2],
+                pred.viewangles[0],pred.viewangles[1],pred.viewangles[2],
+                cg->refdefViewAngles[0],cg->refdefViewAngles[1],cg->refdefViewAngles[2]);
+        }
+        return;
+    }
+    if (Cmd_Argc() == 4 && !I_stricmp(Cmd_Argv(1), "view"))
+    {
+        clientActive_t *cl = CL_GetLocalClientGlobals(0);
+        cl->viewangles[0] = (float)atof(Cmd_Argv(3));
+        cl->viewangles[1] = (float)atof(Cmd_Argv(2));
+        return;
+    }
+    s_jsgInputUntil = s_jsgForward = s_jsgRight = s_jsgButtons = 0;
+    if (Cmd_Argc() == 2 && !I_stricmp(Cmd_Argv(1), "stop"))
+        return;
+    if (Cmd_Argc() != 3)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "Usage: jsg_input <forward|back|left|right|jump|sprint|crouch|prone|attack|reload|use> <milliseconds>, or jsg_input stop\n");
+        return;
+    }
+    const int duration = atoi(Cmd_Argv(2));
+    if (duration < 1 || duration > 10000)
+        return;
+    const char *action = Cmd_Argv(1);
+    if (!I_stricmp(action, "forward")) s_jsgForward = 127;
+    else if (!I_stricmp(action, "back")) s_jsgForward = -127;
+    else if (!I_stricmp(action, "left")) s_jsgRight = -127;
+    else if (!I_stricmp(action, "right")) s_jsgRight = 127;
+    else if (!I_stricmp(action, "jump")) s_jsgButtons = BUTTON_JUMP;
+    else if (!I_stricmp(action, "sprint")) { s_jsgForward = 127; s_jsgButtons = BUTTON_SPRINT; }
+    else if (!I_stricmp(action, "crouch")) s_jsgButtons = BUTTON_CROUCH;
+    else if (!I_stricmp(action, "prone")) s_jsgButtons = BUTTON_PRONE;
+    else if (!I_stricmp(action, "attack")) s_jsgButtons = BUTTON_ATTACK;
+    else if (!I_stricmp(action, "reload")) s_jsgButtons = BUTTON_RELOAD;
+    else if (!I_stricmp(action, "use")) s_jsgButtons = BUTTON_USE;
+    else return;
+    s_jsgInputUntil = Sys_Milliseconds() + duration;
+}
 
 void __cdecl TRACK_cl_input()
 {
@@ -214,6 +550,15 @@ void __cdecl CL_WritePacket(int localClientNum)
         }
         oldPacketNum = (clc->netchan.outgoingSequence - 1 - cl_packetdup->current.integer) & 0x1F;
         count = LocalClientGlobals->cmdNumber - LocalClientGlobals->outPackets[oldPacketNum].p_cmdNumber;
+        if (count > 0 && JSG_InputDiagnosticsEnabled())
+        {
+            const usercmd_s *latestCmd = &LocalClientGlobals->cmds[LocalClientGlobals->cmdNumber & 0x7F];
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 inputdiag client packet: local=%d serverClient=%d cmdNumber=%d packetCmds=%d serverTime=%d fwd=%d side=%d buttons=0x%08x angles=[%u,%u,%u]\n",
+                localClientNum, clc->clientNum, LocalClientGlobals->cmdNumber, count,
+                latestCmd->serverTime, latestCmd->forwardmove, latestCmd->rightmove,
+                latestCmd->buttons, latestCmd->angles[0], latestCmd->angles[1], latestCmd->angles[2]);
+        }
         if (count > 32)
         {
             count = 32;
@@ -237,12 +582,12 @@ void __cdecl CL_WritePacket(int localClientNum)
             MSG_WriteByte(&buf, count);
             key = clc->checksumFeed;
             key ^= clc->serverMessageSequence;
-            v1 = Com_HashKey(clc->serverCommands[clc->serverCommandSequence & 0x7F], 32);
+            v1 = Com_HashKey(clc->serverCommands[clc->serverCommandSequence & clientConnection_t::SERVER_COMMAND_HISTORY_MASK], 32);
             key ^= v1;
             if (cl_debugMessageKey->current.enabled)
             {
-                v7 = &clc->serverCommands[clc->serverCommandSequence & 0x7F][1];
-                v8 = clc->serverCommands[clc->serverCommandSequence & 0x7F];
+                v7 = &clc->serverCommands[clc->serverCommandSequence & clientConnection_t::SERVER_COMMAND_HISTORY_MASK][1];
+                v8 = clc->serverCommands[clc->serverCommandSequence & clientConnection_t::SERVER_COMMAND_HISTORY_MASK];
                 v6 = clc->serverCommandSequence & 0x7F;
                 v2 = Com_HashKey(v8, 32);
                 Com_Printf(
@@ -256,11 +601,13 @@ void __cdecl CL_WritePacket(int localClientNum)
                     v8,
                     &v8[strlen(v8) + 1] - v7);
             }
+            // The co-resident campaign server can consume the original stick magnitudes.
+            const bool analogMove = clc->netchan.remoteAddress.type == NA_LOOPBACK && DB_IsIW3CampaignSession();
             for (i = 0; i < count; ++i)
             {
                 cmd = &LocalClientGlobals->cmds[((uint8_t)LocalClientGlobals->cmdNumber - (_BYTE)count + (_BYTE)i + 1)
                     & 0x7F];
-                MSG_WriteDeltaUsercmdKey(&buf, key, oldcmd, cmd);
+                MSG_WriteDeltaUsercmdKey(&buf, key, oldcmd, cmd, analogMove);
                 oldcmd = cmd;
             }
             MSG_WriteLong(&buf, LODWORD(LocalClientGlobals->cgameOrigin[0]));
@@ -316,20 +663,21 @@ void __cdecl CL_WritePacket(int localClientNum)
         if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose")
             && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
         {
-            static int lastCampaignPacketSampleTime = -1000;
+            static int lastCampaignPacketSampleTime[CLIENT_OBSERVER_CONTEXT_COUNT] = {};
+            int &lastSample = lastCampaignPacketSampleTime[localClientNum];
             const int now = Sys_Milliseconds();
-            if (now - lastCampaignPacketSampleTime >= 1000)
+            if (now - lastSample >= 1000)
             {
                 Com_Printf(CON_CHANNEL_CLIENT,
-                    "IW3 campaign client packet sample: state=%d serverId=%d serverDvar=%d serverMsgAck=%d reliable(server/ack)=%d/%d netchan(in/out)=%d/%d snapshot=%d valid=%d cmd=%d predictedTime=%d\n",
-                    CL_GetLocalClientConnectionState(localClientNum), LocalClientGlobals->serverId,
+                    "IW3 campaign client packet sample: local=%d state=%d serverId=%d serverDvar=%d serverMsgAck=%d reliable(server/ack)=%d/%d netchan(in/out)=%d/%d snapshot=%d valid=%d cmd=%d predictedTime=%d\n",
+                    localClientNum, CL_GetLocalClientConnectionState(localClientNum), LocalClientGlobals->serverId,
                     Dvar_GetInt("sv_serverid"), clc->serverMessageSequence,
                     clc->serverCommandSequence, clc->reliableAcknowledge,
                     clc->netchan.incomingSequence, clc->netchan.outgoingSequence,
                     LocalClientGlobals->snap.messageNum, LocalClientGlobals->snap.valid,
                     LocalClientGlobals->cmdNumber, LocalClientGlobals->cgamePredictedDataServerTime);
                 Com_FlushLogFile(true);
-                lastCampaignPacketSampleTime = now;
+                lastSample = now;
             }
         }
         //LargeLocal::~LargeLocal(&compressedBuf_large_local);
@@ -392,6 +740,24 @@ void __cdecl CL_CreateNewCommands(int localClientNum)
         cmdNum = ++LocalClientGlobals->cmdNumber & 0x7F;
         memcpy(v2, CL_CreateCmd(&result, localClientNum), sizeof(v2));
         memcpy(&LocalClientGlobals->cmds[cmdNum], v2, sizeof(LocalClientGlobals->cmds[cmdNum]));
+        if (JSG_InputDiagnosticsEnabled())
+        {
+            static int lastLogTime[CLIENT_OBSERVER_CONTEXT_COUNT] = {};
+            const int now = Sys_Milliseconds();
+            if (localClientNum >= 0 && localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT
+                && now - lastLogTime[localClientNum] >= 250)
+            {
+                const int inputRowOffset = localClientNum * (int)sizeof(playersKb[0]);
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 inputdiag usercmd: local=%d serverClient=%d conn=%d sequence=%d rowOffset=%d rowBytes=%u fwd=%d side=%d buttons=0x%08x view=[%.2f,%.2f,%.2f]\n",
+                    localClientNum, LocalClientGlobals->snap.ps.clientNum,
+                    CL_GetLocalClientConnectionState(localClientNum), LocalClientGlobals->cmdNumber,
+                    inputRowOffset, (unsigned)sizeof(playersKb[0]), result.forwardmove,
+                    result.rightmove, result.buttons, LocalClientGlobals->viewangles[0],
+                    LocalClientGlobals->viewangles[1], LocalClientGlobals->viewangles[2]);
+                lastLogTime[localClientNum] = now;
+            }
+        }
     }
 }
 
@@ -403,13 +769,29 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
 
     LocalClientGlobals = CL_GetLocalClientGlobals(localClientNum);
     oldAngles = LocalClientGlobals->viewangles[0];
-    CL_AdjustAngles(localClientNum);
     memset(&cmd, 0, sizeof(cmd));
+    // Bot Mode moves the existing campaign player through server-generated
+    // usercmds. Do not let the local keyboard/gamepad create a competing cmd.
+    if (CL_IsCampaignPlayerBotModeActive(localClientNum))
+    {
+        memcpy(result, &cmd, sizeof(usercmd_s));
+        return result;
+    }
+    CL_AdjustAngles(localClientNum);
+    if (CL_IsCampaignLocalHuman(localClientNum))
+    {
+        CL_AddCurrentStanceToCmd(localClientNum, &cmd);
+        CL_GamepadMove(localClientNum, &cmd);
+        CL_FinishMove(localClientNum, &cmd);
+        memcpy(result, &cmd, sizeof(usercmd_s));
+        return result;
+    }
     if (!Key_IsCatcherActive(localClientNum, KEYCATCH_LOCATION_SELECTION) || !CG_HandleLocationSelectionInput(localClientNum, &cmd))
     {
         CL_CmdButtons(localClientNum, &cmd);
         CL_KeyMove(localClientNum, &cmd);
         CL_MouseMove(localClientNum, &cmd);
+        CL_GamepadMove(localClientNum, &cmd);
         if (LocalClientGlobals->viewangles[0] - oldAngles <= 90.0)
         {
             if (oldAngles - LocalClientGlobals->viewangles[0] > 90.0)
@@ -428,6 +810,17 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
         }
     }
     CL_FinishMove(localClientNum, &cmd);
+    if (localClientNum == 0 && (UnifiedRuntime_IsBackgroundAutomation() || UnifiedRuntime_IsLocalDevelopmentSession()) && s_jsgInputUntil)
+    {
+        if (CL_GetLocalClientConnectionState(0) != CA_ACTIVE || Sys_Milliseconds() >= s_jsgInputUntil)
+            s_jsgInputUntil = s_jsgForward = s_jsgRight = s_jsgButtons = 0;
+        else
+        {
+            if (s_jsgForward) cmd.forwardmove = s_jsgForward;
+            if (s_jsgRight) cmd.rightmove = s_jsgRight;
+            cmd.buttons |= s_jsgButtons;
+        }
+    }
     memcpy(result, &cmd, sizeof(usercmd_s));
     return result;
 }
@@ -912,6 +1305,7 @@ void __cdecl CL_Input(int localClientNum)
 {
     if (CL_GetLocalClientConnectionState(localClientNum) == CA_ACTIVE)
     {
+        JSG_ServiceNativeKeyPulse(localClientNum);
         IN_Frame();
         CL_CreateNewCommands(localClientNum);
     }
@@ -1003,85 +1397,106 @@ cmd_function_s IN_TalkUp_VAR;
 cmd_function_s IN_SprintDown_VAR;
 cmd_function_s IN_SprintUp_VAR;
 
+// The MP input lifecycle owns this process-wide set of command nodes.
+static const struct
+{
+    const char *name;
+    void (__cdecl *handler)();
+    cmd_function_s *node;
+} gameplayInputCommands[] =
+{
+    { "jsg_nativekey", JSG_NativeKeyEvent_f, &s_jsgNativeKeyCommand },
+    { "jsg_nativekeypulse", JSG_NativeKeyPulse_f, &s_jsgNativeKeyPulseCommand },
+    { "jsg_nativemouse", JSG_NativeMousePulse_f, &s_jsgNativeMousePulseCommand },
+    { "jsg_input", JSG_BackgroundInput_f, &s_jsgInputCommand },
+    { "centerview", IN_CenterView, &IN_CenterView_VAR },
+    { "+moveup", IN_UpDown, &IN_UpDown_VAR },
+    { "-moveup", IN_UpUp, &IN_UpUp_VAR },
+    { "+movedown", IN_DownDown, &IN_DownDown_VAR },
+    { "-movedown", IN_DownUp, &IN_DownUp_VAR },
+    { "+left", IN_LeftDown, &IN_LeftDown_VAR },
+    { "-left", IN_LeftUp, &IN_LeftUp_VAR },
+    { "+right", IN_RightDown, &IN_RightDown_VAR },
+    { "-right", IN_RightUp, &IN_RightUp_VAR },
+    { "+forward", IN_ForwardDown, &IN_ForwardDown_VAR },
+    { "-forward", IN_ForwardUp, &IN_ForwardUp_VAR },
+    { "+back", IN_BackDown, &IN_BackDown_VAR },
+    { "-back", IN_BackUp, &IN_BackUp_VAR },
+    { "+lookup", IN_LookupDown, &IN_LookupDown_VAR },
+    { "-lookup", IN_LookupUp, &IN_LookupUp_VAR },
+    { "+lookdown", IN_LookdownDown, &IN_LookdownDown_VAR },
+    { "-lookdown", IN_LookdownUp, &IN_LookdownUp_VAR },
+    { "+strafe", IN_StrafeDown, &IN_StrafeDown_VAR },
+    { "-strafe", IN_StrafeUp, &IN_StrafeUp_VAR },
+    { "+moveleft", IN_MoveleftDown, &IN_MoveleftDown_VAR },
+    { "-moveleft", IN_MoveleftUp, &IN_MoveleftUp_VAR },
+    { "+moveright", IN_MoverightDown, &IN_MoverightDown_VAR },
+    { "-moveright", IN_MoverightUp, &IN_MoverightUp_VAR },
+    { "+speed", IN_SpeedDown, &IN_SpeedDown_VAR },
+    { "-speed", IN_SpeedUp, &IN_SpeedUp_VAR },
+    { "+attack", IN_Attack_Down, &IN_Attack_Down_VAR },
+    { "-attack", IN_Attack_Up, &IN_Attack_Up_VAR },
+    { "+melee", IN_Melee_Down, &IN_Melee_Down_VAR },
+    { "-melee", IN_Melee_Up, &IN_Melee_Up_VAR },
+    { "+holdbreath", IN_Breath_Down, &IN_Breath_Down_VAR },
+    { "-holdbreath", IN_Breath_Up, &IN_Breath_Up_VAR },
+    { "+melee_breath", IN_MeleeBreath_Down, &IN_MeleeBreath_Down_VAR },
+    { "-melee_breath", IN_MeleeBreath_Up, &IN_MeleeBreath_Up_VAR },
+    { "+frag", IN_Frag_Down, &IN_Frag_Down_VAR },
+    { "-frag", IN_Frag_Up, &IN_Frag_Up_VAR },
+    { "+smoke", IN_Smoke_Down, &IN_Smoke_Down_VAR },
+    { "-smoke", IN_Smoke_Up, &IN_Smoke_Up_VAR },
+    { "+breath_sprint", IN_BreathSprint_Down, &IN_BreathSprint_Down_VAR },
+    { "-breath_sprint", IN_BreathSprint_Up, &IN_BreathSprint_Up_VAR },
+    { "+activate", IN_Activate_Down, &IN_Activate_Down_VAR },
+    { "-activate", IN_Activate_Up, &IN_Activate_Up_VAR },
+    { "+reload", IN_Reload_Down, &IN_Reload_Down_VAR },
+    { "-reload", IN_Reload_Up, &IN_Reload_Up_VAR },
+    { "+usereload", IN_UseReload_Down, &IN_UseReload_Down_VAR },
+    { "-usereload", IN_UseReload_Up, &IN_UseReload_Up_VAR },
+    { "+leanleft", IN_LeanLeft_Down, &IN_LeanLeft_Down_VAR },
+    { "-leanleft", IN_LeanLeft_Up, &IN_LeanLeft_Up_VAR },
+    { "+leanright", IN_LeanRight_Down, &IN_LeanRight_Down_VAR },
+    { "-leanright", IN_LeanRight_Up, &IN_LeanRight_Up_VAR },
+    { "+prone", IN_Prone_Down, &IN_Prone_Down_VAR },
+    { "-prone", IN_Prone_Up, &IN_Prone_Up_VAR },
+    { "+stance", IN_Stance_Down, &IN_Stance_Down_VAR },
+    { "-stance", IN_Stance_Up, &IN_Stance_Up_VAR },
+    { "+mlook", IN_MLookDown, &IN_MLookDown_VAR },
+    { "-mlook", IN_MLookUp, &IN_MLookUp_VAR },
+    { "toggleads", IN_ToggleADS, &IN_ToggleADS_VAR },
+    { "leaveads", IN_LeaveADS, &IN_LeaveADS_VAR },
+    { "+throw", IN_Throw_Down, &IN_Throw_Down_VAR },
+    { "-throw", IN_Throw_Up, &IN_Throw_Up_VAR },
+    { "+speed_throw", IN_Speed_Throw_Down, &IN_Speed_Throw_Down_VAR },
+    { "-speed_throw", IN_Speed_Throw_Up, &IN_Speed_Throw_Up_VAR },
+    { "+toggleads_throw", IN_ToggleADS_Throw_Down, &IN_ToggleADS_Throw_Down_VAR },
+    { "-toggleads_throw", IN_ToggleADS_Throw_Up, &IN_ToggleADS_Throw_Up_VAR },
+    { "lowerstance", IN_LowerStance, &IN_LowerStance_VAR },
+    { "raisestance", IN_RaiseStance, &IN_RaiseStance_VAR },
+    { "togglecrouch", IN_ToggleCrouch, &IN_ToggleCrouch_VAR },
+    { "toggleprone", IN_ToggleProne, &IN_ToggleProne_VAR },
+    { "goprone", IN_GoProne, &IN_GoProne_VAR },
+    { "gocrouch", IN_GoCrouch, &IN_GoCrouch_VAR },
+    { "+gostand", IN_GoStandDown, &IN_GoStandDown_VAR },
+    { "-gostand", IN_GoStandUp, &IN_GoStandUp_VAR },
+    { "+talk", IN_TalkDown, &IN_TalkDown_VAR },
+    { "-talk", IN_TalkUp, &IN_TalkUp_VAR },
+    { "+sprint", IN_SprintDown, &IN_SprintDown_VAR },
+    { "-sprint", IN_SprintUp, &IN_SprintUp_VAR },
+};
+
 void __cdecl CL_InitInput()
 {
-    DvarLimits min; // [esp+4h] [ebp-10h]
+    if (s_mpInputHandlersInitialized)
+        return;
 
-    Cmd_AddCommandInternal("centerview", IN_CenterView, &IN_CenterView_VAR);
-    Cmd_AddCommandInternal("+moveup", IN_UpDown, &IN_UpDown_VAR);
-    Cmd_AddCommandInternal("-moveup", IN_UpUp, &IN_UpUp_VAR);
-    Cmd_AddCommandInternal("+movedown", IN_DownDown, &IN_DownDown_VAR);
-    Cmd_AddCommandInternal("-movedown", IN_DownUp, &IN_DownUp_VAR);
-    Cmd_AddCommandInternal("+left", IN_LeftDown, &IN_LeftDown_VAR);
-    Cmd_AddCommandInternal("-left", IN_LeftUp, &IN_LeftUp_VAR);
-    Cmd_AddCommandInternal("+right", IN_RightDown, &IN_RightDown_VAR);
-    Cmd_AddCommandInternal("-right", IN_RightUp, &IN_RightUp_VAR);
-    Cmd_AddCommandInternal("+forward", IN_ForwardDown, &IN_ForwardDown_VAR);
-    Cmd_AddCommandInternal("-forward", IN_ForwardUp, &IN_ForwardUp_VAR);
-    Cmd_AddCommandInternal("+back", IN_BackDown, &IN_BackDown_VAR);
-    Cmd_AddCommandInternal("-back", IN_BackUp, &IN_BackUp_VAR);
-    Cmd_AddCommandInternal("+lookup", IN_LookupDown, &IN_LookupDown_VAR);
-    Cmd_AddCommandInternal("-lookup", IN_LookupUp, &IN_LookupUp_VAR);
-    Cmd_AddCommandInternal("+lookdown", IN_LookdownDown, &IN_LookdownDown_VAR);
-    Cmd_AddCommandInternal("-lookdown", IN_LookdownUp, &IN_LookdownUp_VAR);
-    Cmd_AddCommandInternal("+strafe", IN_StrafeDown, &IN_StrafeDown_VAR);
-    Cmd_AddCommandInternal("-strafe", IN_StrafeUp, &IN_StrafeUp_VAR);
-    Cmd_AddCommandInternal("+moveleft", IN_MoveleftDown, &IN_MoveleftDown_VAR);
-    Cmd_AddCommandInternal("-moveleft", IN_MoveleftUp, &IN_MoveleftUp_VAR);
-    Cmd_AddCommandInternal("+moveright", IN_MoverightDown, &IN_MoverightDown_VAR);
-    Cmd_AddCommandInternal("-moveright", IN_MoverightUp, &IN_MoverightUp_VAR);
-    Cmd_AddCommandInternal("+speed", IN_SpeedDown, &IN_SpeedDown_VAR);
-    Cmd_AddCommandInternal("-speed", IN_SpeedUp, &IN_SpeedUp_VAR);
-    Cmd_AddCommandInternal("+attack", IN_Attack_Down, &IN_Attack_Down_VAR);
-    Cmd_AddCommandInternal("-attack", IN_Attack_Up, &IN_Attack_Up_VAR);
-    Cmd_AddCommandInternal("+melee", IN_Melee_Down, &IN_Melee_Down_VAR);
-    Cmd_AddCommandInternal("-melee", IN_Melee_Up, &IN_Melee_Up_VAR);
-    Cmd_AddCommandInternal("+holdbreath", IN_Breath_Down, &IN_Breath_Down_VAR);
-    Cmd_AddCommandInternal("-holdbreath", IN_Breath_Up, &IN_Breath_Up_VAR);
-    Cmd_AddCommandInternal("+melee_breath", IN_MeleeBreath_Down, &IN_MeleeBreath_Down_VAR);
-    Cmd_AddCommandInternal("-melee_breath", IN_MeleeBreath_Up, &IN_MeleeBreath_Up_VAR);
-    Cmd_AddCommandInternal("+frag", IN_Frag_Down, &IN_Frag_Down_VAR);
-    Cmd_AddCommandInternal("-frag", IN_Frag_Up, &IN_Frag_Up_VAR);
-    Cmd_AddCommandInternal("+smoke", IN_Smoke_Down, &IN_Smoke_Down_VAR);
-    Cmd_AddCommandInternal("-smoke", IN_Smoke_Up, &IN_Smoke_Up_VAR);
-    Cmd_AddCommandInternal("+breath_sprint", IN_BreathSprint_Down, &IN_BreathSprint_Down_VAR);
-    Cmd_AddCommandInternal("-breath_sprint", IN_BreathSprint_Up, &IN_BreathSprint_Up_VAR);
-    Cmd_AddCommandInternal("+activate", IN_Activate_Down, &IN_Activate_Down_VAR);
-    Cmd_AddCommandInternal("-activate", IN_Activate_Up, &IN_Activate_Up_VAR);
-    Cmd_AddCommandInternal("+reload", IN_Reload_Down, &IN_Reload_Down_VAR);
-    Cmd_AddCommandInternal("-reload", IN_Reload_Up, &IN_Reload_Up_VAR);
-    Cmd_AddCommandInternal("+usereload", IN_UseReload_Down, &IN_UseReload_Down_VAR);
-    Cmd_AddCommandInternal("-usereload", IN_UseReload_Up, &IN_UseReload_Up_VAR);
-    Cmd_AddCommandInternal("+leanleft", IN_LeanLeft_Down, &IN_LeanLeft_Down_VAR);
-    Cmd_AddCommandInternal("-leanleft", IN_LeanLeft_Up, &IN_LeanLeft_Up_VAR);
-    Cmd_AddCommandInternal("+leanright", IN_LeanRight_Down, &IN_LeanRight_Down_VAR);
-    Cmd_AddCommandInternal("-leanright", IN_LeanRight_Up, &IN_LeanRight_Up_VAR);
-    Cmd_AddCommandInternal("+prone", IN_Prone_Down, &IN_Prone_Down_VAR);
-    Cmd_AddCommandInternal("-prone", IN_Prone_Up, &IN_Prone_Up_VAR);
-    Cmd_AddCommandInternal("+stance", IN_Stance_Down, &IN_Stance_Down_VAR);
-    Cmd_AddCommandInternal("-stance", IN_Stance_Up, &IN_Stance_Up_VAR);
-    Cmd_AddCommandInternal("+mlook", IN_MLookDown, &IN_MLookDown_VAR);
-    Cmd_AddCommandInternal("-mlook", IN_MLookUp, &IN_MLookUp_VAR);
-    Cmd_AddCommandInternal("toggleads", IN_ToggleADS, &IN_ToggleADS_VAR);
-    Cmd_AddCommandInternal("leaveads", IN_LeaveADS, &IN_LeaveADS_VAR);
-    Cmd_AddCommandInternal("+throw", IN_Throw_Down, &IN_Throw_Down_VAR);
-    Cmd_AddCommandInternal("-throw", IN_Throw_Up, &IN_Throw_Up_VAR);
-    Cmd_AddCommandInternal("+speed_throw", IN_Speed_Throw_Down, &IN_Speed_Throw_Down_VAR);
-    Cmd_AddCommandInternal("-speed_throw", IN_Speed_Throw_Up, &IN_Speed_Throw_Up_VAR);
-    Cmd_AddCommandInternal("+toggleads_throw", IN_ToggleADS_Throw_Down, &IN_ToggleADS_Throw_Down_VAR);
-    Cmd_AddCommandInternal("-toggleads_throw", IN_ToggleADS_Throw_Up, &IN_ToggleADS_Throw_Up_VAR);
-    Cmd_AddCommandInternal("lowerstance", IN_LowerStance, &IN_LowerStance_VAR);
-    Cmd_AddCommandInternal("raisestance", IN_RaiseStance, &IN_RaiseStance_VAR);
-    Cmd_AddCommandInternal("togglecrouch", IN_ToggleCrouch, &IN_ToggleCrouch_VAR);
-    Cmd_AddCommandInternal("toggleprone", IN_ToggleProne, &IN_ToggleProne_VAR);
-    Cmd_AddCommandInternal("goprone", IN_GoProne, &IN_GoProne_VAR);
-    Cmd_AddCommandInternal("gocrouch", IN_GoCrouch, &IN_GoCrouch_VAR);
-    Cmd_AddCommandInternal("+gostand", IN_GoStandDown, &IN_GoStandDown_VAR);
-    Cmd_AddCommandInternal("-gostand", IN_GoStandUp, &IN_GoStandUp_VAR);
-    Cmd_AddCommandInternal("+talk", IN_TalkDown, &IN_TalkDown_VAR);
-    Cmd_AddCommandInternal("-talk", IN_TalkUp, &IN_TalkUp_VAR);
-    Cmd_AddCommandInternal("+sprint", IN_SprintDown, &IN_SprintDown_VAR);
-    Cmd_AddCommandInternal("-sprint", IN_SprintUp, &IN_SprintUp_VAR);
+    CL_InitGamepad();
+    DvarLimits min;
+    Dvar_RegisterBool("iw3_inputDiagnostics", false, DVAR_NOFLAG,
+        "Enable bounded campaign input tracing and native SE_KEY diagnostic events");
+    for (const auto &command : gameplayInputCommands)
+        Cmd_AddCommandInternal(command.name, command.handler, command.node);
     min.value.max = 1.0f;
     min.value.min = 0.000099999997f;
     cl_analog_attack_threshold = Dvar_RegisterFloat(
@@ -1097,6 +1512,18 @@ void __cdecl CL_InitInput()
         DVAR_NOFLAG,
         "The time to hold the stance button before the player goes prone");
     cl_nodelta = Dvar_RegisterBool("cl_nodelta", false, DVAR_NOFLAG, "The server does not send snapshot deltas");
+    s_mpInputHandlersInitialized = true;
+    if (JSG_InputDiagnosticsEnabled())
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "IW3 inputdiag registration complete: +forward=%d +attack=%d +moveup=%d +reload=%d +activate=%d +prone=%d +gostand=%d +sprint=%d.\n",
+            Cmd_FindCommand("+forward") == &IN_ForwardDown_VAR,
+            Cmd_FindCommand("+attack") == &IN_Attack_Down_VAR,
+            Cmd_FindCommand("+moveup") == &IN_UpDown_VAR,
+            Cmd_FindCommand("+reload") == &IN_Reload_Down_VAR,
+            Cmd_FindCommand("+activate") == &IN_Activate_Down_VAR,
+            Cmd_FindCommand("+prone") == &IN_Prone_Down_VAR,
+            Cmd_FindCommand("+gostand") == &IN_GoStandDown_VAR,
+            Cmd_FindCommand("+sprint") == &IN_SprintDown_VAR);
 }
 
 void __cdecl IN_MLookDown()
@@ -1177,6 +1604,11 @@ void __cdecl IN_KeyDown(kbutton_t *b)
             b->wasPressed = 1;
         }
     }
+
+    if (JSG_InputDiagnosticsEnabled())
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "IW3 inputdiag button down: command=%s keynum=%d buttonIndex=%d active=%d wasPressed=%d\n",
+            Cmd_Argv(0), k, (int)(b - &playersKb[0][0]), b->active, b->wasPressed);
 }
 
 void __cdecl IN_UpUp()
@@ -1675,87 +2107,26 @@ void __cdecl IN_SprintUp()
 
 void __cdecl CL_ShutdownInput()
 {
-    Cmd_RemoveCommand("mouseMove");
-    Cmd_RemoveCommand("remoteKey");
-    Cmd_RemoveCommand("centerview");
-    Cmd_RemoveCommand("+moveup");
-    Cmd_RemoveCommand("-moveup");
-    Cmd_RemoveCommand("+movedown");
-    Cmd_RemoveCommand("-movedown");
-    Cmd_RemoveCommand("+left");
-    Cmd_RemoveCommand("-left");
-    Cmd_RemoveCommand("+right");
-    Cmd_RemoveCommand("-right");
-    Cmd_RemoveCommand("+forward");
-    Cmd_RemoveCommand("-forward");
-    Cmd_RemoveCommand("+back");
-    Cmd_RemoveCommand("-back");
-    Cmd_RemoveCommand("+lookup");
-    Cmd_RemoveCommand("-lookup");
-    Cmd_RemoveCommand("+lookdown");
-    Cmd_RemoveCommand("-lookdown");
-    Cmd_RemoveCommand("+strafe");
-    Cmd_RemoveCommand("-strafe");
-    Cmd_RemoveCommand("+moveleft");
-    Cmd_RemoveCommand("-moveleft");
-    Cmd_RemoveCommand("+moveright");
-    Cmd_RemoveCommand("-moveright");
-    Cmd_RemoveCommand("+speed");
-    Cmd_RemoveCommand("-speed");
-    Cmd_RemoveCommand("+attack");
-    Cmd_RemoveCommand("-attack");
-    Cmd_RemoveCommand("+melee");
-    Cmd_RemoveCommand("-melee");
-    Cmd_RemoveCommand("+holdbreath");
-    Cmd_RemoveCommand("-holdbreath");
-    Cmd_RemoveCommand("+melee_breath");
-    Cmd_RemoveCommand("-melee_breath");
-    Cmd_RemoveCommand("+frag");
-    Cmd_RemoveCommand("-frag");
-    Cmd_RemoveCommand("+smoke");
-    Cmd_RemoveCommand("-smoke");
-    Cmd_RemoveCommand("+breath_sprint");
-    Cmd_RemoveCommand("-breath_sprint");
-    Cmd_RemoveCommand("+activate");
-    Cmd_RemoveCommand("-activate");
-    Cmd_RemoveCommand("+reload");
-    Cmd_RemoveCommand("-reload");
-    Cmd_RemoveCommand("+usereload");
-    Cmd_RemoveCommand("-usereload");
-    Cmd_RemoveCommand("+leanleft");
-    Cmd_RemoveCommand("-leanleft");
-    Cmd_RemoveCommand("+leanright");
-    Cmd_RemoveCommand("-leanright");
-    Cmd_RemoveCommand("+prone");
-    Cmd_RemoveCommand("-prone");
-    Cmd_RemoveCommand("+stance");
-    Cmd_RemoveCommand("-stance");
-    Cmd_RemoveCommand("+mlook");
-    Cmd_RemoveCommand("-mlook");
-    Cmd_RemoveCommand("toggleads");
-    Cmd_RemoveCommand("leaveads");
-    Cmd_RemoveCommand("+throw");
-    Cmd_RemoveCommand("-throw");
-    Cmd_RemoveCommand("+speed_throw");
-    Cmd_RemoveCommand("-speed_throw");
-    Cmd_RemoveCommand("+toggleads_throw");
-    Cmd_RemoveCommand("-toggleads_throw");
-    Cmd_RemoveCommand("lowerstance");
-    Cmd_RemoveCommand("raisestance");
-    Cmd_RemoveCommand("togglecrouch");
-    Cmd_RemoveCommand("toggleprone");
-    Cmd_RemoveCommand("goprone");
-    Cmd_RemoveCommand("gocrouch");
-    Cmd_RemoveCommand("+gostand");
-    Cmd_RemoveCommand("-gostand");
-    Cmd_RemoveCommand("+sprint");
-    Cmd_RemoveCommand("-sprint");
-    Cmd_RemoveCommand("+talk");
-    Cmd_RemoveCommand("-talk");
+    if (JSG_InputDiagnosticsEnabled())
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "IW3 inputdiag input shutdown: +forward=%d +attack=%d initialized=%d.\n",
+            Cmd_FindCommand("+forward") == &IN_ForwardDown_VAR,
+            Cmd_FindCommand("+attack") == &IN_Attack_Down_VAR,
+            s_mpInputHandlersInitialized ? 1 : 0);
+    s_mpInputHandlersInitialized = false;
+    s_jsgInputUntil = s_jsgForward = s_jsgRight = s_jsgButtons = 0;
+    JSG_ClearNativeKeyPulses(true);
+    for (const auto &command : gameplayInputCommands)
+        Cmd_RemoveCommand(command.name);
 }
 
 void __cdecl CL_ClearKeys(int localClientNum)
 {
+    if (localClientNum == 0)
+    {
+        s_jsgInputUntil = s_jsgForward = s_jsgRight = s_jsgButtons = 0;
+        JSG_ReleaseActiveNativeKeyPulses();
+    }
     memset((uint8_t *)playersKb[localClientNum], 0, sizeof(kbutton_t[30]));
 }
 

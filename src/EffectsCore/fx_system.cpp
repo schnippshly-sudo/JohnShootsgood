@@ -29,6 +29,19 @@ FxSystem fx_systemPool[1];
 FxSystemBuffers fx_systemBufferPool[1];
 FxMarksSystem fx_marksSystemPool[1];
 
+// FX effects that do not need continuous bone updates discard their bolt in
+// FxEffect. Keep the original target alongside the pool slot so later script
+// StopFXOnTag events can still find and stop those effects without changing
+// their normal placement or update behavior.
+struct FxBoltedEffectTarget
+{
+    const FxEffectDef *def;
+    uint16_t dobjHandle;
+    uint16_t boneIndex;
+};
+
+static FxBoltedEffectTarget s_fxBoltedEffectTargets[FX_EFFECT_LIMIT]{};
+
 static void FX_AssertSupportedClientIndex(int32_t clientIndex)
 {
 #ifdef KISAK_MP
@@ -126,6 +139,7 @@ void __cdecl FX_ResetSystem(FxSystem *system)
     int32_t i; // [esp+20h] [ebp-8h]
     int32_t effectIndex; // [esp+24h] [ebp-4h]
 
+    memset(s_fxBoltedEffectTargets, 0, sizeof(s_fxBoltedEffectTargets));
     system->effects->def = 0;
     for (effectIndex = 0; effectIndex < FX_EFFECT_LIMIT; ++effectIndex)
         system->allEffectHandles[effectIndex] = FX_EffectToHandle(system, &system->effects[effectIndex]);
@@ -165,7 +179,8 @@ int32_t __cdecl FX_EffectToHandle(FxSystem *system, FxEffect *effect)
     iassert(system);
     iassert(effect && effect >= &system->effects[0] && effect < &system->effects[FX_EFFECT_LIMIT]);
 
-    return ((char *)effect - (char *)system->effects) / 4;
+    static_assert(sizeof(void *) != 4 || sizeof(FxEffect) == 0x80);
+    return fx::EffectHandle<FX_EFFECT_LIMIT>::Encode(effect - system->effects);
 }
 
 
@@ -187,7 +202,7 @@ void __cdecl FX_ShutdownSystem(int32_t localClientNum)
     FX_UnregisterAll();
 }
 
-void __cdecl FX_RelocateSystem(FxSystem *system, int32_t relocationDistance)
+void __cdecl FX_RelocateSystem(FxSystem *system, intptr_t relocationDistance)
 {
     if (relocationDistance)
     {
@@ -287,6 +302,8 @@ void __cdecl FX_RunGarbageCollection(FxSystem *system)
             {
                 FX_RunGarbageCollection_FreeTrails(system, effect);
                 FX_RunGarbageCollection_FreeSpotLight(system, effectHandle);
+                using EffectHandle = fx::EffectHandle<FX_EFFECT_LIMIT>;
+                s_fxBoltedEffectTargets[EffectHandle::Index(effectHandle)] = {};
                 freedHandles[freedCount++] = effectHandle;
             }
         }
@@ -322,7 +339,7 @@ void __cdecl FX_FreePool_Generic_FxTrail_(FxTrail *item, volatile long *firstFre
 {
     volatile uint32_t freedIndex; // [esp+4h] [ebp-4h]
 
-    freedIndex = ((char *)item - (char *)pool) >> 3;
+    freedIndex = static_cast<uint32_t>(reinterpret_cast<FxPool<FxTrail> *>(item) - pool);
     if (freedIndex >= 0x80)
         MyAssertHandler(
             ".\\EffectsCore\\fx_system.cpp",
@@ -338,7 +355,7 @@ void __cdecl FX_FreePool_Generic_FxTrail_(FxTrail *item, volatile long *firstFre
             0,
             "%s",
             "*firstFreeIndex == -1 || (*firstFreeIndex >= 0 && *firstFreeIndex < ITEM_TYPE::POOL_SIZE)");
-    *(_DWORD *)&item->nextTrailHandle = *firstFreeIndex;
+    pool[freedIndex].nextFree = *firstFreeIndex;
     *firstFreeIndex = freedIndex;
     Sys_LeaveCriticalSection(CRITSECT_FX_ALLOC);
 }
@@ -524,7 +541,7 @@ void __cdecl FX_FreePool_Generic_FxElem_(FxElem* item, volatile long* firstFreeI
 {
     volatile uint32_t freedIndex; // [esp+4h] [ebp-4h]
 
-    freedIndex = ((char*)item - (char*)pool) / 40;
+    freedIndex = static_cast<uint32_t>(reinterpret_cast<FxPool<FxElem> *>(item) - pool);
     if (freedIndex >= 0x800)
         MyAssertHandler(
             ".\\EffectsCore\\fx_system.cpp",
@@ -540,7 +557,7 @@ void __cdecl FX_FreePool_Generic_FxElem_(FxElem* item, volatile long* firstFreeI
             0,
             "%s",
             "*firstFreeIndex == -1 || (*firstFreeIndex >= 0 && *firstFreeIndex < ITEM_TYPE::POOL_SIZE)");
-    *(_DWORD*)&item->defIndex = *firstFreeIndex;
+    pool[freedIndex].nextFree = *firstFreeIndex;
     *firstFreeIndex = freedIndex;
     Sys_LeaveCriticalSection(CRITSECT_FX_ALLOC);
 }
@@ -552,7 +569,7 @@ void __cdecl FX_FreePool_Generic_FxTrailElem_(
 {
     volatile uint32_t freedIndex; // [esp+4h] [ebp-4h]
 
-    freedIndex = ((char*)item - (char*)pool) >> 5;
+    freedIndex = static_cast<uint32_t>(reinterpret_cast<FxPool<FxTrailElem> *>(item) - pool);
     if (freedIndex >= 0x800)
         MyAssertHandler(
             ".\\EffectsCore\\fx_system.cpp",
@@ -568,7 +585,7 @@ void __cdecl FX_FreePool_Generic_FxTrailElem_(
             0,
             "%s",
             "*firstFreeIndex == -1 || (*firstFreeIndex >= 0 && *firstFreeIndex < ITEM_TYPE::POOL_SIZE)");
-    LODWORD(item->origin[0]) = *firstFreeIndex;
+    pool[freedIndex].nextFree = *firstFreeIndex;
     *firstFreeIndex = freedIndex;
     Sys_LeaveCriticalSection(CRITSECT_FX_ALLOC);
 }
@@ -966,6 +983,9 @@ FxEffect *__cdecl FX_SpawnBoltedEffect(
 {
     orientation_t orient; // [esp+0h] [ebp-34h] BYREF
     FxSystem *system; // [esp+30h] [ebp-4h]
+    const uint32_t targetDobjHandle = dobjHandle;
+    const uint32_t targetBoneIndex = boneIndex;
+    FxEffect *effect;
 
     if (!fx_enable->current.enabled)
         return 0;
@@ -982,7 +1002,59 @@ FxEffect *__cdecl FX_SpawnBoltedEffect(
         boneIndex = FX_BONE_INDEX_NONE;
     }
     system = FX_GetSystem(localClientNum);
-    return FX_SpawnEffect(system, def, msecBegin, orient.origin, orient.axis, dobjHandle, boneIndex, 255, -1, ENTITYNUM_NONE);
+    effect = FX_SpawnEffect(system, def, msecBegin, orient.origin, orient.axis, dobjHandle, boneIndex, 255, -1, ENTITYNUM_NONE);
+    if (effect)
+    {
+        using EffectHandle = fx::EffectHandle<FX_EFFECT_LIMIT>;
+        const uint16_t handle = static_cast<uint16_t>(FX_EffectToHandle(system, effect));
+        s_fxBoltedEffectTargets[EffectHandle::Index(handle)] = {
+            def,
+            static_cast<uint16_t>(targetDobjHandle),
+            static_cast<uint16_t>(targetBoneIndex)};
+    }
+    return effect;
+}
+
+void __cdecl FX_StopBoltedEffects(
+    int32_t localClientNum,
+    const FxEffectDef *def,
+    uint32_t dobjHandle,
+    uint32_t boneIndex)
+{
+    if (!def || dobjHandle >= FX_DOBJ_HANDLE_NONE || boneIndex == FX_BONE_INDEX_NONE)
+        return;
+
+    FxSystem *system = FX_GetSystem(localClientNum);
+    if (!system || !system->isInitialized)
+        return;
+
+    using EffectHandle = fx::EffectHandle<FX_EFFECT_LIMIT>;
+    for (int32_t activeIndex = system->firstActiveEffect;
+         activeIndex != system->firstNewEffect;
+         ++activeIndex)
+    {
+        const uint16_t handle = system->allEffectHandles[activeIndex & 0x3FF];
+        const size_t effectIndex = EffectHandle::Index(handle);
+        FxBoltedEffectTarget &target = s_fxBoltedEffectTargets[effectIndex];
+        if (target.def != def
+            || target.dobjHandle != dobjHandle
+            || target.boneIndex != boneIndex)
+        {
+            continue;
+        }
+
+        FxEffect *effect = FX_EffectFromHandle(system, handle);
+        if (effect->def != def || !(static_cast<uint16_t>(effect->status)))
+        {
+            target = {};
+            continue;
+        }
+
+        // Clear the sidecar before stopping, which can recursively stop child
+        // effects and leave this pool slot active until the next collection.
+        target = {};
+        FX_StopEffect(system, effect);
+    }
 }
 
 char __cdecl FX_NeedsBoltUpdate(const FxEffectDef *def)
@@ -1844,14 +1916,18 @@ bool __cdecl FX_SpawnModelPhysics(
     angularVelocity[2] = v6 * 1000.0;
     Sys_EnterCriticalSection(CRITSECT_PHYSICS);
     visuals.anonymous = FX_GetElemVisuals(elemDef, randomSeed).anonymous;
-    if (!*((_DWORD*)visuals.anonymous + 53))
+    if (!visuals.model || !visuals.model->physPreset)
+    {
         MyAssertHandler(".\\EffectsCore\\fx_system.cpp", 1853, 0, "%s", "visuals.model->physPreset");
-    elem->physObjId = (int)Phys_ObjCreate(
+        Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+        return false;
+    }
+    elem->physObjId = reinterpret_cast<uintptr_t>(Phys_ObjCreate(
         PHYS_WORLD_FX,
         worldOrigin,
         quat,
         velocity,
-        *((const PhysPreset**)visuals.anonymous + 53));
+        visuals.model->physPreset));
     if (elem->physObjId)
     {
         Phys_ObjSetCollisionFromXModel(visuals.model, PHYS_WORLD_FX, (dxBody*)elem->physObjId);

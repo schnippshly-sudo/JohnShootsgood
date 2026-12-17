@@ -1,3 +1,4 @@
+#include <qcommon/jsg_trace_origin.h>
 #include <universal/q_shared.h>
 #include <universal/surfaceflags.h>
 #include "phys_local.h"
@@ -14,6 +15,7 @@
 #include "ode/odeext.h"
 #include <universal/profile.h>
 #include "ode/collision_transform.h"
+#include <cstring>
 
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
@@ -84,7 +86,7 @@ void __cdecl ODE_ForEachBody(dxWorld *world, T func)
 
 void __cdecl TRACK_phys()
 {
-    track_static_alloc_internal(&physGlob, 156936, "physGlob", 9);
+    track_static_alloc_internal(&physGlob, sizeof(physGlob), "physGlob", 9);
 }
 
 cmd_function_s Phys_Stop_f_VAR;
@@ -122,7 +124,7 @@ void __cdecl Phys_Init()
     if (!physInited)
     {
         memset((uint8_t *)&physGlob, 0, sizeof(physGlob));
-        Pool_Init((char *)physGlob.userData, &physGlob.userDataPool, 0x70u, 0x200u);
+        Pool_Init((char *)physGlob.userData, &physGlob.userDataPool, sizeof(physGlob.userData[0]), ARRAY_COUNT(physGlob.userData));
         ODE_Init();
         for (worldIndex = PHYS_WORLD_DYNENT; worldIndex < PHYS_WORLD_COUNT; ++worldIndex)
         {
@@ -897,7 +899,7 @@ void __cdecl Phys_ObjAddGeomBrushModel(
     unsigned __int16 brushModel,
     const PhysMass *physMass)
 {
-    GeomState geomState; // [esp+14h] [ebp-98h] BYREF
+    GeomState geomState{};
     dxBody *body; // [esp+60h] [ebp-4Ch]
     dMass mass; // [esp+64h] [ebp-48h] BYREF
 
@@ -920,7 +922,7 @@ void __cdecl Phys_ObjAddGeomBrushModel(
 
 void __cdecl Phys_ObjAddGeomBrush(PhysWorld worldIndex, dxBody *id, const cbrush_t *brush, const PhysMass *physMass)
 {
-    GeomState geomState; // [esp+14h] [ebp-98h] BYREF
+    GeomState geomState{};
     dxBody *body; // [esp+60h] [ebp-4Ch]
     dMass mass; // [esp+64h] [ebp-48h] BYREF
 
@@ -929,14 +931,12 @@ void __cdecl Phys_ObjAddGeomBrush(PhysWorld worldIndex, dxBody *id, const cbrush
         MyAssertHandler(".\\physics\\phys_ode.cpp", 798, 0, "%s", "id");
     body = id;
     geomState.type = PHYS_GEOM_BRUSH;
-    geomState.u.cylinderState.direction = (int)brush;
-    geomState.u.cylinderState.radius = physMass->momentsOfInertia[0];
-    geomState.u.cylinderState.halfHeight = physMass->momentsOfInertia[1];
-    geomState.u.brushState.momentsOfInertia[2] = physMass->momentsOfInertia[2];
-    geomState.u.brushState.productsOfInertia[0] = physMass->productsOfInertia[0];
-    geomState.u.brushState.productsOfInertia[1] = physMass->productsOfInertia[1];
-    geomState.u.brushState.productsOfInertia[2] = physMass->productsOfInertia[2];
-    geomState.isOriented = 0;
+    geomState.u.brushState.u.brush = brush;
+    for (int component = 0; component < 3; ++component)
+    {
+        geomState.u.brushState.momentsOfInertia[component] = physMass->momentsOfInertia[component];
+        geomState.u.brushState.productsOfInertia[component] = physMass->productsOfInertia[component];
+    }
     dBodyGetMass(id, &mass);
     Phys_BodyAddGeomAndSetMass(worldIndex, id, mass.mass, &geomState, physMass->centerOfMass);
 }
@@ -1213,7 +1213,15 @@ void __cdecl Phys_ObjAddForce(PhysWorld worldIndex, dxBody *id, float *worldPos,
     dBodyEnable(id);
     userData = (PhysObjUserData *)dBodyGetData(id);
     odeWorld = ODE_BodyGetWorld(id);
-    userData->timeLastAsleep = (int)physGlob.space[51 * Phys_IndexFromODEWorld(odeWorld) - 152];
+    if (!userData)
+    {
+        MyAssertHandler(".\\physics\\phys_ode.cpp", 1078, 0, "%s", "userData");
+        return;
+    }
+    const int bodyWorldIndex = Phys_IndexFromODEWorld(odeWorld);
+    if (bodyWorldIndex < PHYS_WORLD_DYNENT || bodyWorldIndex >= PHYS_WORLD_COUNT)
+        return;
+    userData->timeLastAsleep = physGlob.worldData[bodyWorldIndex].timeLastUpdate;
 }
 
 int __cdecl Phys_IndexFromODEWorld(dxWorld *world)
@@ -1432,7 +1440,7 @@ int __cdecl Phys_DrawDebugTextForWorld(
     v6 = va("   Awake: %i", physGlob.debugActiveObjCount);
     CG_DrawStringExt(scrPlace, *x, *y, v6, colorGreen, 0, 1, charHeight);
     *y = *y + charHeight;
-    text = va("   Asleep: %i", (char *)bodyCount - physGlob.debugActiveObjCount);
+    text = va("   Asleep: %i", bodyCount - physGlob.debugActiveObjCount);
     CG_DrawStringExt(scrPlace, *x, *y, text, colorGreen, 0, 1, charHeight);
     *y = *y + charHeight;
     return physGlob.debugActiveObjCount;
@@ -1476,7 +1484,10 @@ void __cdecl dxPostProcessIslands(PhysWorld worldIndex)
         }
     }
     dJointGroupEmpty(physGlob.contactgroup[worldIndex]);
-    physGlob.space[51 * worldIndex - 149] = 0;
+    // Jitter regions last one step. The decompile expresses this as a
+    // pointer-array access only because the ILP32 member offset aliases
+    // PhysWorldData::numJitterRegions; keep the actual field on native x64.
+    physGlob.worldData[worldIndex].numJitterRegions = 0;
     seconds = world->seconds;
     bodyEnableCount = 0;
     for (bodyIter = world->firstbody; bodyIter; bodyIter = (dxBody *)bodyIter->next)
@@ -1772,6 +1783,14 @@ void __cdecl Phys_PerformanceEndFrame()
     Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
 }
 
+bool __cdecl Phys_IsWorldInitialized(PhysWorld worldIndex)
+{
+    return worldIndex >= PHYS_WORLD_DYNENT
+        && worldIndex < PHYS_WORLD_COUNT
+        && physInited
+        && physGlob.world[worldIndex] != nullptr;
+}
+
 void __cdecl Phys_RunToTime(int localClientNum, PhysWorld worldIndex, int timeNow)
 {
     DWORD v3; // eax
@@ -1782,9 +1801,18 @@ void __cdecl Phys_RunToTime(int localClientNum, PhysWorld worldIndex, int timeNo
     dxWorld *world; // [esp+74h] [ebp-8h]
     uint32_t maxIter; // [esp+78h] [ebp-4h]
 
-    data = &physGlob.worldData[worldIndex];
+    if (!Phys_IsWorldInitialized(worldIndex))
+    {
+        MyAssertHandler(
+            ".\\physics\\phys_ode.cpp",
+            1787,
+            0,
+            "%s",
+            "Phys_IsWorldInitialized(worldIndex)");
+        return;
+    }
 
-    iassert(physInited);
+    data = &physGlob.worldData[worldIndex];
 
     PROF_SCOPED("Phys_RunToTime");
     KISAK_NULLSUB();
@@ -2284,7 +2312,7 @@ void __cdecl Phys_ObjTraceNewPos(dxBody *body)
                 && newPos[2] == userData->savedPos[2];
             if (!v5 || userData->state <= (uint32_t)PHYS_OBJ_STATE_STUCK)
             {
-                CM_BoxTrace(&trace, userData->savedPos, newPos, mins, maxs, 0, PHYS_WORLD_CLIPMASK);
+                JSG_TRACE_SITE(CM_BoxTrace(&trace, userData->savedPos, newPos, mins, maxs, 0, PHYS_WORLD_CLIPMASK));
                 userData->state = trace.startsolid ? PHYS_OBJ_STATE_STUCK : PHYS_OBJ_STATE_FREE;
                 if (trace.fraction < 1.0 && !trace.startsolid)
                 {
@@ -2771,4 +2799,95 @@ void Phys_ArchiveState(MemoryFile *memFile)
 
 
 
+#elif defined(KISAK_MP)
+void Phys_ArchiveCampaignState(MemoryFile *memFile)
+{
+    struct SavedWorld
+    {
+        int timeLastSnapshot = 0;
+        int timeLastUpdate = 0;
+        float timeNowLerpFrac = 0.0f;
+        int numJitterRegions = 0;
+        uint8_t useContactCentroids = 0;
+        Jitter jitterRegions[5]{};
+    } saved[3]{};
+    static_assert(sizeof(Jitter) == 0x24);
+
+    constexpr uint32_t FormatVersion = 1;
+    constexpr uint32_t WorldCount = 3;
+    uint32_t version = FormatVersion;
+    uint32_t worldCount = WorldCount;
+    const bool writing = MemFile_IsWriting(memFile);
+
+    if (writing)
+    {
+        MemFile_WriteData(memFile, sizeof(version), &version);
+        MemFile_WriteData(memFile, sizeof(worldCount), &worldCount);
+        for (uint32_t i = 0; i < WorldCount; ++i)
+        {
+            const PhysWorldData &world = physGlob.worldData[i];
+            if (world.numJitterRegions < 0 || world.numJitterRegions > ARRAY_COUNT(world.jitterRegions))
+            {
+                memFile->memoryOverflow = true;
+                return;
+            }
+            MemFile_WriteData(memFile, sizeof(world.timeLastSnapshot), &world.timeLastSnapshot);
+            MemFile_WriteData(memFile, sizeof(world.timeLastUpdate), &world.timeLastUpdate);
+            MemFile_WriteData(memFile, sizeof(world.timeNowLerpFrac), &world.timeNowLerpFrac);
+            MemFile_WriteData(memFile, sizeof(world.numJitterRegions), &world.numJitterRegions);
+            const uint8_t useContactCentroids = world.useContactCentroids ? 1 : 0;
+            MemFile_WriteData(memFile, sizeof(useContactCentroids), &useContactCentroids);
+            MemFile_WriteData(memFile, sizeof(world.jitterRegions), world.jitterRegions);
+        }
+        MemFile_WriteData(memFile, sizeof(physGlob.gravityDirection), physGlob.gravityDirection);
+        return;
+    }
+
+    MemFile_ReadData(memFile, sizeof(version), reinterpret_cast<uint8_t *>(&version));
+    MemFile_ReadData(memFile, sizeof(worldCount), reinterpret_cast<uint8_t *>(&worldCount));
+    if (memFile->memoryOverflow || version != FormatVersion || worldCount != WorldCount)
+    {
+        memFile->memoryOverflow = true;
+        return;
+    }
+
+    for (SavedWorld &world : saved)
+    {
+        MemFile_ReadData(memFile, sizeof(world.timeLastSnapshot), reinterpret_cast<uint8_t *>(&world.timeLastSnapshot));
+        MemFile_ReadData(memFile, sizeof(world.timeLastUpdate), reinterpret_cast<uint8_t *>(&world.timeLastUpdate));
+        MemFile_ReadData(memFile, sizeof(world.timeNowLerpFrac), reinterpret_cast<uint8_t *>(&world.timeNowLerpFrac));
+        MemFile_ReadData(memFile, sizeof(world.numJitterRegions), reinterpret_cast<uint8_t *>(&world.numJitterRegions));
+        MemFile_ReadData(memFile, sizeof(world.useContactCentroids), &world.useContactCentroids);
+        MemFile_ReadData(memFile, sizeof(world.jitterRegions), reinterpret_cast<uint8_t *>(world.jitterRegions));
+    }
+    float gravityDirection[3]{};
+    MemFile_ReadData(memFile, sizeof(gravityDirection), reinterpret_cast<uint8_t *>(gravityDirection));
+    if (memFile->memoryOverflow)
+        return;
+
+    for (const SavedWorld &world : saved)
+    {
+        if (world.numJitterRegions < 0 || world.numJitterRegions > ARRAY_COUNT(world.jitterRegions)
+            || world.useContactCentroids > 1)
+        {
+            memFile->memoryOverflow = true;
+            return;
+        }
+    }
+
+    // The callbacks belong to the current MP physics worlds. Restore authored
+    // solver timing and jitter state without replacing those live function
+    // pointers or assuming the SP and AMD64 structure sizes match.
+    for (uint32_t i = 0; i < WorldCount; ++i)
+    {
+        PhysWorldData &world = physGlob.worldData[i];
+        world.timeLastSnapshot = saved[i].timeLastSnapshot;
+        world.timeLastUpdate = saved[i].timeLastUpdate;
+        world.timeNowLerpFrac = saved[i].timeNowLerpFrac;
+        world.numJitterRegions = saved[i].numJitterRegions;
+        world.useContactCentroids = saved[i].useContactCentroids != 0;
+        std::memcpy(world.jitterRegions, saved[i].jitterRegions, sizeof(world.jitterRegions));
+    }
+    std::memcpy(physGlob.gravityDirection, gravityDirection, sizeof(gravityDirection));
+}
 #endif

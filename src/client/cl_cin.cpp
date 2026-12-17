@@ -39,7 +39,15 @@ void __cdecl CL_PlayCinematic_f()
 
     cin_skippable = 1;
     arg1 = (char *)Cmd_Argv(1);
-    Cmd_Argv(2);
+#ifdef KISAK_MP
+    // A queued startup logo must not take ownership of an in-flight map connect.
+    if (!I_stricmp(Cmd_Argv(2), "startup")
+        && CL_GetLocalClientConnectionState(0) >= CA_CONNECTING)
+    {
+        Dvar_SetString(nextmap, "");
+        return;
+    }
+#endif
     if (!arg1 || *arg1)
         CIN_PlayCinematic(0, arg1);
     else
@@ -79,7 +87,7 @@ void __cdecl SCR_StopCinematic(int32_t localClientNum)
                     localClientNum,
                     1);
             clientUIActives[localClientNum].connectionState = CA_DISCONNECTED;
-            if (nextmap->current.integer)
+            if (nextmap->current.string && *nextmap->current.string)
             {
                 Cbuf_AddText(0, va("%s\n", nextmap->current.string));
                 Dvar_SetString(nextmap, (char*)"");

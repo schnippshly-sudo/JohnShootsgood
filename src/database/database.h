@@ -43,12 +43,21 @@ struct StreamPosInfo // sizeof=0x8
     uint32_t index;                 // ...
 };
 
-struct AssetList // sizeof=0xC
+struct AssetList
 {                                       // ...
     int32_t assetCount;                     // ...
     int32_t maxCount;                       // ...
     XAssetHeader *assets;               // ...
 };
+
+static_assert(offsetof(AssetList, assets) == 8);
+#if defined(_M_X64)
+static_assert(sizeof(AssetList) == 16);
+#else
+static_assert(sizeof(AssetList) == 12);
+#endif
+
+using DBEnumXAssetCallback = void(__cdecl *)(XAssetHeader, void *);
 
 // db_registry
 void __cdecl TRACK_db_registry();
@@ -112,7 +121,7 @@ void __cdecl Load_StringTableAsset(XAssetHeader *stringTable);
 void __cdecl Mark_StringTableAsset(StringTable *stringTable);
 void __cdecl DB_EnumXAssets_FastFile(
     XAssetType type,
-    void(__cdecl *func)(XAssetHeader, void *),
+    DBEnumXAssetCallback func,
     void *inData,
     bool includeOverride);
 bool __cdecl DB_IsMinimumFastFileLoaded();
@@ -124,6 +133,7 @@ int __cdecl DB_SelectUnifiedFrontendMenuZone(const char *zoneName);
 int32_t __cdecl DB_GetAllXAssetOfType_FastFile(XAssetType type, XAssetHeader *assets, int32_t maxCount);
 void __cdecl DB_UpdateDebugZone();
 void __cdecl DB_SyncXAssets();
+bool DB_IsXZoneLoaded(const char *zoneName);
 void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, uint32_t zoneCount, int32_t sync);
 void DB_UnloadXAssetsByFlags(int32_t zoneFreeFlags);
 void __cdecl DB_InitThread();
@@ -134,7 +144,7 @@ void __cdecl DB_Cleanup();
 
 void __cdecl DB_EnumXAssets_FastFile(
     XAssetType type,
-    void(__cdecl* func)(XAssetHeader, void*),
+    DBEnumXAssetCallback func,
     void* inData,
     bool includeOverride);
 
@@ -144,14 +154,14 @@ int32_t __cdecl DB_GetAllXAssetOfType(XAssetType type, XAssetHeader* assets, int
 struct fileData_s;
 void __cdecl DB_EnumXAssets(
     XAssetType type,
-    void(__cdecl* func)(XAssetHeader, void*),
+    DBEnumXAssetCallback func,
     void* inData,
     bool includeOverride);
 
 void __cdecl DB_EnumXAssetsFor(
     fileData_s* fileData,
     int32_t fileDataType,
-    void(* func)(void*, void*),
+    DBEnumXAssetCallback func,
     void* inData);
 
 int32_t __cdecl DB_FileSize(const char *zoneName, int32_t isMod);
@@ -178,9 +188,11 @@ uint32_t __cdecl DB_AuthLoad_Inflate(z_stream_s *stream, int32_t flush);
 void __cdecl DB_LoadedExternalData(int32_t size);
 double __cdecl DB_GetLoadedFraction();
 void __cdecl DB_LoadXFileData(uint8_t *pos, uint32_t size);
+uint64_t __cdecl DB_GetCurrentFastFileOutputByteCount();
+uint64_t __cdecl DB_GetCurrentFastFileInputByteCount();
 void __stdcall DB_FileReadCompletion(
-    uint32_t dwErrorCode,
-    uint32_t dwNumberOfBytesTransfered,
+    DWORD dwErrorCode,
+    DWORD dwNumberOfBytesTransfered,
     _OVERLAPPED *lpOverlapped);
 void __cdecl DB_LoadXFileInternal();
 void __cdecl DB_ResetZoneSize(int32_t trackLoadProgress);
@@ -201,6 +213,10 @@ void __cdecl DB_AllocXZoneMemory(
     const char *filename,
     XZoneMemory *zoneMem,
     uint32_t allocType);
+#if defined(_M_X64)
+uint8_t *__cdecl DB_AllocZoneNative(size_t size, size_t alignment);
+void DB_AbortNativeFileLoad();
+#endif
 
 
 // db_stream
@@ -216,8 +232,12 @@ const void **__cdecl DB_InsertPointer();
 void __cdecl Load_Stream(bool atStreamStart, uint8_t *ptr, int32_t size);
 void __cdecl Load_DelayStream();
 void __cdecl DB_ConvertOffsetToAlias(uint32_t *data);
-void __cdecl DB_ConvertOffsetToPointer(uint32_t *data);
+void __cdecl DB_ConvertOffsetToPointer(void *data);
+#if defined(_M_X64)
+uint32_t __cdecl Load_XStringCustom(char **str);
+#else
 void __cdecl Load_XStringCustom(char **str);
+#endif
 void __cdecl Load_TempStringCustom(char **str);
 
 // db_stringtable_load

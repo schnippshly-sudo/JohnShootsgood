@@ -219,17 +219,13 @@ spawned()
 	self endon( "death" );
 	
 	wait self.pers[ "bots" ][ "skill" ][ "spawn_time" ];
-	if ( isdefined( self.pers[ "isBotWarfare" ] ) && self.pers[ "isBotWarfare" ] )
+	if ( isdefined( self.pers[ "isIW3CampaignCompanion" ] ) && self.pers[ "isIW3CampaignCompanion" ] )
 	{
 		println( "IW3 Bot Warfare campaign companion keeps campaign navigation and target controllers." );
 		return;
 	}
-	if ( !getdvarint( "iw3_campaign_bot_warfare_autonomy" ) )
-	{
-		println( "IW3 Bot Warfare upstream per-spawn controllers remain disabled for campaign client " + self getentitynumber() );
-		return;
-	}
-	
+	// Campaign companions returned above under their separate marker. Do not
+	// apply the campaign-only autonomy dvar to ordinary multiplayer test bots.
 	self thread grenade_danger();
 	self thread check_reload();
 	self thread stance();

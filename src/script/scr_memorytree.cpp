@@ -12,6 +12,11 @@ int marker_scr_memorytree;
 
 scrMemTreeGlob_t scrMemTreeGlob;
 
+// Keep allocator metadata at its original native layout. The 16-bit handle
+// index addresses this separate, larger payload arena so the allocator can
+// hold the combined campaign script corpus without changing scrMemTreeGlob.
+alignas(128) static uint8_t mt_scriptStorage[MEMORY_NODE_COUNT * MT_STORAGE_UNIT_SIZE];
+
 struct scrMemTreeDebugGlob_t // sizeof=0x20000
 {                                       // ...
     uint8_t mt_usage[MEMORY_NODE_COUNT];    // ...
@@ -50,7 +55,7 @@ void MT_Init()
 {
 	Sys_EnterCriticalSection(CRITSECT_MEMORY_TREE);
 
-    scrMemTreePub.mt_buffer = (char*)&scrMemTreeGlob.nodes;
+    scrMemTreePub.mt_buffer = reinterpret_cast<char *>(mt_scriptStorage);
     MT_InitBits();
 
     for (int i = 0; i <= MEMORY_NODE_BITS; ++i)
@@ -72,18 +77,19 @@ void MT_Init()
 
 void* MT_Alloc(int numBytes, mtType_t type)
 {
-    return &scrMemTreeGlob.nodes[MT_AllocIndex(numBytes, type)];
+    const auto node = MT_AllocIndex(numBytes, type);
+    return mt_scriptStorage + size_t{node} * MT_STORAGE_UNIT_SIZE;
 }
 
 size_t MT_GetAllocationCapacity(const void *address, mtType_t expectedType)
 {
-    const auto base = reinterpret_cast<uintptr_t>(scrMemTreeGlob.nodes);
+    const auto base = reinterpret_cast<uintptr_t>(scrMemTreePub.mt_buffer);
     const auto value = reinterpret_cast<uintptr_t>(address);
-    if (value <= base || value - base >= sizeof(scrMemTreeGlob.nodes)
-        || (value - base) % sizeof(MemoryNode) != 0)
+    if (!base || value <= base || value - base >= sizeof(mt_scriptStorage)
+        || (value - base) % MT_STORAGE_UNIT_SIZE != 0)
         return 0;
 
-    const auto node = (value - base) / sizeof(MemoryNode);
+    const auto node = (value - base) / MT_STORAGE_UNIT_SIZE;
     Sys_EnterCriticalSection(CRITSECT_MEMORY_TREE);
     const uint8_t type = scrMemTreeDebugGlob.mt_usage[node];
     const uint8_t shift = scrMemTreeDebugGlob.mt_usage_size[node];
@@ -91,7 +97,7 @@ size_t MT_GetAllocationCapacity(const void *address, mtType_t expectedType)
     if (!type || (expectedType && type != expectedType) || shift > MEMORY_NODE_BITS)
         return 0;
     const size_t nodes = size_t{1} << shift;
-    return nodes <= MEMORY_NODE_COUNT - node ? nodes * sizeof(MemoryNode) : 0;
+    return nodes <= MEMORY_NODE_COUNT - node ? nodes * MT_STORAGE_UNIT_SIZE : 0;
 }
 
 unsigned short MT_AllocIndex(int numBytes, mtType_t type)
@@ -218,6 +224,15 @@ void MT_FreeIndex(uint32_t nodeNum, int numBytes)
     iassert(nodeNum > 0 && nodeNum < MEMORY_NODE_COUNT);
 
     Sys_EnterCriticalSection(CRITSECT_MEMORY_TREE);
+    // Temporary diagnostic: identify the first allocator ownership mismatch
+    // before it can turn a free-tree link into a cycle.
+    if (!nodeNum || nodeNum >= MEMORY_NODE_COUNT ||
+        !scrMemTreeDebugGlob.mt_usage[nodeNum] ||
+        scrMemTreeDebugGlob.mt_usage_size[nodeNum] != size)
+    {
+        Com_PrintError(CON_CHANNEL_PARSERSCRIPT, "Invalid memory-tree free: node %u bytes %d size %d\n", nodeNum, numBytes, size);
+        __debugbreak();
+    }
     --scrMemTreeGlob.totalAlloc;
     scrMemTreeGlob.totalAllocBuckets -= 1 << size;
 
@@ -341,11 +356,14 @@ bool __cdecl MT_RemoveMemoryNode(int oldNode, uint32_t size)
     return false;
 }
 
-void MT_Free(byte* p, int numBytes)
+void MT_Free(void* p, int numBytes)
 {
-	iassert(((MemoryNode*)p - scrMemTreeGlob.nodes >= 0 && (MemoryNode*)p - scrMemTreeGlob.nodes < MEMORY_NODE_COUNT));
+    const auto base = reinterpret_cast<uintptr_t>(scrMemTreePub.mt_buffer);
+    const auto value = reinterpret_cast<uintptr_t>(p);
+    iassert(base && value > base && value - base < sizeof(mt_scriptStorage));
+    iassert((value - base) % MT_STORAGE_UNIT_SIZE == 0);
 
-    MT_FreeIndex((MemoryNode *)p - scrMemTreeGlob.nodes, numBytes);
+    MT_FreeIndex(static_cast<uint32_t>((value - base) / MT_STORAGE_UNIT_SIZE), numBytes);
 }
 
 int MT_GetSize(int numBytes)
@@ -361,7 +379,7 @@ int MT_GetSize(int numBytes)
     }
     else
     {
-        numBuckets = (numBytes + 11) / 12 - 1;
+        numBuckets = (numBytes + MT_STORAGE_UNIT_SIZE - 1) / MT_STORAGE_UNIT_SIZE - 1;
         if (numBuckets > 255)
             return scrMemTreeGlob.logBits[numBuckets >> 8] + 8;
         else

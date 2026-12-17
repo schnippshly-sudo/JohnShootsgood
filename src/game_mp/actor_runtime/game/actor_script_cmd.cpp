@@ -2,6 +2,9 @@
 #include <universal/com_files.h>
 #include <game_mp/g_main_mp.h>
 #include <script/scr_vm.h>
+#include <script/scr_evaluate.h>
+#include <script/scr_main.h>
+#include <script/scr_variable.h>
 #include "actor_state.h"
 #include "actor_animapi.h"
 #include "actor_orientation.h"
@@ -15,7 +18,10 @@
 #include "actor_dvars.h"
 #include <game/game_public.h>
 #include "actor_navigation.h"
+#include "actor_cover_mp.h"
+#include "actor_grenade_campaign.h"
 #include <game_mp/g_utils_mp.h>
+#include <game_mp/t4_path_data.h>
 #include <script/scr_const.h>
 #include "actor_spawner.h"
 #include <script/scr_stringlist.h>
@@ -31,6 +37,11 @@
 #include "../game_mp/g_misc_mp.h"
 #include "../game_mp/g_active_mp.h"
 #include "g_scr_mover.h"
+
+#include <algorithm>
+#include <cmath>
+#include <utility>
+#include <vector>
 
 static unsigned int s_t4ZombieScriptGoalLogCount[MAX_GENTITIES] = {};
 
@@ -187,6 +198,220 @@ static void __cdecl ActorCmd_CheckGrenadeThrow(scr_entref_t entref)
     }
 }
 
+// MW2's non-explicit grenade check takes (offset, randomRange, method...) and
+// tries the authored methods in order. CoD4's native method table uses the
+// different (offset, method, randomRange) contract above, so keep this adapter
+// provider-specific while reusing the shared SP toss solver and actor state.
+static void __cdecl ActorCmd_CheckGrenadeThrowIw4(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    self->bGrenadeTossValid = 0;
+    self->bGrenadeTargetValid = 0;
+    Scr_SetString(&self->GrenadeTossMethod, 0, SCRIPTINSTANCE_SERVER);
+
+    const unsigned int paramCount = Scr_GetNumParam(SCRIPTINSTANCE_SERVER);
+    if (paramCount < 3 || paramCount > 5)
+    {
+        Scr_Error("checkGrenadeThrow requires an offset, random range, and one to three toss methods.\n");
+        return;
+    }
+
+    float offset[3];
+    Scr_GetVector(0, offset, SCRIPTINSTANCE_SERVER);
+    const float randomRange = Scr_GetFloat(1, SCRIPTINSTANCE_SERVER);
+    if (!std::isfinite(randomRange))
+    {
+        Scr_Error("checkGrenadeThrow random range must be finite.\n");
+        return;
+    }
+
+    unsigned int methods[3]{};
+    const unsigned int methodCount = paramCount - 2;
+    for (unsigned int index = 0; index < methodCount; ++index)
+    {
+        const unsigned int methodId = Scr_GetConstString(index + 2, SCRIPTINSTANCE_SERVER);
+        const char *methodName = SL_ConvertToString(methodId);
+        if (!I_stricmp(methodName, "min energy"))
+            methods[index] = actor_scr_const.min_energy;
+        else if (!I_stricmp(methodName, "min time"))
+            methods[index] = actor_scr_const.min_time;
+        else if (!I_stricmp(methodName, "max time"))
+            methods[index] = actor_scr_const.max_time;
+        else if (!I_stricmp(methodName, "infinite energy"))
+            methods[index] = actor_scr_const.infinite_energy;
+        else
+        {
+            Scr_Error(va("checkGrenadeThrow: unsupported toss method '%s'.", methodName));
+            return;
+        }
+    }
+
+    if (!self->sentient || !self->iGrenadeAmmo || !self->iGrenadeWeaponIndex
+        || self->pGrenade.isDefined())
+        return;
+
+    float stand[3];
+    Vec3Copy(self->ent->r.currentOrigin, stand);
+    for (unsigned int index = 0; index < methodCount; ++index)
+    {
+        if (!Actor_Grenade_CheckToss(
+                self,
+                stand,
+                offset,
+                methods[index],
+                self->vGrenadeTossPos,
+                self->vGrenadeTossVel,
+                randomRange,
+                0))
+        {
+            continue;
+        }
+
+        self->bGrenadeTossValid = 1;
+        Scr_AddVector(self->vGrenadeTossVel, SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    self->bGrenadeTargetValid = 0;
+    Scr_SetString(&self->GrenadeTossMethod, 0, SCRIPTINSTANCE_SERVER);
+}
+
+// MW2 campaign scripts pass the prospective target for this actor method, but
+// the available IW4 simulator contract only uses it to enforce the entity
+// argument type. Safety is determined from the destination and the receiver's
+// team, with a caller-supplied positive radius or the equipped grenade's blast
+// radius plus the IW4 simulator's 128-unit safety margin.
+static void __cdecl ActorCmd_IsGrenadePosSafe(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (!self->sentient)
+    {
+        Scr_Error("isGrenadePosSafe requires an actor sentient.\n");
+        return;
+    }
+
+    const unsigned int numParams = Scr_GetNumParam();
+    if (numParams < 2)
+    {
+        Scr_Error("isGrenadePosSafe requires a target entity, destination, and optional radius.\n");
+        return;
+    }
+
+    // Validate the original first argument even though the available IW4
+    // script implementation does not use the target after type checking.
+    (void)Scr_GetEntity(0);
+    float destination[3];
+    Scr_GetVector(1, destination, SCRIPTINSTANCE_SERVER);
+
+    float safeRadius = 0.0f;
+    if (numParams == 3)
+    {
+        const float requestedRadius = Scr_GetFloat(2, SCRIPTINSTANCE_SERVER);
+        if (!std::isfinite(requestedRadius))
+        {
+            Scr_ParamError(2, "radius must be finite");
+            return;
+        }
+        if (requestedRadius > 0.0f)
+            safeRadius = requestedRadius;
+    }
+
+    if (safeRadius <= 0.0f)
+    {
+        const WeaponDef *weapon = self->iGrenadeWeaponIndex
+            ? BG_GetWeaponDef(self->iGrenadeWeaponIndex)
+            : nullptr;
+        safeRadius = static_cast<float>(weapon ? weapon->iExplosionRadius : 0) + 128.0f;
+    }
+
+    const int team = static_cast<int>(self->sentient->eTeam);
+    if (team < 0 || team >= 31)
+    {
+        Scr_Error("isGrenadePosSafe encountered an invalid actor team.\n");
+        return;
+    }
+
+    const int teamFlags = 1 << team;
+    const float safeRadiusSq = safeRadius * safeRadius;
+    for (sentient_s *friendSentient = Sentient_FirstSentient(teamFlags); friendSentient;
+        friendSentient = Sentient_NextSentient(friendSentient, teamFlags))
+    {
+        // The retail helper compares exact team equality; the shared iterator
+        // can also yield TEAM_FREE sentients for this mask.
+        if (friendSentient->eTeam != self->sentient->eTeam)
+            continue;
+
+        float friendOrigin[3];
+        Sentient_GetOrigin(friendSentient, friendOrigin);
+        const float dx = destination[0] - friendOrigin[0];
+        const float dy = destination[1] - friendOrigin[1];
+        const float dz = destination[2] - friendOrigin[2];
+        if (dx * dx + dy * dy + dz * dz <= safeRadiusSq)
+        {
+            Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+            return;
+        }
+    }
+
+    Scr_AddInt(1, SCRIPTINSTANCE_SERVER);
+}
+
+// MW2 door animation scripts use this to decide whether their current route
+// reaches a door node along the node's authored facing direction.
+static void __cdecl ActorCmd_CompareNodeDirToPathDir(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (Scr_GetNumParam() < 1)
+    {
+        Scr_Error("compareNodeDirToPathDir requires a pathnode.\n");
+        return;
+    }
+
+    const pathnode_t *node = Scr_GetPathnode(0, SCRIPTINSTANCE_SERVER);
+    if (!Actor_HasPath(self) || !node)
+    {
+        Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    float nodeForward[3] = { node->constant.forward[0], node->constant.forward[1], 0.0f };
+    if (nodeForward[0] == 0.0f && nodeForward[1] == 0.0f)
+        YawVectors(node->constant.fAngle, nodeForward, nullptr);
+
+    const float dot = self->Path.lookaheadDir[0] * nodeForward[0]
+        + self->Path.lookaheadDir[1] * nodeForward[1];
+    Scr_AddInt(dot > 0.0f ? 1 : 0, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_GetDoorPathNode(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    const int pathLength = std::clamp(static_cast<int>(self->Path.wPathLen),
+        0, static_cast<int>(ARRAY_COUNT(self->Path.pts)));
+    const int firstPoint = std::clamp(static_cast<int>(self->Path.lookaheadNextNode), -1, pathLength - 1);
+
+    // JSG stores actor path points from goal back toward the start; the
+    // current lookahead node therefore advances toward index zero.
+    for (int pointIndex = firstPoint; pointIndex >= 0; --pointIndex)
+    {
+        const int nodeIndex = self->Path.pts[pointIndex].iNodeNum;
+        if (nodeIndex < 0 || static_cast<unsigned int>(nodeIndex) >= g_path.actualNodeCount)
+            continue;
+
+        pathnode_t *node = Path_ConvertIndexToNode(static_cast<unsigned int>(nodeIndex));
+        // MW2's path node kinds 13 and 14 are Door and Door Interior. The
+        // shared CoD4 enum gives those numeric values different names.
+        if (node && (static_cast<int>(node->constant.type) == 13
+            || static_cast<int>(node->constant.type) == 14))
+        {
+            Scr_AddPathnode(node);
+            return;
+        }
+    }
+
+    Scr_AddUndefined(SCRIPTINSTANCE_SERVER);
+}
+
 // CoD4's combat_utility script asks the actor to release either a newly
 // spawned grenade or the live grenade it caught during a grenade response.
 // Keep the throw tied to the actor runtime's toss solution and the MP missile
@@ -335,6 +560,190 @@ static void __cdecl ActorCmd_CheckGrenadeThrowPos(scr_entref_t entref)
     }
 }
 
+// IW4 campaign scripts use an explicit destination and pass the throw-method
+// preference list after a withBounce flag. Keep this contract separate from
+// CoD4's (offset, method, destination) method above.
+static void __cdecl ActorCmd_CheckGrenadeThrowPosIw4(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    self->bGrenadeTossValid = 0;
+    Scr_SetString(&self->GrenadeTossMethod, 0, SCRIPTINSTANCE_SERVER);
+
+    const unsigned int paramCount = Scr_GetNumParam(SCRIPTINSTANCE_SERVER);
+    if (paramCount < 4 || paramCount > 6)
+    {
+        Scr_Error("checkGrenadeThrowPos requires an offset, destination, bounce flag, and one to three toss methods.\n");
+        return;
+    }
+
+    float offset[3];
+    float target[3];
+    Scr_GetVector(0, offset, SCRIPTINSTANCE_SERVER);
+    Scr_GetVector(1, target, SCRIPTINSTANCE_SERVER);
+    const bool withBounce = Scr_GetInt(2, SCRIPTINSTANCE_SERVER) != 0;
+
+    if (self->iGrenadeAmmo <= 0 || !self->iGrenadeWeaponIndex || !self->sentient)
+        return;
+
+    unsigned int methods[3] = {};
+    const unsigned int methodCount = paramCount - 3;
+    for (unsigned int index = 0; index < methodCount; ++index)
+    {
+        const unsigned int methodId = Scr_GetConstString(index + 3, SCRIPTINSTANCE_SERVER);
+        const char *methodName = SL_ConvertToString(methodId);
+        if (!I_stricmp(methodName, "min energy"))
+            methods[index] = actor_scr_const.min_energy;
+        else if (!I_stricmp(methodName, "min time"))
+            methods[index] = actor_scr_const.min_time;
+        else if (!I_stricmp(methodName, "max time"))
+            methods[index] = actor_scr_const.max_time;
+        else if (!I_stricmp(methodName, "infinite energy"))
+            methods[index] = actor_scr_const.infinite_energy;
+        else
+        {
+            Scr_Error(va("checkGrenadeThrowPos: unsupported toss method '%s'.", methodName));
+            return;
+        }
+    }
+
+    Vec3Copy(target, self->vGrenadeTargetPos);
+    self->bGrenadeTargetValid = 1;
+    float stand[3];
+    Vec3Copy(self->ent->r.currentOrigin, stand);
+    // Both bool values use the native toss solver; JSG currently lacks MW2's
+    // separate bounce-correction pass over the candidate trajectory.
+    (void)withBounce;
+    for (unsigned int index = 0; index < methodCount; ++index)
+    {
+        if (!Actor_Grenade_CheckTossPos(
+                self,
+                stand,
+                offset,
+                target,
+                methods[index],
+                self->vGrenadeTossPos,
+                self->vGrenadeTossVel,
+                0.0,
+                0))
+        {
+            continue;
+        }
+
+        self->bGrenadeTossValid = 1;
+        Scr_SetString(&self->GrenadeTossMethod, methods[index], SCRIPTINSTANCE_SERVER);
+        Scr_AddVector(self->vGrenadeTossVel, SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    Scr_SetString(&self->GrenadeTossMethod, 0, SCRIPTINSTANCE_SERVER);
+}
+
+static bool ActorCmd_CheckGrenadeLaunchSolution(actor_s *self, const float *start, const float *offset)
+{
+    const WeaponDef *weapon = BG_GetWeaponDef(self->ent->s.weapon);
+    if (!weapon)
+    {
+        Scr_Error(va("checkgrenadelaunch: invalid weapon for entity %d", self->ent->s.number));
+        self->bGrenadeTossValid = 0;
+        return false;
+    }
+    if (weapon->iProjectileSpeed <= 0)
+    {
+        Scr_Error("checkgrenadelaunch: grenade launcher speed must be > 0");
+        self->bGrenadeTossValid = 0;
+        return false;
+    }
+
+    self->bGrenadeTossValid = Actor_GrenadeLauncher_CheckPos(self, start, offset,
+        self->vGrenadeTargetPos, static_cast<float>(weapon->iProjectileSpeed),
+        self->vGrenadeTossPos, self->vGrenadeTossVel);
+    return self->bGrenadeTossValid != 0;
+}
+
+static void __cdecl ActorCmd_CheckGrenadeLaunch(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (!self->sentient)
+    {
+        Scr_Error("checkgrenadelaunch requires an actor sentient.\n");
+        return;
+    }
+
+    const sentient_s *target = Actor_GetTargetSentient(self);
+    if (!target)
+        return;
+
+    float targetOrigin[3];
+    float targetVelocity[3];
+    float offset[3];
+    Sentient_GetOrigin(target, targetOrigin);
+    Sentient_GetVelocity(target, targetVelocity);
+    for (int axis = 0; axis < 3; ++axis)
+        self->vGrenadeTargetPos[axis] = targetOrigin[axis] + targetVelocity[axis];
+    Scr_GetVector(0, offset, SCRIPTINSTANCE_SERVER);
+    if (ActorCmd_CheckGrenadeLaunchSolution(self, self->ent->r.currentOrigin, offset))
+        Scr_AddVector(self->vGrenadeTossVel, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_CheckGrenadeLaunchPos(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    float offset[3];
+    Scr_GetVector(0, offset, SCRIPTINSTANCE_SERVER);
+    Scr_GetVector(1, self->vGrenadeTargetPos, SCRIPTINSTANCE_SERVER);
+    if (ActorCmd_CheckGrenadeLaunchSolution(self, self->ent->r.currentOrigin, offset))
+        Scr_AddVector(self->vGrenadeTossVel, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_FireGrenadeLauncher(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (self->ent->health > 0)
+    {
+        if (!self->bGrenadeTossValid)
+        {
+            self->bGrenadeTossValid = 0;
+            Scr_SetString(&self->GrenadeTossMethod, 0);
+            return;
+        }
+
+        if (self->bGrenadeTargetValid)
+        {
+            const unsigned int tag = Scr_GetConstString(0, SCRIPTINSTANCE_SERVER);
+            float start[3];
+            if (!G_DObjGetWorldTagPos(self->ent, tag, start))
+            {
+                Scr_Error(va("Missing tag [%s] on entity [%d]\n",
+                    SL_ConvertToString(tag), self->ent->s.number));
+                return;
+            }
+
+            if (ActorCmd_CheckGrenadeLaunchSolution(self, start, nullptr))
+            {
+                gentity_s *grenade = G_FireGrenade(self->ent, start, self->vGrenadeTossVel,
+                    self->ent->s.weapon, self->ent->s.weaponModel, 0, 0);
+                if (grenade)
+                    grenade->flags |= FL_STABLE_MISSILES;
+            }
+        }
+    }
+    self->bGrenadeTossValid = 0;
+}
+
+static void __cdecl ActorCmd_GetCoverNode(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    pathnode_t *node = Actor_Cover_GetCoverNode(self);
+    if (node)
+        Scr_AddPathnode(node);
+}
+
+static void __cdecl ActorCmd_DumpHistory(scr_entref_t entref)
+{
+    // Retail implements this method as an Actor_Get validation thunk.
+    (void)Actor_Get(entref);
+}
+
 static void __cdecl ActorCmd_CanShoot(scr_entref_t entref)
 {
     actor_s *self = Actor_Get(entref);
@@ -354,6 +763,13 @@ static void __cdecl ActorCmd_CanShoot(scr_entref_t entref)
         float offset[3];
         Scr_GetVector(1, offset, SCRIPTINSTANCE_SERVER);
         Vec3Add(muzzle, offset, muzzle);
+    }
+
+    if ((DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+        && Vec3DistanceSq(muzzle, target) > level.fFogOpaqueDistSqrd)
+    {
+        Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+        return;
     }
 
     trace_t trace{};
@@ -377,10 +793,53 @@ static void __cdecl ActorCmd_CanShoot(scr_entref_t entref)
     Scr_AddInt(canShoot, SCRIPTINSTANCE_SERVER);
 }
 
+static void __cdecl ActorCmd_CanShootEnemy(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (!self->sentient || !self->sentient->targetEnt.isDefined())
+    {
+        Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    float target[3];
+    float muzzle[3];
+    Actor_GetTargetLookPosition(self, target);
+    if (!Actor_GetMuzzleInfo(self, muzzle, nullptr))
+    {
+        Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    // MW2's Actor_CanShootFrom first rejects shots beyond the opaque-fog
+    // distance, then checks the same capsule trace used by ActorCmd_CanShoot.
+    if (Vec3DistanceSq(muzzle, target) > level.fFogOpaqueDistSqrd)
+    {
+        Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    trace_t trace{};
+    G_TraceCapsule(&trace, muzzle, vec3_origin, vec3_origin, target,
+        self->ent->s.number, 33605729);
+    bool canShoot = trace.fraction == 1.0f;
+    if (!canShoot)
+    {
+        const unsigned int hitEntity = Trace_GetEntityHitId(&trace);
+        if (self->sentient->targetEnt.entnum() == hitEntity)
+            canShoot = true;
+        else if (hitEntity < MAX_GENTITIES && g_entities[hitEntity].sentient)
+            canShoot = g_entities[hitEntity].sentient->eTeam != self->sentient->eTeam;
+    }
+
+    Scr_AddInt(canShoot, SCRIPTINSTANCE_SERVER);
+}
+
 static void __cdecl ActorCmd_Shoot(scr_entref_t entref)
 {
     actor_s *self = Actor_Get(entref);
     gentity_s *ent = self->ent;
+    const bool iw3Campaign = DB_IsIW3CampaignSession();
     const int numParams = Scr_GetNumParam(SCRIPTINSTANCE_SERVER);
     if (ActorCmd_TraceBogBActor(self))
         Com_Printf(CON_CHANNEL_AI, "BogB actor shoot enter actor %u params %d time %d.\n",
@@ -426,10 +885,22 @@ static void __cdecl ActorCmd_Shoot(scr_entref_t entref)
             self->ent->s.number, SL_ConvertToString(self->weaponName), weapon,
             targetEntity ? targetEntity->s.number : -1, numParams,
             wp.muzzleTrace[0], wp.muzzleTrace[1], wp.muzzleTrace[2]);
+    const int traceBudget = iw3Campaign ? Dvar_GetInt("iw3_actorShotTrace") : 0;
+    const bool traceShot = traceBudget > 0;
+    const auto graphType = targetEntity && targetEntity->client ? WEAP_ACCURACY_AI_VS_PLAYER : WEAP_ACCURACY_AI_VS_AI;
+    const bool t4HumanWithAccuracyGraph = DB_IsT4CoopSession() && self->species == AI_SPECIES_HUMAN
+        && wp.weapDef->accuracyGraphKnots[graphType] && wp.weapDef->accuracyGraphKnotCount[graphType] > 0;
+    const bool usesSentientAccuracy = (iw3Campaign || t4HumanWithAccuracyGraph)
+        && targetEntity && targetEntity->sentient && !positionOverride;
     if (positionOverride)
     {
         Vec3Sub(*positionOverride, wp.muzzleTrace, wp.forward);
         Vec3Normalize(wp.forward);
+    }
+    else if (usesSentientAccuracy)
+    {
+        if (!IW3Campaign_ResolveActorShot(self, &wp, targetEntity->sentient, accuracyMod))
+            return;
     }
     else if (targetEntity)
     {
@@ -448,7 +919,8 @@ static void __cdecl ActorCmd_Shoot(scr_entref_t entref)
 
     // Campaign actors keep the original 15 degree clamp around their weapon
     // axis, even when an animscript supplies a point to fire toward.
-    if (Vec3Dot(wp.gunForward, wp.forward) < 0.96591997f)
+    const float gunDot = Vec3Dot(wp.gunForward, wp.forward);
+    if ((iw3Campaign ? fabsf(gunDot) : gunDot) < 0.96591997f)
     {
         float planeNormal[3];
         float clampedForward[3];
@@ -465,7 +937,11 @@ static void __cdecl ActorCmd_Shoot(scr_entref_t entref)
     ent->s.weapon = weapon;
     if (wp.weapDef->weapType == WEAPTYPE_BULLET)
     {
+        const auto *previousTrace = iw3TracedActorShot;
+        if (traceShot)
+            iw3TracedActorShot = ent;
         Bullet_Fire(ent, 0.0f, &wp, ent, level.time);
+        iw3TracedActorShot = previousTrace;
         G_AddEvent(ent, EV_FIRE_WEAPON, 0);
         if (ActorCmd_TraceBogBActor(self))
             Com_Printf(CON_CHANNEL_AI, "BogB actor bullet fired actor %u target %d time %d.\n",
@@ -482,6 +958,44 @@ static void __cdecl ActorCmd_Shoot(scr_entref_t entref)
     else
     {
         Scr_Error("Actor shoot supports bullet and projectile weapons only.\n");
+        return;
+    }
+    if (traceShot)
+    {
+        if (!usesSentientAccuracy)
+            Dvar_SetIntByName("iw3_actorShotTrace", traceBudget - 1);
+        const int scriptTarget = self->sentient && self->sentient->scriptTargetEnt.isDefined()
+            ? self->sentient->scriptTargetEnt.entnum() : -1;
+        if (Dvar_GetBool("iw3_cargoshipFireTrace") && !I_stricmp(Dvar_GetString("mapname"), "cargoship"))
+        {
+            const auto entityObject = Scr_GetEntityId(ent->s.number, CLASS_NUM_ENTITY);
+            const auto cqbField = [&](const char *name)
+            {
+                const auto stringId = SL_GetString(name, 0);
+                const auto canonical = Scr_CompileCanonicalString(stringId);
+                SL_RemoveRefToString(stringId);
+                return canonical ? FindVariable(entityObject, canonical) : 0u;
+            };
+            const auto targetField = cqbField("cqb_target");
+            const auto walkField = cqbField("cqbwalking");
+            Com_Printf(CON_CHANNEL_AI,
+                "Cargoship actor aim state: time=%d shooter=%u state=%d substate=%d animscript=%s alive=%d cqbTargetType=%d cqbWalkType=%d\n",
+                level.time, ent->s.number, self->eState[self->stateLevel], self->eSubState[self->stateLevel],
+                self->pAnimScriptFunc && self->pAnimScriptFunc->name
+                    ? SL_ConvertToString(self->pAnimScriptFunc->name) : "<none>",
+                Actor_IsAnimScriptAlive(self),
+                targetField ? GetValueType(targetField) : VAR_UNDEFINED,
+                walkField ? GetValueType(walkField) : VAR_UNDEFINED);
+        }
+        Com_Printf(CON_CHANNEL_AI,
+            "IW3 actor fire event: time=%d shooter=%d eType=%d target=%d scriptTarget=%d weapon=%s aim=%s muzzle=[%.1f %.1f %.1f] gun=[%.4f %.4f %.4f] forward=[%.4f %.4f %.4f]\n",
+            level.time, ent->s.number, ent->s.eType,
+            targetEntity ? targetEntity->s.number : -1, scriptTarget,
+            wp.weapDef->szInternalName,
+            positionOverride ? "script-position" : targetEntity ? "entity" : "weapon-axis",
+            wp.muzzleTrace[0], wp.muzzleTrace[1], wp.muzzleTrace[2],
+            wp.gunForward[0], wp.gunForward[1], wp.gunForward[2],
+            wp.forward[0], wp.forward[1], wp.forward[2]);
     }
     (void)accuracyMod;
 }
@@ -562,6 +1076,16 @@ static void __cdecl ActorCmd_IsSuppressed(scr_entref_t entref)
     Scr_AddInt(self->suppressionStartTime > 0, SCRIPTINSTANCE_SERVER);
 }
 
+static void __cdecl ActorCmd_IsMoveSuppressed(scr_entref_t entref)
+{
+    Scr_AddInt(Actor_IsMoveSuppressed(Actor_Get(entref)), SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_IsSuppressionWaiting(scr_entref_t entref)
+{
+    Scr_AddInt(Actor_IsSuppressionWaiting(Actor_Get(entref)), SCRIPTINSTANCE_SERVER);
+}
+
 // BO1 SP getclosestenemysqdist searches known, targetable enemies.
 static void __cdecl ActorCmd_GetClosestEnemySqDist(scr_entref_t entref)
 {
@@ -601,15 +1125,556 @@ void __cdecl ActorCmd_SetTurretAnim(scr_entref_t entref)
     self->turretAnimSet = 1;
 }
 
+static void T4Actor_PackAimAnimNetworkState(actor_s *actor, bool active, float aimPitch)
+{
+    const T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(actor);
+    LerpEntityStateT4Actor &network = actor->ent->s.lerp.u.actor;
+    for (unsigned int pair = 0; pair < ARRAY_COUNT(network.aimAnimIndicesPacked); ++pair)
+    {
+        const unsigned int low = extension->aimAnimSet[pair * 2];
+        const unsigned int high = extension->aimAnimSet[pair * 2 + 1];
+        network.aimAnimIndicesPacked[pair] = low | (high << 16);
+    }
+    const uint32_t generation = static_cast<uint32_t>(actor->ent->useCount) & 0x7FFFFFFFu;
+    network.aimAnimState = (generation << 1) | (active ? 1u : 0u);
+    network.aimPitch = aimPitch;
+}
+
+static void T4Actor_ClearAimAnimWeights(actor_s *actor, const uint16_t *animSet)
+{
+    DObj_s *obj = Com_GetServerDObj(actor->ent->s.number);
+    if (!obj)
+        return;
+
+    for (unsigned int i = 0; i < 3; ++i)
+        XAnimSetCompleteGoalWeight(obj, animSet[i], 0.0f, 0.1f, 1.0f, 0, 0, 0);
+    for (unsigned int i = 3; i < 6; ++i)
+        XAnimSetGoalWeight(obj, animSet[i], 0.0f, 0.1f, 1.0f, 0, 0, 0);
+}
+
+void __cdecl T4ActorCmd_SetAimAnims(scr_entref_t entref)
+{
+    actor_s *actor = Actor_Get(entref);
+    XAnimTree_s *tree = G_GetActorAnimTree(actor);
+    if (!tree)
+    {
+        Scr_Error("setaimanims requires an initialized actor animation tree");
+        return;
+    }
+
+    T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(actor);
+    if (extension->hasAimAnimSet && (actor->ent->s.lerp.u.actor.aimAnimState & 1u))
+        T4Actor_ClearAimAnimWeights(actor, extension->aimAnimSet);
+
+    for (unsigned int i = 0; i < ARRAY_COUNT(extension->aimAnimSet); ++i)
+        extension->aimAnimSet[i] = static_cast<uint16_t>(Scr_GetAnim(i, tree).index);
+    extension->hasAimAnimSet = true;
+    T4Actor_PackAimAnimNetworkState(actor, false, 0.0f);
+}
+
+void __cdecl T4ActorCmd_AimAtPos(scr_entref_t entref)
+{
+    actor_s *actor = Actor_Get(entref);
+    T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(actor);
+    if (!extension->hasAimAnimSet)
+    {
+        Scr_Error("Must call SetAimAnims before calling AimAtPos");
+        return;
+    }
+
+    float target[3];
+    float eye[3];
+    Scr_GetVector(0, target);
+    Sentient_GetEyePosition(actor->sentient, eye);
+
+    const float deltaX = target[0] - eye[0];
+    const float deltaY = target[1] - eye[1];
+    const float deltaZ = target[2] - eye[2];
+    const float length = sqrtf(deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ);
+    const float aimPitch = length > 0.0f ? -(deltaZ / length) : 0.0f;
+    const float lowWeight = aimPitch > 0.0f ? aimPitch : 0.0f;
+    const float highWeight = aimPitch < 0.0f ? -aimPitch : 0.0f;
+    const float levelWeight = 1.0f - (aimPitch < 0.0f ? -aimPitch : aimPitch);
+
+    DObj_s *obj = Com_GetServerDObj(actor->ent->s.number);
+    if (!obj || !DObjGetTree(obj))
+    {
+        Scr_Error("aimatpos requires an initialized actor DObj animation tree");
+        return;
+    }
+
+    XAnimSetCompleteGoalWeight(obj, extension->aimAnimSet[0], lowWeight, 0.1f, 1.0f, 0, 0, 0);
+    XAnimSetCompleteGoalWeight(obj, extension->aimAnimSet[1], levelWeight, 0.1f, 1.0f, 0, 0, 0);
+    XAnimSetCompleteGoalWeight(obj, extension->aimAnimSet[2], highWeight, 0.1f, 1.0f, 0, 0, 0);
+    XAnimSetGoalWeight(obj, extension->aimAnimSet[3], lowWeight, 0.1f, 1.0f, 0, 0, 0);
+    XAnimSetGoalWeight(obj, extension->aimAnimSet[4], levelWeight, 0.1f, 1.0f, 0, 0, 0);
+    XAnimSetGoalWeight(obj, extension->aimAnimSet[5], highWeight, 0.1f, 1.0f, 0, 0, 0);
+    T4Actor_PackAimAnimNetworkState(actor, true, aimPitch);
+    Scr_AddFloat(0.1f, SCRIPTINSTANCE_SERVER);
+}
+
+static bool ActorCmd_GetMuzzleInfoOrError(actor_s *self, float *position, float *forward)
+{
+    if (Actor_GetMuzzleInfo(self, position, forward))
+        return true;
+
+    Scr_Error(va("Couldn't find tag_flash in entity %d", self->ent->s.number));
+    return false;
+}
+
+static void __cdecl ActorCmd_FindShuffleCoverNode(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (!self->sentient || !self->sentient->pClaimedNode)
+        return;
+
+    pathnode_t *claimedNode = self->sentient->pClaimedNode;
+    int linkCount = claimedNode->dynamic.wLinkCount;
+    if (linkCount < 0)
+        linkCount = 0;
+    if (linkCount > claimedNode->constant.totalLinkCount)
+        linkCount = claimedNode->constant.totalLinkCount;
+    if (!linkCount)
+        return;
+
+    sentient_s *targetSentient = Actor_GetTargetSentient(self);
+    pathnode_t *targetNode = targetSentient ? Sentient_NearestNode(targetSentient) : nullptr;
+    const int teamIndex = static_cast<int>(self->sentient->eTeam) - static_cast<int>(TEAM_AXIS);
+
+    std::vector<pathnode_t *> candidates;
+    candidates.reserve(linkCount);
+    for (int linkIndex = 0; linkIndex < linkCount; ++linkIndex)
+    {
+        uint8_t linkFlags = 0;
+        if (!IW4Path_GetLinkFlags(claimedNode, static_cast<unsigned int>(linkIndex), linkFlags)
+            || linkFlags == 0)
+            continue;
+
+        const unsigned int nodeIndex = claimedNode->constant.Links[linkIndex].nodeNum;
+        if (nodeIndex >= g_path.actualNodeCount)
+            continue;
+
+        pathnode_t *candidate = Path_ConvertIndexToNode(nodeIndex);
+        if (!Actor_PointAtGoal(candidate->constant.vOrigin, &self->codeGoal)
+            || !Actor_Cover_IsValidCover(self, candidate)
+            || (targetNode && !Path_ExpandedNodeVisible(candidate, targetNode)))
+            continue;
+
+        // IW4 dangerous-node deadlines are a distinct per-team field. The
+        // shared iValidTime slots are for claim invalidation and are unrelated.
+        int dangerousNodeTime = 0;
+        if (teamIndex >= 0 && teamIndex < 3
+            && IW4Path_GetDangerousNodeTime(candidate, static_cast<unsigned int>(teamIndex), dangerousNodeTime)
+            && level.time < dangerousNodeTime)
+            continue;
+
+        candidates.push_back(candidate);
+    }
+
+    if (candidates.empty())
+        return;
+
+    // Retail swaps each candidate with a uniformly indexed entry from the
+    // complete candidate list, then returns the first one that passes its
+    // intervening-node and direct movement checks.
+    std::vector<size_t> shuffled(candidates.size());
+    for (size_t i = 0; i < shuffled.size(); ++i)
+        shuffled[i] = i;
+    for (size_t i = 0; i < shuffled.size(); ++i)
+    {
+        const size_t swapIndex = static_cast<unsigned int>(G_rand()) % shuffled.size();
+        std::swap(shuffled[i], shuffled[swapIndex]);
+    }
+
+    float start[3];
+    Vec3Copy(claimedNode->constant.vOrigin, start);
+    for (const size_t candidateIndex : shuffled)
+    {
+        pathnode_t *candidate = candidates[candidateIndex];
+        const float dx = candidate->constant.vOrigin[0] - start[0];
+        const float dy = candidate->constant.vOrigin[1] - start[1];
+        const float candidateDistanceSq = dx * dx + dy * dy;
+        bool blockedByIntermediateNode = false;
+
+        for (int linkIndex = 0; linkIndex < linkCount; ++linkIndex)
+        {
+            uint8_t linkFlags = 0;
+            if (!IW4Path_GetLinkFlags(claimedNode, static_cast<unsigned int>(linkIndex), linkFlags)
+                || linkFlags == 0)
+                continue;
+
+            const unsigned int nodeIndex = claimedNode->constant.Links[linkIndex].nodeNum;
+            if (nodeIndex >= g_path.actualNodeCount)
+                continue;
+            pathnode_t *intermediate = Path_ConvertIndexToNode(nodeIndex);
+            if (intermediate == candidate || intermediate->constant.type == NODE_BADNODE)
+                continue;
+
+            const float intermediateX = intermediate->constant.vOrigin[0] - start[0];
+            const float intermediateY = intermediate->constant.vOrigin[1] - start[1];
+            if (intermediateX * dy + intermediateY * dx > 0.0f
+                && intermediateX * intermediateX + intermediateY * intermediateY < candidateDistanceSq)
+            {
+                blockedByIntermediateNode = true;
+                break;
+            }
+        }
+        if (blockedByIntermediateNode)
+            continue;
+
+        float traceEnd[3]{};
+        if (!Path_PredictionTrace(start, candidate->constant.vOrigin,
+                self->ent->s.number, self->ent->clipmask | 0x4000, traceEnd, 10.0f, 1))
+            continue;
+
+        Scr_AddPathnode(candidate);
+        return;
+    }
+}
+
+static void __cdecl ActorCmd_AtDangerousNode(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    bool atDangerousNode = false;
+    if (self->sentient && self->sentient->pClaimedNode && Actor_AtClaimNode(self))
+    {
+        const int teamIndex = static_cast<int>(self->sentient->eTeam) - static_cast<int>(TEAM_AXIS);
+        int dangerousNodeTime = 0;
+        if (teamIndex >= 0 && teamIndex < 3
+            && IW4Path_GetDangerousNodeTime(
+                self->sentient->pClaimedNode, static_cast<unsigned int>(teamIndex), dangerousNodeTime))
+            atDangerousNode = level.time + 15000 < dangerousNodeTime;
+    }
+
+    Scr_AddBool(atDangerousNode, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_IsCoverValidAgainstEnemy(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) != 0)
+    {
+        Scr_Error("isCoverValidAgainstEnemy does not accept parameters", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    pathnode_t *node = self->sentient ? self->sentient->pClaimedNode : nullptr;
+    gentity_s *target = Actor_GetTargetEntity(self);
+    bool valid = false;
+    if (node && target)
+    {
+        pathnodeRange_t range{};
+        switch (node->constant.type)
+        {
+        case NODE_COVER_STAND:
+        case NODE_COVER_CROUCH:
+            range.fAngleMin = 45.0f;
+            range.fAngleMax = 315.0f;
+            range.minSqDist = 0.0f;
+            break;
+        case NODE_COVER_CROUCH_WINDOW:
+            range.fAngleMin = 30.0f;
+            range.fAngleMax = 330.0f;
+            range.minSqDist = 0.0f;
+            break;
+        case NODE_COVER_PRONE:
+            range.fAngleMin = 45.0f;
+            range.fAngleMax = 315.0f;
+            range.minSqDist = 640000.0f;
+            break;
+        case NODE_COVER_RIGHT:
+            range.fAngleMin = (node->constant.spawnflags & 0x200) ? 45.0f : 15.0f;
+            range.fAngleMax = 310.0f;
+            range.minSqDist = 0.0f;
+            break;
+        case NODE_COVER_LEFT:
+            range.fAngleMin = 50.0f;
+            range.fAngleMax = (node->constant.spawnflags & 0x200) ? 315.0f : 345.0f;
+            range.minSqDist = 0.0f;
+            break;
+        default:
+            // The retail turret branch uses a dynamic arc helper. The shared
+            // JSG range helper is not a verified substitute for it.
+            break;
+        }
+        if (range.fAngleMin != range.fAngleMax || range.minSqDist != 0.0f)
+            valid = Actor_Cover_NodeRangeValid(target->r.currentOrigin, node, &range) != 0;
+    }
+
+    Scr_AddBool(valid, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_SetDefaultAimLimits(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    const int numParams = Scr_GetNumParam(SCRIPTINSTANCE_SERVER);
+    if (numParams > 1)
+    {
+        Scr_Error("setDefaultAimLimits accepts an optional pathnode", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    if (!self->ent)
+    {
+        Scr_ObjectError("setDefaultAimLimits requires a live actor entity");
+        return;
+    }
+    pathnode_t *node = numParams == 1 ? Scr_GetPathnode(0, SCRIPTINSTANCE_SERVER) : nullptr;
+
+    // MW2's campaign actor script fields hold pitch-up, pitch-down, yaw-right,
+    // and yaw-left limits in degrees. These defaults match the IW4 campaign
+    // simulator for cover and concealment node types and spawnflag 0x200.
+    // The exact retail node-type mapping has not been independently recovered.
+    float aimLimits[4] = { 45.0f, -45.0f, 45.0f, -45.0f };
+    if (node)
+    {
+        switch (node->constant.type)
+        {
+        case NODE_COVER_STAND:
+        case NODE_COVER_CROUCH:
+        case NODE_COVER_CROUCH_WINDOW:
+        case NODE_COVER_PRONE:
+        case NODE_CONCEALMENT_STAND:
+        case NODE_CONCEALMENT_CROUCH:
+        case NODE_CONCEALMENT_PRONE:
+            aimLimits[2] = 45.0f;
+            aimLimits[3] = -45.0f;
+            break;
+        case NODE_COVER_RIGHT:
+            aimLimits[2] = 50.0f;
+            aimLimits[3] = (node->constant.spawnflags & 0x200) ? -45.0f : -15.0f;
+            break;
+        case NODE_COVER_LEFT:
+            aimLimits[2] = (node->constant.spawnflags & 0x200) ? 45.0f : 15.0f;
+            aimLimits[3] = -50.0f;
+            break;
+        default:
+            // IW4L reports the broad +/-60 yaw fallback for other node types
+            // but has no turret ownership model; retail turret behavior stays
+            // unverified.
+            aimLimits[2] = 60.0f;
+            aimLimits[3] = -60.0f;
+            break;
+        }
+    }
+
+    static const char *const fieldNames[4] = {
+        "upAimLimit", "downAimLimit", "rightAimLimit", "leftAimLimit"
+    };
+    uint32_t fieldIndices[4]{};
+    for (int i = 0; i < 4; ++i)
+    {
+        int fieldType = 0;
+        fieldIndices[i] = Scr_FindField(fieldNames[i], &fieldType);
+        if (!fieldIndices[i] || fieldType != 5)
+        {
+            Scr_Error(va("setDefaultAimLimits: missing float script field %s", fieldNames[i]),
+                SCRIPTINSTANCE_SERVER);
+            return;
+        }
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        Scr_AddFloat(aimLimits[i]);
+        GScr_SetDynamicEntityField(self->ent, fieldIndices[i]);
+    }
+}
+
+static void __cdecl ActorCmd_SafeTeleport(scr_entref_t entref)
+{
+    // Retail Team Player calls this with a destination and optional angles. Its
+    // native validation has not been recovered yet; use the existing checked
+    // actor teleport path so movement, physics, orientation, and path state are
+    // updated together rather than introducing a direct-origin shortcut.
+    ActorCmd_Teleport(entref);
+}
+
+static void __cdecl ActorCmd_GetMuzzlePos(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    float position[3];
+    if (!ActorCmd_GetMuzzleInfoOrError(self, position, nullptr))
+        return;
+    Scr_AddVector(position, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_GetMuzzleSideOffsetPos(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    float position[3];
+    if (!Actor_GetMuzzleInfo(self, position, nullptr))
+        Actor_GetEyePosition(self, position);
+
+    const gentity_s *ent = self->ent;
+    float right[3];
+    AngleVectors(ent->r.currentAngles, nullptr, right, nullptr);
+
+    float muzzleOffset[3];
+    Vec3Sub(position, ent->r.currentOrigin, muzzleOffset);
+    const float sideOffset = Vec3Dot(muzzleOffset, right);
+    position[0] = ent->r.currentOrigin[0] + sideOffset * right[0];
+    position[1] = ent->r.currentOrigin[1] + sideOffset * right[1];
+    Scr_AddVector(position, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_GetMuzzleAngle(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    float position[3];
+    float forward[3];
+    if (!ActorCmd_GetMuzzleInfoOrError(self, position, forward))
+        return;
+
+    float angles[3];
+    vectoangles(forward, angles);
+    Scr_AddVector(angles, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_LastKnownTime(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    gentity_s *targetEnt = Scr_GetEntity(0);
+    if (!targetEnt || !targetEnt->sentient)
+    {
+        Scr_Error("lastKnownTime requires a sentient entity target.");
+        return;
+    }
+
+    const int targetIndex = static_cast<int>(targetEnt->sentient - level.sentients);
+    if (targetIndex < 0 || targetIndex >= MAX_SENTIENTS)
+    {
+        Scr_Error("lastKnownTime target is outside the sentient table.");
+        return;
+    }
+
+    Scr_AddInt(self->sentientInfo[targetIndex].lastKnownPosTime, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_ShouldFaceMotion(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (!Actor_HasPath(self))
+    {
+        Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    // IW4 asks whether there is a navigation steering point and whether the
+    // current enemy is far enough away that locomotion should control facing.
+    // Use the actor's native path, sentient memory and sight distance already
+    // maintained by the shared CoD4 SP actor runtime.
+    gentity_s *target = Actor_GetTargetEntity(self);
+    float targetPosition[3] = {};
+    bool hasFacingPoint = target != nullptr;
+    if (target)
+    {
+        Vec3Copy(target->r.currentOrigin, targetPosition);
+        if (target->sentient)
+        {
+            const ptrdiff_t targetIndex = target->sentient - level.sentients;
+            if (targetIndex >= 0 && targetIndex < MAX_SENTIENTS)
+            {
+                const sentient_info_t &info = self->sentientInfo[targetIndex];
+                if (!info.VisCache.bVisible)
+                {
+                    if (info.lastKnownPosTime > 0
+                        && level.time >= info.lastKnownPosTime
+                        && level.time - info.lastKnownPosTime < 10000)
+                    {
+                        Vec3Copy(info.vLastKnownPos, targetPosition);
+                    }
+                    else
+                    {
+                        hasFacingPoint = false;
+                    }
+                }
+            }
+        }
+    }
+
+    float maxFaceEnemyDistance = std::sqrt((std::max)(0.0f, self->fMaxSightDistSqrd));
+    const uint32_t entityObject = Scr_GetEntityId(self->ent->s.number, CLASS_NUM_ENTITY);
+    const uint32_t fieldName = SL_GetCanonicalString("maxfaceenemydist");
+    const uint32_t fieldId = FindVariable(entityObject, fieldName);
+    if (fieldId)
+    {
+        VariableValueInternal_u *field = GetVariableValueAddress(fieldId);
+        switch (GetValueType(fieldId))
+        {
+        case VAR_FLOAT:
+            maxFaceEnemyDistance = field->u.floatValue;
+            break;
+        case VAR_INTEGER:
+            maxFaceEnemyDistance = static_cast<float>(field->u.intValue);
+            break;
+        default:
+            break;
+        }
+    }
+
+    if (!std::isfinite(maxFaceEnemyDistance) || maxFaceEnemyDistance < 0.0f)
+    {
+        Scr_Error("maxfaceenemydist must be finite and nonnegative");
+        return;
+    }
+
+    const bool shouldFaceMotion = !hasFacingPoint
+        || Vec3DistanceSq(self->ent->r.currentOrigin, targetPosition)
+            > maxFaceEnemyDistance * maxFaceEnemyDistance;
+    Scr_AddInt(shouldFaceMotion ? 1 : 0, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_NearClaimNode(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    Scr_AddBool(Actor_AtClaimNode(self), SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorCmd_SeeRecently(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    gentity_s *target = Scr_GetEntity(0);
+    if (!target)
+    {
+        Scr_Error("seeRecently requires an entity target.");
+        return;
+    }
+    const int maxLatency = static_cast<int>(Scr_GetFloat(1, SCRIPTINSTANCE_SERVER) * 1000.0f);
+
+    if (target->sentient)
+    {
+        const int targetIndex = static_cast<int>(target->sentient - level.sentients);
+        if (targetIndex >= 0 && targetIndex < MAX_SENTIENTS)
+        {
+            const vis_cache_t &cache = self->sentientInfo[targetIndex].VisCache;
+            if (cache.iLastUpdateTime && maxLatency + cache.iLastUpdateTime >= level.time)
+            {
+                const bool seenRecently = cache.iLastVisTime
+                    && maxLatency + cache.iLastVisTime >= level.time;
+                Scr_AddBool(seenRecently, SCRIPTINSTANCE_SERVER);
+                return;
+            }
+        }
+    }
+
+    // A stale or unavailable sentient visibility cache falls back to the
+    // native entity sight trace, matching Actor_CanSeeSentient's cache policy.
+    Scr_AddBool(Actor_CanSeeEntity(self, target), SCRIPTINSTANCE_SERVER);
+}
+
 static const BuiltinMethodDef actorMethods[] =
 {
   { "startcoverarrival", &ActorCmd_StartCoverArrival, 0 },
+  { "getcovernode", &ActorCmd_GetCoverNode, 0 },
   { "starttraversearrival", &ActorCmd_StartTraverseArrival, 0 },
   { "melee", &ActorCmd_Melee, 0 },
   { "shoot", &ActorCmd_Shoot, 0 },
   { "shootblank", &ActorCmd_ShootBlank, 0 },
+  { "checkgrenadelaunch", &ActorCmd_CheckGrenadeLaunch, 0 },
+  { "checkgrenadelaunchpos", &ActorCmd_CheckGrenadeLaunchPos, 0 },
+  { "firegrenadelauncher", &ActorCmd_FireGrenadeLauncher, 0 },
   { "dropweapon", &ActorCmd_DropWeapon, 0 },
   { "canshoot", &ActorCmd_CanShoot, 0 },
+  { "canshootenemy", &ActorCmd_CanShootEnemy, 0 },
   { "checkgrenadethrow", &ActorCmd_CheckGrenadeThrow, 0 },
   { "checkgrenadethrowpos", &ActorCmd_CheckGrenadeThrowPos, 0 },
   { "throwgrenade", &ActorCmd_ThrowGrenade, 0 },
@@ -630,6 +1695,8 @@ static const BuiltinMethodDef actorMethods[] =
   { "stoplookat", &ActorCmd_StopLookAt, 0 },
   { "cansee", &ActorCmd_CanSee, 0 },
   { "issuppressed", &ActorCmd_IsSuppressed, 0 },
+  { "issuppressionwaiting", &ActorCmd_IsSuppressionWaiting, 0 },
+  { "ismovesuppressed", &ActorCmd_IsMoveSuppressed, 0 },
   { "getclosestenemysqdist", &ActorCmd_GetClosestEnemySqDist, 0 },
   { "maymovetopoint", &ActorCmd_MayMoveToPoint, 0 },
   { "maymovefrompointtopoint", &ActorCmd_MayMoveFromPointToPoint, 0 },
@@ -695,7 +1762,8 @@ static const BuiltinMethodDef actorMethods[] =
   { "setanimstate", &ActorCmd_SetAnimState, 0 },
   { "setaimanimweights", &ActorCmd_SetAimAnimWeights, 0 },
   { "setturretanim", &ActorCmd_SetTurretAnim, 0 },
-  { "finishactordamage", &ActorCmd_finishActorDamage, 0 }
+  { "finishactordamage", &ActorCmd_finishActorDamage, 0 },
+  { "dumphistory", &ActorCmd_DumpHistory, 0 }
 };
 
 
@@ -705,6 +1773,387 @@ static const BuiltinMethodDef actorMethods[] =
 void(__cdecl *__cdecl Actor_GetMethod(const char **pName))(scr_entref_t)
 {
     unsigned int i; // [esp+18h] [ebp-4h]
+
+    if (DB_IsIW4CampaignSession() && !I_stricmp(*pName, "setturretanim"))
+    {
+        // MW2's actor method assigns the turret animation root consumed by
+        // Actor_Turret_PostThink. The CoD4 SP command is the shared engine
+        // implementation; accept the retail camel-case script spelling.
+        *pName = "setturretanim";
+        return &ActorCmd_SetTurretAnim;
+    }
+
+    if (DB_IsIW4CampaignSession() && !I_stricmp(*pName, "pickupgrenade"))
+    {
+        // MW2 animscripts use pickUpGrenade's camel-case spelling while the
+        // shared actor method table stores its native name in lowercase.
+        *pName = "pickupgrenade";
+        return &ActorCmd_PickUpGrenade;
+    }
+
+    // IW4's Actor.SetLookAtEntity has optional-entity semantics that differ
+    // from the position-based CoD4/T4 look-at methods below.
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setlookatentity"))
+    {
+        *pName = "setlookatentity";
+        return &ActorCmd_SetLookAtEntity;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setdefaultaimlimits"))
+    {
+        *pName = "setdefaultaimlimits";
+        return &ActorCmd_SetDefaultAimLimits;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "checkgrenadethrowpos"))
+    {
+        *pName = "checkgrenadethrowpos";
+        return &ActorCmd_CheckGrenadeThrowPosIw4;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "checkgrenadethrow"))
+    {
+        *pName = "checkgrenadethrow";
+        return &ActorCmd_CheckGrenadeThrowIw4;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "isgrenadepossafe"))
+    {
+        *pName = "isgrenadepossafe";
+        return &ActorCmd_IsGrenadePosSafe;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "comparenodedirtopathdir"))
+    {
+        *pName = "comparenodedirtopathdir";
+        return &ActorCmd_CompareNodeDirToPathDir;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getdoorpathnode"))
+    {
+        *pName = "getdoorpathnode";
+        return &ActorCmd_GetDoorPathNode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "iscovervalidagainstenemy"))
+    {
+        *pName = "iscovervalidagainstenemy";
+        return &ActorCmd_IsCoverValidAgainstEnemy;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "isinscriptedstate"))
+    {
+        *pName = "isinscriptedstate";
+        return &ActorCmd_IsInScriptedState;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "lastknownpos"))
+    {
+        *pName = "lastknownpos";
+        return &ActorCmd_LastKnownPos;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "findshufflecovernode"))
+    {
+        *pName = "findshufflecovernode";
+        return &ActorCmd_FindShuffleCoverNode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "atdangerousnode"))
+    {
+        *pName = "atdangerousnode";
+        return &ActorCmd_AtDangerousNode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "safeteleport"))
+    {
+        *pName = "safeteleport";
+        return &ActorCmd_SafeTeleport;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "shoot"))
+    {
+        *pName = "shoot";
+        return &ActorCmd_Shoot;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "shootblank"))
+    {
+        *pName = "shootblank";
+        return &ActorCmd_ShootBlank;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "dropweapon"))
+    {
+        *pName = "dropweapon";
+        return &ActorCmd_DropWeapon;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "isknownenemyinradius"))
+    {
+        *pName = "isknownenemyinradius";
+        return &ActorCmd_IsKnownEnemyInRadius;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "isknownenemyinvolume"))
+    {
+        *pName = "isknownenemyinvolume";
+        return &ActorCmd_IsKnownEnemyInVolume;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setfixednodesafevolume"))
+    {
+        *pName = "setfixednodesafevolume";
+        return &ActorCmd_SetFixedNodeSafeVolume;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "clearfixednodesafevolume"))
+    {
+        *pName = "clearfixednodesafevolume";
+        return &ActorCmd_ClearFixedNodeSafeVolume;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setflashbanged"))
+    {
+        *pName = "setflashbanged";
+        return &ActorCmd_SetFlashBanged;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getmuzzlepos"))
+    {
+        *pName = "getmuzzlepos";
+        return &ActorCmd_GetMuzzlePos;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getmuzzlesideoffsetpos"))
+    {
+        *pName = "getmuzzlesideoffsetpos";
+        return &ActorCmd_GetMuzzleSideOffsetPos;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getmuzzleangle"))
+    {
+        *pName = "getmuzzleangle";
+        return &ActorCmd_GetMuzzleAngle;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "lastknowntime"))
+    {
+        *pName = "lastknowntime";
+        return &ActorCmd_LastKnownTime;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "shouldfacemotion"))
+    {
+        *pName = "shouldfacemotion";
+        return &ActorCmd_ShouldFaceMotion;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "nearclaimnode"))
+    {
+        *pName = "nearclaimnode";
+        return &ActorCmd_NearClaimNode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "seerecently"))
+    {
+        *pName = "seerecently";
+        return &ActorCmd_SeeRecently;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "cansee"))
+    {
+        *pName = "cansee";
+        return &ActorCmd_CanSee;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "issuppressed"))
+    {
+        *pName = "issuppressed";
+        return &ActorCmd_IsSuppressed;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "issuppressionwaiting"))
+    {
+        *pName = "issuppressionwaiting";
+        return &ActorCmd_IsSuppressionWaiting;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "ismovesuppressed"))
+    {
+        *pName = "ismovesuppressed";
+        return &ActorCmd_IsMoveSuppressed;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setgoalpos"))
+    {
+        *pName = "setgoalpos";
+        return &ActorCmd_SetGoalPos;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setgoalentity"))
+    {
+        *pName = "setgoalentity";
+        return &ActorCmd_SetGoalEntity;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setgoalnode"))
+    {
+        *pName = "setgoalnode";
+        return &ActorCmd_SetGoalNode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setgoalvolume"))
+    {
+        *pName = "setgoalvolume";
+        return &ActorCmd_SetGoalVolume;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getgoalvolume"))
+    {
+        *pName = "getgoalvolume";
+        return &ActorCmd_GetGoalVolume;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "cleargoalvolume"))
+    {
+        *pName = "cleargoalvolume";
+        return &ActorCmd_ClearGoalVolume;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "startcoverarrival"))
+    {
+        *pName = "startcoverarrival";
+        return &ActorCmd_StartCoverArrival;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "starttraversearrival"))
+    {
+        *pName = "starttraversearrival";
+        return &ActorCmd_StartTraverseArrival;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setruntopos"))
+    {
+        *pName = "setruntopos";
+        return &ActorCmd_SetOverrideRunToPos;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getnegotiationstartnode"))
+    {
+        *pName = "getnegotiationstartnode";
+        return &ScrCmd_GetNegotiationStartNode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getnegotiationendnode"))
+    {
+        *pName = "getnegotiationendnode";
+        return &ScrCmd_GetNegotiationEndNode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "maymovetopoint"))
+    {
+        *pName = "maymovetopoint";
+        return &ActorCmd_MayMoveToPoint;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "maymovefrompointtopoint"))
+    {
+        *pName = "maymovefrompointtopoint";
+        return &ActorCmd_MayMoveFromPointToPoint;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getanglestolikelyenemypath"))
+    {
+        *pName = "getanglestolikelyenemypath";
+        return &ActorCmd_GetAnglesToLikelyEnemyPath;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "getmotionangle"))
+    {
+        *pName = "getmotionangle";
+        return &ActorCmd_GetMotionAngle;
+    }
+    if (DB_IsIW4CampaignSession() && !I_stricmp(*pName, "canattackenemynode"))
+    {
+        *pName = "canattackenemynode";
+        return &ScrCmd_CanAttackEnemyNode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "allowedstances"))
+    {
+        *pName = "allowedstances";
+        return &ActorCmd_AllowedStances;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "isstanceallowed"))
+    {
+        *pName = "isstanceallowed";
+        return &ActorCmd_IsStanceAllowed;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "pushplayer"))
+    {
+        *pName = "pushplayer";
+        return &ActorCmd_PushPlayer;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "teleport"))
+    {
+        *pName = "teleport";
+        return &ActorCmd_Teleport;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "forceteleport"))
+    {
+        *pName = "forceteleport";
+        return &ActorCmd_ForceTeleport;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "animcustom"))
+    {
+        *pName = "animcustom";
+        return &ScrCmd_animcustom;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "orientmode"))
+    {
+        *pName = "orientmode";
+        return &ActorCmd_OrientMode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "animmode"))
+    {
+        *pName = "animmode";
+        return &ActorCmd_AnimMode;
+    }
+    if (DB_IsIW4CampaignSession() && !I_stricmp(*pName, "traversemode"))
+    {
+        *pName = "traversemode";
+        return &ActorCmd_TraverseMode;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "melee"))
+    {
+        *pName = "melee";
+        return &ActorCmd_Melee;
+    }
+    if (DB_IsIW4CampaignSession() && !I_stricmp(*pName, "canshoot"))
+    {
+        *pName = "canshoot";
+        return &ActorCmd_CanShoot;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "canshootenemy"))
+    {
+        *pName = "canshootenemy";
+        return &ActorCmd_CanShootEnemy;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "throwgrenade"))
+    {
+        *pName = "throwgrenade";
+        return &ActorCmd_ThrowGrenade;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "clearenemy"))
+    {
+        *pName = "clearenemy";
+        return &ActorCmd_ClearEnemy;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "clearentitytarget"))
+    {
+        *pName = "clearentitytarget";
+        return &ActorCmd_ClearEntityTarget;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "setentitytarget"))
+    {
+        *pName = "setentitytarget";
+        return &ActorCmd_SetEntityTarget;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "flagenemyunattackable"))
+    {
+        *pName = "flagenemyunattackable";
+        return &ActorCmd_FlagEnemyUnattackable;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "reacquirestep"))
+    {
+        *pName = "reacquirestep";
+        return &ActorCmd_ReacquireStep;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "findreacquiredirectpath"))
+    {
+        *pName = "findreacquiredirectpath";
+        return &ActorCmd_FindReacquireDirectPath;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "findreacquireproximatepath"))
+    {
+        *pName = "findreacquireproximatepath";
+        return &ActorCmd_FindReacquireProximatePath;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "trimpathtoattack"))
+    {
+        *pName = "trimpathtoattack";
+        return &ActorCmd_TrimPathToAttack;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "reacquiremove"))
+    {
+        *pName = "reacquiremove";
+        return &ActorCmd_ReacquireMove;
+    }
+    if (DB_IsIW4CampaignSession() && !strcmp(*pName, "nearnode"))
+    {
+        *pName = "nearnode";
+        return &ActorCmd_NearNode;
+    }
+
+    // The entries above are the explicit IW4 actor surface. Do not fall
+    // through to CoD4-only entries in actorMethods when the active provider is
+    // IW4; its remaining methods are resolved by the provider script table.
+    if (DB_IsIW4CampaignSession())
+        return nullptr;
 
     for (i = 0; i < ARRAY_COUNT(actorMethods); ++i)
     {
@@ -981,6 +2430,94 @@ void __cdecl ActorCmd_SetLookAt(scr_entref_t entref)
     Actor_SetLookAt(self, pfPosition, fTurnAccel);
 }
 
+void __cdecl ActorCmd_SetLookAtEntity(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    const int numParams = Scr_GetNumParam(SCRIPTINSTANCE_SERVER);
+
+    // MW2 uses the no-argument form to stop tracking the previous entity.
+    if (numParams == 0)
+    {
+        Actor_StopLookAt(self, 0.0f);
+        return;
+    }
+
+    if (!self->lookAtInfo.bLookAtSetup && DB_IsIW4CampaignSession())
+    {
+        // IW4 setLookAtEntity stores a live entity target without requiring
+        // script-authored look-at animation nodes. Enable the shared turn
+        // angle update using Actor_InitLookAt's default limits; leave the
+        // animation node indices untouched.
+        self->lookAtInfo.bLookAtSetup = 1;
+    }
+    if (!self->lookAtInfo.bLookAtSetup)
+        Scr_Error("LookAt Called without setLookAtAnimNodes being called first.", 0);
+
+    gentity_s *target = Scr_GetEntity(0);
+    if (!target)
+        Scr_Error("setLookAtEntity requires an entity target.", 0);
+
+    // Actor_SetLookAt clears any prior entity target. Set the new sidecar
+    // handle after initializing its current position so subsequent actor
+    // updates can follow the target as it moves.
+    Actor_SetLookAt(self, target->r.currentOrigin, 0.0f);
+    T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(self);
+    extension->lookAtEntityTarget.setEnt(target);
+    extension->hasLookAtEntityTarget = true;
+}
+
+void __cdecl ActorCmd_IsInScriptedState(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    // IW4's predicate also covers the AIS_CUSTOMANIM state pushed by
+    // animcustom(), which the shared CoD4/MP helper does not include.
+    const bool scripted = Actor_InScriptedState(self)
+        || Actor_IsStateOnStack(self, AIS_CUSTOMANIM) != 0;
+    Scr_AddBool(scripted, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorCmd_LastKnownPos(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    gentity_s *targetEnt = Scr_GetEntity(0);
+    if (!targetEnt)
+    {
+        Scr_Error("lastKnownPos requires an entity target.", 0);
+        return;
+    }
+
+    if (!targetEnt->sentient)
+    {
+        // IW4 animscripts call lastKnownPos for script movers as well as
+        // sentients. Script movers have no sentientInfo slot, so use their
+        // live engine origin, matching the no-history fallback below.
+        Scr_AddVector(targetEnt->r.currentOrigin, SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    sentient_s *target = targetEnt->sentient;
+    const int targetIndex = static_cast<int>(target - level.sentients);
+    if (targetIndex < 0 || targetIndex >= MAX_SENTIENTS)
+    {
+        Scr_Error("lastKnownPos target is outside the sentient table.", 0);
+        return;
+    }
+
+    float position[3];
+    const sentient_info_t &info = self->sentientInfo[targetIndex];
+    if (info.lastKnownPosTime > 0 && !info.VisCache.bVisible
+        && level.time > info.lastKnownPosTime)
+    {
+        Vec3Copy(info.vLastKnownPos, position);
+    }
+    else
+    {
+        Sentient_GetOrigin(target, position);
+    }
+
+    Scr_AddVector(position, SCRIPTINSTANCE_SERVER);
+}
+
 void __cdecl ActorCmd_SetLookAtYawLimits(scr_entref_t entref)
 {
     float fAnimYawLimit; // [esp+0h] [ebp-10h]
@@ -1049,6 +2586,7 @@ void __cdecl ActorCmd_CanSee(scr_entref_t entref)
 
 void __cdecl ActorCmd_MayMoveToPoint(scr_entref_t entref)
 {
+    bool ignoreActors; // [esp+44h] [ebp-28h]
     bool checkDrop; // [esp+48h] [ebp-24h]
     float vPoint[3]; // [esp+50h] [ebp-1Ch] BYREF
     actor_s *self; // [esp+5Ch] [ebp-10h]
@@ -1060,6 +2598,9 @@ void __cdecl ActorCmd_MayMoveToPoint(scr_entref_t entref)
     Scr_GetVector(0, vPoint, SCRIPTINSTANCE_SERVER);
     checkDrop = (unsigned int)Scr_GetNumParam(SCRIPTINSTANCE_SERVER) <= 1
                      || Scr_GetInt(1u, SCRIPTINSTANCE_SERVER) != 0;
+    ignoreActors = DB_IsIW4CampaignSession()
+        && (unsigned int)Scr_GetNumParam(SCRIPTINSTANCE_SERVER) > 2
+        && Scr_GetInt(2u, SCRIPTINSTANCE_SERVER) != 0;
     if ( self->ent->tagInfo )
     {
         DEBUGMAYMOVE(self->ent->r.currentOrigin, vPoint, colorMagenta, DEBUGMAYMOVE_LIFTED);
@@ -1068,7 +2609,7 @@ void __cdecl ActorCmd_MayMoveToPoint(scr_entref_t entref)
     else
     {
         Sentient_GetOrigin(self->sentient, myPos);
-        if ( MayMove_TraceCheck(self, myPos, vPoint, 1, checkDrop) )
+        if ( MayMove_TraceCheck(self, myPos, vPoint, 1, checkDrop, ignoreActors) )
         {
             self->mayMoveTime = level.time;
             DEBUGMAYMOVE(self->ent->r.currentOrigin, vPoint, colorGreen, DEBUGMAYMOVE_LIFTED);
@@ -1107,7 +2648,13 @@ void __cdecl DEBUGMAYMOVE(
     }
 }
 
-int __cdecl MayMove_TraceCheck(actor_s *self, float *vStart, float *vEnd, int allowStartSolid, int checkDrop)
+int __cdecl MayMove_TraceCheck(
+    actor_s *self,
+    float *vStart,
+    float *vEnd,
+    int allowStartSolid,
+    int checkDrop,
+    int ignoreActors)
 {
     float vTraceEndPos[3]; // [esp+78h] [ebp-68h] BYREF
     float stepheight; // [esp+84h] [ebp-5Ch]
@@ -1115,6 +2662,7 @@ int __cdecl MayMove_TraceCheck(actor_s *self, float *vStart, float *vEnd, int al
     float MAX_FALL_HEIGHT; // [esp+94h] [ebp-4Ch]
     trace_t results; // [esp+98h] [ebp-48h] BYREF
     float vPointLow[3]; // [esp+D4h] [ebp-Ch] BYREF
+    int traceMask;
 
     MAX_FALL_HEIGHT = 32.0f;
     if ( !self
@@ -1132,6 +2680,14 @@ int __cdecl MayMove_TraceCheck(actor_s *self, float *vStart, float *vEnd, int al
     {
         __debugbreak();
     }
+    traceMask = self->Physics.iTraceMask;
+    if (DB_IsIW4CampaignSession())
+    {
+        const int actorCollisionMask = CONTENTS_PLAYER | CONTENTS_ACTOR;
+        traceMask = ignoreActors
+            ? traceMask & ~actorCollisionMask
+            : traceMask | actorCollisionMask;
+    }
     vPointHigh[0] = *vEnd;
     vPointHigh[1] = vEnd[1];
     vPointHigh[2] = vEnd[2];
@@ -1147,7 +2703,7 @@ int __cdecl MayMove_TraceCheck(actor_s *self, float *vStart, float *vEnd, int al
         vec3_origin,
         vPointLow,
         self->ent->s.number,
-        self->Physics.iTraceMask | 0xA000);
+        traceMask | 0xA000);
     if ( results.allsolid )
     {
         DEBUGMAYMOVE(vPointHigh, vPointLow, colorOrange, DEBUGMAYMOVE_LIFTED);
@@ -1170,7 +2726,7 @@ int __cdecl MayMove_TraceCheck(actor_s *self, float *vStart, float *vEnd, int al
                                 vStart,
                                 vEnd,
                                 self->ent->s.number,
-                                self->Physics.iTraceMask | 0x8004,
+                                traceMask | 0x8004,
                                 vTraceEndPos,
                                 stepheight,
                                 allowStartSolid) )
@@ -1188,6 +2744,7 @@ int __cdecl MayMove_TraceCheck(actor_s *self, float *vStart, float *vEnd, int al
 void __cdecl ActorCmd_MayMoveFromPointToPoint(scr_entref_t entref)
 {
     bool checkDrop; // [esp+40h] [ebp-24h]
+    bool ignoreActors; // [esp+44h] [ebp-20h]
     float vEnd[3]; // [esp+48h] [ebp-1Ch] BYREF
     actor_s *self; // [esp+54h] [ebp-10h]
     float vStart[3]; // [esp+58h] [ebp-Ch] BYREF
@@ -1199,13 +2756,16 @@ void __cdecl ActorCmd_MayMoveFromPointToPoint(scr_entref_t entref)
     Scr_GetVector(1u, vEnd, SCRIPTINSTANCE_SERVER);
     checkDrop = (unsigned int)Scr_GetNumParam(SCRIPTINSTANCE_SERVER) <= 2
                      || Scr_GetInt(2u, SCRIPTINSTANCE_SERVER) != 0;
+    ignoreActors = DB_IsIW4CampaignSession()
+        && (unsigned int)Scr_GetNumParam(SCRIPTINSTANCE_SERVER) > 3
+        && Scr_GetInt(3u, SCRIPTINSTANCE_SERVER) != 0;
     if ( self->ent->tagInfo )
     {
         DEBUGMAYMOVE(vStart, vEnd, colorMagenta, DEBUGMAYMOVE_LIFTED);
         Scr_AddInt(0, SCRIPTINSTANCE_SERVER);
         return;
     }
-    if ( MayMove_TraceCheck(self, vStart, vEnd, 0, checkDrop) )
+    if ( MayMove_TraceCheck(self, vStart, vEnd, 0, checkDrop, ignoreActors) )
     {
         self->mayMoveTime = level.time;
         DEBUGMAYMOVE(vStart, vEnd, colorGreen, DEBUGMAYMOVE_LIFTED);
@@ -2148,6 +3708,65 @@ void __cdecl ActorCmd_SetGoalVolume(scr_entref_t entref)
     }
     Actor_ClearKeepClaimedNode(self);
     Actor_SetScriptGoalVolume(self, volume);
+}
+
+void __cdecl ActorCmd_SetGoalVolumeAuto(scr_entref_t entref)
+{
+    actor_s *self = Actor_Get(entref);
+    if (Scr_GetNumParam(SCRIPTINSTANCE_SERVER) != 1)
+    {
+        Scr_Error("USAGE: <actor> SetGoalVolumeAuto( <volume> )", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    if (self->scriptGoalEnt.isDefined())
+    {
+        Scr_Error("cannot set goal volume when a goal entity is set", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    gentity_s *volume = Scr_GetEntity(0);
+    if (!volume || !volume->r.inuse)
+    {
+        Scr_ParamError(0, "SetGoalVolumeAuto requires a live goal volume entity", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    float center[3];
+    float half[3];
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const float worldMin = volume->r.absmin[axis];
+        const float worldMax = volume->r.absmax[axis];
+        if (!std::isfinite(worldMin) || !std::isfinite(worldMax) || worldMax < worldMin)
+        {
+            Scr_ParamError(0, "goal volume has invalid world bounds", SCRIPTINSTANCE_SERVER);
+            return;
+        }
+        center[axis] = (worldMin + worldMax) * 0.5f;
+        half[axis] = (worldMax - worldMin) * 0.5f;
+    }
+
+    float actorHalf[3];
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        actorHalf[axis] = (self->ent->r.maxs[axis] - self->ent->r.mins[axis]) * 0.5f;
+        if (!std::isfinite(actorHalf[axis]) || actorHalf[axis] < 0.0f)
+        {
+            Scr_ObjectError("SetGoalVolumeAuto actor has invalid collision bounds", SCRIPTINSTANCE_SERVER);
+            return;
+        }
+    }
+
+    constexpr float minimumAutoGoalRadius = 64.0f;
+    float goalRadius = std::hypot(half[0], half[1]) + actorHalf[0];
+    if (goalRadius < minimumAutoGoalRadius)
+        goalRadius = minimumAutoGoalRadius;
+    const float goalHeight = half[2] + actorHalf[2];
+    float angles[3]{};
+    Actor_SetScriptGoalPos(self, center, nullptr, angles, false);
+    Actor_SetGoalRadius(&self->scriptGoal, goalRadius);
+    Actor_SetGoalHeight(&self->scriptGoal, goalHeight);
+    self->scriptGoal.volume = volume;
 }
 
 void __fastcall Actor_SetScriptGoalVolume(actor_s *self, gentity_s *volume)

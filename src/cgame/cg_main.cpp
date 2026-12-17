@@ -1109,7 +1109,7 @@ void __cdecl CG_StartAmbient(int localClientNum)
     else
     {
         v10 = CL_PickSoundAlias(v3);
-        SND_PlayAmbientAlias(localClientNum, v10, v7, SASYS_CGAME);
+        SND_PlayAmbientAlias(localClientNum, v10, v7, 1.0f, SASYS_CGAME);
     }
 }
 

@@ -1,4 +1,5 @@
 #pragma once
+#include <stddef.h>
 
 #include <d3d9.h>
 #include <binklib/bink.h>
@@ -133,6 +134,7 @@ bool R_CinematicThread_EndBinkAsync();
 char __cdecl R_Cinematic_BinkOpenPath_MemoryResident(
     const char *filename,
     const void **outPtr,
+    size_t *outSize,
     char *errText,
     uint32_t errTextSize);
 bool R_CinematicThread_WaitForHostEvent();

@@ -10,11 +10,16 @@
 #include <universal/q_parse.h>
 #include <game_mp/g_public_mp.h>
 #include <game_mp/iw3_campaign_coop.h>
+#include <database/db_t4_oat_adapter.h>
 #include <server/sv_game.h>
 #include <stringed/stringed_hooks.h>
 #include <win32/win_local.h>
 #include <universal/com_constantconfigstrings.h>
 #include <universal/profile.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include "t5_local_visibility.h"
+#include <unified/unified_runtime_internal.h>
+#endif
 
 #ifdef WIN32
 #include <win32/win_steam.h>
@@ -64,7 +69,7 @@ void __cdecl SV_AuthorizeRequest(netadr_t from, int challenge, const char *cdkey
     const char *v4; // eax
     char v5; // [esp+3h] [ebp-419h]
     char *v6; // [esp+8h] [ebp-414h]
-    char *integer; // [esp+Ch] [ebp-410h]
+    const char *fsGame;
     const dvar_s *v8; // [esp+10h] [ebp-40Ch]
     char game[1027]; // [esp+14h] [ebp-408h] BYREF
     bool allowAnonymous; // [esp+417h] [ebp-5h]
@@ -75,14 +80,14 @@ void __cdecl SV_AuthorizeRequest(netadr_t from, int challenge, const char *cdkey
     {
         game[0] = 0;
         v8 = Dvar_RegisterString("fs_game", "", DVAR_SERVERINFO | DVAR_SYSTEMINFO | DVAR_INIT, "File sysytem base game name");
-        if (v8 && v8->current.integer)
+        if (v8 && v8->current.string && v8->current.string[0])
         {
-            integer = (char*)v8->current.integer;
+            fsGame = v8->current.string;
             v6 = game;
             do
             {
-                v5 = *integer;
-                *v6++ = *integer++;
+                v5 = *fsGame;
+                *v6++ = *fsGame++;
             } while (v5);
         }
         v3 = NET_AdrToString(from);
@@ -560,7 +565,10 @@ static bool SV_RetireClientParticipant(int clientNum)
     if (!roster.FindByServerSlot(session::ServerSlotId{clientNum}, &participant))
         return false;
 
-    roster.RemoveParticipant(participant.id);
+    if (participant.partyRole != session::PartyRole::None)
+        roster.ReleaseServerSlot(participant.id, session::ServerSlotId{clientNum});
+    else
+        roster.RemoveParticipant(participant.id);
     Com_DPrintf(CON_CHANNEL_SERVER, "MP participant %u released server slot %i.\n",
         participant.id.value, clientNum);
     return true;
@@ -597,10 +605,99 @@ void __cdecl SV_FreeClients()
     }
 }
 
-static void SV_RegisterClientParticipant(int clientNum)
+static bool SV_RegisterT4PartyClientParticipant(int clientNum, netadr_t address)
+{
+    session::SessionRoster &roster = session::GetSessionRoster();
+    session::PartyRole role;
+    session::Participant participant{};
+    session::ParticipantId newParticipantId{};
+    bool createdParticipant = false;
+
+    if (address.type == NA_LOOPBACK)
+    {
+        role = session::PartyRole::LocalHuman;
+        const int owner = NET_LocalClientFromSocket(static_cast<netsrc_t>(address.port));
+        if (owner < 0)
+            return false;
+        if (roster.FindByLocalController(session::LocalControllerId{owner}, &participant))
+        {
+            if (participant.partyRole != role || participant.hasServerSlot)
+                return false;
+        }
+        else
+        {
+            if (!roster.RegisterPartyMember(role, &newParticipantId))
+                return false;
+            createdParticipant = true;
+            if (!roster.BindLocalController(newParticipantId, session::LocalControllerId{owner})
+                || !roster.FindById(newParticipantId, &participant))
+            {
+                roster.RemoveParticipant(newParticipantId);
+                return false;
+            }
+        }
+    }
+    else if (address.type != NA_BOT)
+    {
+        role = session::PartyRole::RemoteHuman;
+        if (!roster.FindUnboundPartyMember(role, &participant))
+        {
+            if (!roster.RegisterPartyMember(role, &newParticipantId))
+                return false;
+            createdParticipant = true;
+            if (!roster.FindById(newParticipantId, &participant))
+            {
+                roster.RemoveParticipant(newParticipantId);
+                return false;
+            }
+        }
+    }
+    else
+    {
+        return false;
+    }
+
+    if (!participant.id || participant.partyRole != role || participant.hasServerSlot
+        || !roster.BindServerSlot(participant.id, session::ServerSlotId{clientNum}))
+    {
+        if (createdParticipant)
+            roster.RemoveParticipant(participant.id);
+        return false;
+    }
+
+    Com_Printf(CON_CHANNEL_SERVER, "WaW co-op party participant %u admitted on server slot %d (role %u).\n",
+        participant.id.value, clientNum, static_cast<unsigned>(role));
+    return true;
+}
+
+static void SV_RegisterClientParticipant(int clientNum, netadr_t address)
 {
     static_assert(ARRAYSIZE(svs.clients) <= session::SessionRoster::MaxParticipants);
     session::SessionRoster &roster = session::GetSessionRoster();
+    if (DB_IsT4CoopSession() && SV_RegisterT4PartyClientParticipant(clientNum, address))
+        return;
+    if (roster.PartyAdmissionsEnabled() && DB_IsIW3CampaignSession())
+    {
+        session::Participant reserved{};
+        bool found = false;
+        if (address.type == NA_LOOPBACK)
+        {
+            const int owner = NET_LocalClientFromSocket(static_cast<netsrc_t>(address.port));
+            found = roster.FindByLocalController(session::LocalControllerId{owner}, &reserved)
+                && reserved.partyRole == session::PartyRole::LocalHuman && !reserved.hasServerSlot;
+        }
+        else if (address.type == NA_BOT)
+            found = roster.FindUnboundPartyMember(session::PartyRole::Companion, &reserved);
+        if (found
+            && roster.BindServerSlot(reserved.id, session::ServerSlotId{clientNum}))
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "Campaign party participant %u admitted on server slot %d.\n",
+                reserved.id.value, clientNum);
+            return;
+        }
+    }
+    if (address.type == NA_BOT)
+        return;
     session::ParticipantId participantId;
     if (roster.RegisterParticipant(&participantId)
         && roster.BindServerSlot(participantId, session::ServerSlotId{clientNum}))
@@ -614,8 +711,18 @@ static void SV_RegisterClientParticipant(int clientNum)
     Com_PrintWarning(CON_CHANNEL_SERVER, "Could not register an MP participant for server slot %i.\n", clientNum);
 }
 
-void __cdecl SV_DirectConnect(netadr_t from)
+static void SV_DirectConnectInternal(netadr_t from,bool creatingLocalTestClient)
 {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // A server-created test client is admitted only inside SV_AddTestClient.
+    // Network-originated connections still require the local loopback.
+    if(SV_T5LocalVisibilityActive() && from.type!=NA_LOOPBACK &&
+       !(creatingLocalTestClient && from.type==NA_BOT))
+    {
+        NET_OutOfBandPrint(NS_SERVER,from,"error\nT5 development sessions accept loopback only");
+        return;
+    }
+#endif
     const char *v6; // eax
     const char *v10; // eax
     char *v11; // edi
@@ -839,9 +946,7 @@ void __cdecl SV_DirectConnect(netadr_t from)
         }
         else
         {
-            // The test-client flag is initialized after this function returns.
-            if (from.type != NA_BOT)
-                SV_RegisterClientParticipant(clientNum);
+            SV_RegisterClientParticipant(clientNum, from);
             Com_Printf(
                 CON_CHANNEL_SERVER,
                 "Going from CS_FREE to CS_CONNECTED for %s (num %i guid \"%s\")\n",
@@ -874,6 +979,11 @@ void __cdecl SV_DirectConnect(netadr_t from)
                 SV_Heartbeat_f();
         }
     }
+}
+
+void __cdecl SV_DirectConnect(netadr_t from)
+{
+    SV_DirectConnectInternal(from,false);
 }
 
 void __cdecl SV_FreeClientScriptPers()
@@ -1130,7 +1240,7 @@ void __cdecl SV_SendClientGameState(client_t *client)
     configStringCount = 0;
     MSG_WriteByte(&msg, 2u);
     nextConstConfigString = 0;
-    for (start = 0; start < 2442; ++start)
+    for (start = 0; start < MAX_CONFIGSTRINGS; ++start)
     {
         if (constantConfigStrings[nextConstConfigString].configStringNum == start)
         {
@@ -1155,7 +1265,7 @@ void __cdecl SV_SendClientGameState(client_t *client)
     MSG_WriteShort(&msg, configStringCount);
     nextConstConfigString = 0;
     lastStringIndex = -1;
-    for (start = 0; start < 2442; ++start)
+    for (start = 0; start < MAX_CONFIGSTRINGS; ++start)
     {
         if (constantConfigStrings[nextConstConfigString].configStringNum == start)
         {
@@ -1394,6 +1504,12 @@ void __cdecl SV_ClientThink(client_t *cl, usercmd_s *cmd)
 {
     char *v2; // eax
 
+    const int inputClientNum = static_cast<int>(cl - svs.clients);
+    // The local game's neutral network commands must not race the autonomous
+    // server command stream for the same existing player entity.
+    if (SV_IsCampaignPlayerBotModeEnabled(inputClientNum) && !SV_CampaignBotCommandProcessing())
+        return;
+
     if (cmd->serverTime - svs.time <= 20000)
     {
         memcpy(&cl->lastUsercmd, cmd, sizeof(cl->lastUsercmd));
@@ -1426,6 +1542,12 @@ void __cdecl SV_ClientThink(client_t *cl, usercmd_s *cmd)
                 }
                 return;
             }
+            const dvar_s *inputDiagnostics = Dvar_FindVar("iw3_inputDiagnostics");
+            if (inputDiagnostics && inputDiagnostics->type == DVAR_TYPE_BOOL && inputDiagnostics->current.enabled)
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW3 inputdiag server receive: serverClient=%d serverTime=%d fwd=%d side=%d buttons=0x%08x angles=[%u,%u,%u]\n",
+                    clientNum, cmd->serverTime, cmd->forwardmove, cmd->rightmove, cmd->buttons,
+                    cmd->angles[0], cmd->angles[1], cmd->angles[2]);
             G_SetLastServerTime(clientNum, cmd->serverTime);
             ClientThink(clientNum);
         }
@@ -1497,10 +1619,11 @@ void __cdecl SV_UserMove(client_t *cl, msg_t *msg, int delta)
                 MSG_SetDefaultUserCmd(ps, &nullcmd);
                 cmd = &nullcmd;
                 oldcmd = &nullcmd;
+                const bool analogMove = cl->header.netchan.remoteAddress.type == NA_LOOPBACK && DB_IsIW3CampaignSession();
                 for (i = 0; i < cmdCount; ++i)
                 {
                     cmd = &cmds[i];
-                    MSG_ReadDeltaUsercmdKey(msg, key, oldcmd, cmd);
+                    MSG_ReadDeltaUsercmdKey(msg, key, oldcmd, cmd, analogMove);
                     if (ps->weapon != LOBYTE(ps->weapon))
                         MyAssertHandler(
                             ".\\server_mp\\sv_client_mp.cpp",
@@ -1846,8 +1969,46 @@ void __cdecl SV_ExecuteClientCommand(client_t *cl, char *s, int clientOK, int fr
     SV_Cmd_EndTokenizedString();
 }
 
+bool SV_AddCampaignLocalClient(int localClientNum, int qport)
+{
+    if (localClientNum <= 0 || localClientNum >= session::SessionRoster::MaxPartyMembers
+        || !com_sv_running->current.enabled || !DB_IsIW3CampaignSession())
+        return false;
+
+    session::SessionRoster &roster = session::GetSessionRoster();
+    session::Participant guest{};
+    if (!roster.PartyAdmissionsEnabled()
+        || !roster.FindByLocalController(session::LocalControllerId{localClientNum}, &guest)
+        || guest.partyRole != session::PartyRole::LocalHuman || guest.hasServerSlot)
+        return false;
+
+    netadr_t source{};
+    source.type = NA_LOOPBACK;
+    source.port = NET_LocalClientSocket(localClientNum);
+    SV_Cmd_TokenizeString(va("connect \"\\name\\Guest %d\\protocol\\1\\qport\\%d\\rate\\25000\\snaps\\20\"",
+        localClientNum + 1, qport));
+    SV_DirectConnect(source);
+    SV_Cmd_EndTokenizedString();
+    if (!roster.FindById(guest.id, &guest) || !guest.hasServerSlot)
+        return false;
+
+    client_t *client = &svs.clients[guest.serverSlot.value];
+    // The local guest has no independent persistent multiplayer profile.
+    // Its private, zero-initialized stats are complete for this listen server.
+    client->statPacketsReceived = 127;
+    SV_SendClientGameState(client);
+    return client->header.state >= CS_CLIENTLOADING;
+}
+
 gentity_s *__cdecl SV_AddTestClient()
 {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(SV_T5LocalVisibilityActive() &&
+       (!UnifiedRuntime_IsLocalDevelopmentSession() || !sv_maxclients ||
+        sv_maxclients->current.integer!=2 || !svs.clients ||
+        svs.clients[0].header.netchan.remoteAddress.type!=NA_LOOPBACK ||
+        svs.clients[1].header.state!=CS_FREE)) return nullptr;
+#endif
     netadr_t v1; // [esp-14h] [ebp-458h]
     client_t *client; // [esp+0h] [ebp-444h]
     client_t *clienta; // [esp+0h] [ebp-444h]
@@ -1879,7 +2040,7 @@ gentity_s *__cdecl SV_AddTestClient()
     *(_QWORD *)&v1.type = 0;
     *(uint32_t *)&v1.port = a.port;
     *(_QWORD *)&v1.ipx[2] = 0;
-    SV_DirectConnect(v1);
+    SV_DirectConnectInternal(v1,true);
     SV_Cmd_EndTokenizedString();
     i = 0;
     for (clienta = svs.clients;

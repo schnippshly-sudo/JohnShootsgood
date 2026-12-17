@@ -10,7 +10,7 @@ const infoParm_t infoParms[60] =
     { "concrete", 0, SURF_TYPE_CONCRETE, 0, 0},
     { "dirt" , 0, SURF_TYPE_DIRT, 0, 0},
     { "flesh", 0, SURF_TYPE_FLESH, 0, 0},
-    { "foilage", 1, SURF_TYPE_FOLIAGE, 0x2, 0},
+    { "foliage", 1, SURF_TYPE_FOLIAGE, 0x2, 0},
     { "glass", 1, SURF_TYPE_GLASS, 0x10, 0},
     { "grass", 0, SURF_TYPE_GRASS, 0, 0},
     { "gravel", 0, SURF_TYPE_GRAVEL, 0, 0},
@@ -72,12 +72,12 @@ int __cdecl Com_SurfaceTypeFromName(const char *name)
     if (!I_stricmp(name, "default"))
         return 0;
 
-    // LWSS ADD - hacky fix for special devs who spelled 'foilage' wrong
-    if (!I_stricmp(name, "foliage"))
+    // Retail asset tables and sound aliases use "foliage". Accept the
+    // misspelled surface-property spelling used by older content as well.
+    if (!I_stricmp(name, "foilage"))
     {
-        name = "foilage";
+        name = "foliage";
     }
-    // LWSS END
 
     for (i = 0; i < 28; ++i)
     {

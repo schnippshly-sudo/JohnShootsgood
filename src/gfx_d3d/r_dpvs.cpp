@@ -1,4 +1,5 @@
 #include <universal/q_shared.h>
+#include <qcommon/t5_world_dispatch.h>
 #include "r_dpvs.h"
 #include <qcommon/mem_track.h>
 #include "r_model_lighting.h"
@@ -7,6 +8,9 @@
 #include "r_drawsurf.h"
 #include "r_primarylights.h"
 #include "r_model.h"
+#include "r_model_pose.h"
+#include "r_dobj_skin.h"
+#include "r_model_surface_stream.h"
 #include <qcommon/threads.h>
 #include <universal/com_convexhull.h>
 #include "r_workercmds.h"
@@ -14,6 +18,7 @@
 #include "r_light.h"
 #include <devgui/devgui.h>
 #include <cgame/cg_local.h>
+#include <xanim/dobj_utils.h>
 #include "rb_light.h"
 #include "r_sunshadow.h" // SCENE_VIEW_CAMERA
 #include <universal/profile.h>
@@ -233,7 +238,7 @@ void __cdecl R_AddAllSceneEntSurfacesCamera(const GfxViewInfo *viewInfo)
             {
                 sceneEnt = &scene.sceneDObj[sceneEntIndex];
                 iassert(sceneEnt->cull.state >= CULL_STATE_BOUNDED);
-                cachedLightingHandle = (uint16_t *)LongNoSwap((uint32_t)sceneEnt->info.cachedLightingHandle);
+                cachedLightingHandle = sceneEnt->info.cachedLightingHandle;
                 lightingHandle = R_AllocModelLighting_Box(
                     viewInfo,
                     sceneEnt->lightingOrigin,
@@ -248,6 +253,21 @@ void __cdecl R_AddAllSceneEntSurfacesCamera(const GfxViewInfo *viewInfo)
                     GfxDrawSurf *const previousDecal = drawSurfs[1];
                     GfxDrawSurf *const previousEmissive = drawSurfs[2];
                     R_AddDObjSurfacesCamera(sceneEnt, lightingHandle, lightingInfo.primaryLightIndex, drawSurfs, lastDrawSurfs);
+                    static bool reportedKillhousePlayerSurfaces[MAX_LOCAL_CLIENTS][MAX_CLIENTS] = {};
+                    const uint32_t localClientNum = scene.dpvs.localClientNum;
+                    if (localClientNum < MAX_LOCAL_CLIENTS && sceneEnt->entnum < MAX_CLIENTS
+                        && Dvar_GetBool("iw3_blackoutCharacterDiagnostics")
+                        && !I_stricmp(Dvar_GetString("mapname"), "killhouse")
+                        && !reportedKillhousePlayerSurfaces[localClientNum][sceneEnt->entnum])
+                    {
+                        const int litCount = static_cast<int>(drawSurfs[0] - previousLit);
+                        const int decalCount = static_cast<int>(drawSurfs[1] - previousDecal);
+                        const int emissiveCount = static_cast<int>(drawSurfs[2] - previousEmissive);
+                        Com_Printf(CON_CHANNEL_GFX,
+                            "Killhouse player surface submission: local client %u, entity %u, scene-visible, lit %d, decal %d, emissive %d, lighting handle %u.\n",
+                            localClientNum, sceneEnt->entnum, litCount, decalCount, emissiveCount, lightingHandle);
+                        reportedKillhousePlayerSurfaces[localClientNum][sceneEnt->entnum] = true;
+                    }
                     static bool reportedT4ViewmodelSurfaces = false;
                     if (!reportedT4ViewmodelSurfaces && DB_IsT4WorldSession()
                         && sceneEnt->entnum == gfxCfg.entnumNone && sceneEnt->gfxEntIndex
@@ -317,7 +337,7 @@ void __cdecl R_AddAllSceneEntSurfacesCamera(const GfxViewInfo *viewInfo)
         // IW3 dynamic entities and brush models belong to the IW3 world.
         // The T4 provider submits its own world surfaces and has neither of
         // these IW3 arrays; regular scene DObjs and XModels above still draw.
-        if (!DB_IsT4WorldSession())
+        if (!DB_IsT4WorldSession() && !DB_IsIW4WorldSession() && !JSG_T5IsGameplayWorld())
         {
             sceneEntCount = scene.sceneDynModelCount;
             sceneEntVisData = rgp.world->dpvsDyn.dynEntVisData[0][0];
@@ -424,6 +444,20 @@ void __cdecl R_AddAllSceneEntSurfacesRangeSunShadow(uint32_t partitionIndex)
     GfxBrushModel *bmodel; // [esp+64h] [ebp-Ch]
     signed int drawSurfCount; // [esp+68h] [ebp-8h]
     GfxDrawSurf *lastDrawSurf; // [esp+6Ch] [ebp-4h]
+    uint32_t visibleDObjCount = 0;
+    uint32_t dobjWithShadowSurfaces = 0;
+    uint32_t dobjShadowSurfaceCount = 0;
+    uint32_t visibleCharacterCount = 0;
+    uint32_t characterShadowSurfaceCount = 0;
+    const uint32_t localClientNum = scene.dpvs.localClientNum;
+    static int nextShadowTraceTime[GFX_MAX_CLIENT_VIEWS][2]{};
+    const bool traceShadowCasters = Dvar_GetBool("iw3_shadowDiagnostics")
+        && localClientNum < ARRAY_COUNT(nextShadowTraceTime)
+        && partitionIndex < ARRAY_COUNT(nextShadowTraceTime[0])
+        && Sys_Milliseconds() >= nextShadowTraceTime[localClientNum][partitionIndex];
+    if (traceShadowCasters)
+        nextShadowTraceTime[localClientNum][partitionIndex] = Sys_Milliseconds() + 1000;
+    uint32_t tracedCharacterCount = 0;
 
     PROF_SCOPED("SceneEntSurfacesShadow");
 
@@ -434,8 +468,55 @@ void __cdecl R_AddAllSceneEntSurfacesRangeSunShadow(uint32_t partitionIndex)
 
     for (int sceneEntIndex = 0; sceneEntIndex < scene.sceneDObjCount; ++sceneEntIndex)
     {
+        // Compare portal acceptance with the cascade's geometric test for
+        // already skinned soldiers. A zero DPVS result can mean no cell visited.
+        const auto &caster = scene.sceneDObj[sceneEntIndex];
+        const cpose_t *casterPose = caster.info.pose;
+        const unsigned cascadeView = partitionIndex + 1;
+        if (traceShadowCasters && casterPose && caster.cull.skinnedSurfs.firstSurf
+            && (casterPose->eType == ET_PLAYER || casterPose->eType == ET_T4_ACTOR)
+            && scene.sceneDObjVisData[0][sceneEntIndex] == 1)
+        {
+            const auto &cascade = dpvsGlob.views[localClientNum][cascadeView];
+            bool overlaps = true;
+            for (int plane = 0; plane < cascade.frustumPlaneCount; ++plane)
+                overlaps &= R_DpvsPlaneMaxSignedDistToBox(&cascade.frustumPlanes[plane], caster.cull.mins) > 0.0f;
+            Com_Printf(CON_CHANNEL_GFX,
+                "Soldier shadow eligibility frame=%u view=%u cascade=%u ent=%u dpvs=%u overlap=%u poseView=%u\n",
+                rg.frontEndFrameCount, localClientNum, partitionIndex, caster.entnum,
+                scene.sceneDObjVisData[cascadeView][sceneEntIndex], overlaps, casterPose->localClientNum);
+        }
         if (scene.sceneDObjVisData[partitionIndex + 1][sceneEntIndex] == 1)
-            drawSurf = R_AddDObjSurfaces(&scene.sceneDObj[sceneEntIndex], shadowmapBuildTechType, drawSurf, lastDrawSurf);
+        {
+            ++visibleDObjCount;
+            GfxSceneEntity *sceneEnt = &scene.sceneDObj[sceneEntIndex];
+            const cpose_t *pose = sceneEnt->info.pose;
+            const bool character = pose && (pose->eType == ET_PLAYER
+                || pose->eType == ET_T4_ACTOR || pose->eType == ET_T4_ACTOR_CORPSE);
+            if (character)
+                ++visibleCharacterCount;
+            GfxDrawSurf *beforeDObj = drawSurf;
+            drawSurf = R_AddDObjSurfaces(sceneEnt, shadowmapBuildTechType, drawSurf, lastDrawSurf);
+            const uint32_t addedSurfaces = static_cast<uint32_t>(drawSurf - beforeDObj);
+            if (addedSurfaces)
+                ++dobjWithShadowSurfaces;
+            dobjShadowSurfaceCount += addedSurfaces;
+            if (character)
+            {
+                characterShadowSurfaceCount += addedSurfaces;
+                if (traceShadowCasters && tracedCharacterCount < 8)
+                {
+                    ++tracedCharacterCount;
+                    const XModel *model = DObjGetModel(sceneEnt->obj, 0);
+                    Com_Printf(CON_CHANNEL_GFX,
+                        "Sun shadow character caster: client=%u cascade=%u entity=%u type=%u model='%s' visible=1 skinned=%u shadowSurfs=%u poseClient=%u\n",
+                        localClientNum, partitionIndex, sceneEnt->entnum,
+                        pose->eType, model && model->name ? model->name : "<none>",
+                        sceneEnt->cull.skinnedSurfs.firstSurf ? 1u : 0u, addedSurfaces,
+                        pose->localClientNum);
+                }
+            }
+        }
     }
 
     for (int sceneEntIndex = 0; sceneEntIndex < scene.sceneModelCount; ++sceneEntIndex)
@@ -453,7 +534,7 @@ void __cdecl R_AddAllSceneEntSurfacesRangeSunShadow(uint32_t partitionIndex)
     // characters and scene XModels above are provider-independent, so keep
     // their ordinary shadow techniques and skip only the IW3 dynamic
     // model/brush loops below.
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
     {
         drawSurfCount = drawSurf - scene.drawSurfs[stage];
         scene.drawSurfCount[stage] = drawSurfCount;
@@ -506,6 +587,17 @@ void __cdecl R_AddAllSceneEntSurfacesRangeSunShadow(uint32_t partitionIndex)
     scene.drawSurfCount[stage] = drawSurfCount;
     KISAK_NULLSUB();
     R_SortDrawSurfs(scene.drawSurfs[stage], drawSurfCount);
+
+    if (traceShadowCasters)
+    {
+        Com_Printf(CON_CHANNEL_GFX,
+            "Sun shadow DObj submission: client=%u cascade=%u visibleDObjs=%u DObjsWithSurfs=%u DObjSurfs=%u "
+            "visibleCharacters=%u characterSurfs=%u totalEntityShadowSurfs=%u\n",
+            localClientNum, partitionIndex,
+            visibleDObjCount, dobjWithShadowSurfaces, dobjShadowSurfaceCount,
+            visibleCharacterCount, characterShadowSurfaceCount,
+            static_cast<unsigned>(drawSurfCount));
+    }
 }
 
 void __cdecl R_AddAllSceneEntSurfacesSpotShadow(
@@ -614,6 +706,122 @@ void __cdecl R_AddSceneDObj(uint32_t entnum, uint32_t viewIndex)
     scene.dpvs.entVisData[viewIndex][entnum] = 1;
 }
 
+static bool R_TestUnresolvedCampaignDObj(GfxSceneEntity *sceneEnt, const DpvsView &cameraView)
+{
+    GfxSceneEntity *localSceneEnt;
+    const DObj_s *obj;
+    DObjAnimMat *bones = R_UpdateSceneEntBounds(sceneEnt, &localSceneEnt, &obj, 1);
+    if (!bones)
+    {
+        if (localSceneEnt)
+            CG_UsedDObjCalcPose(localSceneEnt->info.pose);
+        return false;
+    }
+
+    for (int plane = 0; plane < cameraView.frustumPlaneCount; ++plane)
+    {
+        if (R_DpvsPlaneMaxSignedDistToBox(&cameraView.frustumPlanes[plane], localSceneEnt->cull.mins) <= 0.0f)
+        {
+            CG_UsedDObjCalcPose(localSceneEnt->info.pose);
+            return false;
+        }
+    }
+
+    CG_CullIn(localSceneEnt->info.pose);
+    R_SkinSceneDObj(sceneEnt, localSceneEnt, obj, bones, 0);
+    return true;
+}
+
+static bool R_TestUnresolvedCampaignBModel(const GfxBrushModel *bmodel, const DpvsView &cameraView)
+{
+    if (!bmodel)
+        return false;
+
+    for (int plane = 0; plane < cameraView.frustumPlaneCount; ++plane)
+    {
+        if (R_DpvsPlaneMaxSignedDistToBox(&cameraView.frustumPlanes[plane], bmodel->writable.mins) <= 0.0f)
+            return false;
+    }
+    return true;
+}
+
+static void R_TraceCampaignVisibilityFallback(
+    uint32_t localClientNum,
+    uint32_t entnum,
+    const char *kind,
+    const float *mins,
+    const float *maxs,
+    const GfxBrushModel *bmodel,
+    const GfxPlacement *placement,
+    bool cameraVisibleBefore,
+    bool entityCandidate,
+    bool frustumOverlap,
+    bool promoted,
+    const float *cameraOrigin)
+{
+    static uint8_t tracedEntities[GFX_MAX_CLIENT_VIEWS][2][MAX_GENTITIES] = {};
+    static uint32_t traceCount[GFX_MAX_CLIENT_VIEWS] = {};
+    const uint32_t kindIndex = bmodel ? 1u : 0u;
+    if (localClientNum >= ARRAY_COUNT(tracedEntities) || entnum >= MAX_GENTITIES
+        || tracedEntities[localClientNum][kindIndex][entnum])
+        return;
+
+    const float center[3] = {
+        (mins[0] + maxs[0]) * 0.5f,
+        (mins[1] + maxs[1]) * 0.5f,
+        (mins[2] + maxs[2]) * 0.5f
+    };
+    const float dx = center[0] - cameraOrigin[0];
+    const float dy = center[1] - cameraOrigin[1];
+    const float dz = center[2] - cameraOrigin[2];
+    const float distanceSquared = dx * dx + dy * dy + dz * dz;
+    if (distanceSquared > 1000000.0f || traceCount[localClientNum] >= 64)
+        return;
+
+    tracedEntities[localClientNum][kindIndex][entnum] = 1;
+    ++traceCount[localClientNum];
+    Com_Printf(CON_CHANNEL_GFX,
+        "Campaign visibility fallback state: client=%u kind=%s entity=%u cameraDistSq=%.1f cameraVisibleBefore=%u entityCandidate=%u frustumOverlap=%u promoted=%u camera=[%.1f %.1f %.1f] bounds=[%.1f %.1f %.1f]-[%.1f %.1f %.1f]",
+        localClientNum, kind, entnum, distanceSquared,
+        cameraVisibleBefore ? 1u : 0u, entityCandidate ? 1u : 0u,
+        frustumOverlap ? 1u : 0u, promoted ? 1u : 0u,
+        cameraOrigin[0], cameraOrigin[1], cameraOrigin[2],
+        mins[0], mins[1], mins[2], maxs[0], maxs[1], maxs[2]);
+    if (bmodel)
+    {
+        const uint32_t modelIndex = rgp.world && rgp.world->models
+            ? static_cast<uint32_t>(bmodel - rgp.world->models)
+            : UINT32_MAX;
+        Com_Printf(CON_CHANNEL_GFX,
+            " brushModel=%u brushSurfaces=%u+%u worldSurfaceCount=%d origin=[%.1f %.1f %.1f]",
+            modelIndex, bmodel->startSurfIndex, bmodel->surfaceCount,
+            rgp.world ? rgp.world->surfaceCount : 0,
+            placement ? placement->origin[0] : 0.0f,
+            placement ? placement->origin[1] : 0.0f,
+            placement ? placement->origin[2] : 0.0f);
+    }
+    Com_Printf(CON_CHANNEL_GFX, ".\n");
+
+    if (!bmodel || !rgp.world || !rgp.world->dpvs.surfaces || rgp.world->surfaceCount <= 0)
+        return;
+
+    const uint32_t firstSurface = bmodel->startSurfIndex;
+    const uint32_t endSurface = firstSurface + bmodel->surfaceCount;
+    if (endSurface > static_cast<uint32_t>(rgp.world->surfaceCount))
+        return;
+
+    const uint32_t maxTraceSurfaceEnd = firstSurface + 8;
+    const uint32_t traceSurfaceEnd = endSurface < maxTraceSurfaceEnd ? endSurface : maxTraceSurfaceEnd;
+    for (uint32_t surfaceIndex = firstSurface; surfaceIndex < traceSurfaceEnd; ++surfaceIndex)
+    {
+        const GfxSurface &surface = rgp.world->dpvs.surfaces[surfaceIndex];
+        Com_Printf(CON_CHANNEL_GFX,
+            "  promoted brush surface=%u material='%s'.\n",
+            surfaceIndex,
+            surface.material ? surface.material->info.name : "<unnamed>");
+    }
+}
+
 void __cdecl R_DrawAllSceneEnt(const GfxViewInfo *viewInfo)
 {
     uint8_t viewVisData; // [esp+14h] [ebp-50h]
@@ -637,10 +845,52 @@ void __cdecl R_DrawAllSceneEnt(const GfxViewInfo *viewInfo)
     sceneEntCount = scene.sceneDObjCount;
     iassert( scene.dpvs.localClientNum == (uint)viewInfo->localClientNum );
     view = dpvsGlob.views[scene.dpvs.localClientNum];
+    const bool disableCampaignVisibilityFallback =
+        Dvar_GetBool("iw3_campaign_splitScreenDisableVisibilityFallback");
+    const bool testUnresolvedCampaignSceneEntities =
+        (DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+        && !r_skipPvs->current.enabled && !r_singleCell->current.enabled
+        && !disableCampaignVisibilityFallback;
+    const bool traceCampaignVisibilityFallbacks =
+        (DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+        && Dvar_GetBool("iw3_campaign_splitScreenSurfaceDiagnostics");
+    const DpvsView &cameraView = view[SCENE_VIEW_CAMERA];
     for (sceneEntIndex = 0; sceneEntIndex < sceneEntCount; ++sceneEntIndex)
     {
         sceneEnt = &scene.sceneDObj[sceneEntIndex];
         entnum = sceneEnt->entnum;
+        const cpose_t *scenePose = sceneEnt->info.pose;
+        const bool iw4CampaignActorOrVehicle = DB_IsIW4CampaignSession() && scenePose
+            && (scenePose->eType == ET_T4_ACTOR
+                || scenePose->eType == ET_T4_ACTOR_CORPSE
+                || scenePose->eType == ET_VEHICLE
+                || scenePose->eType == ET_HELICOPTER);
+        const uint8_t cameraEntityVisibility = entnum < gfxCfg.entCount
+            ? scene.dpvs.entVisData[SCENE_VIEW_CAMERA][entnum] : 0;
+        const bool cameraVisibilityUnresolved = DB_IsIW4CampaignSession()
+            ? (cameraEntityVisibility & 1u) == 0
+            : cameraEntityVisibility == 0;
+        // Campaign models can extend across several BSP cells. A portal
+        // walk with no visible cell result is inconclusive for their geometry.
+        // The IW4 provider view has no CoD4 camera-cell/PVS correspondence for
+        // campaign actor and vehicle DObjs. Retry both unvisited and rejected
+        // camera states against their completed world-space bounds; this
+        // preserves frustum culling while avoiding a false DPVS rejection.
+        if (testUnresolvedCampaignSceneEntities
+            && (!DB_IsIW4CampaignSession() || iw4CampaignActorOrVehicle)
+            && entnum != gfxCfg.entnumNone
+            && cameraVisibilityUnresolved
+            && (entVisBits[entnum >> 5] & (0x80000000 >> (entnum & 0x1F))) != 0
+            && (!sceneEnt->gfxEntIndex || !(cameraView.renderFxFlagsCull
+                & frontEndDataOut->gfxEnts[sceneEnt->gfxEntIndex].renderFxFlags))
+            && R_TestUnresolvedCampaignDObj(sceneEnt, cameraView))
+        {
+            if (traceCampaignVisibilityFallbacks)
+                R_TraceCampaignVisibilityFallback(scene.dpvs.localClientNum, entnum, "DObj",
+                    sceneEnt->cull.mins, sceneEnt->cull.maxs, nullptr, nullptr,
+                    false, true, true, true, viewInfo->viewParms.origin);
+            scene.dpvs.entVisData[SCENE_VIEW_CAMERA][entnum] = 1;
+        }
         if (sceneEnt->gfxEntIndex)
         {
             gfxEnt = &frontEndDataOut->gfxEnts[scene.sceneDObj[sceneEntIndex].gfxEntIndex];
@@ -882,11 +1132,33 @@ void __cdecl R_DrawAllSceneEnt(const GfxViewInfo *viewInfo)
     for (viewIndex = 0; viewIndex < 3; ++viewIndex)
         sceneEntVisData[viewIndex] = scene.sceneBrushVisData[viewIndex];
 
-    for (sceneEntIndex = 0; !DB_IsT4WorldSession() && sceneEntIndex < scene.sceneBrushCount; ++sceneEntIndex)
+    for (sceneEntIndex = 0; !DB_IsT4WorldSession() && !DB_IsIW4WorldSession() && !JSG_T5IsGameplayWorld()
+        && sceneEntIndex < scene.sceneBrushCount; ++sceneEntIndex)
     {
         sceneBrush = &scene.sceneBrush[sceneEntIndex];
         entnum = sceneBrush->entnum;
         iassert( entnum != gfxCfg.entnumNone );
+        // Campaign brush models can span multiple BSP cells. If the portal
+        // walk left a linked brush unresolved, use its camera-frustum bounds
+        // before the visibility pass decides whether to submit its surfaces.
+        const bool cameraVisibleBefore = scene.dpvs.entVisData[SCENE_VIEW_CAMERA][entnum] != 0;
+        const bool entityCandidate = (entVisBits[entnum >> 5] & (0x80000000 >> (entnum & 0x1F))) != 0;
+        const bool testCampaignBModelFrustum = traceCampaignVisibilityFallbacks
+            || (testUnresolvedCampaignSceneEntities && !cameraVisibleBefore && entityCandidate);
+        const bool frustumOverlap = testCampaignBModelFrustum
+            && R_TestUnresolvedCampaignBModel(sceneBrush->bmodel, cameraView);
+        const bool promoteUnresolvedCampaignBModel = testUnresolvedCampaignSceneEntities
+            && !cameraVisibleBefore && entityCandidate && frustumOverlap;
+        if (traceCampaignVisibilityFallbacks)
+            R_TraceCampaignVisibilityFallback(scene.dpvs.localClientNum, entnum, "BModel",
+                sceneBrush->bmodel->writable.mins, sceneBrush->bmodel->writable.maxs,
+                sceneBrush->bmodel, &sceneBrush->placement,
+                cameraVisibleBefore, entityCandidate, frustumOverlap,
+                promoteUnresolvedCampaignBModel, viewInfo->viewParms.origin);
+        if (promoteUnresolvedCampaignBModel)
+        {
+            scene.dpvs.entVisData[SCENE_VIEW_CAMERA][entnum] = 1;
+        }
         visData = 0;
         if ((entVisBits[entnum >> 5] & (0x80000000 >> (entnum & 0x1F))) != 0)
         {
@@ -936,9 +1208,15 @@ int __cdecl R_DrawBModel(BModelDrawInfo *bmodelInfo, const GfxBrushModel *bmodel
     iassert( visibleSurfaceCount );
 
     const uint surfBytes = sizeof(BModelSurface) * visibleSurfaceCount + sizeof(GfxScaledPlacement);
-    startSurfPos = InterlockedExchangeAdd(&frontEndDataOut->surfPos, surfBytes);
-    if (surfBytes + startSurfPos <= sizeof(frontEndDataOut->surfsBuffer))
+    uint32_t reservedSurfPos = 0;
+    if (gfx::model_surface_stream::TryReserveAligned(
+            &frontEndDataOut->surfPos,
+            surfBytes,
+            sizeof(frontEndDataOut->surfsBuffer),
+            alignof(BModelSurface),
+            &reservedSurfPos))
     {
+        startSurfPos = reservedSurfPos;
         iassert( !(startSurfPos & 3) );
         newPlacement = (GfxScaledPlacement *)&frontEndDataOut->surfsBuffer[startSurfPos];
         newPlacement->base = *placement;
@@ -997,6 +1275,7 @@ void __cdecl R_DrawAllDynEnt(const GfxViewInfo *viewInfo)
     uint32_t viewIndex; // [esp+64h] [ebp-Ch]
     uint32_t visData; // [esp+68h] [ebp-8h]
     GfxBrushModel *bmodel; // [esp+6Ch] [ebp-4h]
+    const bool disableCameraCulling = Dvar_GetBool("r_splitScreenDisableCulling");
 
     PROF_SCOPED("DrawDynEnt");
 
@@ -1005,6 +1284,8 @@ void __cdecl R_DrawAllDynEnt(const GfxViewInfo *viewInfo)
     dynEntCount = rgp.world->dpvsDyn.dynEntClientCount[0];
     for (dynEntIndex = 0; dynEntIndex < dynEntCount; ++dynEntIndex)
     {
+        if (disableCameraCulling)
+            dynEntVisData[0][dynEntIndex] = 1;
         visData = dynEntVisData[2][dynEntIndex] | dynEntVisData[1][dynEntIndex] | dynEntVisData[0][dynEntIndex];
         if ((visData & 1) != 0 || R_IsDynEntVisibleToAnyShadowedPrimaryLight(viewInfo, dynEntIndex, DYNENT_DRAW_MODEL))
         {
@@ -1032,6 +1313,8 @@ void __cdecl R_DrawAllDynEnt(const GfxViewInfo *viewInfo)
     dynEntCount = rgp.world->dpvsDyn.dynEntClientCount[1];
     for (dynEntIndex = 0; dynEntIndex < dynEntCount; ++dynEntIndex)
     {
+        if (disableCameraCulling)
+            dynEntVisData[0][dynEntIndex] = 1;
         visData = dynEntVisData[2][dynEntIndex] | dynEntVisData[1][dynEntIndex] | dynEntVisData[0][dynEntIndex];
         if ((visData & 1) != 0)
         {
@@ -1061,6 +1344,26 @@ void __cdecl R_DrawAllDynEnt(const GfxViewInfo *viewInfo)
         scene.sceneDynBrushCount = 0;
 }
 
+// Serialized IW3 worlds reserve 128 words per cell shared by all clients.
+// Keep wider runtime rows separate from the asset block.
+static constexpr unsigned kLegacySceneCellWords = 128;
+static constexpr unsigned kMaxSceneCellWords = MAX_TOTAL_ENT_COUNT / 32;
+static uint32_t s_wideSceneCellBits[2 * 1024][kMaxSceneCellWords];
+
+uint32_t *R_SceneEntityCellBits(unsigned cellIndex, unsigned localClientNum)
+{
+    const unsigned clientWords = gfxCfg.entCount / 32;
+    const unsigned offset = clientWords * localClientNum;
+    iassert(localClientNum < gfxCfg.maxClientViews);
+    iassert(cellIndex < 2 * rgp.world->dpvsPlanes.cellCount);
+    if (clientWords * gfxCfg.maxClientViews <= kLegacySceneCellWords)
+        return &rgp.world->dpvsPlanes.sceneEntCellBits[cellIndex * kLegacySceneCellWords + offset];
+
+    iassert(cellIndex < ARRAY_COUNT(s_wideSceneCellBits));
+    iassert(offset + clientWords <= kMaxSceneCellWords);
+    return &s_wideSceneCellBits[cellIndex][offset];
+}
+
 void __cdecl R_UnfilterEntFromCells(uint32_t localClientNum, uint32_t entnum)
 {
     uint32_t cellIndex; // [esp+0h] [ebp-18h]
@@ -1084,24 +1387,14 @@ void __cdecl R_UnfilterEntFromCells(uint32_t localClientNum, uint32_t entnum)
             "%s\n\t(gfxCfg.entCount) = %i",
             "(!(gfxCfg.entCount & 31))",
             gfxCfg.entCount);
-    offset = localClientNum * (gfxCfg.entCount >> 5);
-    if (offset >= 0x80)
-        MyAssertHandler(
-            ".\\r_dpvs.cpp",
-            1781,
-            0,
-            "offset doesn't index MAX_TOTAL_ENT_COUNT >> 5\n\t%i not in [0, %i)",
-            offset,
-            128);
-    entCellBits = &rgp.world->dpvsPlanes.sceneEntCellBits[offset];
     wordIndex = entnum >> 5;
     invBit = ~(0x80000000 >> (entnum & 0x1F));
     dpvsGlob.entVisBits[localClientNum][entnum >> 5] &= invBit;
+    scene.dpvs.entInfo[localClientNum][entnum].bmodel = nullptr;
     cellCounta = 2 * cellCount;
     for (cellIndex = 0; cellIndex < cellCounta; ++cellIndex)
     {
-        entCellBits[wordIndex] &= invBit;
-        wordIndex += 128;
+        R_SceneEntityCellBits(cellIndex, localClientNum)[wordIndex] &= invBit;
     }
 }
 
@@ -1194,10 +1487,10 @@ void __cdecl R_FilterXModelIntoScene(
         if (renderFxFlags)
         {
             gfxEntIndex = InterlockedExchangeAdd(&frontEndDataOut->gfxEntCount, 1);
-            if (gfxEntIndex >= 0x80)
+            if (gfxEntIndex >= 512)
             {
-                frontEndDataOut->gfxEntCount = 128;
-                R_WarnOncePerFrame(R_WARN_KNOWN_SPECIAL_MODELS, 128);
+                frontEndDataOut->gfxEntCount = 512;
+                R_WarnOncePerFrame(R_WARN_KNOWN_SPECIAL_MODELS, 512);
                 return;
             }
             gfxEnt = &frontEndDataOut->gfxEnts[gfxEntIndex];
@@ -1209,7 +1502,7 @@ void __cdecl R_FilterXModelIntoScene(
             gfxEntIndex = 0;
         }
         sceneEntIndex = R_AllocSceneModel();
-        if (sceneEntIndex < 0x400)
+        if (sceneEntIndex < R_MAX_SCENE_MODELS)
         {
             sceneModel = &scene.sceneModel[sceneEntIndex];
             sceneModel->model = model;
@@ -1252,6 +1545,7 @@ void __cdecl R_FilterDObjIntoCells(uint32_t localClientNum, uint32_t entnum, flo
     entInfo.localClientNum = localClientNum;
     entInfo.entnum = entnum;
     entInfo.info.radius = radius;
+    entInfo.info.bmodel = nullptr;
     entInfo.cellOffset = 0;
     R_FilterEntIntoCells_r(&entInfo, (mnode_t *)rgp.world->dpvsPlanes.nodes, mins, maxs);
 }
@@ -1358,20 +1652,11 @@ void __cdecl R_AddEntToCell(FilterEntInfo *entInfo, uint32_t cellIndex)
             "%s\n\t(gfxCfg.entCount) = %i",
             "(!(gfxCfg.entCount & 7))",
             gfxCfg.entCount);
-    offset = localClientNum * (gfxCfg.entCount >> 5);
-    if (offset >= 0x80)
-        MyAssertHandler(
-            ".\\r_dpvs.cpp",
-            1849,
-            0,
-            "offset doesn't index MAX_TOTAL_ENT_COUNT >> 5\n\t%i not in [0, %i)",
-            offset,
-            128);
-    entCellBits = &rgp.world->dpvsPlanes.sceneEntCellBits[128 * entInfo->cellOffset + 128 * cellIndex + offset];
+    entCellBits = R_SceneEntityCellBits(entInfo->cellOffset + cellIndex, localClientNum);
     bit = 0x80000000 >> (entnum & 0x1F);
+    scene.dpvs.entInfo[localClientNum][entnum] = entInfo->info;
     entCellBits[entnum >> 5] |= bit;
     dpvsGlob.entVisBits[localClientNum][entnum >> 5] |= bit;
-    scene.dpvs.entInfo[localClientNum][entnum].bmodel = entInfo->info.bmodel;
 }
 
 void __cdecl R_FilterBModelIntoCells(uint32_t localClientNum, uint32_t entnum, GfxBrushModel *bmodel)
@@ -1391,6 +1676,7 @@ void __cdecl R_FilterBModelIntoCells(uint32_t localClientNum, uint32_t entnum, G
     entInfo.localClientNum = localClientNum;
     entInfo.entnum = entnum;
     entInfo.info.bmodel = bmodel;
+    entInfo.info.radius = 0.0f;
     entInfo.cellOffset = rgp.world->dpvsPlanes.cellCount;
     R_FilterEntIntoCells_r(&entInfo, (mnode_t *)rgp.world->dpvsPlanes.nodes, bmodel->writable.mins, bmodel->writable.maxs);
 }
@@ -1515,6 +1801,7 @@ void __cdecl R_FilterEntitiesIntoCells(int cameraCellIndex)
     uint32_t entnum; // [esp+78h] [ebp-Ch]
     uint32_t viewIndex; // [esp+7Ch] [ebp-8h]
     const GfxBrushModel *bmodel; // [esp+80h] [ebp-4h]
+    const bool disableCameraCulling = Dvar_GetBool("r_splitScreenDisableCulling");
 
     iassert( Sys_IsMainThread() );
     if (cameraCellIndex < 0)
@@ -1528,10 +1815,16 @@ void __cdecl R_FilterEntitiesIntoCells(int cameraCellIndex)
     for (sceneEntIndex = 0; sceneEntIndex < scene.sceneDObjCount; ++sceneEntIndex)
     {
         sceneEnt = &scene.sceneDObj[sceneEntIndex];
-        if (sceneEnt->cull.state != 4)
+        entnum = sceneEnt->entnum;
+        // Leave camera visibility unresolved for the all-cell walk. Value 2
+        // rejects the entity and can prevent the cell worker from bounding it.
+        // Campaign DObj bounds may be updated by pose workers here. Avoid
+        // rejecting against a partially written bound; the cell workers and
+        // camera-frustum fallback perform the actual bounds-aware culling.
+        if (!DB_IsIW3CampaignSession() && sceneEnt->cull.state != 4
+            && (!(DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld()) || sceneEnt->cull.state >= 2))
         {
-            entnum = sceneEnt->entnum;
-            for (viewIndex = 0; viewIndex < 3; ++viewIndex)
+            for (viewIndex = disableCameraCulling ? 1 : 0; viewIndex < 3; ++viewIndex)
             {
                 dpvsView = &view[viewIndex];
                 v13 = 0;
@@ -1564,7 +1857,7 @@ void __cdecl R_FilterEntitiesIntoCells(int cameraCellIndex)
     {
         sceneModel = &scene.sceneModel[sceneEntIndex];
         entnum = sceneModel->entnum;
-        for (viewIndex = 0; viewIndex < 3; ++viewIndex)
+        for (viewIndex = disableCameraCulling ? 1 : 0; viewIndex < 3; ++viewIndex)
         {
             dpvsView = &view[viewIndex];
             frustumPlaneCount = dpvsView->frustumPlaneCount;
@@ -1601,7 +1894,7 @@ void __cdecl R_FilterEntitiesIntoCells(int cameraCellIndex)
         sceneBrush = &scene.sceneBrush[sceneEntIndex];
         entnum = sceneBrush->entnum;
         bmodel = sceneBrush->bmodel;
-        for (viewIndex = 0; viewIndex < 3; ++viewIndex)
+        for (viewIndex = disableCameraCulling ? 1 : 0; viewIndex < 3; ++viewIndex)
         {
             dpvsView = &view[viewIndex];
             v5 = 0;
@@ -1726,6 +2019,11 @@ void __cdecl R_CullDynBrushInCell(uint32_t cellIndex, const DpvsPlane *planes, i
     }
 }
 
+// The portal links belong to the loaded world, independently of DPVS scratch.
+static constexpr unsigned kShadowCellMaskWords = 32;
+static uint32_t s_shadowCasterRows[kShadowCellMaskWords * 32][kShadowCellMaskWords];
+static const GfxWorld *s_shadowCasterWorld;
+
 void __cdecl R_GenerateShadowMapCasterCells()
 {
     GfxLight *sunLight; // edx
@@ -1735,7 +2033,11 @@ void __cdecl R_GenerateShadowMapCasterCells()
 
     iassert( rgp.world->sunLight );
     cellCasterBitsCount = (rgp.world->dpvsPlanes.cellCount + 31) >> 5;
-    memset((uint8_t *)rgp.world->cellCasterBits, 0, 4 * cellCasterBitsCount * rgp.world->dpvsPlanes.cellCount);
+    s_shadowCasterWorld = nullptr;
+    if (cellCasterBitsCount > kShadowCellMaskWords)
+        return;
+    memset(s_shadowCasterRows, 0, sizeof(s_shadowCasterRows));
+    uint32_t *const savedCellBits = dpvsGlob.cellBits;
     if (rgp.world->sunPrimaryLightIndex)
     {
         iassert( Vec3LengthSq( rgp.world->sunLight->dir ) );
@@ -1750,10 +2052,12 @@ void __cdecl R_GenerateShadowMapCasterCells()
         for (cellIndex = 0; cellIndex < rgp.world->dpvsPlanes.cellCount; ++cellIndex)
         {
             cell = &rgp.world->cells[cellIndex];
-            dpvsGlob.cellBits = &rgp.world->cellCasterBits[cellCasterBitsCount * cellIndex];
+            dpvsGlob.cellBits = s_shadowCasterRows[cellIndex];
             R_VisitPortalsNoFrustum(cell);
         }
     }
+    dpvsGlob.cellBits = savedCellBits;
+    s_shadowCasterWorld = rgp.world;
 }
 
 void __cdecl R_VisitPortalsNoFrustum(const GfxCell *cell)
@@ -2343,99 +2647,176 @@ void __cdecl R_SetAncestorListStatus(GfxPortal *portal, bool isAncestor)
         portal = portal->writable.queuedParent;
     }
 }
+bool R_IW3ShadowTraceActive()
+{
+    static unsigned lastFrame = ~0u;
+    static bool active;
+    if (lastFrame != rg.frontEndFrameCount)
+    {
+        lastFrame = rg.frontEndFrameCount;
+        const int frames = Dvar_GetInt("iw3_shadowTraceFrames");
+        active = frames > 0;
+        if (active)
+            Dvar_SetIntByName("iw3_shadowTraceFrames", frames - 1);
+    }
+    return active;
+}
+
 void __cdecl R_AddWorldSurfacesFrustumOnly()
 {
-    int v0; // [esp+8h] [ebp-B4h]
-    DpvsPlane *v1; // [esp+Ch] [ebp-B0h]
-    int v2; // [esp+10h] [ebp-ACh]
-    int v3; // [esp+14h] [ebp-A8h]
-    DpvsPlane *v4; // [esp+18h] [ebp-A4h]
-    int v5; // [esp+1Ch] [ebp-A0h]
-    GfxCell *cell; // [esp+20h] [ebp-9Ch]
-    GfxCell *cella; // [esp+20h] [ebp-9Ch]
-    uint32_t cellIndex; // [esp+24h] [ebp-98h]
-    uint32_t cellIndexa; // [esp+24h] [ebp-98h]
-    uint32_t casterIndex; // [esp+28h] [ebp-94h]
-    uint32_t cellDrawBits[32]; // [esp+2Ch] [ebp-90h] BYREF
-    uint32_t cellCount; // [esp+ACh] [ebp-10h]
-    uint32_t visibleCellIndex; // [esp+B0h] [ebp-Ch]
-    uint32_t *cellCasterBits; // [esp+B4h] [ebp-8h]
-    uint32_t cellBitsCount; // [esp+B8h] [ebp-4h]
+    const uint32_t cellCount = rgp.world->dpvsPlanes.cellCount;
+    const uint32_t cellBitsCount = (cellCount + 31) >> 5;
+    uint32_t cellDrawBits[32]{};
+    uint32_t cameraVisibleCellCount = 0;
+    uint32_t casterCandidateCount = 0;
+    uint32_t frustumVisibleCellCount = 0;
+    const bool forceFrustumCellWalk = Dvar_GetBool("iw3_shadowForceFrustumCellWalk");
+    const bool useStrictCull = sm_strictCull->current.enabled && !forceFrustumCellWalk;
+    uint32_t walkedCellCount = 0;
+    const char *cellWalkMode = useStrictCull ? "strict" : "frustum-walk";
 
-    cellCount = rgp.world->dpvsPlanes.cellCount;
-    iassert( cellCount );
-    if (sm_strictCull->current.enabled)
+    iassert(cellCount);
+    iassert(cellBitsCount <= ARRAY_COUNT(cellDrawBits));
+
+    const auto cellIntersectsShadowFrustum = [](const GfxCell *cell) -> bool
     {
-        cellBitsCount = (cellCount + 31) >> 5;
-        memset((uint8_t *)cellDrawBits, 0, 4 * cellBitsCount);
-        for (visibleCellIndex = 0; visibleCellIndex < cellCount; ++visibleCellIndex)
+        const DpvsPlane *plane = g_dpvsView->frustumPlanes;
+        for (uint32_t planeIndex = 0; planeIndex < g_dpvsView->frustumPlaneCount; ++planeIndex, ++plane)
         {
-            if ((dpvsGlob.cellVisibleBits[visibleCellIndex >> 5] & (1 << (visibleCellIndex & 0x1F))) != 0)
+            if (*(float *)((char *)cell->mins + plane->side[0]) * plane->coeffs[0]
+                + plane->coeffs[3]
+                + *(float *)((char *)cell->mins + plane->side[1]) * plane->coeffs[1]
+                + *(float *)((char *)cell->mins + plane->side[2]) * plane->coeffs[2] <= 0.0f)
             {
-                cellCasterBits = &rgp.world->cellCasterBits[cellBitsCount * visibleCellIndex];
-                for (casterIndex = 0; casterIndex < cellBitsCount; ++casterIndex)
-                    cellDrawBits[casterIndex] |= cellCasterBits[casterIndex];
+                return false;
             }
         }
-        for (cellIndex = 0; cellIndex < cellCount; ++cellIndex)
+        return true;
+    };
+
+    if (useStrictCull)
+    {
+        for (uint32_t visibleCellIndex = 0; visibleCellIndex < cellCount; ++visibleCellIndex)
         {
-            if ((cellDrawBits[cellIndex >> 5] & (1 << (cellIndex & 0x1F))) != 0)
-            {
-                cell = &rgp.world->cells[cellIndex];
-                v5 = 0;
-                v4 = g_dpvsView->frustumPlanes;
-                while (v5 < g_dpvsView->frustumPlaneCount)
-                {
-                    if (*(float *)((char *)cell->mins + v4->side[0]) * v4->coeffs[0]
-                        + v4->coeffs[3]
-                        + *(float *)((char *)cell->mins + v4->side[1]) * v4->coeffs[1]
-                        + *(float *)((char *)cell->mins + v4->side[2]) * v4->coeffs[2] <= 0.0)
-                    {
-                        v3 = 1;
-                        goto LABEL_22;
-                    }
-                    ++v5;
-                    ++v4;
-                }
-                v3 = 0;
-            LABEL_22:
-                if (!v3)
-                    R_AddCellSurfacesAndCullGroupsInFrustumDelayed(
-                        cell,
-                        g_dpvsView->frustumPlanes,
-                        g_dpvsView->frustumPlaneCount, g_dpvsView->frustumPlaneCount);
-            }
+            if ((dpvsGlob.cellVisibleBits[visibleCellIndex >> 5] & (1 << (visibleCellIndex & 0x1F))) == 0)
+                continue;
+
+            ++cameraVisibleCellCount;
+            if (s_shadowCasterWorld != rgp.world || cellBitsCount > kShadowCellMaskWords)
+                continue;
+            const uint32_t *cellCasterBits = s_shadowCasterRows[visibleCellIndex];
+            for (uint32_t casterIndex = 0; casterIndex < cellBitsCount; ++casterIndex)
+                cellDrawBits[casterIndex] |= cellCasterBits[casterIndex];
         }
+
+        for (uint32_t cellIndex = 0; cellIndex < cellCount; ++cellIndex)
+        {
+            if ((cellDrawBits[cellIndex >> 5] & (1 << (cellIndex & 0x1F))) == 0)
+                continue;
+            ++casterCandidateCount;
+        }
+
     }
-    else
+
+    if (useStrictCull && casterCandidateCount > 0)
     {
-        for (cellIndexa = 0; cellIndexa < cellCount; ++cellIndexa)
+        for (uint32_t cellIndex = 0; cellIndex < cellCount; ++cellIndex)
         {
-            cella = &rgp.world->cells[cellIndexa];
-            v2 = 0;
-            v1 = g_dpvsView->frustumPlanes;
-            while (v2 < g_dpvsView->frustumPlaneCount)
+            if ((cellDrawBits[cellIndex >> 5] & (1 << (cellIndex & 0x1F))) == 0)
+                continue;
+
+            const GfxCell *cell = &rgp.world->cells[cellIndex];
+            ++walkedCellCount;
+            if (cellIntersectsShadowFrustum(cell))
             {
-                if (*(float *)((char *)cella->mins + v1->side[0]) * v1->coeffs[0]
-                    + v1->coeffs[3]
-                    + *(float *)((char *)cella->mins + v1->side[1]) * v1->coeffs[1]
-                    + *(float *)((char *)cella->mins + v1->side[2]) * v1->coeffs[2] <= 0.0)
-                {
-                    v0 = 1;
-                    goto LABEL_34;
-                }
-                ++v2;
-                ++v1;
-            }
-            v0 = 0;
-        LABEL_34:
-            if (!v0)
+                ++frustumVisibleCellCount;
                 R_AddCellSurfacesAndCullGroupsInFrustumDelayed(
-                    cella,
+                    cell,
                     g_dpvsView->frustumPlanes,
                     g_dpvsView->frustumPlaneCount,
                     g_dpvsView->frustumPlaneCount);
+            }
         }
+    }
+
+    if (!useStrictCull || frustumVisibleCellCount == 0)
+    {
+        if (useStrictCull)
+        {
+            // The visible-cell caster set can be empty or irrelevant to the
+            // current light-space frustum. If it yields no surviving cells,
+            // retest all cells against this cascade's exact frustum before
+            // accepting an empty world shadow pass.
+            cellWalkMode = casterCandidateCount == 0
+                ? "empty-fallback"
+                : "no-frustum-cell-fallback";
+            walkedCellCount = 0;
+        }
+
+        for (uint32_t cellIndex = 0; cellIndex < cellCount; ++cellIndex)
+        {
+            ++walkedCellCount;
+            const GfxCell *cell = &rgp.world->cells[cellIndex];
+            if (cellIntersectsShadowFrustum(cell))
+            {
+                ++frustumVisibleCellCount;
+                R_AddCellSurfacesAndCullGroupsInFrustumDelayed(
+                    cell,
+                    g_dpvsView->frustumPlanes,
+                    g_dpvsView->frustumPlaneCount,
+                    g_dpvsView->frustumPlaneCount);
+            }
+        }
+    }
+
+    if (R_IW3ShadowTraceActive())
+    {
+        unsigned omittedFrustumCells = 0;
+        unsigned rowsWithSelfLink = 0;
+        unsigned assetRowsWithSelfLink = 0;
+        for (uint32_t cell = 0; cell < cellCount && cellBitsCount <= kShadowCellMaskWords; ++cell)
+        {
+            const uint32_t mask = 1u << (cell & 31);
+            if (s_shadowCasterWorld == rgp.world && (s_shadowCasterRows[cell][cell >> 5] & mask))
+                ++rowsWithSelfLink;
+            if (rgp.world->cellCasterBits && (rgp.world->cellCasterBits[cell * cellBitsCount + (cell >> 5)] & mask))
+                ++assetRowsWithSelfLink;
+        }
+        Com_Printf(CON_CHANNEL_GFX,
+            "Sun shadow links: frame=%u view=%u cameraCells=%u selfLinks=%u assetSelfLinks=%u sun=%u\n",
+            rg.frontEndFrameCount, scene.dpvs.localClientNum, cameraVisibleCellCount,
+            rowsWithSelfLink, assetRowsWithSelfLink, rgp.world->sunPrimaryLightIndex);
+        if (useStrictCull && walkedCellCount != cellCount)
+        {
+            for (uint32_t cellIndex = 0; cellIndex < cellCount; ++cellIndex)
+                if (!(cellDrawBits[cellIndex >> 5] & (1u << (cellIndex & 31)))
+                    && cellIntersectsShadowFrustum(&rgp.world->cells[cellIndex]))
+                    ++omittedFrustumCells;
+        }
+        Com_Printf(CON_CHANNEL_GFX,
+            "Sun shadow trace: frame=%u client=%u cascade=%u mode=%s candidates=%u accepted=%u omittedFrustum=%u\n",
+            rg.frontEndFrameCount, scene.dpvs.localClientNum, g_viewIndex > 0 ? g_viewIndex - 1 : 0,
+            cellWalkMode, casterCandidateCount, frustumVisibleCellCount, omittedFrustumCells);
+    }
+
+    static int nextShadowCellTraceTime[GFX_MAX_CLIENT_VIEWS] = {};
+    const uint32_t localClientNum = scene.dpvs.localClientNum;
+    const int now = Sys_Milliseconds();
+    if (Dvar_GetBool("iw3_shadowDiagnostics")
+        && localClientNum < ARRAY_COUNT(nextShadowCellTraceTime)
+        && now >= nextShadowCellTraceTime[localClientNum])
+    {
+        nextShadowCellTraceTime[localClientNum] = now + 1000;
+        Com_Printf(CON_CHANNEL_GFX,
+            "Sun shadow cells: client=%u cascade=%u mode=%s total=%u cameraVisible=%u casterCandidates=%u walked=%u frustumVisible=%u.\n",
+            localClientNum,
+            g_viewIndex > 0 ? g_viewIndex - 1 : 0,
+            cellWalkMode,
+            cellCount,
+            cameraVisibleCellCount,
+            casterCandidateCount,
+            walkedCellCount,
+            frustumVisibleCellCount);
     }
 }
 
@@ -2453,16 +2834,16 @@ void __cdecl R_AddCellSurfacesAndCullGroupsInFrustumDelayed(
     dpvsStaticCell.planeCount = planeCount;
     dpvsStaticCell.frustumPlaneCount = frustumPlaneCount;
     dpvsStaticCell.viewIndex = g_viewIndex; // *(_WORD *)(*((uint32_t *)NtCurrentTeb()->ThreadLocalStoragePointer + _tls_index) + 12);
-    R_AddWorkerCmd(WRKCMD_DPVS_CELL_STATIC, (uint8_t *)&dpvsStaticCell);
+    R_AddWorkerCmd<WRKCMD_DPVS_CELL_STATIC>(dpvsStaticCell);
 
     dpvsDynamicCell.cellIndex = cell - rgp.world->cells;
     dpvsDynamicCell.planes = planes;
     dpvsDynamicCell.planeCount = planeCount;
     dpvsDynamicCell.frustumPlaneCount = frustumPlaneCount;
     dpvsDynamicCell.viewIndex = g_viewIndex; //*(_WORD *)(*((uint32_t *)NtCurrentTeb()->ThreadLocalStoragePointer + _tls_index) + 12);
-    R_AddWorkerCmd(WRKCMD_DPVS_CELL_DYN_MODEL, (uint8_t *)&dpvsDynamicCell);
-    R_AddWorkerCmd(WRKCMD_DPVS_CELL_SCENE_ENT, (uint8_t *)&dpvsDynamicCell);
-    R_AddWorkerCmd(WRKCMD_DPVS_CELL_DYN_BRUSH, (uint8_t *)&dpvsDynamicCell);
+    R_AddWorkerCmd<WRKCMD_DPVS_CELL_DYN_MODEL>(dpvsDynamicCell);
+    R_AddWorkerCmd<WRKCMD_DPVS_CELL_SCENE_ENT>(dpvsDynamicCell);
+    R_AddWorkerCmd<WRKCMD_DPVS_CELL_DYN_BRUSH>(dpvsDynamicCell);
 }
 
 void __cdecl R_ShowCull()
@@ -2535,12 +2916,12 @@ void __cdecl R_InitSceneData(int localClientNum)
     uint32_t cellCount; // [esp+Ch] [ebp-4h]
 
     iassert( Sys_IsMainThread() );
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
     {
-        // Castle has no IW3 BSP DPVS world. Reset client-owned visibility
-        // buffers while leaving the absent IW3 world-cell bitmap untouched.
+        // External-provider maps have no IW3 BSP DPVS world. Reset client-owned
+        // visibility buffers while leaving the absent world-cell bitmap alone.
         memset((uint8_t *)dpvsGlob.entVisBits[localClientNum], 0, 4 * (gfxCfg.entCount >> 5));
-        memset((uint8_t *)scene.dpvs.entInfo[localClientNum], 0, 4 * gfxCfg.entCount);
+        memset((uint8_t *)scene.dpvs.entInfo[localClientNum], 0, sizeof(GfxEntCellRefInfo) * gfxCfg.entCount);
         return;
     }
     iassert( rgp.world );
@@ -2554,19 +2935,10 @@ void __cdecl R_InitSceneData(int localClientNum)
             "%s\n\t(gfxCfg.entCount) = %i",
             "(!(gfxCfg.entCount & 31))",
             gfxCfg.entCount);
-    offset = localClientNum * (gfxCfg.entCount >> 5);
-    if (offset >= 0x80)
-        MyAssertHandler(
-            ".\\r_dpvs.cpp",
-            3156,
-            0,
-            "offset doesn't index MAX_TOTAL_ENT_COUNT >> 5\n\t%i not in [0, %i)",
-            offset,
-            128);
     for (cellIndex = 0; cellIndex < 2 * cellCount; ++cellIndex)
-        Com_Memset(&rgp.world->dpvsPlanes.sceneEntCellBits[128 * cellIndex + offset], 0, 4 * (gfxCfg.entCount >> 5));
+        Com_Memset(R_SceneEntityCellBits(cellIndex, localClientNum), 0, gfxCfg.entCount / 8);
     memset((uint8_t *)dpvsGlob.entVisBits[localClientNum], 0, 4 * (gfxCfg.entCount >> 5));
-    memset((uint8_t *)scene.dpvs.entInfo[localClientNum], 0, 4 * gfxCfg.entCount);
+    memset((uint8_t *)scene.dpvs.entInfo[localClientNum], 0, sizeof(GfxEntCellRefInfo) * gfxCfg.entCount);
 }
 
 void __cdecl DynEntCl_InitFilter()
@@ -2601,7 +2973,7 @@ void __cdecl R_InitSceneBuffers()
             4 * (gfxCfg.entCount >> 5),
             "R_InitSceneBuffers");
         scene.dpvs.entInfo[localClientNum] = (GfxEntCellRefInfo *)R_AllocGlobalVariable(
-            4 * gfxCfg.entCount,
+            sizeof(GfxEntCellRefInfo) * gfxCfg.entCount,
             "R_InitSceneBuffers");
     }
 }
@@ -2634,7 +3006,7 @@ void __cdecl R_ClearDpvsScene()
     Com_Memset(scene.entOverflowedDrawBuf, 0, gfxCfg.entCount >> 3);
     for (i = 0; i < 7; ++i)
         Com_Memset((uint32_t *)scene.dpvs.entVisData[i], 0, gfxCfg.entCount);
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
     {
         Com_Memset(dpvsGlob.entVisBits[scene.dpvs.localClientNum], 0, gfxCfg.entCount >> 3);
         scene.sceneDynModelCount = 0;
@@ -2711,10 +3083,10 @@ void __cdecl R_SetupWorldSurfacesDpvs(const GfxViewParms *viewParms)
     DpvsView *dpvsView; // [esp+0h] [ebp-4h]
 
     iassert( Sys_IsMainThread() );
-    iassert( rgp.world || DB_IsT4WorldSession() );
+    iassert( rgp.world || DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld() );
     iassert( viewParms );
     dpvsView = dpvsGlob.views[scene.dpvs.localClientNum];
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
     {
         // No IW3 shadow views or world-derived fog distance exist here.
         memset(&dpvsView[1], 0, 2 * sizeof(*dpvsView));
@@ -2887,11 +3259,25 @@ void __cdecl R_AddWorldSurfacesPortalWalk(int cameraCellIndex)
     GfxCell *cell; // [esp+0h] [ebp-Ch]
     int cellIndex; // [esp+4h] [ebp-8h]
     DpvsView *dpvsView; // [esp+8h] [ebp-4h]
+    const bool disableCameraCulling = Dvar_GetBool("r_splitScreenDisableCulling");
 
     iassert( Sys_IsMainThread() );
     iassert( rgp.world->dpvsPlanes.cellCount );
     memset((uint8_t *)dpvsGlob.cellVisibleBits, 0, 4 * ((rgp.world->dpvsPlanes.cellCount + 31) >> 5));
     dpvsGlob.cellBits = dpvsGlob.cellVisibleBits;
+    if (disableCameraCulling)
+    {
+        // Keep normal cell surface and entity initialization, but do not let
+        // this camera's frustum or portal walk reject a cell before depth test.
+        dpvsView = dpvsGlob.views[scene.dpvs.localClientNum];
+        for (cellIndex = 0; cellIndex < rgp.world->dpvsPlanes.cellCount; ++cellIndex)
+        {
+            R_AddCellSurfacesAndCullGroupsInFrustumDelayed(
+                &rgp.world->cells[cellIndex], dpvsView->frustumPlanes, 0, 0);
+            R_SetCellVisible(&rgp.world->cells[cellIndex]);
+        }
+        return;
+    }
     if (!r_skipPvs->current.enabled)
     {
         dpvsView = dpvsGlob.views[scene.dpvs.localClientNum];
@@ -3548,7 +3934,7 @@ void __cdecl R_SetupShadowSurfacesDpvs(
     DpvsView *dpvsView; // [esp+0h] [ebp-8h]
 
     iassert(Sys_IsMainThread());
-    iassert(rgp.world || DB_IsT4WorldSession());
+    iassert(rgp.world || DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld());
     iassert(viewParms);
 
     dpvsView = &dpvsGlob.views[scene.dpvs.localClientNum][SCENE_VIEW_SUNSHADOW_0 + partitionIndex];

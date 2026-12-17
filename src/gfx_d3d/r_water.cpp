@@ -45,7 +45,6 @@ void __cdecl R_UploadWaterTextureInternal(water_t **data)
         GenerateMipMaps(D3DFMT_L8, waterGlob.pixels, water);
     }
 
-    InterlockedExchangeAdd(&g_waterLock, -1);
 }
 
 void __cdecl WaterFrequenciesAtTime(complex_s *H, const water_t *water, float t)
@@ -120,8 +119,8 @@ void __cdecl WaterAmplitudesFromFrequencies(complex_s *H, const water_t *water)
     for (waterIndexa = 0; waterIndexa < water->M; ++waterIndexa)
     {
         fftIndexa = water->N * waterIndexa;
-        iassert( fftIndex >= 0 );
-        iassert( fftIndex < HCOUNT );
+        iassert( fftIndexa >= 0 );
+        iassert( fftIndexa < HCOUNT );
         FFT(&H[fftIndexa], log2_m, waterGlobStatic.fftBitswap, waterGlobStatic.fftTrigTable);
     }
     TransposeArray(H, water->M);
@@ -246,7 +245,7 @@ void __cdecl GenerateMipMaps(_D3DFORMAT format, uint8_t *pixels, water_t *water)
 
     {
         PROF_SCOPED("UploadImage");
-        Image_UploadData(water->image, D3DFMT_L8, D3DCUBEMAP_FACE_POSITIVE_X, 0, waterGlob.pixels);
+        Image_UploadData(water->image, format, D3DCUBEMAP_FACE_POSITIVE_X, 0, pixels);
     }
 
     srcWidth = water->M;
@@ -329,7 +328,10 @@ void __cdecl Load_PicmipWater(water_t **waterRef)
                 imag = H0[srcIndex].imag;
                 v4 = (*waterRef)->H0;
                 v4[dstIndex].real = real;
-                v4[dstIndex++].imag = imag;
+                v4[dstIndex].imag = imag;
+                // The phase frequency and amplitude describe the same bin.
+                (*waterRef)->wTerm[dstIndex] = (*waterRef)->wTerm[srcIndex];
+                ++dstIndex;
                 srcIndex += downsample;
             }
             srcIndex += v6 * downsample * (downsample - 1);

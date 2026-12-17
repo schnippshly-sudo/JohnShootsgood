@@ -103,8 +103,8 @@ const score_t *__cdecl UI_GetScoreAtRank(int32_t localClientNum, int32_t rank)
     if (rank < 1 || rank > cgameGlob->numScores)
         return 0;
 
-    if (cgameGlob->bgs.clientinfo[cgameGlob->teamScores[10 * rank + 2]].infoValid)
-        return (const score_t *)&cgameGlob->teamScores[10 * rank + 2];
+    if (cgameGlob->bgs.clientinfo[cgameGlob->scores[rank - 1].client].infoValid)
+        return &cgameGlob->scores[rank - 1];
 
     return 0;
 }
@@ -562,7 +562,7 @@ double __cdecl CG_DrawScoreboard_ListBanner(
 
     if (!CG_CheckDrawScoreboardLine(localClientNum, piDrawLine, y, h))
         return y;
-    if (localClientNum < 0 || localClientNum >= 2)
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
             1071,

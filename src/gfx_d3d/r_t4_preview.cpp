@@ -9,6 +9,8 @@
 #include <d3dx9shader.h>
 #include <database/db_t4.h>
 #include <database/db_t4_oat_adapter.h>
+#include <database/db_iw4_render_view.h>
+#include <database/db_validation.h>
 #include "r_init.h"
 #include "r_image.h"
 #include "r_scene.h"
@@ -19,12 +21,15 @@
 #include "r_drawsurf.h"
 #include "r_state.h"
 #include "r_material.h"
+#include "r_water.h"
 #include <qcommon/com_pack.h>
 #include <qcommon/qcommon.h>
 #include <qcommon/unzip.h>
 #include <EffectsCore/fx_system.h>
 #include <sound/snd_public.h>
+#include <sound/snd_local.h>
 #include <universal/com_sndalias.h>
+#include <Image/IwiLoader.h>
 
 #include <algorithm>
 #include <array>
@@ -40,8 +45,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <numeric>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -55,6 +62,7 @@ namespace
         float texCoord[2];
         float lightmapCoord[2];
         float normalCoord[3];
+        float iw4Tangent[4];
     };
 
     enum class T4BakedLightingMode : uint8_t
@@ -103,6 +111,9 @@ namespace
         uint8_t cameraRegion = T4::CAMERA_REGION_LIT;
         uint8_t sortKey = 0;
         uint32_t floatZMaterialIndex = UINT32_MAX;
+        uint8_t iw4PrimaryLightIndex = 0;
+        bool usesVertexLighting = false;
+        uint32_t iw4WorldMaterialIndex = UINT32_MAX;
     };
 
     enum class TextureSourceResult
@@ -110,6 +121,14 @@ namespace
         Ready,
         MissingData,
         Unsupported,
+    };
+
+    struct PreviewWater
+    {
+        water_t simulation{};
+        GfxImage image{};
+        std::vector<complex_s> amplitudes;
+        std::vector<float> frequencies;
     };
 
     struct PreviewTexture
@@ -129,6 +148,8 @@ namespace
         std::vector<uint8_t> sourceData;
         IDirect3DTexture9 *gpuTexture;
         IDirect3DCubeTexture9 *gpuCube = nullptr;
+        bool iw4EmbeddedCube = false;
+        std::shared_ptr<PreviewWater> water;
     };
 
     struct PreviewLightmap
@@ -199,6 +220,10 @@ namespace
         uint8_t cameraRegion = T4::CAMERA_REGION_LIT;
         uint8_t sortKey = 0;
         uint32_t floatZMaterialIndex = UINT32_MAX;
+        uint8_t iw4PrimaryLightIndex = 0;
+        bool usesVertexLighting = false;
+        uint32_t iw4WorldMaterialIndex = UINT32_MAX;
+        bool skyPortal = false;
     };
 
     struct PreviewModelBatch
@@ -279,6 +304,161 @@ namespace
         bool hasAxis = false;
     };
 
+    constexpr int T4WaterTileSide = 16;
+    constexpr int T4WaterMeshSide = T4WaterTileSide + 1;
+    constexpr int T4WaterSimulationSide = 256;
+    constexpr int T4WaterSimulationMask = T4WaterSimulationSide - 1;
+    constexpr float T4WaterSimulationStepSeconds = 1.0f / 60.0f;
+    constexpr float T4WaterSampleSpacing = 25.0f;
+    struct T4WaterPackedVertex
+    {
+        uint8_t position[4];
+        uint8_t normal[4];
+        uint8_t color[4];
+        uint8_t texCoord[4];
+    };
+    static_assert(sizeof(T4WaterPackedVertex) == 16);
+
+    struct T4WaterSample
+    {
+        float height = -32768.0f;
+        int8_t floorOffset = 0;
+        uint8_t shoreDistance = 0;
+        uint8_t color[4] = { 255, 255, 255, 255 };
+    };
+
+    struct PreviewWaterShaderArgument
+    {
+        uint32_t type = 0;
+        uint32_t dest = 0;
+        uint32_t code = 0;
+        uint32_t firstRow = 0;
+        uint32_t rowCount = 0;
+        uint32_t textureIndex = UINT32_MAX;
+        uint8_t samplerState = 0;
+        float literal[4]{};
+        std::string semantic;
+    };
+
+    struct T4WaterTileDraw
+    {
+        int tileX = 0;
+        int tileY = 0;
+        uint32_t baseVertex = 0;
+        bool farLod = false;
+    };
+    constexpr size_t T4WaterVerticesPerTile = T4WaterMeshSide * T4WaterMeshSide;
+
+    struct T4WaterSimulationCell
+    {
+        T4WaterSample authored{};
+        float state[2][4]{};
+        bool wet = false;
+    };
+
+    struct T4WaterSimulation
+    {
+        std::array<T4WaterSimulationCell,
+            T4WaterSimulationSide * T4WaterSimulationSide> cells{};
+        const T4::ComWaterCell *worldCells = nullptr;
+        int originX = 0;
+        int originY = 0;
+        int ringX = 0;
+        int ringY = 0;
+        uint32_t randomSeed = 0x6D2B79F5u;
+        unsigned currentSnapshot = 0;
+        float accumulator = 0.0f;
+        float seedCountdown = 1.0f;
+        float interpolation = 0.0f;
+        float smoothedWaterHeight = -32768.0f;
+        float waterDistanceScale = 1.0f;
+        float waterParameters[4] = { 0.0f, 0.0f, 0.0f, 100000.0f };
+        float previousCameraOrigin[3]{};
+        bool havePreviousCameraOrigin = false;
+        bool hasCameraWaterHeight = false;
+        std::chrono::steady_clock::time_point lastFrameTick{};
+        bool initialized = false;
+    };
+
+    constexpr auto T4WaterNearIndices = [] {
+        std::array<uint16_t, T4WaterTileSide * T4WaterTileSide * 6> indices{};
+        size_t cursor = 0;
+        for (int y = 0; y < T4WaterTileSide; ++y)
+        {
+            for (int x = 0; x < T4WaterTileSide; ++x)
+            {
+                const auto top = static_cast<uint16_t>(y * T4WaterMeshSide + x);
+                const auto bottom = static_cast<uint16_t>(top + T4WaterMeshSide);
+                indices[cursor++] = top;
+                indices[cursor++] = bottom;
+                indices[cursor++] = top + 1;
+                indices[cursor++] = top + 1;
+                indices[cursor++] = bottom;
+                indices[cursor++] = bottom + 1;
+            }
+        }
+        return indices;
+    }();
+    static_assert(T4WaterNearIndices.size() / 3 == 512);
+    static_assert(T4WaterNearIndices.back() == T4WaterMeshSide * T4WaterMeshSide - 1);
+
+    // PC MP 006C3EA0 builds the far-water 2x2-cell topology from these
+    // boundary patterns. Each row is an ordered triangle-index stream into a
+    // 3x3 vertex block; the block's four tile-edge predicates select its row.
+    constexpr std::array<std::array<uint8_t, 24>, 16> T4WaterFarPatterns = {{
+        {{0,3,1, 1,3,4, 1,4,2, 2,4,5, 3,6,4, 4,6,7, 4,7,5, 5,7,8}},
+        {{0,3,1, 1,3,4, 1,4,2, 2,4,5, 3,6,4, 4,5,8, 4,8,5}},
+        {{0,3,4, 0,4,2, 2,4,5, 3,6,4, 4,6,7, 4,7,5, 5,7,8}},
+        {{0,3,2, 2,3,5, 3,6,5, 5,6,8}},
+        {{0,3,1, 1,3,4, 1,4,2, 2,4,8, 3,6,4, 4,6,7, 4,7,8}},
+        {{0,3,1, 1,3,8, 1,8,2, 3,6,8}},
+        {{0,3,2, 3,7,2, 3,6,7, 2,7,8}},
+        {{0,3,2, 2,3,8, 3,6,8}},
+        {{0,6,4, 0,4,1, 1,4,2, 2,4,5, 4,6,7, 4,7,5, 5,7,8}},
+        {{0,6,1, 1,5,2, 1,6,5, 5,6,8}},
+        {{0,5,2, 0,7,5, 0,6,7, 5,7,8}},
+        {{0,5,2, 0,6,5, 5,6,8}},
+        {{0,6,1, 1,6,7, 1,7,2, 2,7,8}},
+        {{0,6,1, 1,6,8, 1,8,2}},
+        {{0,7,2, 0,6,7, 2,7,8}},
+        {{0,6,2, 2,6,8}},
+    }};
+    constexpr std::array<uint8_t, 16> T4WaterFarPatternLengths = {
+        24, 21, 21, 12, 21, 12, 12, 9, 21, 12, 12, 9, 12, 9, 9, 6
+    };
+    struct T4WaterFarIndexData
+    {
+        std::array<uint16_t, 16 * 16 * 6> indices{};
+        size_t count = 0;
+    };
+    constexpr T4WaterFarIndexData T4WaterFarMesh = [] {
+        T4WaterFarIndexData mesh{};
+        for (int y = 0; y < T4WaterTileSide; y += 2)
+        {
+            for (int x = 0; x < T4WaterTileSide; x += 2)
+            {
+                const unsigned edgePattern = (x != T4WaterTileSide - 2 ? 4u : 0u)
+                    | (x != 0 ? 8u : 0u)
+                    | (y != 0 ? 2u : 0u)
+                    | (y != T4WaterTileSide - 2 ? 1u : 0u);
+                const uint16_t base = static_cast<uint16_t>(y * T4WaterMeshSide + x);
+                const std::array<uint16_t, 9> localVertices = {
+                    base, static_cast<uint16_t>(base + 1), static_cast<uint16_t>(base + 2),
+                    static_cast<uint16_t>(base + T4WaterMeshSide),
+                    static_cast<uint16_t>(base + T4WaterMeshSide + 1),
+                    static_cast<uint16_t>(base + T4WaterMeshSide + 2),
+                    static_cast<uint16_t>(base + 2 * T4WaterMeshSide),
+                    static_cast<uint16_t>(base + 2 * T4WaterMeshSide + 1),
+                    static_cast<uint16_t>(base + 2 * T4WaterMeshSide + 2)
+                };
+                for (unsigned i = 0; i < T4WaterFarPatternLengths[edgePattern]; ++i)
+                    mesh.indices[mesh.count++] = localVertices[T4WaterFarPatterns[edgePattern][i]];
+            }
+        }
+        return mesh;
+    }();
+    static_assert(T4WaterFarMesh.count <= T4WaterFarMesh.indices.size());
+
     struct PreviewWorld
     {
         std::vector<PreviewVertex> vertices;
@@ -287,10 +467,31 @@ namespace
         std::vector<PreviewLayerVertex> layerVertices;
         std::vector<uint32_t> indices;
         std::vector<PreviewSurface> surfaces;
+        std::vector<T4::GfxWorldLodChain> worldLodChains;
+        std::vector<T4::GfxWorldLodInfo> worldLodInfos;
+        std::vector<uint32_t> worldLodSurfaces;
+        std::vector<uint16_t> sortedSurfaceIndices;
         std::vector<uint32_t> sourceSurfaceLookup;
         std::vector<PreviewTexture> textures;
+        std::vector<uint32_t> reflectionProbeTextureIndices;
+        std::vector<float> reflectionProbeOrigins;
+        std::vector<GfxImage> reflectionProbeImages;
         std::vector<PreviewOriginalMaterial> originalMaterials;
         std::vector<PreviewFloatZMaterial> floatZMaterials;
+        std::vector<T4::ComWaterCell> waterCells;
+        int32_t waterMinX = 0;
+        int32_t waterMinY = 0;
+        uint32_t waterWidth = 0;
+        uint32_t waterHeight = 0;
+        const T4::Material *waterMaterial = nullptr;
+        const T4::Material *waterFarMaterial = nullptr;
+        const T4::MaterialPass *waterNearPass = nullptr;
+        const T4::MaterialPass *waterFarPass = nullptr;
+        uint32_t waterNearTechniqueIndex = T4::TECHNIQUE_LIT;
+        uint32_t waterFarTechniqueIndex = T4::TECHNIQUE_LIT;
+        std::vector<PreviewWaterShaderArgument> waterArguments;
+        std::vector<PreviewWaterShaderArgument> waterFarArguments;
+        float waterDirection = 0.0f;
         std::vector<PreviewBatch> batches;
         std::vector<PreviewModelBatch> skyBatches;
         float skyScale = 1.0f;
@@ -300,9 +501,23 @@ namespace
         std::vector<PreviewStaticModelInstance> mapDynamicModels;
         T4::GfxLightGrid lightGrid{};
         bool modelVisibilitySamplesResolved = false;
+        // IW4 GfxWorld faces use the opposite screen-space winding from the
+        // T4/IW3 material-state decoder when drawn through the preview path.
+        // Keep this source convention on the world so all IW4 material draws,
+        // including future model batches attached to this world, use it.
+        bool reverseCullFaces = false;
+        bool isIw4 = false;
+        std::vector<IW4OatSunLight> iw4SunLights;
+        std::vector<IW4OatWorldMaterial> iw4WorldMaterials;
+        bool reportedIw4Lighting = false;
         float sunColor[3]{};
         float sunDirection[3]{};
         bool hasSun = false;
+        bool hasAuthoredWater = false;
+        std::vector<DWORD> waterNearVertexProgram;
+        std::vector<DWORD> waterNearPixelProgram;
+        std::vector<DWORD> waterFarVertexProgram;
+        std::vector<DWORD> waterFarPixelProgram;
         uint32_t worldIndexCount;
         float mins[3];
         float maxs[3];
@@ -352,6 +567,11 @@ namespace
         uint8_t cameraRegion = T4::CAMERA_REGION_LIT;
         uint8_t sortKey = 0;
         uint32_t floatZMaterialIndex = UINT32_MAX;
+        uint16_t waterTileIndex = UINT16_MAX;
+        uint8_t iw4PrimaryLightIndex = 0;
+        bool usesVertexLighting = false;
+        uint32_t iw4WorldMaterialIndex = UINT32_MAX;
+        bool skyPortal = false;
     };
     struct ProviderFrame
     {
@@ -361,6 +581,8 @@ namespace
         std::vector<DynamicModelRequest> dynamicRequests;
         std::vector<GfxDrawSurf> opaqueSurfaces;
         std::vector<GfxDrawSurf> blendedSurfaces;
+        std::vector<T4WaterTileDraw> waterTiles;
+        std::vector<T4WaterPackedVertex> waterVertices[2];
         uint32_t frameCount = 0;
         bool submitted = false;
     };
@@ -405,9 +627,22 @@ namespace
     IDirect3DVolumeTexture9 *s_staticModelLighting = nullptr;
     uint32_t s_staticModelLightingWidth = 0, s_staticModelLightingHeight = 0;
     IDirect3DIndexBuffer9 *s_indexBuffer;
+    IDirect3DIndexBuffer9 *s_waterNearIndexBuffer;
+    IDirect3DIndexBuffer9 *s_waterFarIndexBuffer;
+    IDirect3DVertexBuffer9 *s_waterSnapshotBuffers[2]{};
+    IDirect3DVertexShader9 *s_waterNearVertexShader;
+    IDirect3DPixelShader9 *s_waterNearPixelShader;
+    IDirect3DVertexShader9 *s_waterFarVertexShader = nullptr;
+    IDirect3DPixelShader9 *s_waterFarPixelShader = nullptr;
+    IDirect3DVertexDeclaration9 *s_waterNearDeclaration;
+    IDirect3DVertexDeclaration9 *s_waterFarDeclaration = nullptr;
+    bool s_waterSnapshotAllocationAttempted;
+    T4WaterSimulation s_waterSimulation;
     IDirect3DStateBlock9 *s_stateBlock;
     IDirect3DDevice9 *s_stateBlockDevice;
     IDirect3DPixelShader9 *s_t4BakedLightingShader = nullptr;
+    IDirect3DPixelShader9 *s_iw4BakedLightingShader = nullptr;
+    IDirect3DVertexShader9 *s_iw4BakedLightingVertexShader = nullptr;
     IDirect3DVertexShader9 *s_t4BakedLightingVertexShader = nullptr;
     IDirect3DVertexShader9 *s_t4ShadowReceiverVertexShader = nullptr;
     IDirect3DVertexShader9 *s_t4ShadowReceiverOriginalWorldVertexShader = nullptr;
@@ -435,6 +670,8 @@ namespace
     bool s_progressLogStarted;
 
     constexpr DWORD T4_PREVIEW_FVF = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX3 | D3DFVF_TEXCOORDSIZE3(2);
+    constexpr DWORD IW4_PREVIEW_FVF = D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX4
+        | D3DFVF_TEXCOORDSIZE3(2) | D3DFVF_TEXCOORDSIZE4(3);
     constexpr float T4_PREVIEW_FOV_Y = 1.0471975512f;
     constexpr uint32_t T4_PREVIEW_NO_TEXTURE = std::numeric_limits<uint32_t>::max();
     constexpr size_t T4_PREVIEW_MAX_ONE_IMAGE_BYTES = 128u * 1024u * 1024u;
@@ -611,11 +848,11 @@ namespace
     class T4IwdTextureReader
     {
     public:
-        T4IwdTextureReader()
+        explicit T4IwdTextureReader(const std::string &installPathOverride = {})
         {
-            std::string installPath;
+            std::string installPath = installPathOverride;
             std::string pathError;
-            if (!DB_T4_ResolveInstallPath(installPath, pathError))
+            if (installPath.empty() && !DB_T4_ResolveInstallPath(installPath, pathError))
             {
                 Com_PrintError(CON_CHANNEL_GFX, "T4 original textures unavailable: %s\n", pathError.c_str());
                 return;
@@ -1082,12 +1319,13 @@ namespace
         return operation <= T4::GFXS_BLENDOP_MAX ? static_cast<D3DBLENDOP>(operation) : D3DBLENDOP_ADD;
     }
 
-    D3DCULL PreviewDecodeCullMode(uint32_t stateBits0)
+    D3DCULL PreviewDecodeCullMode(uint32_t stateBits0, bool reverseCullFaces = false)
     {
         const uint32_t cull = stateBits0 & T4::GFXS0_CULL_MASK;
         if (cull == T4::GFXS0_CULL_NONE)
             return D3DCULL_NONE;
-        if (cull == T4::GFXS0_CULL_FRONT)
+        const bool cullFrontFaces = (cull == T4::GFXS0_CULL_FRONT) != reverseCullFaces;
+        if (cullFrontFaces)
             return D3DCULL_CW;
         return D3DCULL_CCW;
     }
@@ -1103,12 +1341,13 @@ namespace
         return stateBits1;
     }
 
-    void ApplyPreviewMaterialState(IDirect3DDevice9 *device, uint32_t stateBits0, uint32_t stateBits1)
+    void ApplyPreviewMaterialState(IDirect3DDevice9 *device, uint32_t stateBits0, uint32_t stateBits1,
+        bool reverseCullFaces = false)
     {
         const uint32_t alphaTestMode = stateBits0 & T4::GFXS0_ATEST_MASK;
         const bool alphaTestEnabled = (stateBits0 & T4::GFXS0_ATEST_DISABLE) == 0 && alphaTestMode != 0;
         device->SetRenderState(D3DRS_ALPHATESTENABLE, alphaTestEnabled ? TRUE : FALSE);
-        device->SetRenderState(D3DRS_CULLMODE, PreviewDecodeCullMode(stateBits0));
+        device->SetRenderState(D3DRS_CULLMODE, PreviewDecodeCullMode(stateBits0, reverseCullFaces));
         const DWORD colorWriteMask = ((stateBits0 & T4::GFXS0_COLORWRITE_RGB) ? 0x07u : 0u)
             | ((stateBits0 & T4::GFXS0_COLORWRITE_ALPHA) ? 0x08u : 0u);
         device->SetRenderState(D3DRS_COLORWRITEENABLE, colorWriteMask);
@@ -1380,9 +1619,13 @@ namespace
 
     bool T4HasShadowBuildTechnique(const T4::Material *material)
     {
-        if (!material || !material->techniqueSet)
+        if (!material || !material->stateBitsTable)
             return false;
-        const auto *technique = material->techniqueSet->techniques[T4ShadowBuildTechniqueType()];
+        const uint32_t type = T4ShadowBuildTechniqueType();
+        if (static_cast<uint8_t>(material->stateBitsEntry[type]) >= material->stateBitsCount)
+            return false;
+        const auto *techniqueSet = DB_T4OatResolveTechniqueSet(material->techniqueSet);
+        const auto *technique = techniqueSet ? techniqueSet->techniques[type] : nullptr;
         return technique && technique->passCount > 0;
     }
 
@@ -1426,8 +1669,87 @@ namespace
             && std::fabs(viewY) <= std::max(viewZ, 0.0f) * verticalSlope + radius;
     }
 
+    void ReleaseWaterSnapshotBuffers()
+    {
+        for (IDirect3DVertexBuffer9 *&buffer : s_waterSnapshotBuffers)
+        {
+            if (buffer)
+            {
+                buffer->Release();
+                buffer = nullptr;
+            }
+        }
+        s_waterSnapshotAllocationAttempted = false;
+    }
+
+    void EnsureWaterSnapshotBuffer(IDirect3DDevice9 *device)
+    {
+        if (!s_waterNearIndexBuffer || !s_waterFarIndexBuffer || s_waterSnapshotAllocationAttempted)
+            return;
+        s_waterSnapshotAllocationAttempted = true;
+        constexpr UINT snapshotSlots = 800;
+        constexpr UINT vertexStride = 16;
+        constexpr UINT bufferBytes = snapshotSlots * T4WaterMeshSide * T4WaterMeshSide * vertexStride;
+        for (unsigned snapshot = 0; snapshot < 2; ++snapshot)
+        {
+            const HRESULT result = device->CreateVertexBuffer(bufferBytes,
+                D3DUSAGE_DYNAMIC | D3DUSAGE_WRITEONLY, 0, D3DPOOL_DEFAULT,
+                &s_waterSnapshotBuffers[snapshot], nullptr);
+            if (FAILED(result))
+            {
+                Com_PrintWarning(CON_CHANNEL_GFX,
+                    "T4 water snapshot %u buffer allocation failed (0x%08lx).\n", snapshot, result);
+                ReleaseWaterSnapshotBuffers();
+                s_waterSnapshotAllocationAttempted = true;
+                return;
+            }
+        }
+        Com_Printf(CON_CHANNEL_GFX, "T4 water snapshot buffers allocated (%u bytes each).\n", bufferBytes);
+    }
+
     void ReleasePreviewBuffers()
     {
+        ReleaseWaterSnapshotBuffers();
+        if (s_waterNearDeclaration)
+        {
+            s_waterNearDeclaration->Release();
+            s_waterNearDeclaration = nullptr;
+        }
+        if (s_waterFarDeclaration)
+        {
+            s_waterFarDeclaration->Release();
+            s_waterFarDeclaration = nullptr;
+        }
+        if (s_waterNearVertexShader)
+        {
+            s_waterNearVertexShader->Release();
+            s_waterNearVertexShader = nullptr;
+        }
+        if (s_waterNearPixelShader)
+        {
+            s_waterNearPixelShader->Release();
+            s_waterNearPixelShader = nullptr;
+        }
+        if (s_waterFarVertexShader)
+        {
+            s_waterFarVertexShader->Release();
+            s_waterFarVertexShader = nullptr;
+        }
+        if (s_waterFarPixelShader)
+        {
+            s_waterFarPixelShader->Release();
+            s_waterFarPixelShader = nullptr;
+        }
+        if (s_waterNearIndexBuffer)
+        {
+            s_waterNearIndexBuffer->Release();
+            s_waterNearIndexBuffer = nullptr;
+        }
+        if (s_waterFarIndexBuffer)
+        {
+            s_waterFarIndexBuffer->Release();
+            s_waterFarIndexBuffer = nullptr;
+        }
         s_uploadedDevice = nullptr;
         if (s_staticModelLighting) {s_staticModelLighting->Release();s_staticModelLighting=nullptr;s_staticModelLightingWidth=s_staticModelLightingHeight=0;}
         if (s_originalModelVertexBuffer) {s_originalModelVertexBuffer->Release();s_originalModelVertexBuffer=nullptr;}
@@ -1460,6 +1782,8 @@ namespace
             {
                 texture.gpuTexture->Release();
                 texture.gpuTexture = nullptr;
+                if (texture.water)
+                    texture.water->image.texture.map = nullptr;
             }
             if (texture.gpuCube)
             {
@@ -1696,6 +2020,74 @@ namespace
         return TextureSourceResult::Ready;
     }
 
+    TextureSourceResult CopyExternalIw4Iwi(const IW4OatRenderTexture &textureImage, T4IwdTextureReader &iwdReader,
+        size_t &totalTextureBytes, PreviewTexture &texture)
+    {
+        std::vector<uint8_t> iwiBytes;
+        if (textureImage.name.empty() || !iwdReader.ReadImage(textureImage.name.c_str(), iwiBytes) || iwiBytes.empty())
+            return TextureSourceResult::MissingData;
+        std::string bytes(reinterpret_cast<const char *>(iwiBytes.data()), iwiBytes.size());
+        std::istringstream stream(bytes, std::ios::binary);
+        auto loaded = image::LoadIwi(stream);
+        if (!loaded || loaded->m_version != image::IwiVersion::IWI_8 || !loaded->m_texture
+            || (loaded->m_texture->GetTextureType() != image::TextureType::T_2D
+                && loaded->m_texture->GetTextureType() != image::TextureType::T_CUBE))
+            return TextureSourceResult::Unsupported;
+
+        image::Texture &source = *loaded->m_texture;
+        const int faces = source.GetTextureType() == image::TextureType::T_CUBE ? 6 : 1;
+        const uint32_t width = source.GetWidth();
+        const uint32_t height = source.GetHeight();
+        const uint32_t mipCount = source.HasMipMaps()
+            ? static_cast<uint32_t>(source.GetMipMapCount()) : 1u;
+        const D3DFORMAT format = static_cast<D3DFORMAT>(source.GetFormat()->GetD3DFormat());
+        if (!width || !height || width > 16384 || height > 16384 || !mipCount || mipCount > 16
+            || (textureImage.width && textureImage.width != width) || (textureImage.height && textureImage.height != height)
+            || (textureImage.format && textureImage.format != static_cast<int>(format)) || !IsSupportedTextureFormat(format))
+            return TextureSourceResult::Unsupported;
+
+        size_t requiredBytes = 0;
+        for (uint32_t mip = 0; mip < mipCount; ++mip)
+        {
+            const size_t mipBytes = source.GetSizeOfMipLevel(static_cast<int>(mip));
+            if (!mipBytes || mipBytes > T4_PREVIEW_MAX_TOTAL_IMAGE_BYTES
+                || requiredBytes > T4_PREVIEW_MAX_TOTAL_IMAGE_BYTES - mipBytes)
+                return TextureSourceResult::Unsupported;
+            requiredBytes += mipBytes;
+        }
+        if (requiredBytes > T4_PREVIEW_MAX_ONE_IMAGE_BYTES
+            || requiredBytes > T4_PREVIEW_MAX_TOTAL_IMAGE_BYTES - std::min(totalTextureBytes, T4_PREVIEW_MAX_TOTAL_IMAGE_BYTES))
+            return TextureSourceResult::Unsupported;
+
+        if (requiredBytes > T4_PREVIEW_MAX_ONE_IMAGE_BYTES / faces) return TextureSourceResult::Unsupported;
+        requiredBytes *= faces;
+        if (requiredBytes > T4_PREVIEW_MAX_TOTAL_IMAGE_BYTES - std::min(totalTextureBytes, T4_PREVIEW_MAX_TOTAL_IMAGE_BYTES))
+            return TextureSourceResult::Unsupported;
+        texture.name = textureImage.name;
+        texture.width = width;
+        texture.height = height;
+        texture.mipCount = mipCount;
+        texture.sourceFormat = static_cast<int>(format);
+        texture.sourceMapType = faces == 6 ? T4::MAPTYPE_CUBE : textureImage.mapType;
+        texture.sourceResourceSize = static_cast<uint32_t>(requiredBytes);
+        texture.format = format;
+        texture.sourceResult = TextureSourceResult::Ready;
+        texture.sourceImage = nullptr;
+        texture.sourceByteCount = static_cast<uint32_t>(requiredBytes);
+        texture.sourceExternalIwi = true;
+        texture.sourceData.resize(requiredBytes);
+        size_t offset = 0;
+        for (int face = 0; face < faces; ++face)
+        for (uint32_t mip = 0; mip < mipCount; ++mip)
+        {
+            const size_t mipBytes = source.GetSizeOfMipLevel(static_cast<int>(mip));
+            std::memcpy(texture.sourceData.data() + offset, source.GetBufferForMipLevel(static_cast<int>(mip), face), mipBytes);
+            offset += mipBytes;
+        }
+        totalTextureBytes += requiredBytes;
+        return TextureSourceResult::Ready;
+    }
+
     TextureSourceResult CopyTextureSource(const T4::GfxImage *image, T4IwdTextureReader &iwdReader,
         size_t &totalTextureBytes, PreviewTexture &texture)
     {
@@ -1788,6 +2180,22 @@ namespace
     {
         if (texture.sourceMapType == T4::MAPTYPE_CUBE)
         {
+            std::array<size_t, 16> mipOffsets{};
+            if (texture.iw4EmbeddedCube)
+            {
+                if (texture.mipCount > mipOffsets.size()) { failure = D3DERR_INVALIDCALL; return false; }
+                size_t offset = 0;
+                uint32_t w = texture.width, h = texture.height;
+                for (unsigned mip = 0; mip < texture.mipCount; ++mip)
+                {
+                    size_t rowBytes = 0, rows = 0;
+                    if (!GetMipLayout(texture.format, w, h, rowBytes, rows)) { failure = D3DERR_INVALIDCALL; return false; }
+                    mipOffsets[mip] = offset;
+                    offset += 6 * rowBytes * rows;
+                    w = std::max(1u, w >> 1); h = std::max(1u, h >> 1);
+                }
+                if (offset > texture.sourceData.size()) { failure = D3DERR_INVALIDCALL; return false; }
+            }
             IDirect3DCubeTexture9 *cube = nullptr;
             HRESULT hr = dx.device->CreateCubeTexture(texture.width, texture.mipCount, 0, texture.format, D3DPOOL_MANAGED, &cube, nullptr);
             if (FAILED(hr) || !cube) { failure = hr; return false; }
@@ -1798,8 +2206,12 @@ namespace
                 for (unsigned mip = 0; mip < texture.mipCount; ++mip)
                 {
                     size_t rowBytes = 0, rows = 0; D3DLOCKED_RECT lock{};
+                    const bool validLayout = GetMipLayout(texture.format, w, h, rowBytes, rows);
+                    // IW4 embedded data stores all six faces of each mip
+                    // together. External IWI and T4 buffers are face-major here.
+                    if (texture.iw4EmbeddedCube) offset = mipOffsets[mip] + face * rowBytes * rows;
                     hr = cube->LockRect(static_cast<D3DCUBEMAP_FACES>(face), mip, &lock, nullptr, 0);
-                    if (FAILED(hr) || !GetMipLayout(texture.format, w, h, rowBytes, rows) || lock.Pitch <= 0
+                    if (FAILED(hr) || !validLayout || lock.Pitch <= 0
                         || static_cast<size_t>(lock.Pitch) < rowBytes || offset > texture.sourceData.size()
                         || rowBytes * rows > texture.sourceData.size() - offset)
                     {
@@ -1878,6 +2290,15 @@ namespace
         ~T4UiMaterial() { if (texture) texture->Release(); }
     };
     std::unordered_map<const T4::Material *, std::unique_ptr<T4UiMaterial>> s_t4UiMaterials;
+    struct IW4ModelImage
+    {
+        GfxImage image{};
+        std::string name;
+        IDirect3DTexture9 *texture = nullptr;
+        ~IW4ModelImage() { if (texture) texture->Release(); }
+    };
+    std::unordered_map<std::string, std::unique_ptr<IW4ModelImage>> s_iw4ModelImages;
+    size_t s_iw4ModelImageBytes = 0;
     struct T4UiFont
     {
         Font_s font{};
@@ -1889,19 +2310,40 @@ namespace
 
     // Effect sprites must be ordinary sorted native materials: the native FX
     // code mesh stores a material sort index, not a provider draw callback.
+    struct T4NativeTechnique
+    {
+        std::string vertexShaderName, pixelShaderName, techniqueName;
+        MaterialTechnique technique{};
+        MaterialVertexDeclaration declaration{};
+        MaterialVertexShader vertexShader{};
+        MaterialPixelShader pixelShader{};
+        std::vector<MaterialShaderArgument> arguments;
+        std::vector<std::array<float, 4>> literalArguments;
+
+        ~T4NativeTechnique()
+        {
+            for (auto *decl : declaration.routing.decl) if (decl) decl->Release();
+            if (vertexShader.prog.vs) vertexShader.prog.vs->Release();
+            if (pixelShader.prog.ps) pixelShader.prog.ps->Release();
+        }
+    };
     struct T4NativeMaterial
     {
         const T4::Material *source = nullptr;
         bool forDecal = false;
         bool forModel = false;
         std::string name;
+        std::string vertexShaderName, pixelShaderName, techniqueName, techniqueSetName;
         Material material{};
         MaterialTechniqueSet techniqueSet{};
         MaterialTechnique technique{};
         MaterialVertexDeclaration declaration{};
         MaterialVertexShader vertexShader{};
         MaterialPixelShader pixelShader{};
-        GfxStateBits state{};
+        std::array<GfxStateBits, TECHNIQUE_COUNT + 1> states{};
+        std::array<uint8_t, TECHNIQUE_COUNT> stateBitsByTechnique{};
+        std::array<std::unique_ptr<T4NativeTechnique>, TECHNIQUE_COUNT> additionalTechniques{};
+        uint8_t stateBitsCount = 1;
         float defaultDestructibleParms[4]{};
         float defaultCharacterCharredAmount[4]{};
         float framebufferRead[4]{0.0f, 0.0f, 1.0f, 1.0f};
@@ -2002,7 +2444,10 @@ namespace
             || !rgp.whiteMaterial || !rgp.whiteImage || !rgp.whiteMaterial->textureTable
             || !rgp.whiteMaterial->textureCount || r_glob.remoteScreenUpdateNesting != 0)
             return false;
-        const T4::GfxImage *sourceImage = DB_T4OatResolveImage(source->textureTable[0].u.image);
+        const auto &binding = source->textureTable[0];
+        if (binding.semantic == T4::TS_WATER_MAP)
+            return false;
+        const T4::GfxImage *sourceImage = DB_T4OatResolveImage(binding.u.image);
         if (!sourceImage && !DB_IsT4CoopSession())
             sourceImage = DB_T4OatFindFrontendImage(source->info.name);
         if (!sourceImage)
@@ -2055,9 +2500,46 @@ namespace
         uint32_t failed = 0;
         uint64_t uploadedSourceBytes = 0;
         std::unique_ptr<T4IwdTextureReader> externalReader;
+        std::unique_ptr<T4IwdTextureReader> iw4Reader;
         size_t restoredExternalBytes = 0;
         for (PreviewTexture &texture : world.textures)
         {
+            if (texture.water)
+            {
+                auto &water = *texture.water;
+                const HRESULT hr = dx.device->CreateTexture(texture.width, texture.height, 0, 0,
+                    D3DFMT_L8, D3DPOOL_MANAGED, &texture.gpuTexture, nullptr);
+                if (FAILED(hr))
+                {
+                    ++failed;
+                    continue;
+                }
+                texture.mipCount = texture.gpuTexture->GetLevelCount();
+                water.image.texture.map = texture.gpuTexture;
+                water.simulation.writable.floatTime = -std::numeric_limits<float>::max();
+                ++uploaded;
+                continue;
+            }
+            // IW4 archive images have no T4 sourceImage pointer. Reopen the
+            // original IWI when a renderer restart releases the managed texture.
+            if (world.isIw4 && texture.sourceData.empty() && texture.sourceResult == TextureSourceResult::Ready
+                && texture.sourceExternalIwi)
+            {
+                if (!iw4Reader) iw4Reader = std::make_unique<T4IwdTextureReader>(Dvar_GetString("fs_iw4path"));
+                IW4OatRenderTexture source{};
+                source.name = texture.name;
+                source.width = texture.width;
+                source.height = texture.height;
+                source.mipCount = texture.mipCount;
+                source.format = texture.sourceFormat;
+                source.mapType = static_cast<uint8_t>(texture.sourceMapType);
+                if (CopyExternalIw4Iwi(source, *iw4Reader, restoredExternalBytes, texture) != TextureSourceResult::Ready)
+                {
+                    ++failed;
+                    Com_PrintWarning(CON_CHANNEL_GFX, "IW4 preview could not reload original image '%s'.\n", texture.name.c_str());
+                    continue;
+                }
+            }
             if (texture.sourceData.empty() && texture.sourceResult == TextureSourceResult::Ready
                 && texture.sourceExternalIwi && texture.sourceImage)
             {
@@ -2093,16 +2575,62 @@ namespace
                     Com_PrintError(CON_CHANNEL_GFX, "T4 preview image upload failed for '%s' (0x%08x).\n",
                         texture.name.c_str(), static_cast<unsigned>(hr));
             }
-            // D3D managed textures retain their own system-memory copy. Avoid
-            // keeping a second full set of IWI payloads in this 32-bit process;
-            // reload the original archive on device recreation when needed.
-            std::vector<uint8_t>().swap(texture.sourceData);
+            // Embedded IW4 images have no archive entry to reload. Keep their
+            // original bytes for a later resource rebuild. Archive-backed
+            // images can be recovered from their respective installations.
+            if (!world.isIw4 || texture.sourceExternalIwi)
+                std::vector<uint8_t>().swap(texture.sourceData);
         }
         Com_Printf(CON_CHANNEL_SYSTEM,
             "T4 preview texture GPU upload: %u/%zu unique original images created, %u failures, %llu source bytes in %.2f ms; managed D3D9 textures cached once per image.\n",
             uploaded, world.textures.size(), failed, static_cast<unsigned long long>(uploadedSourceBytes),
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - uploadStart).count());
         world.textureUploadFailureCount = failed;
+    }
+
+    // Point-sample the uploaded top mip for the opt-in pixel diagnostic.
+    // The actual draw may use filtered samples and lower mip levels.
+    bool ProbePreviewTexture(IDirect3DTexture9 *texture, float u, float v, uint32_t &rgba)
+    {
+        if (!texture || !std::isfinite(u) || !std::isfinite(v)) return false;
+        D3DSURFACE_DESC desc{};
+        if (FAILED(texture->GetLevelDesc(0, &desc)) || !desc.Width || !desc.Height) return false;
+        if (desc.Format != D3DFMT_DXT1 && desc.Format != D3DFMT_DXT3 && desc.Format != D3DFMT_DXT5) return false;
+        const unsigned x = std::min(desc.Width - 1, static_cast<unsigned>((u - std::floor(u)) * desc.Width));
+        const unsigned y = std::min(desc.Height - 1, static_cast<unsigned>((v - std::floor(v)) * desc.Height));
+        D3DLOCKED_RECT locked{};
+        if (FAILED(texture->LockRect(0, &locked, nullptr, D3DLOCK_READONLY))) return false;
+        const unsigned blockBytes = desc.Format == D3DFMT_DXT1 ? 8u : 16u;
+        const auto *block = static_cast<const uint8_t *>(locked.pBits) + (y / 4) * locked.Pitch + (x / 4) * blockBytes;
+        const unsigned pixel = (y % 4) * 4 + x % 4;
+        const uint8_t *color = block + (blockBytes - 8);
+        const unsigned c0 = color[0] | (color[1] << 8), c1 = color[2] | (color[3] << 8);
+        auto unpack = [](unsigned c, unsigned *out) { out[0] = ((c >> 11) & 31) * 255 / 31;
+            out[1] = ((c >> 5) & 63) * 255 / 63; out[2] = (c & 31) * 255 / 31; };
+        unsigned colors[4][3]{};
+        unpack(c0, colors[0]); unpack(c1, colors[1]);
+        const bool four = desc.Format != D3DFMT_DXT1 || c0 > c1;
+        for (unsigned k = 0; k < 3; ++k)
+        {
+            colors[2][k] = four ? (2 * colors[0][k] + colors[1][k]) / 3 : (colors[0][k] + colors[1][k]) / 2;
+            colors[3][k] = four ? (colors[0][k] + 2 * colors[1][k]) / 3 : 0;
+        }
+        uint32_t indices = 0;
+        std::memcpy(&indices, color + 4, sizeof(indices));
+        const unsigned ci = (indices >> (2 * pixel)) & 3;
+        unsigned alpha = !four && ci == 3 ? 0u : 255u;
+        if (desc.Format == D3DFMT_DXT3) alpha = ((block[pixel / 2] >> (4 * (pixel % 2))) & 15) * 17;
+        if (desc.Format == D3DFMT_DXT5)
+        {
+            uint64_t bits = 0;
+            for (unsigned k = 0; k < 6; ++k) bits |= uint64_t(block[k + 2]) << (8 * k);
+            const unsigned ai = static_cast<unsigned>((bits >> (3 * pixel)) & 7), a0 = block[0], a1 = block[1];
+            alpha = ai == 0 ? a0 : ai == 1 ? a1 : a0 > a1 ? ((8 - ai) * a0 + (ai - 1) * a1) / 7
+                : ai == 6 ? 0 : ai == 7 ? 255 : ((6 - ai) * a0 + (ai - 1) * a1) / 5;
+        }
+        rgba = (alpha << 24) | (colors[ci][0] << 16) | (colors[ci][1] << 8) | colors[ci][2];
+        texture->UnlockRect(0);
+        return true;
     }
 
     void SetTextureSampler(IDirect3DDevice9 *device, uint8_t samplerState, uint32_t mipCount, DWORD sampler = 0)
@@ -2141,6 +2669,16 @@ namespace
         {
             s_t4BakedLightingShader->Release();
             s_t4BakedLightingShader = nullptr;
+        }
+        if (s_iw4BakedLightingShader)
+        {
+            s_iw4BakedLightingShader->Release();
+            s_iw4BakedLightingShader = nullptr;
+        }
+        if (s_iw4BakedLightingVertexShader)
+        {
+            s_iw4BakedLightingVertexShader->Release();
+            s_iw4BakedLightingVertexShader = nullptr;
         }
         if (s_t4BakedLightingVertexShader)
         {
@@ -2192,15 +2730,19 @@ namespace
         GfxLightGridEntry fallbackEntry{};
         if(!any)
         {
-            const uint32_t fallback=defaultEntry<grid.colorCount?defaultEntry:grid.colorCount-1;
+            const bool hasDefaultColor = defaultEntry < grid.colorCount;
+            const uint32_t fallback = hasDefaultColor ? defaultEntry : grid.colorCount - 1;
             if(fallback>UINT16_MAX)return false;
-            fallbackEntry.colorsIndex=static_cast<uint16_t>(fallback);fallbackEntry.primaryLightIndex=static_cast<uint8_t>(grid.sunPrimaryLightIndex);
+            fallbackEntry.colorsIndex = static_cast<uint16_t>(fallback);
+            fallbackEntry.primaryLightIndex = hasDefaultColor ? static_cast<uint8_t>(grid.sunPrimaryLightIndex) : 0;
             std::fill(std::begin(corners),std::end(corners),nullptr);corners[0]=&fallbackEntry;
             std::fill(std::begin(weights),std::end(weights),0.0f);weights[0]=1.0f;primary=fallbackEntry.primaryLightIndex;
         }
         const uint8_t sun=static_cast<uint8_t>(grid.sunPrimaryLightIndex);
         if(primary==255) primary=sun; else if(grid.hasLightRegions && primary!=sun) primary=modelPrimaryLight;
-        if(primary && primary!=sun) return false; // Non-sun primary lights need the original T4 light definition.
+        // The baked grid still supplies valid ambient lighting under local
+        // primary lights. Only the direct-light term here is sun-specific.
+        if (primary != sun) primary = 0;
         uint16_t indices[8]{};float usedWeights[8]{};unsigned count=0;float sum=0,visible=0,occluded=0;
         for(unsigned i=0;i<8;++i) if(corners[i] && weights[i]>=0.0001f)
         {const auto *e=corners[i];indices[count]=e->colorsIndex;usedWeights[count++]=weights[i];sum+=weights[i];
@@ -2302,7 +2844,10 @@ namespace
                     * float2(4.08, 4.064516) + float2(-2.08, -2.064516);
                 float ambientFactor = saturate(exp2(-dot(encodedDirection, encodedDirection)) * 0.6 + 0.4);
                 float3 illumination = hemisphereA.rgb + hemisphereB.rgb * ambientFactor;
-                float primaryLight = tex2D(lightmapPrimary, input.lightmapCoord).r;
+                // BuildT4StaticModelLighting packs the selected primary-light
+                // visibility weight into the A8R8G8B8 alpha byte. The red
+                // channel is baked ambient color and must not scale direct sun.
+                float primaryLight = tex2D(lightmapPrimary, input.lightmapCoord).a;
                 float directFactor = lightingMode.x * primaryLight
                     * saturate(dot(normalize(input.worldNormal), normalize(sunDirection.xyz)));
                 illumination += sunDiffuse.rgb * directFactor;
@@ -2337,6 +2882,239 @@ namespace
         }
         s_t4BakedLightingShaderDevice = device;
         return true;
+    }
+
+    bool EnsureIw4BakedLightingShader(IDirect3DDevice9 *device)
+    {
+        if (!EnsureT4BakedLightingShader(device)) return false;
+        if (s_iw4BakedLightingShader && s_iw4BakedLightingVertexShader) return true;
+
+        static constexpr char vertexSource[] = R"(
+            row_major float4x4 viewProjection : register(c0);
+            float4 viewOrigin : register(c4);
+            struct WorldVertex {
+                float4 position : POSITION0;
+                float4 color : COLOR0;
+                float2 uv : TEXCOORD0;
+                float2 lightmapUv : TEXCOORD1;
+                float3 normal : TEXCOORD2;
+                float4 tangent : TEXCOORD3;
+            };
+            struct WorldPixel {
+                float4 position : POSITION0;
+                float4 color : COLOR0;
+                float2 uv : TEXCOORD0;
+                float2 lightmapUv : TEXCOORD1;
+                float3 normal : TEXCOORD2;
+                float3 tangent : TEXCOORD3;
+                float3 bitangent : TEXCOORD4;
+                float3 viewRay : TEXCOORD5;
+            };
+            WorldPixel main(WorldVertex source) {
+                WorldPixel output;
+                output.position = mul(source.position, viewProjection);
+                output.color = source.color;
+                output.uv = source.uv;
+                output.lightmapUv = source.lightmapUv;
+                output.normal = source.normal;
+                output.tangent = source.tangent.xyz;
+                output.bitangent = cross(source.normal, source.tangent.xyz) * source.tangent.w;
+                output.viewRay = source.position.xyz - viewOrigin.xyz;
+                return output;
+            }
+        )";
+        if (!s_iw4BakedLightingVertexShader)
+        {
+            ID3DXBuffer *code = nullptr, *errors = nullptr;
+            const HRESULT compile = D3DXCompileShader(vertexSource, sizeof(vertexSource) - 1, nullptr, nullptr,
+                "main", "vs_3_0", D3DXSHADER_OPTIMIZATION_LEVEL3, &code, &errors, nullptr);
+            if (FAILED(compile) || !code)
+            {
+                Com_PrintError(CON_CHANNEL_GFX, "IW4 baked-light vertex shader compile failed (0x%08x): %s\n",
+                    static_cast<unsigned>(compile), errors ? static_cast<const char *>(errors->GetBufferPointer()) : "no compiler details");
+                if (errors) errors->Release();
+                if (code) code->Release();
+                return false;
+            }
+            if (errors) errors->Release();
+            const HRESULT create = device->CreateVertexShader(static_cast<const DWORD *>(code->GetBufferPointer()),
+                &s_iw4BakedLightingVertexShader);
+            code->Release();
+            if (FAILED(create) || !s_iw4BakedLightingVertexShader)
+            {
+                Com_PrintError(CON_CHANNEL_GFX, "IW4 baked-light vertex shader creation failed (0x%08x).\n", static_cast<unsigned>(create));
+                return false;
+            }
+        }
+
+        static constexpr char source[] = R"(
+            sampler2D diffuseTexture : register(s0);
+            samplerCUBE reflectionProbe : register(s1);
+            sampler2D lightmapPrimary : register(s2);
+            sampler2D lightmapSecondary : register(s3);
+            sampler2D normalTexture : register(s4);
+            sampler2D specularTexture : register(s5);
+            sampler2D detailTexture : register(s6);
+            float4 sunDirection : register(c0);
+            float4 sunColor : register(c1);
+            float4 materialState : register(c2);
+            float4 detailParams : register(c3);
+            float4 envMapParms : register(c4);
+
+            float2 decodeDirection(float2 encoded)
+            {
+                return encoded * float2(4.08, 4.064516) - float2(2.08, 2.064516);
+            }
+
+            float4 main(float4 color : COLOR0, float2 uv : TEXCOORD0,
+                float2 lightmapUv : TEXCOORD1, float3 normal : TEXCOORD2,
+                float3 tangent : TEXCOORD3, float3 bitangent : TEXCOORD4, float3 viewRay : TEXCOORD5) : COLOR0
+            {
+                float4 albedo = tex2D(diffuseTexture, uv);
+                // Shader Model 3 requires gradients to be computed before
+                // branching over material textures with transformed UVs.
+                float2 uvDx = ddx(uv);
+                float2 uvDy = ddy(uv);
+                float2 tangentNormal = float2(0.0, 0.0);
+                [branch] if (materialState.z > 0.5)
+                    tangentNormal = decodeDirection(tex2Dgrad(normalTexture, uv, uvDx, uvDy).ag);
+                [branch] if (materialState.w > 0.5 || detailParams.z > 0.5)
+                {
+                    float2 scale = detailParams.xy;
+                    float4 detail = tex2Dgrad(detailTexture, uv * scale, uvDx * scale, uvDy * scale);
+                    tangentNormal += decodeDirection(detail.ag) * materialState.w;
+                    albedo.rgb += (detail.rgb - 0.5) * detailParams.z;
+                }
+                albedo *= color;
+                tangentNormal *= lerp(1.0, albedo.a, materialState.y);
+                float normalScale = rsqrt(1.0 + dot(tangentNormal, tangentNormal));
+                float3 litNormal = normalize(normal + tangent * tangentNormal.x + bitangent * tangentNormal.y);
+                float2 secondaryUv = lightmapUv * float2(1.0, 0.5);
+                float4 ambient = tex2D(lightmapSecondary, secondaryUv);
+                float4 directional = tex2D(lightmapSecondary, secondaryUv + float2(0.0, 0.5));
+                float2 bakedDirection = decodeDirection(float2(ambient.a, directional.a));
+                float lightScale = rsqrt(1.0 + dot(bakedDirection, bakedDirection));
+                float lightCosine = saturate((1.0 + dot(bakedDirection, tangentNormal)) * lightScale * normalScale);
+                float3 bakedLight = ambient.rgb * normalScale + directional.rgb * lightCosine;
+                float sunVisibility = tex2D(lightmapPrimary, lightmapUv).r;
+                float sunCosine = saturate(dot(litNormal, sunDirection.xyz));
+                float3 illumination = bakedLight * bakedLight + sunVisibility * sunCosine * sunColor.rgb;
+                float3 diffuse = albedo.rgb * albedo.rgb * illumination;
+                [branch] if (detailParams.w > 0.5)
+                {
+                    float4 specular = tex2Dgrad(specularTexture, uv, uvDx, uvDy);
+                    float3 ray = normalize(viewRay);
+                    float3 reflection = reflect(ray, litNormal);
+                    float3 environment = texCUBElod(reflectionProbe, float4(reflection, 6.0 - 8.0 * specular.a)).rgb;
+                    float fresnel = pow(saturate(1.0 - abs(dot(ray, litNormal))), envMapParms.z);
+                    float reflectance = lerp(envMapParms.x, envMapParms.y, fresnel);
+                    float shine = exp((dot(reflection, sunDirection.xyz) - 0.99925)
+                        * (exp2(9.3775177 * specular.a) + 7.0));
+                    diffuse += (pow(environment, envMapParms.w) + sunColor.rgb * sunVisibility * saturate(shine))
+                        * specular.rgb * specular.rgb * reflectance;
+                }
+                diffuse *= lerp(1.0, albedo.a, materialState.y);
+                return float4(diffuse, lerp(1.0, albedo.a, materialState.x));
+            }
+        )";
+        ID3DXBuffer *bytecode = nullptr, *errors = nullptr;
+        const HRESULT compile = D3DXCompileShader(source, sizeof(source) - 1, nullptr, nullptr,
+            "main", "ps_3_0", D3DXSHADER_OPTIMIZATION_LEVEL3, &bytecode, &errors, nullptr);
+        if (FAILED(compile) || !bytecode)
+        {
+            Com_PrintError(CON_CHANNEL_GFX, "IW4 baked-light shader compile failed (0x%08x): %s\n",
+                static_cast<unsigned>(compile), errors ? static_cast<const char *>(errors->GetBufferPointer()) : "no compiler details");
+            if (bytecode) bytecode->Release();
+            if (errors) errors->Release();
+            return false;
+        }
+        if (errors) errors->Release();
+        const HRESULT create = device->CreatePixelShader(static_cast<const DWORD *>(bytecode->GetBufferPointer()),
+            &s_iw4BakedLightingShader);
+        bytecode->Release();
+        if (FAILED(create))
+            Com_PrintError(CON_CHANNEL_GFX, "IW4 baked-light shader creation failed (0x%08x).\n", static_cast<unsigned>(create));
+        return SUCCEEDED(create) && s_iw4BakedLightingShader;
+    }
+
+    void BindIw4BakedLighting(IDirect3DDevice9 *device, const PreviewWorld &world, uint32_t stateBits0,
+        uint8_t lightIndex, uint32_t materialIndex, uint32_t reflectionTexture, const float *eye,
+        IDirect3DTexture9 *primary, IDirect3DTexture9 *secondary)
+    {
+        static constexpr uint32_t gammaWrite = 0x40000000u; // IW4 GFXS0_GAMMAWRITE
+        const bool testsAlpha = !(stateBits0 & T4::GFXS0_ATEST_DISABLE) && (stateBits0 & T4::GFXS0_ATEST_MASK);
+        const bool blends = (stateBits0 & T4::GFXS0_BLENDOP_RGB_MASK) != 0;
+        const bool premultiply = blends && ((stateBits0 & T4::GFXS0_SRCBLEND_RGB_MASK) >> T4::GFXS0_SRCBLEND_RGB_SHIFT)
+            == T4::GFXS_BLEND_ONE;
+        float materialState[4] = { testsAlpha || blends ? 1.0f : 0.0f, premultiply ? 1.0f : 0.0f };
+        float detailParams[4]{};
+        float envMapParms[4]{};
+        IDirect3DCubeTexture9 *reflection = nullptr;
+        const auto bindMap = [&](DWORD slot, uint32_t index, uint8_t sampler) {
+            const auto *texture = index < world.textures.size() ? &world.textures[index] : nullptr;
+            const bool ready = texture && texture->gpuTexture;
+            device->SetTexture(slot, ready ? texture->gpuTexture : nullptr);
+            if (ready)
+            {
+                SetTextureSampler(device, sampler, texture->mipCount, slot);
+                device->SetSamplerState(slot, D3DSAMP_SRGBTEXTURE, FALSE);
+            }
+            return ready;
+        };
+        const IW4OatWorldMaterial emptyMaterial{};
+        const auto &material = materialIndex < world.iw4WorldMaterials.size() && Dvar_GetBool("iw4preview_materialeffects")
+            ? world.iw4WorldMaterials[materialIndex] : emptyMaterial;
+        if (reflectionTexture < world.textures.size())
+            reflection = world.textures[reflectionTexture].gpuCube;
+        materialState[2] = bindMap(4, material.normalTexture, material.normalSampler) ? 1.0f : 0.0f;
+        const bool hasDetail = bindMap(6, material.detailTexture, material.detailSampler);
+        const bool hasSpecular = bindMap(5, material.specularTexture, material.specularSampler);
+        materialState[3] = hasDetail && material.detailIsNormalMap ? 1.0f : 0.0f;
+        detailParams[0] = material.detailScale[0];
+        detailParams[1] = material.detailScale[1];
+        detailParams[2] = hasDetail && !material.detailIsNormalMap ? 1.0f : 0.0f;
+        detailParams[3] = hasSpecular && reflection && material.envMapParms[3] > 0.0f ? 1.0f : 0.0f;
+        if (detailParams[3])
+        {
+            std::copy_n(material.envMapParms, 4, envMapParms);
+            SetTextureSampler(device, 0xEB, world.textures[reflectionTexture].mipCount, 1);
+            device->SetSamplerState(1, D3DSAMP_ADDRESSW, D3DTADDRESS_CLAMP);
+            device->SetSamplerState(1, D3DSAMP_SRGBTEXTURE, FALSE);
+        }
+        const float cameraOrigin[4] = { eye[0], eye[1], eye[2], 0.0f };
+        // The zero-color light handles ambient-only surfaces with the same
+        // shader and avoids sampling an unbound primary texture.
+        float direction[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
+        float color[4]{};
+        if (primary && lightIndex < world.iw4SunLights.size() && world.iw4SunLights[lightIndex].valid)
+        {
+            const auto &sun = world.iw4SunLights[lightIndex];
+            std::copy_n(sun.direction, 3, direction);
+            std::copy_n(sun.color, 3, color);
+        }
+        device->SetFVF(IW4_PREVIEW_FVF);
+        device->SetVertexShader(s_iw4BakedLightingVertexShader);
+        device->SetVertexShaderConstantF(4, cameraOrigin, 1);
+        device->SetPixelShader(s_iw4BakedLightingShader);
+        device->SetPixelShaderConstantF(0, direction, 1);
+        device->SetPixelShaderConstantF(1, color, 1);
+        device->SetPixelShaderConstantF(2, materialState, 1);
+        device->SetPixelShaderConstantF(3, detailParams, 1);
+        device->SetPixelShaderConstantF(4, envMapParms, 1);
+        device->SetTexture(1, detailParams[3] ? reflection : nullptr);
+        device->SetTexture(2, primary ? primary : secondary);
+        device->SetTexture(3, secondary);
+        device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+        for (DWORD sampler = 2; sampler <= 3; ++sampler)
+        {
+            device->SetSamplerState(sampler, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+            device->SetSamplerState(sampler, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+            device->SetSamplerState(sampler, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+            device->SetSamplerState(sampler, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+            device->SetSamplerState(sampler, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+            device->SetSamplerState(sampler, D3DSAMP_SRGBTEXTURE, FALSE);
+        }
+        device->SetRenderState(D3DRS_SRGBWRITEENABLE, (stateBits0 & gammaWrite) != 0);
     }
 
     bool EnsureT4ShadowReceiverShaders(IDirect3DDevice9 *device)
@@ -3088,6 +3866,15 @@ namespace
                 if (arg.type == T4::MTL_ARG_CODE_PIXEL_CONST && arg.u.codeConst.index == 0x2b)
                     device->SetPixelShaderConstantF(arg.dest,
                         source->input.consts[CONST_SRC_CODE_FOG_COLOR], 1);
+                if (!material.isModel
+                    && (arg.type == T4::MTL_ARG_CODE_PIXEL_CONST || arg.type == T4::MTL_ARG_CODE_VERTEX_CONST)
+                    && arg.u.codeConst.index == T4::CONST_SRC_CODE_GAMETIME)
+                {
+                    if (arg.type == T4::MTL_ARG_CODE_PIXEL_CONST)
+                        device->SetPixelShaderConstantF(arg.dest, source->input.consts[CONST_SRC_CODE_GAMETIME], 1);
+                    else if (arg.type == T4::MTL_ARG_CODE_VERTEX_CONST)
+                        device->SetVertexShaderConstantF(arg.dest, source->input.consts[CONST_SRC_CODE_GAMETIME], 1);
+                }
             }
         }
         if (material.isModel) {const float lookup[4]={1.5f/s_staticModelLightingWidth,1.5f/s_staticModelLightingHeight,0.375f,0};device->SetPixelShaderConstantF(5,lookup,1);}
@@ -3096,8 +3883,16 @@ namespace
             if (material.textureMask & (1u << slot))
             {
                 const auto &texture=world.textures[material.textures[slot]];
+                if (texture.water)
+                    R_UploadWaterTexture(&texture.water->simulation,
+                        r_drawWater->current.enabled ? source->sceneDef.floatTime : rg.waterFloatTime);
                 device->SetTexture(slot,texture.gpuTexture); SetTextureSampler(device, material.samplers[slot], texture.mipCount, slot);
-                device->SetSamplerState(slot, D3DSAMP_SRGBTEXTURE, FALSE);
+                // T4 image semantics distinguish authored color maps from
+                // linear data maps. Match the native material path's color
+                // decode instead of treating diffuse RGB as linear samples.
+                const bool srgbTexture = texture.sourceImage
+                    && texture.sourceImage->semantic == T4::TS_COLOR_MAP;
+                device->SetSamplerState(slot, D3DSAMP_SRGBTEXTURE, srgbTexture ? TRUE : FALSE);
             }
             else if (material.inactiveScorchMask & (1u << slot))
             {
@@ -3239,7 +4034,7 @@ namespace
             return false;
 
         HRESULT hr = dx.device->CreateVertexBuffer(
-            static_cast<UINT>(vertexBytes), D3DUSAGE_WRITEONLY, T4_PREVIEW_FVF, D3DPOOL_MANAGED,
+            static_cast<UINT>(vertexBytes), D3DUSAGE_WRITEONLY, world->isIw4 ? IW4_PREVIEW_FVF : T4_PREVIEW_FVF, D3DPOOL_MANAGED,
             &s_vertexBuffer, nullptr);
         if (FAILED(hr))
             return false;
@@ -3325,6 +4120,108 @@ namespace
         }
         std::memcpy(indexData, world->indices.data(), indexBytes);
         s_indexBuffer->Unlock();
+        if (world->hasAuthoredWater)
+        {
+            constexpr UINT bytes = static_cast<UINT>(T4WaterNearIndices.size() * sizeof(uint16_t));
+            HRESULT waterResult = dx.device->CreateIndexBuffer(bytes, D3DUSAGE_WRITEONLY,
+                D3DFMT_INDEX16, D3DPOOL_MANAGED, &s_waterNearIndexBuffer, nullptr);
+            if (SUCCEEDED(waterResult))
+            {
+                void *waterIndices = nullptr;
+                waterResult = s_waterNearIndexBuffer->Lock(0, bytes, &waterIndices, 0);
+                if (SUCCEEDED(waterResult))
+                {
+                    std::memcpy(waterIndices, T4WaterNearIndices.data(), bytes);
+                    waterResult = s_waterNearIndexBuffer->Unlock();
+                }
+                if (FAILED(waterResult))
+                {
+                    s_waterNearIndexBuffer->Release();
+                    s_waterNearIndexBuffer = nullptr;
+                }
+            }
+            if (FAILED(waterResult))
+                Com_PrintWarning(CON_CHANNEL_GFX, "T4 water index upload failed (0x%08lx).\n", waterResult);
+            else
+                Com_Printf(CON_CHANNEL_GFX, "T4 near water index buffer uploaded (%u bytes).\n", bytes);
+            constexpr UINT farBytes = static_cast<UINT>(T4WaterFarMesh.indices.size() * sizeof(uint16_t));
+            HRESULT farResult = dx.device->CreateIndexBuffer(farBytes, D3DUSAGE_WRITEONLY,
+                D3DFMT_INDEX16, D3DPOOL_MANAGED, &s_waterFarIndexBuffer, nullptr);
+            if (SUCCEEDED(farResult))
+            {
+                void *farIndices = nullptr;
+                farResult = s_waterFarIndexBuffer->Lock(0, farBytes, &farIndices, 0);
+                if (SUCCEEDED(farResult))
+                {
+                    std::memset(farIndices, 0, farBytes);
+                    std::memcpy(farIndices, T4WaterFarMesh.indices.data(),
+                        T4WaterFarMesh.count * sizeof(uint16_t));
+                    farResult = s_waterFarIndexBuffer->Unlock();
+                }
+                if (FAILED(farResult))
+                {
+                    s_waterFarIndexBuffer->Release();
+                    s_waterFarIndexBuffer = nullptr;
+                }
+            }
+            if (FAILED(farResult))
+                Com_PrintWarning(CON_CHANNEL_GFX, "T4 far water index upload failed (0x%08lx).\n", farResult);
+            else
+                Com_Printf(CON_CHANNEL_GFX, "T4 far water index buffer uploaded (%zu indices, %zu triangles).\n",
+                    T4WaterFarMesh.count, T4WaterFarMesh.count / 3);
+            EnsureWaterSnapshotBuffer(dx.device);
+            if (!world->waterNearVertexProgram.empty() && !world->waterNearPixelProgram.empty())
+            {
+                // The water declaration routes the first snapshot's color and grid
+                // coordinates plus the position and normal of both snapshots.
+                const D3DVERTEXELEMENT9 elements[] = {
+                    {0, 0, D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+                    {0, 4, D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0},
+                    {0, 8, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
+                    {0, 12, D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 0},
+                    {1, 0, D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
+                    {1, 4, D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 2},
+                    D3DDECL_END()
+                };
+                const HRESULT declResult = dx.device->CreateVertexDeclaration(elements, &s_waterNearDeclaration);
+                const HRESULT vsResult = dx.device->CreateVertexShader(
+                    world->waterNearVertexProgram.data(), &s_waterNearVertexShader);
+                const HRESULT psResult = dx.device->CreatePixelShader(
+                    world->waterNearPixelProgram.data(), &s_waterNearPixelShader);
+                if (FAILED(declResult) || FAILED(vsResult) || FAILED(psResult))
+                    Com_PrintWarning(CON_CHANNEL_GFX,
+                        "T4 near water shader setup failed (decl 0x%08lx, VS 0x%08lx, PS 0x%08lx).\n",
+                        declResult, vsResult, psResult);
+                else
+                    Com_Printf(CON_CHANNEL_GFX, "T4 authored near water shaders and two-stream declaration created.\n");
+            }
+            if (!world->waterFarVertexProgram.empty() && !world->waterFarPixelProgram.empty())
+            {
+                const HRESULT vsResult = dx.device->CreateVertexShader(
+                    world->waterFarVertexProgram.data(), &s_waterFarVertexShader);
+                const HRESULT psResult = dx.device->CreatePixelShader(
+                    world->waterFarPixelProgram.data(), &s_waterFarPixelShader);
+                // Both authored water passes consume the same 16-byte native
+                // generated-grid vertex. Far uses position/color/normal/UV1;
+                // near additionally binds the next snapshot through UV1/UV2.
+                const D3DVERTEXELEMENT9 farElements[] = {
+                    {0, 0, D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+                    {0, 4, D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0},
+                    {0, 8, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
+                    {0, 12, D3DDECLTYPE_UBYTE4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 1},
+                    D3DDECL_END()
+                };
+                const HRESULT farDeclResult = dx.device->CreateVertexDeclaration(
+                    farElements, &s_waterFarDeclaration);
+                if (FAILED(vsResult) || FAILED(psResult) || FAILED(farDeclResult))
+                    Com_PrintWarning(CON_CHANNEL_GFX,
+                        "T4 far water shader setup failed (decl 0x%08lx, VS 0x%08lx, PS 0x%08lx).\n",
+                        farDeclResult, vsResult, psResult);
+                else
+                    Com_Printf(CON_CHANNEL_GFX,
+                        "T4 authored far water shaders and native packed-grid declaration created.\n");
+            }
+        }
         Com_Printf(CON_CHANNEL_SYSTEM,
             "T4 preview geometry GPU upload: %zu vertices, %zu indices, %llu bytes in %.2f ms.\n",
             world->vertices.size(), world->indices.size(),
@@ -3337,6 +4234,22 @@ namespace
 
 void R_T4Preview_RegisterDvars()
 {
+    Dvar_RegisterBool("iw4preview_captureStages", false, DVAR_NOFLAG,
+        "Capture one IW4 scene frame at rendering boundaries into the session home");
+    Dvar_RegisterBool("iw4preview_probePixel", false, DVAR_NOFLAG, "Trace one IW4 world pixel through scene triangles");
+    Dvar_RegisterBool("iw4preview_recreateTextures", false, DVAR_NOFLAG,
+        "Recreate IW4 preview textures once when enabled");
+    Dvar_RegisterInt("iw4preview_probeX", 1080, 0, 1279, DVAR_NOFLAG, "IW4 probe horizontal coordinate at 1280 width");
+    Dvar_RegisterInt("iw4preview_probeY", 80, 0, 719, DVAR_NOFLAG, "IW4 probe vertical coordinate at 720 height");
+    Dvar_RegisterInt("iw4preview_drawGameplayWorld", 1, 0, 1, DVAR_NOFLAG,
+        "Draw the adapted IW4 world in the native gameplay scene; diagnostic A/B switch");
+
+
+    Dvar_RegisterInt("iw4preview_cullMode", 0, 0, 2, DVAR_NOFLAG, "IW4 native world culling: 0 authored, 1 reversed, 2 two-sided");
+    Dvar_RegisterBool("iw4preview_lightmaps", true, DVAR_NOFLAG,
+        "Enable authored IW4 world lightmaps");
+    Dvar_RegisterBool("iw4preview_materialeffects", true, DVAR_NOFLAG,
+        "Enable authored IW4 normal, detail and specular world textures");
     Dvar_RegisterInt("t4preview_view", 0, 0, 2, DVAR_NOFLAG, "T4 debug view: bounds-center interior, oblique exterior, or top-down");
     Dvar_RegisterInt("t4preview_wireframe", 0, 0, 1, DVAR_NOFLAG, "Render T4 world geometry as wireframe");
     Dvar_RegisterInt("t4preview_textures", 1, 0, 1, DVAR_NOFLAG, "Render original T4 diffuse textures; disable for height diagnostic colors");
@@ -3356,19 +4269,24 @@ void R_T4Preview_RegisterDvars()
 
 Material *R_T4Preview_GetHudImage(const char *imageName)
 {
-    if (!imageName || !*imageName || !DB_IsT4WorldWithIW3Gameplay()) return nullptr;
+    const bool iw4 = DB_IsIW4WorldSession();
+    if (!imageName || !*imageName || (!iw4 && !DB_IsT4WorldWithIW3Gameplay())) return nullptr;
     if (s_t4HudTexture && s_t4HudImageName == imageName) return &s_t4HudMaterial;
     // The loading-screen render thread cannot surrender ownership while the
     // main thread is inside client initialization. Leave the normal fallback
     // available if preparation failed, rather than deadlocking map startup.
     if (r_glob.remoteScreenUpdateNesting != 0) return nullptr;
-    const T4::GfxImage *source = DB_T4OatFindImage(imageName);
-    if (!source || !dx.device || !rgp.whiteMaterial || !rgp.whiteImage
+    const T4::GfxImage *source = iw4 ? nullptr : DB_T4OatFindImage(imageName);
+    if ((!iw4 && !source) || !dx.device || !rgp.whiteMaterial || !rgp.whiteImage
         || !rgp.whiteMaterial->textureTable || !rgp.whiteMaterial->textureCount) return nullptr;
-    T4IwdTextureReader reader;
+    T4IwdTextureReader reader(iw4 ? Dvar_GetString("fs_iw4path") : "");
     PreviewTexture texture{};
     size_t totalBytes = 0;
-    if (CopyTextureSource(source, reader, totalBytes, texture) != TextureSourceResult::Ready
+    IW4OatRenderTexture hud{};
+    hud.name = imageName;
+    const auto result = iw4 ? CopyExternalIw4Iwi(hud, reader, totalBytes, texture)
+        : CopyTextureSource(source, reader, totalBytes, texture);
+    if (result != TextureSourceResult::Ready
         || texture.sourceMapType == T4::MAPTYPE_CUBE) return nullptr;
     R_SyncRenderThread();
     HRESULT failure = S_OK;
@@ -3394,6 +4312,66 @@ Material *R_T4Preview_GetHudImage(const char *imageName)
     s_t4HudMaterial.textureTable = s_t4HudBindings.data();
     Com_Printf(CON_CHANNEL_SYSTEM, "T4 HUD image '%s' uploaded at %ux%u using the native UI material.\n", imageName, texture.width, texture.height);
     return &s_t4HudMaterial;
+}
+
+const GfxImage *R_T4Preview_GetIW4ModelImage(const char *imageName)
+{
+    if (!imageName || !*imageName || !DB_IsIW4WorldSession()
+        || r_glob.remoteScreenUpdateNesting != 0 || !dx.device || !rgp.whiteImage)
+        return nullptr;
+
+    std::string key = imageName;
+    if (!key.empty() && key.front() == ',')
+        key.erase(key.begin());
+    if (key.empty())
+        return nullptr;
+    key = LowerAscii(key);
+    if (const auto found = s_iw4ModelImages.find(key); found != s_iw4ModelImages.end())
+        return &found->second->image;
+
+    T4IwdTextureReader reader(Dvar_GetString("fs_iw4path"));
+    IW4OatRenderTexture source{};
+    source.name = key;
+    PreviewTexture texture{};
+    const TextureSourceResult sourceResult = CopyExternalIw4Iwi(source, reader, s_iw4ModelImageBytes, texture);
+    if (sourceResult != TextureSourceResult::Ready || texture.sourceMapType == T4::MAPTYPE_CUBE)
+    {
+        static unsigned int missingTextureWarnings = 0;
+        if (missingTextureWarnings++ < 24)
+            Com_PrintWarning(CON_CHANNEL_GFX,
+                "IW4 XModel texture '%s' is unavailable from the configured IWI archives (status %u).\n",
+                key.c_str(), static_cast<unsigned int>(sourceResult));
+        return nullptr;
+    }
+
+    R_SyncRenderThread();
+    HRESULT failure = S_OK;
+    if (!UploadOneTexture(texture, failure))
+    {
+        Com_PrintWarning(CON_CHANNEL_GFX,
+            "IW4 XModel texture '%s' upload failed (0x%08x).\n", key.c_str(), static_cast<unsigned int>(failure));
+        return nullptr;
+    }
+
+    auto owned = std::make_unique<IW4ModelImage>();
+    owned->name = key;
+    owned->image = *rgp.whiteImage;
+    owned->image.mapType = MAPTYPE_2D;
+    owned->image.texture.map = texture.gpuTexture;
+    owned->image.width = static_cast<uint16_t>(texture.width);
+    owned->image.height = static_cast<uint16_t>(texture.height);
+    owned->image.depth = 1;
+    owned->image.category = IMG_CATEGORY_LOAD_FROM_FILE;
+    owned->image.delayLoadPixels = false;
+    owned->image.name = owned->name.c_str();
+    owned->texture = texture.gpuTexture;
+    texture.gpuTexture = nullptr;
+    auto [stored, inserted] = s_iw4ModelImages.emplace(key, std::move(owned));
+    if (!inserted)
+        return &stored->second->image;
+    Com_Printf(CON_CHANNEL_SYSTEM, "IW4 XModel texture '%s' loaded at %ux%u from an IWI archive.\n",
+        key.c_str(), texture.width, texture.height);
+    return &stored->second->image;
 }
 
 Material *R_T4Preview_RegisterUiMaterial(const T4::Material *source)
@@ -3630,11 +4608,12 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
     // T4's compiled view-model shader names c8/c5 inputs whose source IDs
     // overlap unrelated IW3 entries. Resolve these model-light parameters by
     // shader metadata so the shared draw path receives the intended inputs.
-    auto translateShaderConstant = [&](const T4::MaterialShaderArgument &arg) -> int
+    auto translateShaderConstant = [&](const T4::MaterialPass &sourcePass,
+        const T4::MaterialShaderArgument &arg) -> int
     {
         const int fallback = translateConstant(arg.u.codeConst.index);
         const auto *program = arg.type == T4::MTL_ARG_CODE_VERTEX_CONST
-            ? pass.vertexShader->prog.loadDef.program : pass.pixelShader->prog.loadDef.program;
+            ? sourcePass.vertexShader->prog.loadDef.program : sourcePass.pixelShader->prog.loadDef.program;
         ID3DXConstantTable *table = nullptr;
         if (FAILED(D3DXGetShaderConstantTable(reinterpret_cast<const DWORD *>(program), &table)) || !table)
             return fallback;
@@ -3657,6 +4636,12 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
                     translated = CONST_SRC_CODE_BASE_LIGHTING_COORDS;
                 else if (!I_stricmp(desc.Name, "lightingLookupScale"))
                     translated = CONST_SRC_CODE_LIGHTING_LOOKUP_SCALE;
+                else if (!I_stricmp(desc.Name, "modelWorldToObjectMatrix"))
+                    // T4 foliage shaders use the upper three rows of the
+                    // inverse model transform to rotate world wind into model
+                    // space. The shared object matrix state already provides
+                    // this exact transform; T4's shader-input ID is different.
+                    translated = CONST_SRC_CODE_INVERSE_WORLD_MATRIX;
                 break;
             }
         }
@@ -3695,7 +4680,7 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
             && arg.u.codeConst.index == 98 && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1;
         if (arg.type >= T4::MTL_ARG_COUNT
             || ((arg.type == T4::MTL_ARG_CODE_VERTEX_CONST || arg.type == T4::MTL_ARG_CODE_PIXEL_CONST)
-                && translateShaderConstant(arg) < 0 && !defaultDestructibleParms && !defaultCharacterCharredAmount)
+                && translateShaderConstant(pass, arg) < 0 && !defaultDestructibleParms && !defaultCharacterCharredAmount)
             || (arg.type == T4::MTL_ARG_CODE_PIXEL_SAMPLER && arg.u.codeSampler >= TEXTURE_SRC_CODE_COUNT))
         {
             Com_PrintWarning(CON_CHANNEL_GFX, "T4 native material shader argument %u: type %u destination %u code constant %u first row %u row count %u code sampler %u.\n",
@@ -3804,7 +4789,7 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
             continue;
         }
         if (arg.type == MTL_ARG_CODE_VERTEX_CONST || arg.type == MTL_ARG_CODE_PIXEL_CONST)
-            arg.u.codeConst.index = static_cast<uint16_t>(translateShaderConstant(pass.args[index]));
+            arg.u.codeConst.index = static_cast<uint16_t>(translateShaderConstant(pass, pass.args[index]));
         else if (arg.type == MTL_ARG_CODE_PIXEL_SAMPLER && arg.dest < 16 && outdoorSampler[arg.dest])
             arg.u.codeSampler = TEXTURE_SRC_CODE_OUTDOOR;
         else if (arg.type == MTL_ARG_CODE_PIXEL_SAMPLER && arg.u.codeSampler == T4::TEXTURE_SRC_CODE_RAW_FLOATZ)
@@ -3829,8 +4814,10 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
     for (unsigned i = 0; i < source->textureCount; ++i)
     {
         const auto &binding = source->textureTable[i];
+        if (binding.semantic == T4::TS_WATER_MAP)
+            return fail("water texture requires a native simulation binding");
         const T4::GfxImage *image = DB_T4OatResolveImage(binding.u.image);
-        if (!image || binding.semantic == T4::TS_WATER_MAP) return fail("texture reference unavailable or unsupported");
+        if (!image) return fail("texture reference unavailable");
         PreviewTexture texture{};
         HRESULT failure = S_OK;
         if (CopyTextureSource(image, reader, totalBytes, texture) != TextureSourceResult::Ready
@@ -3889,11 +4876,19 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
             --result->declaration.routing.data[i].dest;
     MaterialVertexDeclaration *decl = &result->declaration;
     Load_BuildVertexDecl(&decl);
-    result->vertexShader.name = pass.vertexShader->name;
-    result->pixelShader.name = pass.pixelShader->name;
+    if(!pass.vertexShader->name || !pass.pixelShader->name || !technique->name || !techniqueSet->name)
+        return fail("source technique names are missing");
+    // Sorting retains these converted materials across frames. Own the names
+    // along with the converted structures when source zone storage changes.
+    result->vertexShaderName=pass.vertexShader->name;
+    result->pixelShaderName=pass.pixelShader->name;
+    result->techniqueName=technique->name;
+    result->techniqueSetName=techniqueSet->name;
+    result->vertexShader.name = result->vertexShaderName.c_str();
+    result->pixelShader.name = result->pixelShaderName.c_str();
     if (FAILED(dx.device->CreateVertexShader(reinterpret_cast<const DWORD *>(pass.vertexShader->prog.loadDef.program), &result->vertexShader.prog.vs))
         || FAILED(dx.device->CreatePixelShader(reinterpret_cast<const DWORD *>(pass.pixelShader->prog.loadDef.program), &result->pixelShader.prog.ps))) return fail("Direct3D shader creation failed");
-    result->technique.name = technique->name;
+    result->technique.name = result->techniqueName.c_str();
     result->technique.flags = technique->flags;
     if (!I_stricmp(source->info.name, "gfx_fxt_fx_distortion_heat"))
         Com_Printf(CON_CHANNEL_GFX, "T4 FX distortion technique flags before code-image scan: 0x%08X.\n",
@@ -3926,19 +4921,224 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
     nativePass.stableArgCount = static_cast<uint8_t>(stableArgs.size());
     nativePass.customSamplerFlags = pass.customSamplerFlags;
     nativePass.args = result->arguments.empty() ? nullptr : result->arguments.data();
-    result->techniqueSet.name = techniqueSet->name;
+
+    result->techniqueSet.name = result->techniqueSetName.c_str();
     result->techniqueSet.remappedTechniqueSet = &result->techniqueSet;
+    auto buildAdditionalTechnique = [&](uint32_t sourceType, uint32_t nativeType) -> bool
+    {
+        if (sourceType >= T4::TECHNIQUE_COUNT || nativeType >= TECHNIQUE_COUNT)
+            return false;
+        const unsigned sourceStateIndex = static_cast<uint8_t>(source->stateBitsEntry[sourceType]);
+        const T4::MaterialTechnique *sourceTechnique = techniqueSet->techniques[sourceType];
+        if (sourceStateIndex >= source->stateBitsCount || !sourceTechnique
+            || sourceTechnique->passCount != 1 || !sourceTechnique->passArray
+            || result->stateBitsCount >= result->states.size())
+            return false;
+
+        const T4::MaterialPass &sourcePass = sourceTechnique->passArray[0];
+        const unsigned argCount = sourcePass.perPrimArgCount + sourcePass.perObjArgCount + sourcePass.stableArgCount;
+        if (!sourcePass.vertexDecl || !sourcePass.vertexShader || !sourcePass.pixelShader
+            || !sourcePass.vertexShader->prog.loadDef.program || !sourcePass.pixelShader->prog.loadDef.program
+            || sourcePass.vertexDecl->streamCount > 16 || (argCount && !sourcePass.args))
+            return false;
+        for (unsigned i = 0; i < sourcePass.vertexDecl->streamCount; ++i)
+        {
+            const auto &route = sourcePass.vertexDecl->routing.data[i];
+            if (route.source >= STREAM_SRC_COUNT || route.dest == 4 || route.dest > 12)
+                return false;
+        }
+
+        bool outdoorSampler[16]{};
+        ID3DXConstantTable *samplerTable = nullptr;
+        if (SUCCEEDED(D3DXGetShaderConstantTable(
+                reinterpret_cast<const DWORD *>(sourcePass.pixelShader->prog.loadDef.program), &samplerTable))
+            && samplerTable)
+        {
+            D3DXCONSTANTTABLE_DESC tableDesc{};
+            if (SUCCEEDED(samplerTable->GetDesc(&tableDesc)))
+                for (unsigned i = 0; i < tableDesc.Constants; ++i)
+                {
+                    D3DXCONSTANT_DESC desc{};
+                    UINT count = 1;
+                    const auto handle = samplerTable->GetConstant(nullptr, i);
+                    if (handle && SUCCEEDED(samplerTable->GetConstantDesc(handle, &desc, &count))
+                        && desc.RegisterSet == D3DXRS_SAMPLER && desc.RegisterIndex < 16 && desc.Name
+                        && !I_stricmp(desc.Name, "outdoorMapSampler"))
+                        outdoorSampler[desc.RegisterIndex] = true;
+                }
+            samplerTable->Release();
+        }
+
+        for (unsigned i = 0; i < argCount; ++i)
+        {
+            const auto &arg = sourcePass.args[i];
+            const bool defaultDestructible = arg.type == T4::MTL_ARG_CODE_VERTEX_CONST
+                && arg.u.codeConst.index == 94 && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1;
+            const bool defaultCharred = arg.type == T4::MTL_ARG_CODE_VERTEX_CONST
+                && arg.u.codeConst.index == 98 && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1;
+            if (arg.type >= T4::MTL_ARG_COUNT
+                || ((arg.type == T4::MTL_ARG_CODE_VERTEX_CONST || arg.type == T4::MTL_ARG_CODE_PIXEL_CONST)
+                    && translateShaderConstant(sourcePass, arg) < 0 && !defaultDestructible && !defaultCharred)
+                || (arg.type == T4::MTL_ARG_CODE_PIXEL_SAMPLER
+                    && arg.u.codeSampler >= T4::TEXTURE_SRC_CODE_COUNT)
+                || (arg.type == T4::MTL_ARG_CODE_PIXEL_SAMPLER && arg.dest < 16 && outdoorSampler[arg.dest]
+                    && !s_t4OutdoorTexture))
+                return false;
+        }
+
+        auto converted = std::make_unique<T4NativeTechnique>();
+        if(!sourcePass.vertexShader->name || !sourcePass.pixelShader->name || !sourceTechnique->name)
+            return false;
+        converted->vertexShaderName=sourcePass.vertexShader->name;
+        converted->pixelShaderName=sourcePass.pixelShader->name;
+        converted->techniqueName=sourceTechnique->name;
+        std::vector<MaterialShaderArgument> primArgs, objectArgs, stableArgs;
+        converted->literalArguments.reserve(argCount);
+        for (unsigned index = 0; index < argCount; ++index)
+        {
+            MaterialShaderArgument arg{};
+            std::memcpy(&arg, &sourcePass.args[index], sizeof(arg));
+            if (arg.type == MTL_ARG_LITERAL_VERTEX_CONST || arg.type == MTL_ARG_LITERAL_PIXEL_CONST)
+            {
+                if (!arg.u.literalConst)
+                    return false;
+                std::array<float, 4> literal{};
+                std::memcpy(literal.data(), arg.u.literalConst, sizeof(literal));
+                converted->literalArguments.push_back(literal);
+                arg.u.literalConst = converted->literalArguments.back().data();
+            }
+            else if (arg.type == MTL_ARG_CODE_VERTEX_CONST && arg.u.codeConst.index == 94
+                && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1)
+            {
+                arg.type = MTL_ARG_LITERAL_VERTEX_CONST;
+                arg.u.literalConst = result->defaultDestructibleParms;
+                stableArgs.push_back(arg);
+                continue;
+            }
+            else if (arg.type == MTL_ARG_CODE_VERTEX_CONST && arg.u.codeConst.index == 98
+                && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1)
+            {
+                arg.type = MTL_ARG_LITERAL_VERTEX_CONST;
+                arg.u.literalConst = result->defaultCharacterCharredAmount;
+                stableArgs.push_back(arg);
+                continue;
+            }
+            if (arg.type == MTL_ARG_CODE_VERTEX_CONST || arg.type == MTL_ARG_CODE_PIXEL_CONST)
+                arg.u.codeConst.index = static_cast<uint16_t>(translateShaderConstant(sourcePass, sourcePass.args[index]));
+            else if (arg.type == MTL_ARG_CODE_PIXEL_SAMPLER && arg.dest < 16 && outdoorSampler[arg.dest])
+                arg.u.codeSampler = TEXTURE_SRC_CODE_OUTDOOR;
+            else if (arg.type == MTL_ARG_CODE_PIXEL_SAMPLER
+                && arg.u.codeSampler == T4::TEXTURE_SRC_CODE_RAW_FLOATZ)
+                arg.u.codeSampler = TEXTURE_SRC_CODE_FLOATZ;
+            if (index < sourcePass.perPrimArgCount)
+                primArgs.push_back(arg);
+            else if (index < sourcePass.perPrimArgCount + sourcePass.perObjArgCount)
+                objectArgs.push_back(arg);
+            else
+                stableArgs.push_back(arg);
+        }
+        if (primArgs.size() > UINT8_MAX || objectArgs.size() > UINT8_MAX || stableArgs.size() > UINT8_MAX)
+            return false;
+        std::stable_sort(stableArgs.begin(), stableArgs.end(),
+            [](const auto &a, const auto &b) { return a.type < b.type; });
+        converted->arguments.reserve(argCount);
+        converted->arguments.insert(converted->arguments.end(), primArgs.begin(), primArgs.end());
+        converted->arguments.insert(converted->arguments.end(), objectArgs.begin(), objectArgs.end());
+        converted->arguments.insert(converted->arguments.end(), stableArgs.begin(), stableArgs.end());
+
+        converted->declaration.streamCount = sourcePass.vertexDecl->streamCount;
+        converted->declaration.hasOptionalSource = sourcePass.vertexDecl->hasOptionalSource;
+        std::memcpy(converted->declaration.routing.data, sourcePass.vertexDecl->routing.data,
+            sizeof(converted->declaration.routing.data));
+        for (unsigned i = 0; i < converted->declaration.streamCount; ++i)
+            if (converted->declaration.routing.data[i].dest >= 5)
+                --converted->declaration.routing.data[i].dest;
+        MaterialVertexDeclaration *nativeDecl = &converted->declaration;
+        Load_BuildVertexDecl(&nativeDecl);
+        converted->vertexShader.name = converted->vertexShaderName.c_str();
+        converted->pixelShader.name = converted->pixelShaderName.c_str();
+        if (FAILED(dx.device->CreateVertexShader(
+                reinterpret_cast<const DWORD *>(sourcePass.vertexShader->prog.loadDef.program),
+                &converted->vertexShader.prog.vs))
+            || FAILED(dx.device->CreatePixelShader(
+                reinterpret_cast<const DWORD *>(sourcePass.pixelShader->prog.loadDef.program),
+                &converted->pixelShader.prog.ps)))
+            return false;
+
+        converted->technique.name = converted->techniqueName.c_str();
+        converted->technique.flags = sourceTechnique->flags;
+        for (unsigned i = 0; i < argCount; ++i)
+        {
+            if (sourcePass.args[i].type != T4::MTL_ARG_CODE_PIXEL_SAMPLER)
+                continue;
+            if (sourcePass.args[i].u.codeSampler == T4::TEXTURE_SRC_CODE_RESOLVED_POST_SUN)
+                converted->technique.flags |= MTL_TECHFLAG_NEEDS_RESOLVED_POST_SUN;
+            else if (sourcePass.args[i].u.codeSampler == T4::TEXTURE_SRC_CODE_RAW_FLOATZ
+                || sourcePass.args[i].u.codeSampler == T4::TEXTURE_SRC_CODE_FLOATZ)
+                converted->technique.flags |= 0x20;
+        }
+        converted->technique.passCount = 1;
+        auto &nativePass = converted->technique.passArray[0];
+        nativePass.vertexDecl = &converted->declaration;
+        nativePass.vertexShader = &converted->vertexShader;
+        nativePass.pixelShader = &converted->pixelShader;
+        nativePass.perPrimArgCount = static_cast<uint8_t>(primArgs.size());
+        nativePass.perObjArgCount = static_cast<uint8_t>(objectArgs.size());
+        nativePass.stableArgCount = static_cast<uint8_t>(stableArgs.size());
+        nativePass.customSamplerFlags = sourcePass.customSamplerFlags;
+        nativePass.args = converted->arguments.empty() ? nullptr : converted->arguments.data();
+
+        const uint8_t stateSlot = result->stateBitsCount;
+        std::memcpy(result->states[stateSlot].loadBits,
+            source->stateBitsTable[sourceStateIndex].loadBits.raw, sizeof(result->states[stateSlot].loadBits));
+        result->stateBitsByTechnique[nativeType] = stateSlot;
+        result->additionalTechniques[nativeType] = std::move(converted);
+        result->techniqueSet.techniques[nativeType] = &result->additionalTechniques[nativeType]->technique;
+        ++result->stateBitsCount;
+        return true;
+    };
+
+    bool hasNativeShadowTechnique = false;
+    if (forModel)
+    {
+        const uint32_t shadowType = T4ShadowBuildTechniqueType();
+        hasNativeShadowTechnique = buildAdditionalTechnique(shadowType, shadowType);
+        if (!hasNativeShadowTechnique && T4HasShadowBuildTechnique(source))
+            Com_PrintWarning(CON_CHANNEL_GFX,
+                "T4 XModel material '%s' has no compatible native shadow-build pass.\n", source->info.name);
+
+        struct T4TechniqueMapping { uint32_t source; MaterialTechniqueType native; };
+        constexpr T4TechniqueMapping lightTechniques[] = {
+            { T4::TECHNIQUE_LIT_SUN, TECHNIQUE_LIT_SUN },
+            { T4::TECHNIQUE_LIT_SUN_SHADOW, TECHNIQUE_LIT_SUN_SHADOW },
+            { T4::TECHNIQUE_LIT_SPOT, TECHNIQUE_LIT_SPOT },
+            { T4::TECHNIQUE_LIT_SPOT_SHADOW, TECHNIQUE_LIT_SPOT_SHADOW },
+            { T4::TECHNIQUE_LIT_OMNI, TECHNIQUE_LIT_OMNI },
+            { T4::TECHNIQUE_LIT_OMNI_SHADOW, TECHNIQUE_LIT_OMNI_SHADOW },
+        };
+        for (const auto &mapping : lightTechniques)
+        {
+            const auto *authored = techniqueSet->techniques[mapping.source];
+            if (!authored)
+                continue;
+            if (!buildAdditionalTechnique(mapping.source, mapping.native))
+                Com_PrintWarning(CON_CHANNEL_GFX,
+                    "T4 XModel material '%s' light technique %u was not translated.\n",
+                    source->info.name, mapping.source);
+        }
+    }
     if (forModel)
     {
         for (MaterialTechniqueType type = TECHNIQUE_LIT_BEGIN; type < TECHNIQUE_LIT_END; ++type)
-            result->techniqueSet.techniques[type] = &result->technique;
+            if (!result->additionalTechniques[type])
+                result->techniqueSet.techniques[type] = &result->technique;
     }
     else
     {
         result->techniqueSet.techniques[nativeTechniqueType] = &result->technique;
     }
-    result->state.loadBits[0] = source->stateBitsTable[stateIndex].loadBits.raw[0];
-    result->state.loadBits[1] = EnsureT4DecalPolygonOffset(
+    result->states[0].loadBits[0] = source->stateBitsTable[stateIndex].loadBits.raw[0];
+    result->states[0].loadBits[1] = EnsureT4DecalPolygonOffset(
         source->stateBitsTable[stateIndex].loadBits.raw[1], forDecal);
     if (forDecal && (source->stateBitsTable[stateIndex].loadBits.raw[1] & T4::GFXS1_POLYGON_OFFSET_MASK)
         < T4::GFXS1_POLYGON_OFFSET_1)
@@ -3957,7 +5157,11 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
     if (forModel)
     {
         for (MaterialTechniqueType type = TECHNIQUE_LIT_BEGIN; type < TECHNIQUE_LIT_END; ++type)
-            material.stateBitsEntry[type] = 0;
+            material.stateBitsEntry[type] = result->additionalTechniques[type]
+                ? result->stateBitsByTechnique[type] : 0;
+        for (MaterialTechniqueType type = TECHNIQUE_DEPTH_PREPASS; type < TECHNIQUE_COUNT; ++type)
+            if (result->additionalTechniques[type])
+                material.stateBitsEntry[type] = result->stateBitsByTechnique[type];
     }
     else
     {
@@ -3965,13 +5169,13 @@ static Material *R_T4Preview_GetNativeMaterial(const T4::Material *input, bool f
     }
     material.textureCount = source->textureCount;
     material.constantCount = source->constantCount;
-    material.stateBitsCount = 1;
+    material.stateBitsCount = result->stateBitsCount;
     material.stateFlags = source->stateFlags;
     material.cameraRegion = source->cameraRegion;
     material.techniqueSet = &result->techniqueSet;
     material.textureTable = result->bindings.empty() ? nullptr : result->bindings.data();
     material.constantTable = result->constants.empty() ? nullptr : result->constants.data();
-    material.stateBitsTable = &result->state;
+    material.stateBitsTable = result->states.data();
     if (forModel && source->info.name
         && (std::strstr(source->info.name, "mtl_viewmodel_marine")
             || std::strstr(source->info.name, "mtl_weapon_colt45")))
@@ -4151,9 +5355,19 @@ static const FxEffectDef *R_T4Preview_ConvertEffect(const T4::FxEffectDef *sourc
 
         converted->windInfluences.push_back(in.windInfluence);
         std::memcpy(&out, &in, offsetof(FxElemDef, elemType));
-        std::memcpy(reinterpret_cast<char *>(&out) + offsetof(FxElemDef, elemType),
-            reinterpret_cast<const char *>(&in) + offsetof(T4::FxElemDef, elemType),
-            sizeof(FxElemDef) - offsetof(FxElemDef, elemType));
+        // On AMD64 the pointer fields can share an aligned offset even
+        // though T4 inserts windInfluence before the element type.
+        out.elemType = static_cast<uint8_t>(in.elemType);
+        out.visualCount = static_cast<uint8_t>(in.visualCount);
+        out.velIntervalCount = static_cast<uint8_t>(in.velIntervalCount);
+        out.visStateIntervalCount = static_cast<uint8_t>(in.visStateIntervalCount);
+        std::copy_n(in.collMins, 3, out.collMins);
+        std::copy_n(in.collMaxs, 3, out.collMaxs);
+        out.emitDist = {in.emitDist.base, in.emitDist.amplitude};
+        out.emitDistVariance = {in.emitDistVariance.base, in.emitDistVariance.amplitude};
+        out.sortOrder = static_cast<uint8_t>(in.sortOrder);
+        out.lightingFrac = static_cast<uint8_t>(in.lightingFrac);
+        out.useItemClip = static_cast<uint8_t>(in.useItemClip);
         // IW3 stores an infinite looping-emitter count as INT_MAX. Its FX
         // editor converts a looping element authored with count 0 to that
         // sentinel (see FX_ConvertElemDef); T4's runtime asset keeps the
@@ -4539,11 +5753,37 @@ void R_T4Preview_StartEffects(int localClientNum)
     if (!DB_IsT4WorldSession()) return;
     for (const auto &effect : s_t4NativeEffects)
         FX_KillEffectDef(localClientNum, &effect->def);
-    for (auto &placement : s_t4RunningPlacements) { placement.started = false; placement.effect = nullptr; }
+    for (auto &placement : s_t4RunningPlacements)
+    {
+        placement.started = false;
+        placement.effect = nullptr;
+    }
     s_t4EffectsInstantiated = 0;
     s_t4NextEffectsReport = 0;
     Material_DirtySort();
     s_t4EffectsArmed = true;
+}
+
+void R_T4Preview_TriggerExploder(int localClientNum, int time, int signedId)
+{
+    if (!s_t4EffectsArmed || !DB_IsT4CoopSession() || signedId == 0 || signedId == INT_MIN)
+        return;
+    const int id = std::abs(signedId);
+    for (auto &placement : s_t4RunningPlacements)
+    {
+        if (placement.source.exploderId != id)
+            continue;
+        if (placement.effect)
+        {
+            auto *system = FX_GetSystem(localClientNum);
+            FX_StopEffect(system, placement.effect);
+            FX_DelRefToEffect(system, placement.effect);
+            placement.effect = nullptr;
+        }
+        placement.started = signedId > 0;
+        if (placement.started)
+            placement.nextTime = time + static_cast<int>(std::clamp(placement.source.delay, 0.0f, 3600.0f) * 1000.0f);
+    }
 }
 
 void R_T4Preview_UpdateEffects(int localClientNum, int time)
@@ -4551,6 +5791,19 @@ void R_T4Preview_UpdateEffects(int localClientNum, int time)
     if (!s_t4EffectsArmed || !DB_IsT4WorldSession()) return;
     for (auto &placement : s_t4RunningPlacements)
     {
+        if (placement.source.exploderId)
+        {
+            if (!placement.started || time < placement.nextTime)
+                continue;
+            placement.started = false;
+            float axis[3][3];
+            AnglesToAxis(placement.source.angles, axis);
+            placement.effect = FX_SpawnOrientedEffect(localClientNum, placement.def,
+                placement.nextTime, placement.source.origin, axis, ENTITYNUM_NONE);
+            if (placement.effect)
+                ++s_t4EffectsInstantiated;
+            continue;
+        }
         if (!placement.started)
         {
             if (placement.source.loop)
@@ -4751,15 +6004,87 @@ struct NativeT4Alias
     snd_alias_list_t list{};
     bool isMusic = false;
     std::vector<snd_alias_t> aliases;
+    // Barrel one-shot aliases keep their per-alias file records; ordinary
+    // campaign sound aliases use s_t4SharedSoundFiles for blend identity.
     std::vector<SoundFile> files;
     std::vector<SndCurve> curves;
     std::vector<std::string> secondaryNames;
     std::vector<std::unique_ptr<char[]>> strings;
 };
+struct NativeT4SoundCurve
+{
+    std::string name;
+    SndCurve curve{};
+};
 static std::unordered_map<std::string, std::unique_ptr<NativeT4Alias>> s_t4SoundAliases;
+// T4 aliases may reference distinct disk32 SoundFile records that name and
+// contain the same retail sample. IW3 blend validation compares SoundFile*
+// identity, so keep one stable native wrapper per source path and byte stream.
+static std::unordered_map<std::string, std::unique_ptr<SoundFile>> s_t4SharedSoundFiles;
+// Likewise, shellshock aliases that reference the same T4 curve index must
+// share one native curve object: IW3's blend validator compares pointer identity.
+static std::unordered_map<std::string, std::unique_ptr<NativeT4SoundCurve>>
+    s_t4SharedSoundCurves;
 static std::string s_t4UiMusicAliasName;
+static SndT4Bus s_t4SoundBuses[64];
+static const T4::SndDriverGlobals *s_t4SoundDriver;
+static std::unordered_map<const char *, SndT4AliasPolicy> s_t4SoundAliasPolicies;
 
-static int R_T4Preview_GetNativeSoundChannel(const char *t4BusName)
+const SndT4Bus &R_T4Preview_GetSoundBus(unsigned int flags)
+{
+    return s_t4SoundBuses[(flags >> SND_ALIAS_T4_BUS_SHIFT) & 63];
+}
+
+const SndT4AliasPolicy *R_T4Preview_GetSoundAliasPolicy(const char *aliasName)
+{
+    const auto it = s_t4SoundAliasPolicies.find(aliasName);
+    return it == s_t4SoundAliasPolicies.end() ? nullptr : &it->second;
+}
+
+static void R_T4Preview_SetSoundAliasPolicy(const snd_alias_t &alias, const T4::snd_alias_t &source)
+{
+    // PC playback reads the counts at 0x98/0xA0 and the policies at
+    // 0x9C/0xA4. The legacy OAT labels for the first two words differ.
+    s_t4SoundAliasPolicies.emplace(alias.aliasName, SndT4AliasPolicy{
+        source.minPriority, source.maxPriority, source.minPriorityThreshold,
+        source.maxPriorityThreshold, static_cast<unsigned int>(source.limitType),
+        source.gap5, source.entityLimitCount, source.gap6 });
+}
+
+static unsigned int R_T4Preview_ConvertSoundFlags(
+    unsigned int flags, unsigned int nativeType, unsigned int channel,
+    unsigned int busIndex, const T4::snd_bus_info_t &bus)
+{
+    unsigned int nativeFlags = (flags & 0x3F) | (nativeType << 6) | (channel << 8)
+        | SND_ALIAS_T4_BUS | (busIndex << SND_ALIAS_T4_BUS_SHIFT)
+        | (((flags >> 15) & 127) << SND_ALIAS_T4_PRIORITY_SHIFT);
+    if (bus.restricted)
+        nativeFlags |= SND_ALIAS_T4_RESTRICTED;
+    if (flags & (1u << 6))
+        nativeFlags |= SND_ALIAS_T4_SPATIAL;
+    return nativeFlags;
+}
+
+static std::string R_T4Preview_GetSoundFileIdentity(const char *name, const void *data, size_t size)
+{
+    uint64_t hash = 14695981039346656037ull;
+    const auto *bytes = static_cast<const uint8_t *>(data);
+    for (size_t i = 0; i < size; ++i)
+    {
+        hash ^= bytes[i];
+        hash *= 1099511628211ull;
+    }
+    std::string identity = name ? name : "";
+    std::transform(identity.begin(), identity.end(), identity.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    identity.push_back('#');
+    identity += std::to_string(size);
+    identity.push_back(':');
+    identity += std::to_string(hash);
+    return identity;
+}
+
+static int R_T4Preview_GetNativeSoundChannel(const char *t4BusName, unsigned int t4Flags)
 {
     if (!t4BusName || !*t4BusName)
         return SND_PLAYBACKID_NOTPLAYED;
@@ -4767,8 +6092,15 @@ static int R_T4Preview_GetNativeSoundChannel(const char *t4BusName)
     const char *nativeChannelName = t4BusName;
     if (!I_stricmp(t4BusName, "pis_1st"))
         nativeChannelName = "weapon2d";
-    else if (!I_stricmp(t4BusName, "pis_3rd"))
+    else if (!I_stricmp(t4BusName, "pis_3rd") || !I_stricmp(t4BusName, "smg_3rd"))
         nativeChannelName = "weapon";
+    else if (!I_stricmp(t4BusName, "ambience"))
+    {
+        // T4 uses one bus for both positional emitters and background beds.
+        // Its playback dispatcher tests alias flag bit 6 for spatial sound.
+        constexpr unsigned int t4SpatialFlag = 1u << 6;
+        nativeChannelName = (t4Flags & t4SpatialFlag) ? "auto2" : "ambient";
+    }
     else if (!I_stricmp(t4BusName, "character"))
         nativeChannelName = "body";
     else if (!I_stricmp(t4BusName, "full_vol") || !I_stricmp(t4BusName, "ui"))
@@ -4780,7 +6112,51 @@ static int R_T4Preview_GetNativeSoundChannel(const char *t4BusName)
         // channel. Keep the original T4 samples and attenuation curves.
         nativeChannelName = "bulletimpact";
 
-    return SND_GetEntChannelFromName(nativeChannelName);
+    const int channel = SND_GetEntChannelFromName(nativeChannelName);
+    if (channel >= 0)
+        return channel;
+    // This channel only supplies legacy gain controls. T4 alias flags and
+    // driver globals supply spatial class, capacity and replacement policy.
+    return SND_GetEntChannelFromName((t4Flags & (1u << 6)) ? "auto2" : "local");
+}
+
+static void R_T4Preview_InitSoundBuses(const T4::SndDriverGlobals *driver)
+{
+    if (DB_IsT4WorldSession())
+    {
+        // WaW PC MP keeps 16 sample voices for non-spatial playback, 44 for
+        // spatial playback, and 10 stream records (60 total samples + 10 streams).
+        g_snd.max_2D_channels = 16;
+        g_snd.max_3D_channels = 44;
+        g_snd.max_stream_channels = 10;
+    }
+    else
+    {
+        g_snd.max_2D_channels = 8;
+        g_snd.max_3D_channels = 32;
+        g_snd.max_stream_channels = 13;
+    }
+    g_snd.first_stream_channel = g_snd.max_2D_channels + g_snd.max_3D_channels;
+
+    if (s_t4SoundDriver == driver)
+        return;
+    s_t4SoundDriver = driver;
+    if (DB_IsT4WorldSession())
+        Com_Printf(CON_CHANNEL_SOUND, "T4 native voice pool: 2D [0,%d), spatial [%d,%d), streams [%d,%d).\n",
+            g_snd.max_2D_channels, g_snd.max_2D_channels,
+            g_snd.max_2D_channels + g_snd.max_3D_channels,
+            g_snd.first_stream_channel, g_snd.first_stream_channel + g_snd.max_stream_channels);
+    for (unsigned int i = 0; i < std::size(s_t4SoundBuses); ++i)
+    {
+        const auto &bus = driver->buses[i];
+        s_t4SoundBuses[i] = { bus.volumeMod, bus.maxVoices, bus.voiceLimitType,
+            bus.pausable != 0, bus.stopOnDeath != 0 };
+        if (bus.name[0])
+            Com_Printf(CON_CHANNEL_SOUND,
+                "T4 sound bus %u '%s': gain %.4f capacity %d limit %d restricted %d pause %d stopOnDeath %d\n",
+                i, bus.name, bus.volumeMod, bus.maxVoices, bus.voiceLimitType,
+                bus.restricted, bus.pausable, bus.stopOnDeath);
+    }
 }
 
 static const char *T4CopySoundString(NativeT4Alias &storage, const char *value)
@@ -4814,11 +6190,10 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
                 "T4 sound alias '%s' has no loaded sound-driver globals.\n", aliasName);
         return nullptr;
     }
+    R_T4Preview_InitSoundBuses(driver);
 
     auto native = std::make_unique<NativeT4Alias>();
     native->aliases.reserve(source->count);
-    native->files.reserve(source->count);
-    native->curves.reserve(source->count);
     native->secondaryNames.reserve(source->count);
 
     for (int index = 0; index < source->count; ++index)
@@ -4826,7 +6201,7 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
         const T4::snd_alias_t &input = source->head[index];
         const unsigned int busIndex = (static_cast<unsigned int>(input.flags) >> 22) & 63;
         const char *busName = driver->buses[busIndex].name;
-        const int channel = R_T4Preview_GetNativeSoundChannel(busName);
+        const int channel = R_T4Preview_GetNativeSoundChannel(busName, input.flags);
         if (channel < 0)
         {
             Com_PrintWarning(CON_CHANNEL_SOUND,
@@ -4837,7 +6212,6 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
         if (busName && !I_stricmp(busName, "music"))
             native->isMusic = true;
 
-        SoundFile file{};
         unsigned int nativeType = SAT_LOADED;
         const void *waveData = nullptr;
         int waveSize = 0;
@@ -4849,14 +6223,11 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
             waveSize = input.soundFile->u.loadSnd->sound.data_size;
             if (input.soundFile->u.loadSnd->name) waveName = input.soundFile->u.loadSnd->name;
         }
-        else if (input.soundFile && input.soundFile->type == T4::SAT_PRIMED && input.soundFile->u.streamSnd.primeSnd)
+        else if (input.soundFile && (input.soundFile->type == T4::SAT_STREAMED
+            || input.soundFile->type == T4::SAT_PRIMED))
         {
-            waveData = input.soundFile->u.streamSnd.primeSnd->buffer;
-            waveSize = static_cast<int>(std::min<unsigned>(input.soundFile->u.streamSnd.primeSnd->size, INT_MAX));
-            if (input.soundFile->u.streamSnd.primeSnd->name) waveName = input.soundFile->u.streamSnd.primeSnd->name;
-        }
-        else if (input.soundFile && input.soundFile->type == T4::SAT_STREAMED)
-        {
+            // A primed asset embeds the lead-in for a stream. Decode the
+            // complete retail file so speech and its duration stay intact.
             const T4::StreamFileName &filename = input.soundFile->u.streamSnd.filename;
             if (!filename.name || !*filename.name)
             {
@@ -4868,7 +6239,7 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
             if (!iwdReader.ReadStreamedSound(filename.dir, filename.name, streamedBytes))
             {
                 Com_PrintWarning(CON_CHANNEL_SOUND,
-                    "T4 UI streamed sound alias '%s' entry %d could not read '%s\\%s' from the original WaW IWDs.\n",
+                    "T4 streamed sound alias '%s' entry %d could not read '%s\\%s' from the original WaW IWDs.\n",
                     aliasName, index, filename.dir ? filename.dir : "", filename.name);
                 continue;
             }
@@ -4887,6 +6258,7 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
             continue;
         }
 
+        SoundFile *nativeFile = nullptr;
         if (nativeType == SAT_LOADED)
         {
             if (!waveData || waveSize <= 0)
@@ -4895,26 +6267,45 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
                     "T4 sound alias '%s' entry %d has no decoded audio data.\n", aliasName, index);
                 continue;
             }
-            LoadedSound *loaded = SND_LoadT4SoundBuffer(waveData, static_cast<uint32_t>(waveSize),
-                T4CopySoundString(*native, waveName ? waveName : aliasName));
-            if (!loaded)
+            const std::string identity = R_T4Preview_GetSoundFileIdentity(waveName, waveData,
+                static_cast<size_t>(waveSize));
+            auto shared = s_t4SharedSoundFiles.find(identity);
+            const bool reusedSoundFile = shared != s_t4SharedSoundFiles.end();
+            if (reusedSoundFile)
+                nativeFile = shared->second.get();
+            else
             {
-                Com_PrintWarning(CON_CHANNEL_SOUND,
-                    "T4 sound alias '%s' entry %d could not decode its original audio data.\n", aliasName, index);
-                continue;
+                LoadedSound *loaded = SND_LoadT4SoundBuffer(waveData, static_cast<uint32_t>(waveSize),
+                    T4CopySoundString(*native, waveName ? waveName : aliasName));
+                if (!loaded)
+                {
+                    Com_PrintWarning(CON_CHANNEL_SOUND,
+                        "T4 sound alias '%s' entry %d could not decode its original audio data.\n", aliasName, index);
+                    continue;
+                }
+                auto file = std::make_unique<SoundFile>();
+                std::memset(file.get(), 0, sizeof(*file));
+                file->type = SAT_LOADED;
+                file->exists = 1;
+                file->u.loadSnd = loaded;
+                nativeFile = file.get();
+                s_t4SharedSoundFiles.emplace(identity, std::move(file));
             }
-            file.type = SAT_LOADED;
-            file.exists = 1;
-            file.u.loadSnd = loaded;
+            if (!I_stricmp(aliasName, "player_shellshock_loop")
+                || !I_stricmp(aliasName, "player_shellshock_silent"))
+            {
+                Com_Printf(CON_CHANNEL_SOUND,
+                    "T4 shellshock sound identity: alias=%s source=%s sharedFile=%u.\n",
+                    aliasName, waveName ? waveName : "<unnamed>", reusedSoundFile ? 1u : 0u);
+            }
         }
 
-        native->files.push_back(file);
         snd_alias_t alias{};
         alias.aliasName = T4CopySoundString(*native, input.aliasName ? input.aliasName : source->aliasName);
         alias.subtitle = T4CopySoundString(*native, input.subtitle);
-        alias.secondaryAliasName = nullptr;
-        alias.chainAliasName = nullptr;
-        alias.soundFile = &native->files.back();
+        alias.secondaryAliasName = T4CopySoundString(*native, input.secondaryAliasName);
+        alias.chainAliasName = T4CopySoundString(*native, input.chainAliasName);
+        alias.soundFile = nativeFile;
         alias.sequence = static_cast<int>(input.sequence);
         alias.volMin = input.volMin;
         alias.volMax = input.volMax;
@@ -4922,7 +6313,7 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
         alias.pitchMax = input.pitchMax;
         alias.distMin = input.distMin;
         alias.distMax = input.distMax;
-        alias.flags = (input.flags & 0x3F) | (nativeType << 6) | (static_cast<unsigned int>(channel) << 8);
+        alias.flags = R_T4Preview_ConvertSoundFlags(input.flags, nativeType, channel, busIndex, driver->buses[busIndex]);
         alias.slavePercentage = input.slavePercentage;
         alias.probability = input.probability;
         alias.lfePercentage = input.lfePercentage;
@@ -4939,17 +6330,30 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
         if (validCurve)
         {
             const auto &sourceCurve = driver->curves[input.volumeFalloffCurve];
-            SndCurve curve{};
-            curve.filename = T4CopySoundString(*native, sourceCurve.name);
-            curve.knotCount = sourceCurve.pointCount;
-            std::memcpy(curve.knots, sourceCurve.points, sizeof(curve.knots));
-            native->curves.push_back(curve);
-            alias.volumeFalloffCurve = &native->curves.back();
+            const std::string curveKey = std::to_string(input.volumeFalloffCurve)
+                + ":" + (sourceCurve.name ? sourceCurve.name : "");
+            auto sharedCurve = s_t4SharedSoundCurves.find(curveKey);
+            if (sharedCurve == s_t4SharedSoundCurves.end())
+            {
+                auto curve = std::make_unique<NativeT4SoundCurve>();
+                curve->name = sourceCurve.name ? sourceCurve.name : curveKey;
+                curve->curve.filename = curve->name.c_str();
+                curve->curve.knotCount = sourceCurve.pointCount;
+                std::memcpy(
+                    curve->curve.knots,
+                    sourceCurve.points,
+                    sizeof(curve->curve.knots));
+                sharedCurve = s_t4SharedSoundCurves.emplace(
+                    curveKey,
+                    std::move(curve)).first;
+            }
+            alias.volumeFalloffCurve = &sharedCurve->second->curve;
         }
         else
             alias.volumeFalloffCurve = &g_sa.volumeFalloffCurves[0];
 
         native->secondaryNames.emplace_back(input.secondaryAliasName ? input.secondaryAliasName : "");
+        R_T4Preview_SetSoundAliasPolicy(alias, input);
         native->aliases.push_back(alias);
 
     }
@@ -4975,8 +6379,17 @@ static snd_alias_list_t *R_T4Preview_GetNativeSoundAlias(const char *aliasName)
 void R_T4Preview_ClearSoundAliases()
 {
     // Called only after the sound engine stops its channels and before hunk reset.
+    s_t4SoundAliasPolicies.clear();
     s_t4SoundAliases.clear();
+    std::fill(std::begin(s_t4SoundBuses), std::end(s_t4SoundBuses), SndT4Bus{});
+    s_t4SoundDriver = nullptr;
+    s_t4SharedSoundFiles.clear();
+    s_t4SharedSoundCurves.clear();
     s_t4UiMusicAliasName.clear();
+    g_snd.max_2D_channels = 8;
+    g_snd.max_3D_channels = 32;
+    g_snd.max_stream_channels = 13;
+    g_snd.first_stream_channel = g_snd.max_2D_channels + g_snd.max_3D_channels;
 }
 
 bool R_T4Preview_PlayUiSoundAlias(unsigned int localClientNum, const char *aliasName)
@@ -5075,6 +6488,8 @@ void R_T4Preview_PlayBarrelSound(unsigned int effectRole, int barrelEntityNum, c
     if (!DB_IsT4WorldWithIW3Gameplay() || !origin || (effectRole != 1 && effectRole != 3)) return;
     auto &aliases = s_t4SoundAliases;
     const T4::SndDriverGlobals *driver = DB_T4OatGetSoundDriverGlobals();
+    if (driver)
+        R_T4Preview_InitSoundBuses(driver);
 
     auto copyString = [](NativeT4Alias &storage, const char *value) -> const char *
     {
@@ -5110,7 +6525,7 @@ void R_T4Preview_PlayBarrelSound(unsigned int effectRole, int barrelEntityNum, c
             const T4::snd_alias_t &in = source->head[i];
             const unsigned int busIndex = (static_cast<unsigned int>(in.flags) >> 22) & 63;
             const char *busName = driver ? driver->buses[busIndex].name : "";
-            const int channel = R_T4Preview_GetNativeSoundChannel(busName);
+            const int channel = R_T4Preview_GetNativeSoundChannel(busName, in.flags);
             if (!driver || channel < 0 || in.volumeFalloffCurve >= 32 ||
                 driver->curves[in.volumeFalloffCurve].pointCount < 2 || driver->curves[in.volumeFalloffCurve].pointCount > 8)
             {
@@ -5120,6 +6535,7 @@ void R_T4Preview_PlayBarrelSound(unsigned int effectRole, int barrelEntityNum, c
             }
             const void *waveData = nullptr;
             int waveSize = 0;
+            std::vector<uint8_t> streamedBytes;
             const char *waveName = in.aliasName ? in.aliasName : source->aliasName;
             if (in.soundFile && in.soundFile->type == T4::SAT_LOADED && in.soundFile->u.loadSnd)
             {
@@ -5132,6 +6548,22 @@ void R_T4Preview_PlayBarrelSound(unsigned int effectRole, int barrelEntityNum, c
                 waveData = in.soundFile->u.streamSnd.primeSnd->buffer;
                 waveSize = static_cast<int>(std::min<unsigned>(in.soundFile->u.streamSnd.primeSnd->size, INT_MAX));
                 if (in.soundFile->u.streamSnd.primeSnd->name) waveName = in.soundFile->u.streamSnd.primeSnd->name;
+            }
+            else if (in.soundFile && in.soundFile->type == T4::SAT_STREAMED)
+            {
+                const auto &filename = in.soundFile->u.streamSnd.filename;
+                T4IwdTextureReader reader;
+                if (!filename.name || !*filename.name
+                    || !reader.ReadStreamedSound(filename.dir, filename.name, streamedBytes))
+                {
+                    Com_PrintWarning(CON_CHANNEL_SOUND,
+                        "T4 sound alias '%s' entry %d could not read original streamed audio '%s/%s'.\n",
+                        name.c_str(), i, filename.dir ? filename.dir : "", filename.name ? filename.name : "");
+                    continue;
+                }
+                waveData = streamedBytes.data();
+                waveSize = static_cast<int>(std::min<size_t>(streamedBytes.size(), INT_MAX));
+                waveName = filename.name;
             }
             if (!waveData || waveSize <= 0)
             {
@@ -5181,7 +6613,7 @@ void R_T4Preview_PlayBarrelSound(unsigned int effectRole, int barrelEntityNum, c
             alias.pitchMax = in.pitchMax;
             alias.distMin = in.distMin;
             alias.distMax = in.distMax;
-            alias.flags = (in.flags & 1) | (SAT_LOADED << 6) | (channel << 8);
+            alias.flags = R_T4Preview_ConvertSoundFlags(in.flags, SAT_LOADED, channel, busIndex, driver->buses[busIndex]);
             alias.slavePercentage = in.slavePercentage;
             alias.probability = in.probability;
             alias.lfePercentage = in.lfePercentage;
@@ -5201,12 +6633,13 @@ void R_T4Preview_PlayBarrelSound(unsigned int effectRole, int barrelEntityNum, c
             native->secondaryNames.emplace_back(in.secondaryAliasName ? in.secondaryAliasName : "");
             if (in.chainAliasName && *in.chainAliasName)
                 Com_PrintWarning(CON_CHANNEL_SOUND, "T4 sound '%s': chained playback '%s' is not implemented.\n", name.c_str(), in.chainAliasName);
+            R_T4Preview_SetSoundAliasPolicy(alias, in);
             native->aliases.push_back(alias);
         }
 
         if (native->aliases.empty())
         {
-            Com_PrintWarning(CON_CHANNEL_SOUND, "T4 barrel sound alias '%s' has no loaded/primed entry the IW3 sound driver can play.\n", name.c_str());
+            Com_PrintWarning(CON_CHANNEL_SOUND, "T4 barrel sound alias '%s' has no entry the IW3 sound driver can play.\n", name.c_str());
             aliases.emplace(name, nullptr);
             return nullptr;
         }
@@ -5289,6 +6722,922 @@ void R_T4Preview_SetCompassRange(float range)
     Dvar_SetFloatByName("compassMaxRange", range);
 }
 
+const GfxImage *R_T4Preview_GetReflectionProbeImage(uint32_t probeIndex)
+{
+    // Called by the shared backend sampler on the renderer thread. The uploaded
+    // world owns both the cube texture and a stable GfxImage wrapper for it.
+    if (!s_uploadedWorld || probeIndex >= s_uploadedWorld->reflectionProbeTextureIndices.size())
+        return nullptr;
+
+    const uint32_t textureIndex = s_uploadedWorld->reflectionProbeTextureIndices[probeIndex];
+    if (textureIndex >= s_uploadedWorld->textures.size())
+        return nullptr;
+
+    const PreviewTexture &texture = s_uploadedWorld->textures[textureIndex];
+    if (!texture.gpuCube)
+        return nullptr;
+
+    GfxImage &image = s_uploadedWorld->reflectionProbeImages[probeIndex];
+    if (rgp.blackImageCube)
+        image = *rgp.blackImageCube;
+    image.mapType = MAPTYPE_CUBE;
+    image.texture.cubemap = texture.gpuCube;
+    image.width = static_cast<uint16_t>(texture.width);
+    image.height = static_cast<uint16_t>(texture.height);
+    image.depth = 1;
+    image.name = texture.name.c_str();
+    return &image;
+}
+
+uint32_t R_T4Preview_CalcReflectionProbeIndex(const float origin[3])
+{
+    if (!origin)
+        return 0;
+
+    std::shared_ptr<PreviewWorld> world;
+    {
+        std::lock_guard<std::mutex> lock(s_payloadMutex);
+        world = s_pendingWorld;
+    }
+    if (!world || world->reflectionProbeTextureIndices.empty())
+        return 0;
+
+    // Match IW3's R_FindNearestReflectionProbe behavior: probe 0 is the
+    // authored default and spatial selection considers the remaining probes.
+    uint32_t bestProbe = 0;
+    double bestDistance = std::numeric_limits<double>::max();
+    for (uint32_t probeIndex = 1; probeIndex < world->reflectionProbeTextureIndices.size(); ++probeIndex)
+    {
+        const size_t offset = static_cast<size_t>(probeIndex) * 3u;
+        const float dx = origin[0] - world->reflectionProbeOrigins[offset + 0];
+        const float dy = origin[1] - world->reflectionProbeOrigins[offset + 1];
+        const float dz = origin[2] - world->reflectionProbeOrigins[offset + 2];
+        const double distance = static_cast<double>(dx) * dx
+            + static_cast<double>(dy) * dy + static_cast<double>(dz) * dz;
+        if (std::isfinite(distance) && distance < bestDistance)
+        {
+            bestDistance = distance;
+            bestProbe = probeIndex;
+        }
+    }
+    return bestProbe;
+}
+
+namespace
+{
+    bool R_T4SampleAuthoredWater(const PreviewWorld &world, int sampleX, int sampleY,
+        T4WaterSample &sample)
+    {
+        constexpr int samplesPerCell = 16;
+        if (world.waterCells.empty() || !world.waterWidth || !world.waterHeight)
+            return false;
+        const int64_t localX = int64_t(sampleX) - int64_t(world.waterMinX) * samplesPerCell;
+        const int64_t localY = int64_t(sampleY) - int64_t(world.waterMinY) * samplesPerCell;
+        if (localX < 0 || localY < 0)
+            return false;
+        const uint32_t cellX = static_cast<uint32_t>(localX / samplesPerCell);
+        const uint32_t cellY = static_cast<uint32_t>(localY / samplesPerCell);
+        if (cellX >= world.waterWidth || cellY >= world.waterHeight)
+            return false;
+
+        const uint32_t fracX = static_cast<uint32_t>(localX % samplesPerCell);
+        const uint32_t fracY = static_cast<uint32_t>(localY % samplesPerCell);
+        const uint32_t east = cellX + 1 < world.waterWidth ? 1u : 0u;
+        const uint32_t north = cellY + 1 < world.waterHeight ? world.waterWidth : 0u;
+        const size_t index = size_t(cellY) * world.waterWidth + cellX;
+        const T4::ComWaterCell *corners[4] = {
+            &world.waterCells[index], &world.waterCells[index + east],
+            &world.waterCells[index + north],
+            &world.waterCells[index + north + (east && north ? east : 0u)],
+        };
+        const auto bilinear = [fracX, fracY](int a, int b, int c, int d)
+        {
+            const int64_t x0 = samplesPerCell - fracX;
+            const int64_t y0 = samplesPerCell - fracY;
+            return static_cast<int>((int64_t(a) * x0 * y0 + int64_t(b) * fracX * y0
+                + int64_t(c) * x0 * fracY + int64_t(d) * fracX * fracY) / (samplesPerCell * samplesPerCell));
+        };
+        sample.height = static_cast<float>(bilinear(corners[0]->waterheight, corners[1]->waterheight,
+            corners[2]->waterheight, corners[3]->waterheight));
+        const auto floor = [](const T4::ComWaterCell *cell) { return static_cast<int8_t>(cell->flooroffset); };
+        sample.floorOffset = static_cast<int8_t>(bilinear(floor(corners[0]), floor(corners[1]),
+            floor(corners[2]), floor(corners[3])));
+        sample.shoreDistance = static_cast<uint8_t>(std::clamp(bilinear(corners[0]->shoredist,
+            corners[1]->shoredist, corners[2]->shoredist, corners[3]->shoredist), 0, 255));
+        for (int channel = 0; channel < 4; ++channel)
+            sample.color[channel] = static_cast<uint8_t>(std::clamp(bilinear(corners[0]->color[channel],
+                corners[1]->color[channel], corners[2]->color[channel], corners[3]->color[channel]), 0, 255));
+        return true;
+    }
+
+    bool R_T4SampleAuthoredWaterTile(const PreviewWorld &world, int originX, int originY,
+        T4WaterSample (&tile)[T4WaterMeshSide][T4WaterMeshSide])
+    {
+        bool anyWet = false;
+        for (int y = 0; y < T4WaterMeshSide; ++y)
+            for (int x = 0; x < T4WaterMeshSide; ++x)
+            {
+                auto &sample = tile[y][x];
+                const bool found = R_T4SampleAuthoredWater(world, originX + x, originY + y, sample);
+                anyWet |= found && sample.height != -32768.0f;
+            }
+        return anyWet;
+    }
+
+    T4WaterSimulationCell *R_T4WaterSimulationCellAt(T4WaterSimulation &simulation,
+        int sampleX, int sampleY)
+    {
+        const int x = (sampleX - simulation.originX + simulation.ringX) & T4WaterSimulationMask;
+        const int y = (sampleY - simulation.originY + simulation.ringY) & T4WaterSimulationMask;
+        return &simulation.cells[size_t(y) * T4WaterSimulationSide + x];
+    }
+
+    void R_T4InitializeWaterSimulationCell(const PreviewWorld &world,
+        T4WaterSimulation &simulation, int sampleX, int sampleY)
+    {
+        T4WaterSimulationCell &cell = *R_T4WaterSimulationCellAt(simulation, sampleX, sampleY);
+        cell = {};
+        cell.wet = R_T4SampleAuthoredWater(world, sampleX, sampleY, cell.authored)
+            && cell.authored.height != -32768.0f;
+    }
+
+    void R_T4InitializeWaterSimulationWindow(const PreviewWorld &world,
+        T4WaterSimulation &simulation, int originX, int originY)
+    {
+        simulation.originX = originX;
+        simulation.originY = originY;
+        simulation.ringX = 0;
+        simulation.ringY = 0;
+        for (int y = 0; y < T4WaterSimulationSide; ++y)
+            for (int x = 0; x < T4WaterSimulationSide; ++x)
+                R_T4InitializeWaterSimulationCell(world, simulation, originX + x, originY + y);
+        simulation.currentSnapshot = 0;
+        simulation.accumulator = 0.0f;
+        simulation.smoothedWaterHeight = -32768.0f;
+        simulation.waterDistanceScale = 1.0f;
+        simulation.waterParameters[0] = 0.0f;
+        simulation.waterParameters[1] = 0.0f;
+        simulation.waterParameters[2] = 0.0f;
+        simulation.waterParameters[3] = 100000.0f;
+        simulation.havePreviousCameraOrigin = false;
+        simulation.hasCameraWaterHeight = false;
+        simulation.seedCountdown = std::max(T4WaterSimulationStepSeconds,
+            static_cast<float>(Dvar_GetFloat("r_watersim_waveSeedDelay")) * 0.001f);
+        simulation.lastFrameTick = std::chrono::steady_clock::now();
+        simulation.initialized = true;
+    }
+
+    void R_T4ShiftWaterSimulationWindow(const PreviewWorld &world,
+        T4WaterSimulation &simulation, int newOriginX, int newOriginY)
+    {
+        const int deltaX = newOriginX - simulation.originX;
+        const int deltaY = newOriginY - simulation.originY;
+        if (!deltaX && !deltaY)
+            return;
+        if (std::abs(deltaX) >= T4WaterSimulationSide
+            || std::abs(deltaY) >= T4WaterSimulationSide)
+        {
+            R_T4InitializeWaterSimulationWindow(world, simulation, newOriginX, newOriginY);
+            return;
+        }
+
+        const int oldOriginX = simulation.originX;
+        const int oldOriginY = simulation.originY;
+        simulation.originX = newOriginX;
+        simulation.originY = newOriginY;
+        simulation.ringX = (simulation.ringX + deltaX) & T4WaterSimulationMask;
+        simulation.ringY = (simulation.ringY + deltaY) & T4WaterSimulationMask;
+
+        if (deltaX > 0)
+        {
+            for (int y = newOriginY; y < newOriginY + T4WaterSimulationSide; ++y)
+                for (int x = oldOriginX + T4WaterSimulationSide;
+                    x < oldOriginX + T4WaterSimulationSide + deltaX; ++x)
+                    R_T4InitializeWaterSimulationCell(world, simulation, x, y);
+        }
+        else if (deltaX < 0)
+        {
+            for (int y = newOriginY; y < newOriginY + T4WaterSimulationSide; ++y)
+                for (int x = newOriginX; x < oldOriginX; ++x)
+                    R_T4InitializeWaterSimulationCell(world, simulation, x, y);
+        }
+        if (deltaY > 0)
+        {
+            for (int y = oldOriginY + T4WaterSimulationSide;
+                y < oldOriginY + T4WaterSimulationSide + deltaY; ++y)
+                for (int x = newOriginX; x < newOriginX + T4WaterSimulationSide; ++x)
+                    if (x < oldOriginX || x >= oldOriginX + T4WaterSimulationSide)
+                        R_T4InitializeWaterSimulationCell(world, simulation, x, y);
+        }
+        else if (deltaY < 0)
+        {
+            for (int y = newOriginY; y < oldOriginY; ++y)
+                for (int x = newOriginX; x < newOriginX + T4WaterSimulationSide; ++x)
+                    if (x < oldOriginX || x >= oldOriginX + T4WaterSimulationSide)
+                        R_T4InitializeWaterSimulationCell(world, simulation, x, y);
+        }
+    }
+
+    void R_T4ApplyWaterWaveSeed(T4WaterSimulation &simulation, int centerX, int centerY)
+    {
+        // PC MP 006C4620 adds the seed to float4 component 1 over a circular
+        // footprint. Its authored constants are a 125-unit radius and a
+        // -25-unit impulse; the field uses 25-unit sample scale.
+        constexpr int radiusSamples = 5;
+        constexpr int halfRadius = radiusSamples / 2;
+        constexpr float amplitudeSamples = -1.0f;
+        const unsigned current = simulation.currentSnapshot;
+        for (int offsetY = -halfRadius; offsetY <= halfRadius; ++offsetY)
+        {
+            for (int offsetX = -halfRadius; offsetX <= halfRadius; ++offsetX)
+            {
+                const float distance = std::sqrt(static_cast<float>(offsetX * offsetX + offsetY * offsetY));
+                const float falloff = std::max(1.0f - distance / static_cast<float>(radiusSamples), 0.0f);
+                if (falloff <= 0.0f)
+                    continue;
+
+                T4WaterSimulationCell &cell = *R_T4WaterSimulationCellAt(simulation,
+                    centerX + offsetX, centerY + offsetY);
+                if (!cell.wet || cell.authored.height <= -10.0f
+                    || cell.authored.height >= static_cast<float>(radiusSamples) * T4WaterSampleSpacing)
+                    continue;
+                cell.state[current][1] += falloff * falloff * amplitudeSamples;
+            }
+        }
+    }
+
+    void R_T4WaterSimulationStep(T4WaterSimulation &simulation, float windX, float windY,
+        float windAmount, float windMaximum, float curlMaximum, float curlReduce,
+        float foamAppear, float foamDisappear, float minimumShoreHeight, bool flatten)
+    {
+        const unsigned current = simulation.currentSnapshot;
+        const unsigned next = current ^ 1u;
+        const float damping = flatten ? 0.0f : (1.0f - 1.0f / 64.0f);
+        const auto cellAt = [&](int x, int y) -> const T4WaterSimulationCell &
+        {
+            return *R_T4WaterSimulationCellAt(simulation, x, y);
+        };
+        for (int y = simulation.originY + 1; y < simulation.originY + T4WaterSimulationSide - 1; ++y)
+        {
+            for (int x = simulation.originX + 1; x < simulation.originX + T4WaterSimulationSide - 1; ++x)
+            {
+                T4WaterSimulationCell &cell = *R_T4WaterSimulationCellAt(simulation, x, y);
+                if (!cell.wet)
+                {
+                    std::fill_n(cell.state[next], 4, 0.0f);
+                    continue;
+                }
+
+                const T4WaterSimulationCell &west = cellAt(x - 1, y);
+                const T4WaterSimulationCell &east = cellAt(x + 1, y);
+                const T4WaterSimulationCell &south = cellAt(x, y - 1);
+                const T4WaterSimulationCell &north = cellAt(x, y + 1);
+                const T4WaterSimulationCell &previous = cellAt(x, y);
+                float displacement[3]{};
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    displacement[axis] = ((west.state[current][axis] + east.state[current][axis]
+                        + south.state[current][axis] + north.state[current][axis]) * 0.5f
+                        - previous.state[next][axis]) * damping;
+                }
+
+                // PC MP 006C0C70 limits the curl-like residual, not the raw
+                // displacement: subtract the four-neighbor average from the
+                // newly damped vector before applying curlMax/curlReduce.
+                const float curlX = displacement[0]
+                    - (west.state[current][0] + east.state[current][0]
+                        + south.state[current][0] + north.state[current][0]) * 0.25f;
+                const float curlY = displacement[1]
+                    - (west.state[current][1] + east.state[current][1]
+                        + south.state[current][1] + north.state[current][1]) * 0.25f;
+                const float curlZ = displacement[2]
+                    - (west.state[current][2] + east.state[current][2]
+                        + south.state[current][2] + north.state[current][2]) * 0.25f;
+                const float curlMagnitudeSquared = curlX * curlX
+                    + curlY * curlY + curlZ * curlZ;
+                if (curlMagnitudeSquared > curlMaximum)
+                {
+                    displacement[0] *= curlReduce;
+                    displacement[1] *= curlReduce;
+                    displacement[2] *= curlReduce;
+                }
+
+                const float windDot = displacement[0] * windX + displacement[1] * windY;
+                if (std::fabs(windDot) < windMaximum && cell.authored.shoreDistance > 0)
+                {
+                    displacement[0] -= windX * windDot * windAmount;
+                    displacement[1] -= windY * windDot * windAmount;
+                }
+
+                const float currentWaterHeight = cell.authored.height / T4WaterSampleSpacing
+                    + displacement[2];
+                if (currentWaterHeight < minimumShoreHeight)
+                    displacement[0] = displacement[1] = displacement[2] = 0.0f;
+
+                const float foamDelta = std::fabs(displacement[0]) + std::fabs(displacement[1])
+                    + std::fabs(displacement[2]);
+                const float foam = std::clamp((foamDelta * foamAppear + cell.state[current][3])
+                    * (1.0f - foamDisappear), 0.0f, 1.0f);
+                cell.state[next][0] = displacement[0];
+                cell.state[next][1] = displacement[1];
+                cell.state[next][2] = displacement[2];
+                cell.state[next][3] = foam;
+            }
+        }
+        simulation.currentSnapshot = next;
+    }
+
+    bool R_T4SampleWaterSurfaceHeight(const PreviewWorld &world, float worldX, float worldY,
+        float &height)
+    {
+        const float sampleX = worldX / T4WaterSampleSpacing;
+        const float sampleY = worldY / T4WaterSampleSpacing;
+        const int x0 = static_cast<int>(std::floor(sampleX));
+        const int y0 = static_cast<int>(std::floor(sampleY));
+        const float fx = sampleX - static_cast<float>(x0);
+        const float fy = sampleY - static_cast<float>(y0);
+        float corners[2][2]{};
+        for (int y = 0; y < 2; ++y)
+            for (int x = 0; x < 2; ++x)
+            {
+                T4WaterSample authored{};
+                if (!R_T4SampleAuthoredWater(world, x0 + x, y0 + y, authored)
+                    || authored.height == -32768.0f)
+                    return false;
+                const T4WaterSimulationCell &cell = *R_T4WaterSimulationCellAt(
+                    s_waterSimulation, x0 + x, y0 + y);
+                corners[y][x] = authored.height + (cell.wet
+                    ? cell.state[s_waterSimulation.currentSnapshot][2] * T4WaterSampleSpacing : 0.0f);
+            }
+        const float south = corners[0][0] * (1.0f - fx) + corners[0][1] * fx;
+        const float north = corners[1][0] * (1.0f - fx) + corners[1][1] * fx;
+        height = south * (1.0f - fy) + north * fy;
+        return std::isfinite(height);
+    }
+
+    void R_T4UpdateWaterSimulation(const PreviewWorld &world, int cameraTileX, int cameraTileY,
+        const float cameraOrigin[3])
+    {
+        T4WaterSimulation &simulation = s_waterSimulation;
+        if (world.waterCells.empty() || !world.waterWidth || !world.waterHeight)
+        {
+            simulation.initialized = false;
+            simulation.worldCells = nullptr;
+            simulation.hasCameraWaterHeight = false;
+            simulation.waterParameters[1] = 0.0f;
+            simulation.waterParameters[2] = 0.0f;
+            simulation.waterParameters[3] = 100000.0f;
+            return;
+        }
+
+        constexpr int halfExtent = T4WaterSimulationSide / 2;
+        const int originX = cameraTileX * T4WaterTileSide - halfExtent;
+        const int originY = cameraTileY * T4WaterTileSide - halfExtent;
+        if (!simulation.initialized || simulation.worldCells != world.waterCells.data())
+        {
+            simulation.worldCells = world.waterCells.data();
+            R_T4InitializeWaterSimulationWindow(world, simulation, originX, originY);
+        }
+        else
+            R_T4ShiftWaterSimulationWindow(world, simulation, originX, originY);
+
+        if (!Dvar_GetBool("r_watersim_enabled"))
+        {
+            simulation.lastFrameTick = std::chrono::steady_clock::now();
+            simulation.interpolation = 0.0f;
+            simulation.waterParameters[1] = 0.0f;
+            simulation.waterParameters[2] = 0.0f;
+            simulation.waterParameters[3] = 100000.0f;
+            return;
+        }
+
+        const float direction = static_cast<float>(Dvar_GetFloat("r_watersim_windDir"))
+            + world.waterDirection;
+        constexpr float DegreesToRadians = 0.017453292519943295f;
+        const float windRadians = direction * DegreesToRadians;
+        const float windX = std::cos(windRadians);
+        const float windY = std::sin(windRadians);
+        const float windAmount = static_cast<float>(Dvar_GetFloat("r_watersim_windAmount"));
+        const float windMaximum = std::max(0.0f,
+            static_cast<float>(Dvar_GetFloat("r_watersim_windMax")));
+        const float curlMaximum = static_cast<float>(Dvar_GetFloat("r_watersim_curlMax"));
+        const float curlReduce = static_cast<float>(Dvar_GetFloat("r_watersim_curlReduce"));
+        const float foamAppear = static_cast<float>(Dvar_GetFloat("r_watersim_foamAppear"));
+        const float foamDisappear = static_cast<float>(Dvar_GetFloat("r_watersim_foamDisappear"));
+        const float minimumShoreHeight = static_cast<float>(Dvar_GetFloat("r_watersim_minShoreHeight"));
+
+        const auto now = std::chrono::steady_clock::now();
+        const float frameSeconds = simulation.lastFrameTick.time_since_epoch().count() == 0
+            ? 0.0f
+            : std::chrono::duration<float>(now - simulation.lastFrameTick).count();
+        simulation.lastFrameTick = now;
+        simulation.accumulator = std::min(simulation.accumulator
+            + std::clamp(frameSeconds, 0.0f, 0.25f), 0.3f);
+        const float seedDelay = std::max(T4WaterSimulationStepSeconds,
+            static_cast<float>(Dvar_GetFloat("r_watersim_waveSeedDelay")) * 0.001f);
+        unsigned steps = 0;
+        while (simulation.accumulator >= T4WaterSimulationStepSeconds && steps < 18)
+        {
+            simulation.seedCountdown -= T4WaterSimulationStepSeconds;
+            if (simulation.seedCountdown <= 0.0f)
+            {
+                int offsetX = 0;
+                int offsetY = 0;
+                for (int attempt = 0; attempt < 100; ++attempt)
+                {
+                    simulation.randomSeed = simulation.randomSeed * 0x343FDu + 0x269EC3u;
+                    offsetX = static_cast<int>((simulation.randomSeed >> 16) & 0xffu) - 128;
+                    simulation.randomSeed = simulation.randomSeed * 0x343FDu + 0x269EC3u;
+                    offsetY = static_cast<int>((simulation.randomSeed >> 16) & 0xffu) - 128;
+                    if (offsetX * offsetX + offsetY * offsetY >= 0x4000)
+                        break;
+                }
+                const int seedX = cameraTileX * T4WaterTileSide + offsetX;
+                const int seedY = cameraTileY * T4WaterTileSide + offsetY;
+                R_T4ApplyWaterWaveSeed(simulation, seedX, seedY);
+                simulation.seedCountdown += seedDelay;
+            }
+            R_T4WaterSimulationStep(simulation, windX, windY, windAmount, windMaximum,
+                curlMaximum, curlReduce, foamAppear, foamDisappear, minimumShoreHeight,
+                Dvar_GetBool("r_watersim_flatten"));
+            simulation.accumulator -= T4WaterSimulationStepSeconds;
+            steps++;
+        }
+        simulation.interpolation = simulation.accumulator / T4WaterSimulationStepSeconds;
+
+        if (cameraOrigin)
+        {
+            if (simulation.havePreviousCameraOrigin)
+            {
+                const float dx = cameraOrigin[0] - simulation.previousCameraOrigin[0];
+                const float dy = cameraOrigin[1] - simulation.previousCameraOrigin[1];
+                const float dz = cameraOrigin[2] - simulation.previousCameraOrigin[2];
+                const float movement = std::sqrt(dx * dx + dy * dy + dz * dz)
+                    / T4WaterSampleSpacing;
+                const float movementBlend = 1.0f - std::clamp(movement, 0.0f, 1.0f);
+                simulation.waterDistanceScale = movementBlend * 0.03125f
+                    + simulation.waterDistanceScale * 0.96875f;
+            }
+            std::copy(cameraOrigin, cameraOrigin + 3, simulation.previousCameraOrigin);
+            simulation.havePreviousCameraOrigin = true;
+
+            float surfaceHeight = 0.0f;
+            const bool previousCameraWaterHeight = simulation.hasCameraWaterHeight;
+            simulation.hasCameraWaterHeight = R_T4SampleWaterSurfaceHeight(world,
+                cameraOrigin[0], cameraOrigin[1], surfaceHeight);
+            if (simulation.hasCameraWaterHeight)
+                simulation.smoothedWaterHeight = previousCameraWaterHeight
+                    ? surfaceHeight * 0.125f + simulation.smoothedWaterHeight * 0.875f
+                    : surfaceHeight;
+
+            simulation.waterParameters[0] = 0.0f;
+            simulation.waterParameters[1] = simulation.interpolation;
+            simulation.waterParameters[2] = simulation.hasCameraWaterHeight
+                ? simulation.smoothedWaterHeight - cameraOrigin[2] : 0.0f;
+            // Native 006C3790 derives this near/far distance gate from the
+            // live simulation scale. A dry shoreline sample only disables
+            // the eye-to-water height offset; it does not disable the gate.
+            simulation.waterParameters[3] = simulation.waterDistanceScale > 0.0f
+                ? 1.0f / (T4WaterSampleSpacing * simulation.waterDistanceScale * 111.36f)
+                : 100000.0f;
+
+            static int lastWaterLogTileX = std::numeric_limits<int>::min();
+            static int lastWaterLogTileY = std::numeric_limits<int>::min();
+            if (cameraTileX != lastWaterLogTileX || cameraTileY != lastWaterLogTileY)
+            {
+                T4WaterSample authoredCameraSample{};
+                const bool hasAuthoredCameraSample = R_T4SampleAuthoredWater(world,
+                    static_cast<int>(std::floor(cameraOrigin[0] / T4WaterSampleSpacing)),
+                    static_cast<int>(std::floor(cameraOrigin[1] / T4WaterSampleSpacing)), authoredCameraSample);
+                Com_Printf(CON_CHANNEL_SYSTEM,
+                    "T4 water camera tile (%d,%d) origin [%.1f %.1f %.1f]: authored=%u height=%.1f floor=%d shore=%u color=[%u %u %u %u], cameraHeight=%u surface=%.1f scale=%.5f waterParmW=%.6f.\n",
+                    cameraTileX, cameraTileY, cameraOrigin[0], cameraOrigin[1], cameraOrigin[2],
+                    hasAuthoredCameraSample ? 1u : 0u,
+                    hasAuthoredCameraSample ? authoredCameraSample.height : 0.0f,
+                    hasAuthoredCameraSample ? authoredCameraSample.floorOffset : 0,
+                    hasAuthoredCameraSample ? authoredCameraSample.shoreDistance : 0,
+                    hasAuthoredCameraSample ? authoredCameraSample.color[0] : 0,
+                    hasAuthoredCameraSample ? authoredCameraSample.color[1] : 0,
+                    hasAuthoredCameraSample ? authoredCameraSample.color[2] : 0,
+                    hasAuthoredCameraSample ? authoredCameraSample.color[3] : 0,
+                    simulation.hasCameraWaterHeight ? 1u : 0u, surfaceHeight,
+                    simulation.waterDistanceScale, simulation.waterParameters[3]);
+                lastWaterLogTileX = cameraTileX;
+                lastWaterLogTileY = cameraTileY;
+            }
+        }
+    }
+
+    bool R_T4BuildAuthoredWaterSnapshotTile(const PreviewWorld &world, int tileX, int tileY,
+        unsigned snapshot, T4WaterPackedVertex *vertices)
+    {
+        if (!vertices)
+            return false;
+        T4WaterSample samples[T4WaterMeshSide][T4WaterMeshSide]{};
+        const int originX = tileX * T4WaterTileSide;
+        const int originY = tileY * T4WaterTileSide;
+        if (!R_T4SampleAuthoredWaterTile(world, originX, originY, samples))
+            return false;
+
+        // This bounded trace follows the saved mp_makin wall tile through
+        // authored samples, both simulation snapshots, byte packing and the
+        // native water vertex shader's world-space Z reconstruction.
+        const bool traceWallTile = tileX == -27 && tileY == -49;
+        static bool tracedWallSnapshot[2]{};
+        float traceHeightMin = std::numeric_limits<float>::max();
+        float traceHeightMax = std::numeric_limits<float>::lowest();
+        float traceFloorMin = std::numeric_limits<float>::max();
+        float traceFloorMax = std::numeric_limits<float>::lowest();
+        float traceSimulationMin = std::numeric_limits<float>::max();
+        float traceSimulationMax = std::numeric_limits<float>::lowest();
+        float tracePackedInputMin = std::numeric_limits<float>::max();
+        float tracePackedInputMax = std::numeric_limits<float>::lowest();
+        float traceWorldZMin = std::numeric_limits<float>::max();
+        float traceWorldZMax = std::numeric_limits<float>::lowest();
+        unsigned traceWetCount = 0;
+        unsigned traceDryCount = 0;
+
+        for (int y = 0; y < T4WaterMeshSide; ++y)
+        {
+            for (int x = 0; x < T4WaterMeshSide; ++x)
+            {
+                const T4WaterSample &sample = samples[y][x];
+                auto &vertex = vertices[y * T4WaterMeshSide + x];
+                const auto pack = [](float value)
+                {
+                    return static_cast<uint8_t>(std::clamp(static_cast<int>(std::floor(value + 0.5f)), 0, 255));
+                };
+
+                // Position bytes carry the 16-sample tile origin, simulated
+                // horizontal flow, and authored surface height/displacement.
+                const T4WaterSimulationCell &simulationCell = *R_T4WaterSimulationCellAt(
+                    s_waterSimulation, originX + x, originY + y);
+                const float *state = simulationCell.state[snapshot & 1u];
+                vertex.position[0] = pack((x + state[0]) * 8.0f + 64.0f);
+                vertex.position[1] = pack((y + state[1]) * 8.0f + 64.0f);
+                // Native 006C0750 first converts signed ComWater flooroffset
+                // from world units to sample units and clamps that byte
+                // channel to [0,255]. Native 006C49B0 then subtracts the
+                // normalized channel while packing the simulated surface.
+                const float packedFloorOffset = std::clamp(
+                    static_cast<float>(sample.floorOffset) / T4WaterSampleSpacing, 0.0f, 255.0f);
+                const float packedZInput = (state[2]
+                    + (sample.height / T4WaterSampleSpacing - packedFloorOffset)) * 8.0f + 64.0f;
+                vertex.position[2] = pack(packedZInput);
+                if (traceWallTile)
+                {
+                    if (sample.height <= -32768.0f)
+                        ++traceDryCount;
+                    else
+                    {
+                        ++traceWetCount;
+                        traceHeightMin = std::min(traceHeightMin, sample.height);
+                        traceHeightMax = std::max(traceHeightMax, sample.height);
+                        traceFloorMin = std::min(traceFloorMin, static_cast<float>(sample.floorOffset));
+                        traceFloorMax = std::max(traceFloorMax, static_cast<float>(sample.floorOffset));
+                        traceSimulationMin = std::min(traceSimulationMin, state[2]);
+                        traceSimulationMax = std::max(traceSimulationMax, state[2]);
+                        tracePackedInputMin = std::min(tracePackedInputMin, packedZInput);
+                        tracePackedInputMax = std::max(tracePackedInputMax, packedZInput);
+                        const float reconstructedWorldZ = (static_cast<float>(vertex.position[2])
+                            - 64.0f) * 3.128125f;
+                        traceWorldZMin = std::min(traceWorldZMin, reconstructedWorldZ);
+                        traceWorldZMax = std::max(traceWorldZMax, reconstructedWorldZ);
+                    }
+                }
+                const float shoreline = std::clamp(sample.shoreDistance * 63.0f, 0.0f, 62.0f);
+                // These two high bits are reserved for crossing the wrapped
+                // 256-sample simulation window. Native 006C49B0 sets them
+                // only on the tile's last row/column when the global sample
+                // coordinate wraps to zero; ordinary 16-sample tile seams
+                // must retain the shoreline distance in the low six bits.
+                const bool wrapsX = x == T4WaterTileSide
+                    && ((originX + x) & T4WaterSimulationMask) == 0;
+                const bool wrapsY = y == T4WaterTileSide
+                    && ((originY + y) & T4WaterSimulationMask) == 0;
+                const float edgeMask = (wrapsY ? 128.0f : 0.0f)
+                    + (wrapsX ? 64.0f : 0.0f);
+                vertex.position[3] = pack(shoreline + edgeMask);
+
+                const int sampleLeftX = std::max(originX + x - 1, s_waterSimulation.originX);
+                const int sampleRightX = std::min(originX + x + 1,
+                    s_waterSimulation.originX + T4WaterSimulationSide - 1);
+                const int sampleDownY = std::max(originY + y - 1, s_waterSimulation.originY);
+                const int sampleUpY = std::min(originY + y + 1,
+                    s_waterSimulation.originY + T4WaterSimulationSide - 1);
+                const T4WaterSimulationCell &left = *R_T4WaterSimulationCellAt(
+                    s_waterSimulation, sampleLeftX, originY + y);
+                const T4WaterSimulationCell &right = *R_T4WaterSimulationCellAt(
+                    s_waterSimulation, sampleRightX, originY + y);
+                const T4WaterSimulationCell &down = *R_T4WaterSimulationCellAt(
+                    s_waterSimulation, originX + x, sampleDownY);
+                const T4WaterSimulationCell &up = *R_T4WaterSimulationCellAt(
+                    s_waterSimulation, originX + x, sampleUpY);
+                const float dzdx = (right.state[snapshot & 1u][2] - left.state[snapshot & 1u][2]) * 0.5f;
+                const float dzdy = (up.state[snapshot & 1u][2] - down.state[snapshot & 1u][2]) * 0.5f;
+                const float normalLength = std::sqrt(dzdx * dzdx + dzdy * dzdy + 1.0f);
+                vertex.normal[0] = pack((-dzdx / normalLength) * 127.0f + 128.0f);
+                vertex.normal[1] = pack((-dzdy / normalLength) * 127.0f + 128.0f);
+                vertex.normal[2] = pack((1.0f / normalLength) * 127.0f + 128.0f);
+                vertex.normal[3] = pack(state[3] * 127.0f + 128.0f);
+                std::memcpy(vertex.color, sample.color, sizeof(vertex.color));
+                vertex.texCoord[0] = static_cast<uint8_t>((originX + x) & 0xff);
+                vertex.texCoord[1] = static_cast<uint8_t>((originY + y) & 0xff);
+                // The native vertex stores the signed authored floor offset
+                // here; shore distance is already encoded in position.w.
+                vertex.texCoord[2] = static_cast<uint8_t>(std::clamp<int>(
+                    static_cast<int>(sample.floorOffset) + 128, 0, 255));
+                vertex.texCoord[3] = pack(y * 2.0f + 112.0f);
+            }
+        }
+        if (traceWallTile && !tracedWallSnapshot[snapshot & 1u])
+        {
+            Com_Printf(CON_CHANNEL_SYSTEM,
+                "T4 water vertex trace tile (%d,%d) snapshot %u: wet=%u dry=%u authoredHeight=[%.2f,%.2f] floorRawSigned=[%.0f,%.0f] floorPackedSamples=[%.3f,%.3f] simZSamples=[%.5f,%.5f] packedZInput=[%.3f,%.3f] packedZByte reconstructs worldZ=[%.3f,%.3f] (tileZ=0, shaderScale=3.128125).\n",
+                tileX, tileY, snapshot & 1u, traceWetCount, traceDryCount,
+                traceWetCount ? traceHeightMin : 0.0f, traceWetCount ? traceHeightMax : 0.0f,
+                traceWetCount ? traceFloorMin : 0.0f, traceWetCount ? traceFloorMax : 0.0f,
+                traceWetCount ? std::clamp(traceFloorMin / T4WaterSampleSpacing, 0.0f, 255.0f) : 0.0f,
+                traceWetCount ? std::clamp(traceFloorMax / T4WaterSampleSpacing, 0.0f, 255.0f) : 0.0f,
+                traceWetCount ? traceSimulationMin : 0.0f, traceWetCount ? traceSimulationMax : 0.0f,
+                traceWetCount ? tracePackedInputMin : 0.0f, traceWetCount ? tracePackedInputMax : 0.0f,
+                traceWetCount ? traceWorldZMin : 0.0f, traceWetCount ? traceWorldZMax : 0.0f);
+            tracedWallSnapshot[snapshot & 1u] = true;
+        }
+        // Native T4 keeps partial ComWorld tiles and lets the authored missing
+        // height sentinel collapse those vertices during packing. Rejecting a
+        // tile because any edge sample is dry removes the shoreline transition.
+        return true;
+    }
+}
+
+bool R_IW4Preview_SetWorld(const IW4OatMapView *worldView)
+{
+    if (!worldView || worldView->renderVertices.empty() || worldView->renderIndices.empty()
+        || worldView->renderSurfaces.empty() || worldView->renderVertices.size() > UINT32_MAX
+        || worldView->renderIndices.size() > UINT32_MAX)
+        return false;
+
+    auto preview = std::make_shared<PreviewWorld>();
+    preview->isIw4 = true;
+    preview->reverseCullFaces = true;
+    const auto *environment = DB_IW4OatGetRenderEnvironment();
+    std::vector<const IW4OatLightingSurface *> lightingBySurface(worldView->surfaceCount, nullptr);
+    if (environment)
+    {
+        preview->iw4SunLights = environment->sunLights;
+        preview->iw4WorldMaterials = environment->worldMaterials;
+        for (const IW4OatLightingSurface &surface : environment->lightingSurfaces)
+            if (surface.sourceSurfaceIndex < lightingBySurface.size())
+                lightingBySurface[surface.sourceSurfaceIndex] = &surface;
+    }
+    preview->vertices.resize(worldView->renderVertices.size());
+    preview->mins[0] = preview->mins[1] = preview->mins[2] = std::numeric_limits<float>::max();
+    preview->maxs[0] = preview->maxs[1] = preview->maxs[2] = std::numeric_limits<float>::lowest();
+    for (size_t vertexIndex = 0; vertexIndex < worldView->renderVertices.size(); ++vertexIndex)
+    {
+        const IW4OatRenderVertex &source = worldView->renderVertices[vertexIndex];
+        PreviewVertex &target = preview->vertices[vertexIndex];
+        for (size_t axis = 0; axis < 3; ++axis)
+        {
+            target.xyz[axis] = source.xyz[axis];
+            preview->mins[axis] = std::min(preview->mins[axis], source.xyz[axis]);
+            preview->maxs[axis] = std::max(preview->maxs[axis], source.xyz[axis]);
+            target.normalCoord[axis] = source.normal[axis];
+        }
+        target.color = source.color;
+        std::copy_n(source.tangent, 4, target.iw4Tangent);
+        std::copy(source.texCoord, source.texCoord + 2, target.texCoord);
+        std::copy(source.lightmapCoord, source.lightmapCoord + 2, target.lightmapCoord);
+    }
+    float geometryMins[3], geometryMaxs[3];
+    std::copy(std::begin(preview->mins), std::end(preview->mins), geometryMins);
+    std::copy(std::begin(preview->maxs), std::end(preview->maxs), geometryMaxs);
+    float spawnMins[3] = { std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max() };
+    float spawnMaxs[3] = { std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest() };
+    uint32_t tdmFocusSpawnCount = 0;
+    for (const T4OatSpawnPoint &spawn : worldView->spawnPoints)
+    {
+        std::string className = spawn.className;
+        std::transform(className.begin(), className.end(), className.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (className != "mp_tdm_spawn" && className != "mp_tdm_spawn_allies_start"
+            && className != "mp_tdm_spawn_axis_start" && className != "mp_global_intermission")
+            continue;
+        bool finite = true;
+        for (size_t axis = 0; axis < 3; ++axis)
+            finite &= std::isfinite(spawn.origin[axis]);
+        if (!finite)
+            continue;
+        ++tdmFocusSpawnCount;
+        for (size_t axis = 0; axis < 3; ++axis)
+        {
+            spawnMins[axis] = std::min(spawnMins[axis], spawn.origin[axis]);
+            spawnMaxs[axis] = std::max(spawnMaxs[axis], spawn.origin[axis]);
+        }
+    }
+    if (tdmFocusSpawnCount)
+    {
+        constexpr float spawnCameraMargin = 256.0f;
+        for (size_t axis = 0; axis < 3; ++axis)
+        {
+            preview->mins[axis] = spawnMins[axis] - spawnCameraMargin;
+            preview->maxs[axis] = spawnMaxs[axis] + spawnCameraMargin;
+        }
+    }
+    preview->textures.reserve(worldView->renderTextures.size());
+    std::unique_ptr<T4IwdTextureReader> iw4ImageReader;
+    size_t copiedIw4IwiBytes = 0;
+    uint32_t copiedIw4IwiCount = 0;
+    uint32_t missingIw4IwiCount = 0;
+    for (const IW4OatRenderTexture &source : worldView->renderTextures)
+    {
+        PreviewTexture externalTexture{};
+        const PreviewTexture *textureSource = nullptr;
+        if (source.data.empty())
+        {
+            if (!iw4ImageReader)
+                iw4ImageReader = std::make_unique<T4IwdTextureReader>(Dvar_GetString("fs_iw4path"));
+            if (CopyExternalIw4Iwi(source, *iw4ImageReader, copiedIw4IwiBytes, externalTexture) == TextureSourceResult::Ready)
+            {
+                textureSource = &externalTexture;
+                ++copiedIw4IwiCount;
+            }
+            else
+                ++missingIw4IwiCount;
+        }
+        PreviewTexture texture{};
+        if (textureSource)
+            texture = std::move(externalTexture);
+        else
+        {
+            texture.name = source.name;
+            texture.width = source.width;
+            texture.height = source.height;
+            texture.mipCount = source.mipCount;
+            texture.sourceFormat = source.format;
+            texture.sourceMapType = source.mapType;
+            texture.sourceResourceSize = static_cast<uint32_t>(std::min<size_t>(source.data.size(), UINT32_MAX));
+            texture.format = static_cast<D3DFORMAT>(source.format);
+            texture.sourceResult = source.width && source.height && source.mipCount && !source.data.empty()
+                && IsSupportedTextureFormat(texture.format) ? TextureSourceResult::Ready : TextureSourceResult::Unsupported;
+            texture.sourceImage = nullptr;
+            texture.sourceByteCount = static_cast<uint32_t>(std::min<size_t>(source.data.size(), UINT32_MAX));
+            texture.sourceExternalIwi = false;
+            texture.sourceData = source.data;
+            texture.gpuTexture = nullptr;
+            texture.iw4EmbeddedCube = source.mapType == T4::MAPTYPE_CUBE;
+        }
+        preview->textures.push_back(std::move(texture));
+    }
+
+    struct OrderedSurface
+    {
+        PreviewSurface surface;
+        std::vector<uint32_t> indices;
+    };
+    std::vector<OrderedSurface> orderedSurfaces;
+    orderedSurfaces.reserve(worldView->renderSurfaces.size());
+    const auto textureReady = [&](uint32_t index) {
+        return index < preview->textures.size() && preview->textures[index].sourceResult == TextureSourceResult::Ready;
+    };
+    unsigned lightmappedSurfaces = 0, sunlitSurfaces = 0;
+    for (const IW4OatRenderSurface &source : worldView->renderSurfaces)
+    {
+        if (!source.indexCount || source.firstIndex > worldView->renderIndices.size()
+            || source.indexCount > worldView->renderIndices.size() - source.firstIndex
+            || source.indexCount % 3 != 0)
+            return false;
+        OrderedSurface ordered{};
+        PreviewSurface &surface = ordered.surface;
+        surface.indexCount = source.indexCount;
+        surface.textureIndex = textureReady(source.textureIndex) ? source.textureIndex : UINT32_MAX;
+        surface.samplerState = source.samplerState;
+        surface.stateBits0 = source.stateBits0;
+        surface.stateBits1 = source.stateBits1;
+        surface.fallbackStateBits0 = source.fallbackStateBits0;
+        surface.fallbackStateBits1 = source.fallbackStateBits1;
+        surface.lightmapPrimaryTexture = UINT32_MAX;
+        surface.lightmapSecondaryTexture = UINT32_MAX;
+        surface.lightingMode = T4BakedLightingMode::None;
+        surface.skyPortal = environment && std::any_of(environment->skies.begin(), environment->skies.end(),
+            [&](const IW4OatSky &sky) { return std::find(sky.sourceSurfaceIndices.begin(), sky.sourceSurfaceIndices.end(),
+                source.sourceSurfaceIndex) != sky.sourceSurfaceIndices.end(); });
+        surface.cameraVisible = !source.shadowOnly;
+        surface.cameraRegion = source.isDecal ? T4::CAMERA_REGION_DECAL : T4::CAMERA_REGION_LIT;
+        surface.castsSunShadow = source.hasShadowBuildTechnique && !surface.skyPortal;
+        surface.hasShadowBuildTechnique = source.hasShadowBuildTechnique;
+        surface.shadowStateBits0 = source.shadowStateBits0;
+        surface.shadowStateBits1 = source.shadowStateBits1;
+        surface.sourceSurfaceIndex = source.sourceSurfaceIndex;
+        surface.sortKey = source.sortKey;
+        surface.usesVertexLighting = source.usesVertexLighting;
+        const auto *lighting = source.sourceSurfaceIndex < lightingBySurface.size()
+            ? lightingBySurface[source.sourceSurfaceIndex] : nullptr;
+        if (lighting && lighting->usesLightmap && textureReady(lighting->secondaryTextureIndex))
+        {
+            ++lightmappedSurfaces;
+            surface.stateBits0 = lighting->stateBits0;
+            surface.stateBits1 = lighting->stateBits1;
+            surface.lightmapSecondaryTexture = lighting->secondaryTextureIndex;
+            surface.lightingMode = T4BakedLightingMode::Lit;
+            surface.iw4WorldMaterialIndex = lighting->materialIndex;
+            surface.reflectionTexture = textureReady(lighting->reflectionTextureIndex) ? lighting->reflectionTextureIndex : UINT32_MAX;
+            if (lighting->primaryLightIndex && textureReady(lighting->primaryTextureIndex))
+            {
+                ++sunlitSurfaces;
+                surface.lightmapPrimaryTexture = lighting->primaryTextureIndex;
+                surface.iw4PrimaryLightIndex = lighting->primaryLightIndex;
+                surface.lightingMode = T4BakedLightingMode::LitSun;
+            }
+        }
+        ordered.indices.assign(worldView->renderIndices.begin() + source.firstIndex,
+            worldView->renderIndices.begin() + source.firstIndex + source.indexCount);
+        orderedSurfaces.push_back(std::move(ordered));
+    }
+    const auto materialKey = [](const auto &surface) {
+        return std::tie(surface.sortKey, surface.textureIndex, surface.samplerState, surface.stateBits0,
+            surface.stateBits1, surface.fallbackStateBits0, surface.fallbackStateBits1, surface.lightmapPrimaryTexture,
+            surface.lightmapSecondaryTexture, surface.iw4PrimaryLightIndex, surface.lightingMode, surface.usesVertexLighting,
+            surface.iw4WorldMaterialIndex, surface.reflectionTexture, surface.skyPortal, surface.cameraVisible,
+            surface.cameraRegion, surface.castsSunShadow, surface.hasShadowBuildTechnique,
+            surface.shadowStateBits0, surface.shadowStateBits1);
+    };
+    std::stable_sort(orderedSurfaces.begin(), orderedSurfaces.end(), [&](const OrderedSurface &a, const OrderedSurface &b) {
+        return materialKey(a.surface) < materialKey(b.surface);
+    });
+    preview->surfaces.reserve(orderedSurfaces.size());
+    preview->indices.reserve(worldView->renderIndices.size());
+    for (const OrderedSurface &ordered : orderedSurfaces)
+    {
+        PreviewSurface surface = ordered.surface;
+        surface.firstIndex = static_cast<uint32_t>(preview->indices.size());
+        preview->indices.insert(preview->indices.end(), ordered.indices.begin(), ordered.indices.end());
+        if (preview->batches.empty() || materialKey(preview->batches.back()) != materialKey(surface))
+        {
+            PreviewBatch batch{};
+            batch.textureIndex = surface.textureIndex;
+            batch.samplerState = surface.samplerState;
+            batch.stateBits0 = surface.stateBits0;
+            batch.stateBits1 = surface.stateBits1;
+            batch.fallbackStateBits0 = surface.fallbackStateBits0;
+            batch.fallbackStateBits1 = surface.fallbackStateBits1;
+            batch.firstIndex = surface.firstIndex;
+            batch.lightmapPrimaryTexture = surface.lightmapPrimaryTexture;
+            batch.lightmapSecondaryTexture = surface.lightmapSecondaryTexture;
+            batch.lightingMode = surface.lightingMode;
+            batch.iw4PrimaryLightIndex = surface.iw4PrimaryLightIndex;
+            batch.usesVertexLighting = surface.usesVertexLighting;
+            batch.sortKey = surface.sortKey;
+            batch.iw4WorldMaterialIndex = surface.iw4WorldMaterialIndex;
+            batch.skyPortal = surface.skyPortal;
+            batch.reflectionTexture = surface.reflectionTexture;
+            batch.cameraVisible = surface.cameraVisible;
+            batch.cameraRegion = surface.cameraRegion;
+            batch.castsSunShadow = surface.castsSunShadow;
+            batch.hasShadowBuildTechnique = surface.hasShadowBuildTechnique;
+            batch.shadowStateBits0 = surface.shadowStateBits0;
+            batch.shadowStateBits1 = surface.shadowStateBits1;
+            preview->batches.push_back(batch);
+        }
+        PreviewBatch &batch = preview->batches.back();
+        batch.indexCount += surface.indexCount;
+        ++batch.surfaceCount;
+        preview->surfaces.push_back(surface);
+    }
+    unsigned iw4DepthModes[4]{};
+    unsigned iw4DepthWrites = 0, iw4SkyBatches = 0;
+    for (const PreviewBatch &batch : preview->batches)
+    {
+        ++iw4DepthModes[(batch.stateBits1 & T4::GFXS1_DEPTHTEST_MASK) >> T4::GFXS1_DEPTHTEST_SHIFT];
+        iw4DepthWrites += (batch.stateBits1 & T4::GFXS1_DEPTHWRITE) != 0;
+        iw4SkyBatches += batch.skyPortal;
+    }
+    Com_Printf(CON_CHANNEL_GFX, "IW4 world batch depth modes always/less/equal/lequal=[%u %u %u %u], writes=%u, sky=%u.\n",
+        iw4DepthModes[0], iw4DepthModes[1], iw4DepthModes[2], iw4DepthModes[3], iw4DepthWrites, iw4SkyBatches);
+    preview->worldIndexCount = static_cast<uint32_t>(preview->indices.size());
+    preview->sourceSurfaceLookup.assign(worldView->surfaceCount, UINT32_MAX);
+    for (size_t i = 0; i < preview->surfaces.size(); ++i)
+    {
+        const uint32_t sourceIndex = preview->surfaces[i].sourceSurfaceIndex;
+        if (sourceIndex < preview->sourceSurfaceLookup.size())
+            preview->sourceSurfaceLookup[sourceIndex] = static_cast<uint32_t>(i);
+    }
+
+    Com_Printf(CON_CHANNEL_SYSTEM,
+        "IW4 preview geometry prepared from typed render view: %zu vertices, %zu indices, %zu images (%u external IWI payloads, %u missing), %zu material batches, %u lightmapped surfaces (%u directional primary light); camera focus uses %u TDM spawn/intermission points. Geometry bounds [%.1f %.1f %.1f]..[%.1f %.1f %.1f], focus bounds [%.1f %.1f %.1f]..[%.1f %.1f %.1f].\n",
+        worldView->renderVertices.size(), preview->indices.size(), preview->textures.size(),
+        copiedIw4IwiCount, missingIw4IwiCount, preview->batches.size(),
+        lightmappedSurfaces, sunlitSurfaces, tdmFocusSpawnCount,
+        geometryMins[0], geometryMins[1], geometryMins[2], geometryMaxs[0], geometryMaxs[1], geometryMaxs[2],
+        preview->mins[0], preview->mins[1], preview->mins[2], preview->maxs[0], preview->maxs[1], preview->maxs[2]);
+    {
+        std::lock_guard<std::mutex> lock(s_payloadMutex);
+        s_pendingWorld = std::move(preview);
+    }
+    return true;
+}
+
 bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
 {
     if (!worldView || !worldView->world || !worldView->vertices || !worldView->indices || !worldView->surfaces
@@ -5312,6 +7661,234 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
     preview->vertices.resize(worldView->vertexCount);
     preview->indices.reserve(worldView->indexCount);
     preview->surfaces.reserve(worldView->surfaceCount);
+    const T4::GfxWorld &sourceWorld = *worldView->world;
+    preview->hasAuthoredWater = worldView->waterCells && sourceWorld.waterMaterial;
+    preview->waterMaterial = worldView->waterCells ? sourceWorld.waterMaterial : nullptr;
+    preview->waterDirection = sourceWorld.waterDirection;
+    if (preview->hasAuthoredWater && worldView->waterWidth
+        && size_t(worldView->waterWidth) * worldView->waterHeight <= 1u << 22)
+    {
+        preview->waterCells.assign(worldView->waterCells,
+            worldView->waterCells + size_t(worldView->waterWidth) * worldView->waterHeight);
+        preview->waterMinX = worldView->waterMinX;
+        preview->waterMinY = worldView->waterMinY;
+        preview->waterWidth = worldView->waterWidth;
+        preview->waterHeight = worldView->waterHeight;
+    }
+    const auto &waterBuffer0 = sourceWorld.waterBuffers[0];
+    const auto &waterBuffer1 = sourceWorld.waterBuffers[1];
+    if (worldView->waterCells)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "T4 renderer water grid: %u x %u cells, %zu triangles per near tile.\n",
+            worldView->waterWidth, worldView->waterHeight, T4WaterNearIndices.size() / 3);
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "T4 renderer water cells copied into provider world (%zu cells, bounds %d..%d x %d..%d).\n",
+            preview->waterCells.size(), preview->waterMinX,
+            preview->waterMinX + static_cast<int>(preview->waterWidth), preview->waterMinY,
+            preview->waterMinY + static_cast<int>(preview->waterHeight));
+    }
+    const auto describeWaterBuffer = [](const T4::GfxWaterBuffer &buffer, float sample[4])
+    {
+        std::fill(sample, sample + 4, 0.0f);
+        if (buffer.buffer && buffer.bufferSize >= sizeof(float) * 4
+            && (buffer.bufferSize % (sizeof(float) * 4)) == 0
+            && buffer.bufferSize <= 64u * 1024u * 1024u)
+        {
+            const float *components = reinterpret_cast<const float *>(buffer.buffer);
+            for (unsigned component = 0; component < 4; ++component)
+                sample[component] = components[component];
+        }
+    };
+    float waterSample0[4]{};
+    float waterSample1[4]{};
+    describeWaterBuffer(waterBuffer0, waterSample0);
+    describeWaterBuffer(waterBuffer1, waterSample1);
+    Com_Printf(CON_CHANNEL_GFX,
+        "T4 world water source: direction=%.6f buffer0=%u bytes/%s [%g %g %g %g] buffer1=%u bytes/%s [%g %g %g %g] material=%s.\n",
+        sourceWorld.waterDirection, waterBuffer0.bufferSize, waterBuffer0.buffer ? "present" : "null",
+        waterSample0[0], waterSample0[1], waterSample0[2], waterSample0[3],
+        waterBuffer1.bufferSize, waterBuffer1.buffer ? "present" : "null",
+        waterSample1[0], waterSample1[1], waterSample1[2], waterSample1[3],
+        sourceWorld.waterMaterial && sourceWorld.waterMaterial->info.name
+            ? sourceWorld.waterMaterial->info.name : "<null>");
+    const T4::Material *worldWaterMaterial = DB_T4OatResolveMaterial(sourceWorld.waterMaterial);
+    const T4::MaterialTechniqueSet *worldWaterTechniqueSet = worldWaterMaterial
+        ? DB_T4OatResolveTechniqueSet(worldWaterMaterial->techniqueSet) : nullptr;
+    if (worldWaterMaterial)
+    {
+        Com_Printf(CON_CHANNEL_GFX,
+            "T4 world water material: '%s' techniqueSet='%s' worldVertFormat=%u textures=%u constants=%u.\n",
+            worldWaterMaterial->info.name ? worldWaterMaterial->info.name : "<unnamed>",
+            worldWaterTechniqueSet && worldWaterTechniqueSet->name ? worldWaterTechniqueSet->name : "<null>",
+            worldWaterTechniqueSet ? static_cast<unsigned char>(worldWaterTechniqueSet->worldVertFormat) : 0,
+            worldWaterMaterial->textureCount, worldWaterMaterial->constantCount);
+        if (worldWaterTechniqueSet)
+        {
+            for (unsigned techniqueIndex = 0; techniqueIndex < 59; ++techniqueIndex)
+            {
+                const T4::MaterialTechnique *technique = worldWaterTechniqueSet->techniques[techniqueIndex];
+                if (!technique)
+                    continue;
+                const T4::MaterialPass *pass = technique->passCount ? &technique->passArray[0] : nullptr;
+                Com_Printf(CON_CHANNEL_GFX,
+                    "T4 world water technique[%u] '%s': passes=%u VS='%s' PS='%s' streams=%u args=%u.\n",
+                    techniqueIndex, technique->name ? technique->name : "<unnamed>", technique->passCount,
+                    pass && pass->vertexShader && pass->vertexShader->name ? pass->vertexShader->name : "<null>",
+                    pass && pass->pixelShader && pass->pixelShader->name ? pass->pixelShader->name : "<null>",
+                    pass && pass->vertexDecl ? pass->vertexDecl->streamCount : 0,
+                    pass ? static_cast<unsigned>(pass->perPrimArgCount) + pass->perObjArgCount + pass->stableArgCount : 0);
+                if (!pass || !technique->name || std::strcmp(technique->name, "water_dynamic_near") != 0)
+                    continue;
+                preview->waterNearPass = technique->passCount == 1 ? pass : nullptr;
+                preview->waterNearTechniqueIndex = techniqueIndex;
+                if (technique->passCount == 1 && pass->vertexShader && pass->pixelShader
+                    && preview->waterNearVertexProgram.empty())
+                {
+                    const auto &vs = pass->vertexShader->prog.loadDef;
+                    const auto &ps = pass->pixelShader->prog.loadDef;
+                    if (vs.program && vs.programSize && ps.program && ps.programSize)
+                    {
+                        preview->waterNearVertexProgram.assign(vs.program, vs.program + vs.programSize);
+                        preview->waterNearPixelProgram.assign(ps.program, ps.program + ps.programSize);
+                        auto saveWaterDisassembly = [](const DWORD *program, const char *path)
+                        {
+                            if (!program) return;
+                            ID3DXBuffer *disassembly = nullptr;
+                            if (FAILED(D3DXDisassembleShader(program, FALSE, nullptr, &disassembly))
+                                || !disassembly)
+                                return;
+                            if (std::FILE *file = std::fopen(path, "wb"))
+                            {
+                                std::fwrite(disassembly->GetBufferPointer(), 1,
+                                    disassembly->GetBufferSize(), file);
+                                std::fclose(file);
+                            }
+                            disassembly->Release();
+                        };
+                        saveWaterDisassembly(reinterpret_cast<const DWORD *>(vs.program),
+                            "C:\\CODmashup\\Research\\T4WaterSubsystem\\water-near-vertex.asm");
+                        saveWaterDisassembly(reinterpret_cast<const DWORD *>(ps.program),
+                            "C:\\CODmashup\\Research\\T4WaterSubsystem\\water-near-pixel.asm");
+                    }
+                }
+                if (pass->vertexDecl && pass->vertexDecl->streamCount <= 16)
+                {
+                    for (unsigned i = 0; i < pass->vertexDecl->streamCount; ++i)
+                    {
+                        const auto &route = pass->vertexDecl->routing.data[i];
+                        Com_Printf(CON_CHANNEL_GFX, "T4 water vertex route %u: source=%u dest=%u.\n",
+                            i, route.source, route.dest);
+                    }
+                }
+                const unsigned argCount = pass->perPrimArgCount + pass->perObjArgCount + pass->stableArgCount;
+                for (unsigned i = 0; pass->args && i < argCount; ++i)
+                {
+                    const auto &arg = pass->args[i];
+                    if (arg.type == T4::MTL_ARG_CODE_VERTEX_CONST || arg.type == T4::MTL_ARG_CODE_PIXEL_CONST)
+                        Com_Printf(CON_CHANNEL_GFX, "T4 water code constant: type=%u dest=%u code=%u row=%u count=%u.\n",
+                            arg.type, arg.dest, arg.u.codeConst.index, arg.u.codeConst.firstRow, arg.u.codeConst.rowCount);
+                    else if (arg.type == T4::MTL_ARG_CODE_PIXEL_SAMPLER)
+                        Com_Printf(CON_CHANNEL_GFX, "T4 water code sampler: dest=%u code=%u.\n",
+                            arg.dest, arg.u.codeSampler);
+                }
+            }
+        }
+    }
+    // The GfxWorld water material supplies the generated near grid. The
+    // authored wc/water_dynamic_makin surface material owns the native far
+    // shader family used once those same generated tiles pass the 1,500-unit
+    // cutoff in PC MP R_T4WaterSubmit (006C3520).
+    const T4::Material *worldWaterFarMaterial = DB_T4OatFindMaterial("wc/water_dynamic_makin");
+    const T4::MaterialTechniqueSet *worldWaterFarTechniqueSet = worldWaterFarMaterial
+        ? DB_T4OatResolveTechniqueSet(worldWaterFarMaterial->techniqueSet) : nullptr;
+    if (worldWaterFarMaterial && worldWaterFarTechniqueSet)
+    {
+        for (unsigned techniqueIndex = 0; techniqueIndex < 59; ++techniqueIndex)
+        {
+            const T4::MaterialTechnique *technique = worldWaterFarTechniqueSet->techniques[techniqueIndex];
+            if (!technique || !technique->name || std::strcmp(technique->name, "water_dynamic_far") != 0
+                || technique->passCount != 1)
+                continue;
+            preview->waterFarMaterial = worldWaterFarMaterial;
+            preview->waterFarPass = &technique->passArray[0];
+            preview->waterFarTechniqueIndex = techniqueIndex;
+            const T4::MaterialPass &farPass = *preview->waterFarPass;
+            Com_Printf(CON_CHANNEL_GFX,
+                "T4 generated-water far shader VS='%s' PS='%s' streams=%u.\n",
+                farPass.vertexShader && farPass.vertexShader->name ? farPass.vertexShader->name : "<null>",
+                farPass.pixelShader && farPass.pixelShader->name ? farPass.pixelShader->name : "<null>",
+                farPass.vertexDecl ? farPass.vertexDecl->streamCount : 0);
+            if (farPass.vertexDecl && farPass.vertexDecl->streamCount <= 16)
+                for (unsigned routeIndex = 0; routeIndex < farPass.vertexDecl->streamCount; ++routeIndex)
+                {
+                    const auto &route = farPass.vertexDecl->routing.data[routeIndex];
+                    Com_Printf(CON_CHANNEL_GFX,
+                        "T4 generated-water far vertex route %u: source=%u dest=%u.\n",
+                        routeIndex, route.source, route.dest);
+                }
+            if (farPass.vertexShader && farPass.pixelShader)
+            {
+                const auto &vs = farPass.vertexShader->prog.loadDef;
+                const auto &ps = farPass.pixelShader->prog.loadDef;
+                if (vs.program && vs.programSize && ps.program && ps.programSize)
+                {
+                    preview->waterFarVertexProgram.assign(vs.program, vs.program + vs.programSize);
+                    preview->waterFarPixelProgram.assign(ps.program, ps.program + ps.programSize);
+                    auto saveWaterDisassembly = [](const DWORD *program, const char *path)
+                    {
+                        if (!program) return;
+                        ID3DXBuffer *disassembly = nullptr;
+                        if (FAILED(D3DXDisassembleShader(program, FALSE, nullptr, &disassembly))
+                            || !disassembly)
+                            return;
+                        if (std::FILE *file = std::fopen(path, "wb"))
+                        {
+                            std::fwrite(disassembly->GetBufferPointer(), 1,
+                                disassembly->GetBufferSize(), file);
+                            std::fclose(file);
+                        }
+                        disassembly->Release();
+                    };
+                    saveWaterDisassembly(reinterpret_cast<const DWORD *>(vs.program),
+                        "C:\\CODmashup\\Research\\T4WaterSubsystem\\water-far-vertex.asm");
+                    saveWaterDisassembly(reinterpret_cast<const DWORD *>(ps.program),
+                        "C:\\CODmashup\\Research\\T4WaterSubsystem\\water-far-pixel.asm");
+                }
+            }
+            break;
+        }
+        Com_Printf(CON_CHANNEL_GFX,
+            "T4 generated-water far material '%s' techniqueSet='%s' techniqueIndex=%u pass=%s.\n",
+            worldWaterFarMaterial->info.name ? worldWaterFarMaterial->info.name : "<unnamed>",
+            worldWaterFarTechniqueSet->name ? worldWaterFarTechniqueSet->name : "<unnamed>",
+            preview->waterFarTechniqueIndex,
+            preview->waterFarPass ? "water_dynamic_far" : "<missing water_dynamic_far>");
+    }
+    else
+        Com_PrintWarning(CON_CHANNEL_GFX,
+            "T4 generated-water far material wc/water_dynamic_makin or its technique set is unavailable.\n");
+    if (sourceWorld.worldLodChainCount <= 4096
+        && sourceWorld.worldLodInfoCount <= 65536
+        && sourceWorld.worldLodSurfaceCount <= (1u << 20)
+        && (!sourceWorld.worldLodChainCount || sourceWorld.worldLodChains)
+        && (!sourceWorld.worldLodInfoCount || sourceWorld.worldLodInfos)
+        && (!sourceWorld.worldLodSurfaceCount || sourceWorld.worldLodSurfaces)
+        && sourceWorld.dpvs.sortedSurfIndex)
+    {
+        preview->worldLodChains.assign(sourceWorld.worldLodChains,
+            sourceWorld.worldLodChains + sourceWorld.worldLodChainCount);
+        preview->worldLodInfos.assign(sourceWorld.worldLodInfos,
+            sourceWorld.worldLodInfos + sourceWorld.worldLodInfoCount);
+        preview->worldLodSurfaces.assign(sourceWorld.worldLodSurfaces,
+            sourceWorld.worldLodSurfaces + sourceWorld.worldLodSurfaceCount);
+        preview->sortedSurfaceIndices.assign(sourceWorld.dpvs.sortedSurfIndex,
+            sourceWorld.dpvs.sortedSurfIndex + worldView->surfaceCount);
+    }
+    else if (sourceWorld.worldLodChainCount || sourceWorld.worldLodInfoCount || sourceWorld.worldLodSurfaceCount)
+    {
+        Com_PrintWarning(CON_CHANNEL_GFX,
+            "T4 world LOD data is incomplete or exceeds validated limits; authored distant surface chains are disabled.\n");
+    }
     preview->uniqueMaterialCount = 0;
     preview->resolvedMaterialCount = 0;
     preview->unresolvedMaterialCount = 0;
@@ -5420,6 +7997,209 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
         preview->textures.push_back(std::move(texture));
         return preview->textures[index].sourceResult == TextureSourceResult::Ready ? index : T4_PREVIEW_NO_TEXTURE;
     };
+
+    if (worldView->world->reflectionProbeCount && worldView->world->reflectionProbes)
+    {
+        const uint32_t probeCount = std::min<uint32_t>(worldView->world->reflectionProbeCount, UINT8_MAX + 1u);
+        preview->reflectionProbeTextureIndices.assign(probeCount, T4_PREVIEW_NO_TEXTURE);
+        preview->reflectionProbeOrigins.resize(static_cast<size_t>(probeCount) * 3u);
+        preview->reflectionProbeImages.resize(probeCount);
+        for (uint32_t probeIndex = 0; probeIndex < probeCount; ++probeIndex)
+        {
+            const T4::GfxReflectionProbe &probe = worldView->world->reflectionProbes[probeIndex];
+            for (unsigned axis = 0; axis < 3; ++axis)
+                preview->reflectionProbeOrigins[static_cast<size_t>(probeIndex) * 3u + axis] = probe.origin[axis];
+
+            const uint32_t textureIndex = cacheMaterialImage(probe.reflectionImage);
+            if (textureIndex < preview->textures.size()
+                && preview->textures[textureIndex].sourceMapType == T4::MAPTYPE_CUBE)
+            {
+                preview->reflectionProbeTextureIndices[probeIndex] = textureIndex;
+            }
+            else if (probe.reflectionImage)
+            {
+                Com_PrintWarning(CON_CHANNEL_GFX,
+                    "T4 reflection probe %u image '%s' is unavailable or not a cube texture; native draws will use the black fallback.\n",
+                    probeIndex, probe.reflectionImage->name ? probe.reflectionImage->name : "<unnamed>");
+            }
+        }
+    }
+
+    std::unordered_map<const T4::water_t *, uint32_t> waterIndices;
+    auto cacheMaterialWater = [&](const T4::water_t *water) -> uint32_t
+    {
+        if (!water || !water->image || !water->H0 || !water->wTerm
+            || !db::validation::WaterGridValid(water->M, water->N))
+            return T4_PREVIEW_NO_TEXTURE;
+        if (const auto existing = waterIndices.find(water); existing != waterIndices.end())
+            return existing->second;
+
+        auto native = std::make_shared<PreviewWater>();
+        const int count = water->M * water->N;
+        native->amplitudes.reserve(count);
+        native->frequencies.reserve(count);
+        for (int i = 0; i < count; ++i)
+        {
+            const auto &amplitude = water->H0[i];
+            const float frequency = water->wTerm[i];
+            if (!std::isfinite(amplitude.real) || !std::isfinite(amplitude.imag)
+                || !std::isfinite(frequency) || frequency < 0.0f)
+                return T4_PREVIEW_NO_TEXTURE;
+            native->amplitudes.push_back({amplitude.real, amplitude.imag});
+            native->frequencies.push_back(frequency);
+        }
+        native->simulation.H0 = native->amplitudes.data();
+        native->simulation.wTerm = native->frequencies.data();
+        native->simulation.M = water->M;
+        native->simulation.N = water->N;
+        native->simulation.image = &native->image;
+        native->image.mapType = MAPTYPE_2D;
+        native->image.width = static_cast<uint16_t>(water->M);
+        native->image.height = static_cast<uint16_t>(water->N);
+
+        PreviewTexture texture{};
+        texture.name = water->image->name ? water->image->name : "<water>";
+        texture.width = native->image.width;
+        texture.height = native->image.height;
+        texture.sourceMapType = T4::MAPTYPE_2D;
+        texture.format = D3DFMT_L8;
+        texture.sourceResult = TextureSourceResult::Ready;
+        texture.water = std::move(native);
+        const uint32_t index = static_cast<uint32_t>(preview->textures.size());
+        preview->textures.push_back(std::move(texture));
+        waterIndices.emplace(water, index);
+        return index;
+    };
+
+    auto shaderConstantName = [](const DWORD *program, uint32_t destination)
+    {
+        std::string name;
+        ID3DXConstantTable *table = nullptr;
+        if (!program || FAILED(D3DXGetShaderConstantTable(program, &table)) || !table)
+            return name;
+        D3DXCONSTANTTABLE_DESC tableDesc{};
+        if (SUCCEEDED(table->GetDesc(&tableDesc)))
+        {
+            for (unsigned i = 0; i < tableDesc.Constants; ++i)
+            {
+                D3DXCONSTANT_DESC desc{};
+                UINT descCount = 1;
+                D3DXHANDLE handle = table->GetConstant(nullptr, i);
+                if (handle && SUCCEEDED(table->GetConstantDesc(handle, &desc, &descCount))
+                    && desc.RegisterSet == D3DXRS_FLOAT4 && desc.Name
+                    && destination >= desc.RegisterIndex
+                    && destination < desc.RegisterIndex + desc.RegisterCount)
+                {
+                    name = desc.Name;
+                    break;
+                }
+            }
+        }
+        table->Release();
+        return name;
+    };
+    auto captureWaterArguments = [&](const T4::Material *argumentMaterial, const T4::MaterialPass *pass,
+        std::vector<PreviewWaterShaderArgument> &arguments, const char *passLabel)
+    {
+        arguments.clear();
+        if (!argumentMaterial || !pass || !pass->args || !pass->vertexShader || !pass->pixelShader)
+            return false;
+        const unsigned argCount = pass->perPrimArgCount + pass->perObjArgCount + pass->stableArgCount;
+        arguments.reserve(argCount);
+        bool bindingsReady = true;
+        for (unsigned i = 0; i < argCount; ++i)
+        {
+            const T4::MaterialShaderArgument &source = pass->args[i];
+            PreviewWaterShaderArgument argument{};
+            argument.type = source.type;
+            argument.dest = source.dest;
+            if (source.type == T4::MTL_ARG_CODE_VERTEX_CONST
+                || source.type == T4::MTL_ARG_CODE_PIXEL_CONST)
+            {
+                argument.code = source.u.codeConst.index;
+                argument.firstRow = source.u.codeConst.firstRow;
+                argument.rowCount = source.u.codeConst.rowCount;
+                const DWORD *program = source.type == T4::MTL_ARG_CODE_VERTEX_CONST
+                    ? reinterpret_cast<const DWORD *>(pass->vertexShader->prog.loadDef.program)
+                    : reinterpret_cast<const DWORD *>(pass->pixelShader->prog.loadDef.program);
+                argument.semantic = shaderConstantName(program, argument.dest);
+            }
+            else if (source.type == T4::MTL_ARG_CODE_PIXEL_SAMPLER)
+                argument.code = source.u.codeSampler;
+            else if (source.type == T4::MTL_ARG_MATERIAL_PIXEL_SAMPLER)
+            {
+                const T4::MaterialTextureDef *textureDef = nullptr;
+                for (unsigned n = 0; argumentMaterial->textureTable && n < argumentMaterial->textureCount; ++n)
+                    if (argumentMaterial->textureTable[n].nameHash == source.u.nameHash)
+                    {
+                        textureDef = &argumentMaterial->textureTable[n];
+                        break;
+                    }
+                if (!textureDef || source.dest >= 16)
+                    bindingsReady = false;
+                else
+                {
+                    argument.textureIndex = textureDef->semantic == T4::TS_WATER_MAP
+                        ? cacheMaterialWater(textureDef->u.water) : cacheMaterialImage(textureDef->u.image);
+                    argument.samplerState = static_cast<uint8_t>(textureDef->samplerState.filter)
+                        | (static_cast<uint8_t>(textureDef->samplerState.mipMap) << T4::SAMPLER_MIPMAP_SHIFT)
+                        | (static_cast<uint8_t>(textureDef->samplerState.clampU) << T4::SAMPLER_CLAMP_U_SHIFT)
+                        | (static_cast<uint8_t>(textureDef->samplerState.clampV) << T4::SAMPLER_CLAMP_V_SHIFT);
+                    if (argument.textureIndex >= preview->textures.size())
+                        bindingsReady = false;
+                }
+            }
+            else if (source.type == T4::MTL_ARG_MATERIAL_PIXEL_CONST
+                || source.type == T4::MTL_ARG_MATERIAL_VERTEX_CONST)
+            {
+                const T4::MaterialConstantDef *constant = nullptr;
+                for (unsigned n = 0; argumentMaterial->constantTable && n < argumentMaterial->constantCount; ++n)
+                    if (argumentMaterial->constantTable[n].nameHash == source.u.nameHash)
+                    {
+                        constant = &argumentMaterial->constantTable[n];
+                        break;
+                    }
+                if (!constant)
+                    bindingsReady = false;
+                else
+                    std::memcpy(argument.literal, constant->literal.v, sizeof(argument.literal));
+            }
+            else if (source.type == T4::MTL_ARG_LITERAL_PIXEL_CONST
+                || source.type == T4::MTL_ARG_LITERAL_VERTEX_CONST)
+            {
+                if (!source.u.literalConst)
+                    bindingsReady = false;
+                else
+                    std::memcpy(argument.literal, source.u.literalConst, sizeof(argument.literal));
+            }
+            else
+                bindingsReady = false;
+            arguments.push_back(std::move(argument));
+        }
+        if (!bindingsReady)
+        {
+            arguments.clear();
+            Com_PrintWarning(CON_CHANNEL_GFX,
+                "T4 native water %s pass has arguments that are not yet representable by the provider.\n", passLabel);
+        }
+        else
+        {
+            Com_Printf(CON_CHANNEL_GFX, "T4 native water %s pass captured %zu authored arguments and sampler bindings.\n",
+                passLabel, arguments.size());
+            for (const PreviewWaterShaderArgument &argument : arguments)
+                if (argument.type == T4::MTL_ARG_CODE_VERTEX_CONST
+                    || argument.type == T4::MTL_ARG_CODE_PIXEL_CONST)
+                    Com_Printf(CON_CHANNEL_GFX,
+                        "T4 water %s code binding: type=%u dest=%u code=%u semantic='%s' rows=%u.\n",
+                        passLabel, argument.type, argument.dest, argument.code,
+                        argument.semantic.c_str(), argument.rowCount);
+        }
+        return bindingsReady;
+    };
+    if (worldWaterMaterial && preview->waterNearPass)
+        captureWaterArguments(worldWaterMaterial, preview->waterNearPass, preview->waterArguments, "near");
+    if (preview->waterFarMaterial && preview->waterFarPass)
+        captureWaterArguments(preview->waterFarMaterial, preview->waterFarPass, preview->waterFarArguments, "far");
     std::vector<PreviewLightmap> lightmaps;
     auto addLightmapTexture = [&](const T4::GfxImage *image, int lightmapIndex, const char *slot)
     {
@@ -5491,10 +8271,13 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
     Com_Printf(CON_CHANNEL_SYSTEM,
         "T4 inline brush surface ranges: retained source table coverage for %u/%u surfaces across %d brush models.\n",
         inlineBrushSourceSurfaceCount, worldView->surfaceCount, worldView->world->modelCount);
+    uint32_t worldWaterSurfaceCount = 0;
     for (uint32_t surfaceIndex = 0; surfaceIndex < worldView->surfaceCount; ++surfaceIndex)
     {
         const T4::GfxSurface &surface = worldView->surfaces[surfaceIndex];
         const T4::Material *resolvedMaterial = DB_T4OatResolveMaterial(surface.material);
+        if (resolvedMaterial && resolvedMaterial == worldWaterMaterial)
+            ++worldWaterSurfaceCount;
         const bool cameraVisible = !resolvedMaterial || resolvedMaterial->cameraRegion != T4::CAMERA_REGION_NONE;
         const bool inlineBrushSurface = inlineBrushSurfaceMask[surfaceIndex] != 0;
         const bool sourceSurfaceCastFlag = (static_cast<uint8_t>(surface.flags) & 1u) != 0;
@@ -5713,7 +8496,7 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
                     for (uint32_t textureDefIndex = 0; textureDefIndex < resolvedMaterial->textureCount; ++textureDefIndex)
                     {
                         const T4::MaterialTextureDef &textureDef = resolvedMaterial->textureTable[textureDefIndex];
-                        if (!textureDef.u.image)
+                        if (textureDef.semantic == T4::TS_WATER_MAP || !textureDef.u.image)
                             continue;
                         if (textureDef.semantic == T4::TS_COLOR_MAP)
                         {
@@ -5808,12 +8591,15 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
                         const auto &arg = pass->args[a];
                         if (arg.type == T4::MTL_ARG_MATERIAL_PIXEL_SAMPLER)
                         {
-                            if (arg.dest >= 16 || (arg.dest >= 1 && arg.dest <= 3)) { usable=false; break; }
+                            const bool usesReflectionSlot = (original.customSamplers & (1u << T4::CUSTOM_SAMPLER_REFLECTION_PROBE)) != 0;
+                            if (arg.dest >= 16 || (arg.dest == 1 && usesReflectionSlot)
+                                || (!original.sceneRefractive && (arg.dest == 2 || arg.dest == 3))) { usable=false; break; }
                             const T4::MaterialTextureDef *tex = nullptr;
                             for (unsigned t=0; t<resolvedMaterial->textureCount; ++t)
                                 if (resolvedMaterial->textureTable[t].nameHash == arg.u.nameHash) { tex=&resolvedMaterial->textureTable[t]; break; }
-                            if (!tex || tex->semantic == T4::TS_WATER_MAP) { usable=false; break; }
-                            const uint32_t index=cacheMaterialImage(tex->u.image);
+                            if (!tex) { usable=false; break; }
+                            const uint32_t index = tex->semantic == T4::TS_WATER_MAP
+                                ? cacheMaterialWater(tex->u.water) : cacheMaterialImage(tex->u.image);
                             if (index == T4_PREVIEW_NO_TEXTURE || preview->textures[index].sourceMapType != T4::MAPTYPE_2D) { usable=false; break; }
                             original.textures[arg.dest]=index; original.textureMask |= static_cast<uint16_t>(1u << arg.dest);
                             original.samplers[arg.dest]=static_cast<uint8_t>(tex->samplerState.filter)
@@ -5849,6 +8635,11 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
                         }
                         else if (arg.type == T4::MTL_ARG_CODE_VERTEX_CONST)
                         {
+                            if (arg.u.codeConst.index == T4::CONST_SRC_CODE_GAMETIME)
+                            {
+                                usable = arg.dest < 256 && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1;
+                                continue;
+                            }
                             if (arg.dest != 0 && arg.dest != 4 && arg.dest != 21 && arg.dest != 22
                                 && !(original.sceneRefractive && (arg.dest == 17 || arg.dest == 18))) usable=false;
                         }
@@ -5864,12 +8655,24 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
                         }
                         else if (arg.type == T4::MTL_ARG_CODE_PIXEL_CONST)
                         {
+                            if (arg.u.codeConst.index == T4::CONST_SRC_CODE_GAMETIME)
+                            {
+                                usable = arg.dest < 224 && arg.u.codeConst.firstRow == 0 && arg.u.codeConst.rowCount == 1;
+                                continue;
+                            }
                             if (arg.dest != 0 && arg.dest != 17 && arg.dest != 18 && arg.dest != 19
                                 && !(original.sceneRefractive && arg.dest == 5)) usable=false;
                         }
                         else usable=false;
                     }
-                    if (original.sceneRefractive && (original.floatZSampler == UINT8_MAX || original.sceneSampler == UINT8_MAX)) usable=false;
+                    if (original.sceneRefractive)
+                    {
+                        if (original.floatZSampler == UINT8_MAX || original.sceneSampler == UINT8_MAX
+                            || original.floatZSampler == original.sceneSampler)
+                            usable = false;
+                        else if (original.textureMask & ((1u << original.floatZSampler) | (1u << original.sceneSampler)))
+                            usable = false;
+                    }
                     if (usable)
                     {
                         binding.originalMaterialIndex = static_cast<uint32_t>(preview->originalMaterials.size());
@@ -6168,7 +8971,7 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
             for (uint32_t textureDefIndex = 0; textureDefIndex < material->textureCount; ++textureDefIndex)
             {
                 const T4::MaterialTextureDef &textureDef = material->textureTable[textureDefIndex];
-                if (!textureDef.u.image)
+                if (textureDef.semantic == T4::TS_WATER_MAP || !textureDef.u.image)
                     continue;
                 if (textureDef.semantic == T4::TS_COLOR_MAP)
                 {
@@ -6771,7 +9574,9 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
             const uint32_t reflectionIndex=sourceInstance.reflectionProbeIndex;
             if (t4World.reflectionProbes && reflectionIndex<t4World.reflectionProbeCount)
                 instance.reflectionTexture=cacheMaterialImage(t4World.reflectionProbes[reflectionIndex].reflectionImage);
-            for(int axis=0;axis<3;++axis)instance.lightingOrigin[axis]=(sourceBounds.mins[axis]+sourceBounds.maxs[axis])*0.5f;
+            // Sample at the center of the validated world bounds used by the
+            // renderer, including when the source bounds required a fallback.
+            Vec3Avg(instance.mins, instance.maxs, instance.lightingOrigin);
             instance.primaryLight=sourceInstance.primaryLightIndex;instance.groundLighting=sourceBounds.groundLighting.packed;
             instance.lightingValid=BuildT4StaticModelLighting(t4World.lightGrid,instance.lightingOrigin,instance.primaryLight,instance.groundLighting,instance.lightingPixels,false);
             if(instance.lightingValid)++modelLightingValidCount;
@@ -6860,6 +9665,8 @@ bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView)
 
     const size_t originalModelMaterials = std::count_if(preview->originalMaterials.begin(),preview->originalMaterials.end(),[](const PreviewOriginalMaterial &m){return m.isModel;});
     size_t originalModelBatches=0;for(const auto &m:preview->staticModels)for(const auto &b:m.batches)if(b.originalMaterialIndex!=UINT32_MAX)++originalModelBatches;
+    Com_Printf(CON_CHANNEL_GFX, "T4 world water material is referenced by %u of %u ordinary world surfaces.\n",
+        worldWaterSurfaceCount, worldView->surfaceCount);
     Com_Printf(CON_CHANNEL_SYSTEM,"T4 static-model lighting: %u/%zu placements have original light-grid or ground-lighting samples (%u ground-lit); %zu original materials and %zu model/LOD batches are compatible.\n",modelLightingValidCount,preview->staticModelInstances.size(),modelGroundLightingCount,originalModelMaterials,originalModelBatches);
     preview->uniqueMaterialCount = static_cast<uint32_t>(materialNames.size());
     if (preview->indices.empty() || preview->surfaces.empty())
@@ -7568,7 +10375,8 @@ bool R_T4Scene_NeedsFloatZ(const GfxBackEndData *data)
 {
     if (!R_T4Scene_HasSubmitted(data) || !R_HaveFloatZ()) return false;
     const ProviderFrame &frame = s_providerFrames[R_T4Scene_FrameIndex(data)];
-    return std::any_of(frame.records.begin(), frame.records.end(), [](const ProviderRecord &r)
+    return !frame.waterTiles.empty()
+        || std::any_of(frame.records.begin(), frame.records.end(), [](const ProviderRecord &r)
         { return r.lightingMode == T4BakedLightingMode::SceneRefractive; });
 }
 
@@ -7591,6 +10399,9 @@ bool R_T4Scene_EmitSurfaces(const GfxViewInfo *viewInfo)
     frame.dynamicRequests.clear();
     frame.opaqueSurfaces.clear();
     frame.blendedSurfaces.clear();
+    frame.waterTiles.clear();
+    for (auto &snapshot : frame.waterVertices)
+        snapshot.clear();
     if (!frame.world) return false;
     const auto &world = *frame.world;
     auto &opaque = frame.opaqueSurfaces;
@@ -7604,7 +10415,8 @@ bool R_T4Scene_EmitSurfaces(const GfxViewInfo *viewInfo)
         }
         const bool sky = record.instanceIndex == UINT32_MAX - 1;
         const bool decal = record.cameraRegion == T4::CAMERA_REGION_DECAL;
-        const bool blend = sky || decal || record.lightingMode == T4BakedLightingMode::SceneRefractive
+        const bool blend = sky || record.skyPortal || decal || record.waterTileIndex != UINT16_MAX
+            || record.lightingMode == T4BakedLightingMode::SceneRefractive
             || (record.stateBits0 & T4::GFXS0_BLENDOP_RGB_MASK) != 0;
         auto &list = blend ? blended : opaque;
         const unsigned stage = blend ? 9 : 0;
@@ -7646,11 +10458,80 @@ bool R_T4Scene_EmitSurfaces(const GfxViewInfo *viewInfo)
     for (const PreviewBatch &batch : world.batches)
     {
         if (!batch.cameraVisible) continue;
-        if (!add({ batch.firstIndex, batch.indexCount, batch.textureIndex, batch.stateBits0,
+        ProviderRecord record{ batch.firstIndex, batch.indexCount, batch.textureIndex, batch.stateBits0,
             batch.stateBits1, UINT32_MAX, batch.samplerState, batch.lightmapPrimaryTexture,
             batch.lightmapSecondaryTexture, batch.lightingMode, batch.originalMaterialIndex, batch.reflectionTexture,
             batch.fallbackStateBits0, batch.fallbackStateBits1, batch.surfaceCount, batch.sunLit,
-            batch.cameraRegion, batch.sortKey, batch.floatZMaterialIndex })) return false;
+            batch.cameraRegion, batch.sortKey, batch.floatZMaterialIndex };
+        record.iw4PrimaryLightIndex = batch.iw4PrimaryLightIndex;
+        record.usesVertexLighting = batch.usesVertexLighting;
+        record.iw4WorldMaterialIndex = batch.iw4WorldMaterialIndex;
+        record.skyPortal = batch.skyPortal;
+        if (!add(record)) return false;
+    }
+
+    // Keep a native-sized wrapped simulation window around the camera. Only
+    // newly exposed strips are reseeded from ComWorld when the window moves.
+    if (world.hasAuthoredWater && world.waterCells.size() == size_t(world.waterWidth) * world.waterHeight)
+    {
+        constexpr int tilesPerAxis = 16;
+        constexpr int maxWaterTiles = 800;
+        constexpr float tileWorldSize = 25.0f * T4WaterTileSide;
+        // C++ integer conversion truncates toward zero, which chooses the
+        // wrong ComWorld tile for negative coordinates. T4's sample grid is
+        // floor-aligned across both sides of the world origin.
+        const int cameraTileX = static_cast<int>(std::floor(viewInfo->viewParms.origin[0] / tileWorldSize));
+        const int cameraTileY = static_cast<int>(std::floor(viewInfo->viewParms.origin[1] / tileWorldSize));
+        R_T4UpdateWaterSimulation(world, cameraTileX, cameraTileY,
+            viewInfo->viewParms.origin);
+        const unsigned currentSnapshot = s_waterSimulation.currentSnapshot;
+        const unsigned previousSnapshot = currentSnapshot ^ 1u;
+        for (int y = 0; y < tilesPerAxis; ++y)
+        {
+            for (int x = 0; x < tilesPerAxis; ++x)
+            {
+                if (frame.waterTiles.size() >= maxWaterTiles)
+                    break;
+                const int tileX = cameraTileX - tilesPerAxis / 2 + x;
+                const int tileY = cameraTileY - tilesPerAxis / 2 + y;
+                constexpr float tileWorldSize = 25.0f * T4WaterTileSide;
+                const float tileCenterX = static_cast<float>(tileX) * tileWorldSize + tileWorldSize * 0.5f;
+                const float tileCenterY = static_cast<float>(tileY) * tileWorldSize + tileWorldSize * 0.5f;
+                T4WaterSample centerSample{};
+                const bool centerWet = R_T4SampleAuthoredWater(world,
+                    tileX * T4WaterTileSide + T4WaterTileSide / 2,
+                    tileY * T4WaterTileSide + T4WaterTileSide / 2, centerSample);
+                const float tileCenterZ = centerWet ? centerSample.height : 0.0f;
+                const float deltaX = tileCenterX - viewInfo->viewParms.origin[0];
+                const float deltaY = tileCenterY - viewInfo->viewParms.origin[1];
+                const float deltaZ = tileCenterZ - viewInfo->viewParms.origin[2];
+                constexpr float farWaterDistanceSquared = 1500.0f * 1500.0f;
+                const bool farLod = deltaX * deltaX + deltaY * deltaY + deltaZ * deltaZ
+                    >= farWaterDistanceSquared;
+                const uint32_t baseVertex = static_cast<uint32_t>(frame.waterVertices[0].size());
+                for (auto &snapshot : frame.waterVertices)
+                    snapshot.resize(snapshot.size() + T4WaterVerticesPerTile);
+                if (!R_T4BuildAuthoredWaterSnapshotTile(world, tileX, tileY, previousSnapshot,
+                        frame.waterVertices[0].data() + baseVertex)
+                    || !R_T4BuildAuthoredWaterSnapshotTile(world, tileX, tileY, currentSnapshot,
+                        frame.waterVertices[1].data() + baseVertex))
+                {
+                    for (auto &snapshot : frame.waterVertices)
+                        snapshot.resize(baseVertex);
+                    continue;
+                }
+                const uint16_t waterTileIndex = static_cast<uint16_t>(frame.waterTiles.size());
+                frame.waterTiles.push_back({ tileX, tileY, baseVertex, farLod });
+                ProviderRecord waterRecord{};
+                waterRecord.indexCount = static_cast<uint32_t>(farLod
+                    ? T4WaterFarMesh.count : T4WaterNearIndices.size());
+                waterRecord.instanceIndex = UINT32_MAX - 2;
+                waterRecord.sortKey = 63;
+                waterRecord.waterTileIndex = waterTileIndex;
+                if (!add(waterRecord))
+                    return false;
+            }
+        }
     }
     if (profileAssembly)
         profile.worldBatchMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - worldBatchStart).count();
@@ -7972,6 +10853,8 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         && info->drawSurfs[first + count].fields.surfType == SF_SCENE_PROVIDER)
         ++count;
     if (!count) return 1;
+    if (DB_IsIW4WorldSession() && !Dvar_GetInt("iw4preview_drawGameplayWorld"))
+        return count;
     static unsigned callbackTraceCount = 0;
     if (developer && developer->current.integer != 0 && callbackTraceCount < 24)
     {
@@ -7990,6 +10873,11 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
     drawProfile.frame = data->frameCount;
     drawProfile.records = count;
     ProviderFrame &frame = s_providerFrames[R_T4Scene_FrameIndex(data)];
+    // The overhead IW4 preview builds screen-right as up × forward.
+    // MatrixForViewer uses the opposite axis, reversing screen winding.
+    // Decode the original material cull mode in the native camera basis.
+    const int iw4CullMode = frame.world && frame.world->isIw4 ? Dvar_GetInt("iw4preview_cullMode") : 0;
+    const bool reverseCullFacesForNativeView = iw4CullMode == 1;
     struct CoverageCapture
     {
         uint32_t frameNumber = UINT32_MAX;
@@ -8028,6 +10916,95 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
     if (dx.deviceLost) return count;
     if (!world || !device)
         Com_Error(ERR_DROP, "T4 provider world or device is unavailable for submitted scene records.\n");
+    static bool iw4PixelProbeDone = false;
+    const bool probePixel = world->isIw4 && Dvar_GetBool("iw4preview_probePixel");
+    if (!probePixel) iw4PixelProbeDone = false;
+    if (probePixel && !iw4PixelProbeDone)
+    {
+        iw4PixelProbeDone = true;
+        const GfxViewInfo *viewInfo = info->viewInfo;
+        const GfxViewport &v = viewInfo->sceneViewport;
+        const D3DVIEWPORT9 viewport{ static_cast<DWORD>(v.x), static_cast<DWORD>(v.y),
+            static_cast<DWORD>(v.width), static_cast<DWORD>(v.height), 0.0f, 1.0f };
+        D3DXMATRIX view, projection, identity;
+        std::memcpy(&view, viewInfo->viewParms.viewMatrix.m, sizeof(view));
+        std::memcpy(&projection, viewInfo->viewParms.projectionMatrix.m, sizeof(projection));
+        D3DXMatrixIdentity(&identity);
+        const int pixelX = Dvar_GetInt("iw4preview_probeX"), pixelY = Dvar_GetInt("iw4preview_probeY");
+        D3DXVECTOR3 screen(v.x + v.width * (pixelX + 0.5f) / 1280.0f,
+            v.y + v.height * (pixelY + 0.5f) / 720.0f, 0.5f), point;
+        D3DXVec3Unproject(&point, &screen, &viewport, &projection, &view, &identity);
+        const float *eye = viewInfo->viewParms.origin;
+        float ray[3] = { point.x - eye[0], point.y - eye[1], point.z - eye[2] };
+        const float length = std::sqrt(Dot(ray, ray));
+        if (length > 0.0f && std::isfinite(length))
+        {
+            for (float &component : ray) component /= length;
+            struct Hit { float distance; const PreviewSurface *surface; uint32_t vertex[3]; float u, w; };
+            std::vector<Hit> hits;
+            for (const PreviewSurface &surface : world->surfaces)
+            {
+                if (!surface.cameraVisible || surface.skyPortal) continue;
+                if (surface.firstIndex > world->indices.size() ||
+                    surface.indexCount > world->indices.size() - surface.firstIndex) continue;
+                float nearest = std::numeric_limits<float>::max();
+                Hit hit{};
+                for (uint32_t k = 0; k + 2 < surface.indexCount; k += 3)
+                {
+                    const uint32_t ia = world->indices[surface.firstIndex + k];
+                    const uint32_t ib = world->indices[surface.firstIndex + k + 1];
+                    const uint32_t ic = world->indices[surface.firstIndex + k + 2];
+                    if (ia >= world->vertices.size() || ib >= world->vertices.size() || ic >= world->vertices.size()) continue;
+                    const float *a = world->vertices[ia].xyz, *b = world->vertices[ib].xyz, *c = world->vertices[ic].xyz;
+                    float e1[3], e2[3], p[3], t[3], q[3];
+                    for (int j = 0; j < 3; ++j) { e1[j] = b[j] - a[j]; e2[j] = c[j] - a[j]; t[j] = eye[j] - a[j]; }
+                    Cross(ray, e2, p);
+                    const float det = Dot(e1, p);
+                    if (std::fabs(det) < 1.0e-7f) continue;
+                    const float inv = 1.0f / det, u = Dot(t, p) * inv;
+                    if (u < 0.0f || u > 1.0f) continue;
+                    Cross(t, e1, q);
+                    const float w = Dot(ray, q) * inv, distance = Dot(e2, q) * inv;
+                    if (w >= 0.0f && u + w <= 1.0f && distance > 0.0f && distance < nearest)
+                    { nearest = distance; hit = { distance, &surface, { ia, ib, ic }, u, w }; }
+                }
+                if (hit.surface) hits.push_back(hit);
+            }
+            std::sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.distance < b.distance; });
+            s_colorTraceSurfaceCount = static_cast<unsigned>(std::min(hits.size(), s_colorTraceSurfaceIndices.size()));
+            s_colorTraceSurfaceFrame = data->frameCount;
+            s_colorTraceDrawCount = 0;
+            for (unsigned i = 0; i < s_colorTraceSurfaceCount; ++i)
+                s_colorTraceSurfaceIndices[i] = hits[i].surface->sourceSurfaceIndex;
+            Com_Printf(CON_CHANNEL_GFX, "IW4 pixel probe frame %u pixel %d,%d eye [%.1f %.1f %.1f], %zu intersected surfaces.\n",
+                data->frameCount, pixelX, pixelY, eye[0], eye[1], eye[2], hits.size());
+            for (size_t h = 0; h < std::min<size_t>(hits.size(), 12); ++h)
+            {
+                const auto &hit = hits[h];
+                const auto &s = *hit.surface;
+                const char *texture = s.textureIndex < world->textures.size() ? world->textures[s.textureIndex].name.c_str() : "<none>";
+                Com_Printf(CON_CHANNEL_GFX,
+                    "IW4 pixel hit %zu distance %.2f source %u texture '%s' indices %u+%u state %08x/%08x sort %u lighting %u vertexColor %08x.\n",
+                    h, hit.distance, s.sourceSurfaceIndex, texture, s.firstIndex, s.indexCount, s.stateBits0, s.stateBits1,
+                    static_cast<unsigned>(s.sortKey), s.usesVertexLighting ? 1u : 0u, world->vertices[hit.vertex[0]].color);
+                float uv[2]{};
+                const float weights[3] = { 1.0f - hit.u - hit.w, hit.u, hit.w };
+                float vertexAlpha = 0.0f;
+                for (unsigned vtx = 0; vtx < 3; ++vtx)
+                {
+                    vertexAlpha += weights[vtx] * static_cast<float>(world->vertices[hit.vertex[vtx]].color >> 24) / 255.0f;
+                    for (unsigned axis = 0; axis < 2; ++axis)
+                        uv[axis] += weights[vtx] * world->vertices[hit.vertex[vtx]].texCoord[axis];
+                }
+                Com_Printf(CON_CHANNEL_GFX,
+                    "IW4 pixel interpolation %zu vertexAlpha %.4f barycentric %.4f/%.4f/%.4f fallback %08x/%08x.\n",
+                    h, vertexAlpha, weights[0], weights[1], weights[2], s.fallbackStateBits0, s.fallbackStateBits1);
+                uint32_t sample = 0;
+                if (s.textureIndex < world->textures.size() && ProbePreviewTexture(world->textures[s.textureIndex].gpuTexture, uv[0], uv[1], sample))
+                    Com_Printf(CON_CHANNEL_GFX, "IW4 pixel texture sample %zu uv %.4f %.4f top-mip ARGB %08x.\n", h, uv[0], uv[1], sample);
+            }
+        }
+    }
     if (!Dvar_GetInt("t4preview_modelreceiverprobe"))
     {
         if (s_modelReceiverProbe.normal) s_modelReceiverProbe.normal->Release();
@@ -8167,6 +11144,7 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         unsigned recordIndex, HRESULT result, const char *passName)
     {
         if (std::strcmp(passName, "color") != 0 || !s_colorTraceSurfaceCount
+            || (world->isIw4 && data->frameCount != s_colorTraceSurfaceFrame)
             || s_colorTraceDrawCount >= 96 || record.instanceIndex != UINT32_MAX)
             return;
         const uint64_t recordEnd = static_cast<uint64_t>(record.firstIndex) + record.indexCount;
@@ -8189,6 +11167,26 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
             device->GetRenderState(D3DRS_ZFUNC, &zFunction);
             device->GetRenderState(D3DRS_COLORWRITEENABLE, &colorWrite);
             device->GetRenderState(D3DRS_ALPHABLENDENABLE, &alphaBlend);
+            if (world->isIw4)
+            {
+                DWORD bias = 0, slope = 0, alphaTest = 0, alphaFunc = 0, alphaRef = 0, cull = 0;
+                DWORD srcBlend = 0, dstBlend = 0, srgb = 0;
+                device->GetRenderState(D3DRS_DEPTHBIAS, &bias);
+                device->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &slope);
+                device->GetRenderState(D3DRS_ALPHATESTENABLE, &alphaTest);
+                device->GetRenderState(D3DRS_ALPHAFUNC, &alphaFunc);
+                device->GetRenderState(D3DRS_ALPHAREF, &alphaRef);
+                device->GetRenderState(D3DRS_CULLMODE, &cull);
+                device->GetRenderState(D3DRS_SRCBLEND, &srcBlend);
+                device->GetRenderState(D3DRS_DESTBLEND, &dstBlend);
+                device->GetRenderState(D3DRS_SRGBWRITEENABLE, &srgb);
+                const char *texture = record.textureIndex < world->textures.size()
+                    ? world->textures[record.textureIndex].name.c_str() : "<none>";
+                Com_Printf(CON_CHANNEL_GFX,
+                    "IW4 D3D9 draw source %u texture '%s' indices %u+%u Z %u/%u/%u bias %08x/%08x alphaTest %u/%u/%u blend %u/%u/%u cull %u color %x sRGB %u.\n",
+                    sourceSurfaceIndex, texture, record.firstIndex, record.indexCount, zEnable, zWrite, zFunction,
+                    bias, slope, alphaTest, alphaFunc, alphaRef, alphaBlend, srcBlend, dstBlend, cull, colorWrite, srgb);
+            }
             const GfxDrawSurf &key = info->drawSurfs[drawSurfIndex];
             const GfxDrawSurf *previous = drawSurfIndex ? &info->drawSurfs[drawSurfIndex - 1] : nullptr;
             const GfxDrawSurf *next = drawSurfIndex + 1 < info->drawSurfCount
@@ -8225,6 +11223,20 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
     }
     if (s_failedUploadWorld == world.get() || !s_vertexBuffer || !s_indexBuffer)
         Com_Error(ERR_DROP, "T4 provider geometry buffers are unavailable for submitted scene records.\n");
+    // Exercise the same release and upload path used when the device or world
+    // changes. Latch the diagnostic so it cannot repeatedly reload archives.
+    static bool iw4TextureRecreationRequested = false;
+    const bool recreateIw4Textures = world->isIw4 && Dvar_GetBool("iw4preview_recreateTextures");
+    if (!recreateIw4Textures) iw4TextureRecreationRequested = false;
+    if (recreateIw4Textures && !iw4TextureRecreationRequested)
+    {
+        iw4TextureRecreationRequested = true;
+        ReleasePreviewTextures(world.get());
+        UploadPreviewTextures(*world);
+        Com_Printf(CON_CHANNEL_GFX, "IW4 preview texture recreation completed with %u upload failures.\n",
+            world->textureUploadFailureCount);
+    }
+    EnsureWaterSnapshotBuffer(device);
     if (floatZPass)
     {
         if (!EnsureT4FloatZShaders(device))
@@ -8405,7 +11417,7 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
                 ? world->floatZMaterials[record.floatZMaterialIndex].stateBits0 : record.stateBits0;
             const uint32_t floatZStateBits1 = record.floatZMaterialIndex < world->floatZMaterials.size()
                 ? world->floatZMaterials[record.floatZMaterialIndex].stateBits1 : record.stateBits1;
-            ApplyPreviewMaterialState(device,floatZStateBits0,floatZStateBits1);
+            ApplyPreviewMaterialState(device, floatZStateBits0, floatZStateBits1, reverseCullFacesForNativeView);
             device->SetRenderState(D3DRS_ALPHABLENDENABLE,FALSE);
             device->SetRenderState(D3DRS_ZENABLE,D3DZB_TRUE);
             device->SetRenderState(D3DRS_ZWRITEENABLE,TRUE);
@@ -8444,7 +11456,7 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         }
         return count;
     }
-    if (!world->modelVisibilitySamplesResolved && Dvar_GetInt("t4preview_bakedlighting") == 1)
+    if (!world->isIw4 && !world->modelVisibilitySamplesResolved && Dvar_GetInt("t4preview_bakedlighting") == 1)
     {
         world->modelVisibilitySamplesResolved=true;unsigned recovered=0,valid=0;
         for(auto &instance:world->staticModelInstances)
@@ -8482,7 +11494,9 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         return record.instanceIndex == UINT32_MAX && record.lightingMode != T4BakedLightingMode::None;
     });
     const int lightingModeSelection = Dvar_GetInt("t4preview_bakedlighting");
-    const bool bakedLightingShaderAvailable = lightingModeSelection == 1 && textures && hasBakedLightingRecords && EnsureT4BakedLightingShader(device);
+    const bool bakedLightingShaderAvailable = textures && hasBakedLightingRecords
+        && (world->isIw4 ? Dvar_GetBool("iw4preview_lightmaps") && EnsureIw4BakedLightingShader(device)
+            : lightingModeSelection == 1 && EnsureT4BakedLightingShader(device));
     D3DMATRIX identity{};
     identity._11 = identity._22 = identity._33 = identity._44 = 1.0f;
     D3DMATRIX view{}, projection{};
@@ -8512,7 +11526,7 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
     device->SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
     device->SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
     device->SetTextureStageState(3, D3DTSS_COLOROP, D3DTOP_DISABLE);
-    if (bakedLightingShaderAvailable)
+    if (bakedLightingShaderAvailable && !world->isIw4)
     {
         const float sunDirection[4] = { world->sunDirection[0], world->sunDirection[1], world->sunDirection[2], 0.0f };
         const float sunColor[4] = { world->sunColor[0], world->sunColor[1], world->sunColor[2], 0.0f };
@@ -8549,14 +11563,257 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
     };
     const int gpuQuerySlot = profileDraw
         ? R_T4Scene_BeginGpuQuery(device, info->baseTechType, data->frameCount) : -1;
+    bool waterSnapshotUploaded = false;
+    if (!frame.waterTiles.empty() && !frame.waterVertices[0].empty()
+        && frame.waterVertices[0].size() == frame.waterVertices[1].size()
+        && s_waterSnapshotBuffers[0] && s_waterSnapshotBuffers[1]
+        && s_waterFarDeclaration
+        && s_waterNearIndexBuffer && s_waterFarIndexBuffer
+        && s_waterNearDeclaration && s_waterNearVertexShader && s_waterNearPixelShader)
+    {
+        waterSnapshotUploaded = true;
+        for (unsigned snapshot = 0; snapshot < 2; ++snapshot)
+        {
+            const size_t byteCount = frame.waterVertices[snapshot].size() * sizeof(T4WaterPackedVertex);
+            void *locked = nullptr;
+            const HRESULT lockResult = s_waterSnapshotBuffers[snapshot]->Lock(0,
+                static_cast<UINT>(byteCount), &locked, D3DLOCK_DISCARD);
+            if (FAILED(lockResult) || !locked)
+            {
+                Com_PrintWarning(CON_CHANNEL_GFX,
+                    "T4 authored water snapshot %u lock failed (0x%08lx).\n", snapshot, lockResult);
+                waterSnapshotUploaded = false;
+                break;
+            }
+            std::memcpy(locked, frame.waterVertices[snapshot].data(), byteCount);
+            const HRESULT unlockResult = s_waterSnapshotBuffers[snapshot]->Unlock();
+            if (FAILED(unlockResult))
+            {
+                Com_PrintWarning(CON_CHANNEL_GFX,
+                    "T4 authored water snapshot %u unlock failed (0x%08lx).\n", snapshot, unlockResult);
+                waterSnapshotUploaded = false;
+                break;
+            }
+        }
+    }
     for (unsigned n = 0; n < count; ++n)
     {
         const unsigned index = info->drawSurfs[first + n].fields.objectId;
         if (index >= frame.records.size()) continue;
         const ProviderRecord &record = frame.records[index];
+        if (record.waterTileIndex != UINT16_MAX)
+        {
+            if (info->baseTechType == TECHNIQUE_DEPTH_PREPASS || !waterSnapshotUploaded
+                || record.waterTileIndex >= frame.waterTiles.size() || !args->context.source)
+                continue;
+
+            const T4WaterTileDraw &tile = frame.waterTiles[record.waterTileIndex];
+            const T4::MaterialPass *waterPass = tile.farLod ? world->waterFarPass : world->waterNearPass;
+            const std::vector<PreviewWaterShaderArgument> &waterArguments = tile.farLod
+                ? world->waterFarArguments : world->waterArguments;
+            const T4::Material *waterStateMaterial = tile.farLod ? world->waterFarMaterial : world->waterMaterial;
+            const uint32_t waterStateTechniqueIndex = tile.farLod
+                ? world->waterFarTechniqueIndex : world->waterNearTechniqueIndex;
+            if (!waterPass || waterArguments.empty() || !waterStateMaterial
+                || (tile.farLod && (!s_waterFarVertexShader || !s_waterFarPixelShader
+                    || !s_waterFarDeclaration)))
+                continue;
+            GfxCmdBufSourceState *codeSource = args->context.source;
+            const float *eye = info->viewInfo->viewParms.origin;
+            D3DXMATRIX tileWorld{}, viewMatrix{}, projectionMatrix{}, viewProjection{}, eyeTranslation{};
+            D3DXMatrixIdentity(&tileWorld);
+            tileWorld._41 = static_cast<float>(tile.tileX) * 400.0f - eye[0];
+            tileWorld._42 = static_cast<float>(tile.tileY) * 400.0f - eye[1];
+            tileWorld._43 = -eye[2];
+            std::memcpy(&viewMatrix, info->viewInfo->viewParms.viewMatrix.m, sizeof(viewMatrix));
+            std::memcpy(&projectionMatrix, info->viewInfo->viewParms.projectionMatrix.m, sizeof(projectionMatrix));
+            D3DXMatrixMultiply(&viewProjection, &viewMatrix, &projectionMatrix);
+            D3DXMatrixTranslation(&eyeTranslation, eye[0], eye[1], eye[2]);
+            D3DXMatrixMultiply(&viewProjection, &eyeTranslation, &viewProjection);
+            D3DXMATRIX transposedViewProjection{}, transposedTileWorld{};
+            D3DXMatrixTranspose(&transposedViewProjection, &viewProjection);
+            D3DXMatrixTranspose(&transposedTileWorld, &tileWorld);
+
+            if (tile.farLod)
+            {
+                device->SetVertexDeclaration(s_waterFarDeclaration);
+                device->SetStreamSource(0, s_waterSnapshotBuffers[1], 0, sizeof(T4WaterPackedVertex));
+            }
+            else
+            {
+                device->SetVertexDeclaration(s_waterNearDeclaration);
+                device->SetStreamSource(0, s_waterSnapshotBuffers[0], 0, sizeof(T4WaterPackedVertex));
+                device->SetStreamSource(1, s_waterSnapshotBuffers[1], 0, sizeof(T4WaterPackedVertex));
+            }
+            device->SetIndices(tile.farLod ? s_waterFarIndexBuffer : s_waterNearIndexBuffer);
+            device->SetVertexShader(tile.farLod ? s_waterFarVertexShader : s_waterNearVertexShader);
+            device->SetPixelShader(tile.farLod ? s_waterFarPixelShader : s_waterNearPixelShader);
+            const dvar_s *waterScrollDvar = Dvar_FindVar("r_watersim_scroll");
+            const float waterScroll[4] = { waterScrollDvar ? waterScrollDvar->current.vector[0] : 0.0f,
+                waterScrollDvar ? waterScrollDvar->current.vector[1] : 0.0f, 0.0f, 0.0f };
+            bool waterArgumentsReady = true;
+            for (const PreviewWaterShaderArgument &argument : waterArguments)
+            {
+                if (argument.type == T4::MTL_ARG_LITERAL_PIXEL_CONST
+                    || argument.type == T4::MTL_ARG_LITERAL_VERTEX_CONST
+                    || argument.type == T4::MTL_ARG_MATERIAL_PIXEL_CONST
+                    || argument.type == T4::MTL_ARG_MATERIAL_VERTEX_CONST)
+                {
+                    const bool vertex = argument.type == T4::MTL_ARG_LITERAL_VERTEX_CONST
+                        || argument.type == T4::MTL_ARG_MATERIAL_VERTEX_CONST;
+                    const HRESULT hr = vertex
+                        ? device->SetVertexShaderConstantF(argument.dest, argument.literal, 1)
+                        : device->SetPixelShaderConstantF(argument.dest, argument.literal, 1);
+                    waterArgumentsReady &= SUCCEEDED(hr);
+                }
+                else if (argument.type == T4::MTL_ARG_CODE_VERTEX_CONST
+                    || argument.type == T4::MTL_ARG_CODE_PIXEL_CONST)
+                {
+                    const bool vertex = argument.type == T4::MTL_ARG_CODE_VERTEX_CONST;
+                    const bool waterParameter = argument.code == 0x3d
+                        || argument.semantic.find("waterParm") != std::string::npos
+                        || argument.semantic.find("waterSimulation") != std::string::npos;
+                    const bool scrollParameter = argument.semantic.find("waterScroll") != std::string::npos;
+                    const float *values = nullptr;
+                    if (waterParameter)
+                        values = s_waterSimulation.waterParameters;
+                    else if (scrollParameter)
+                        values = waterScroll;
+                    else
+                    {
+                        const int sourceIndex = TranslateT4FloatZCodeConstant(argument.code,
+                            vertex ? waterPass->vertexShader : nullptr, argument.dest);
+                        if (sourceIndex >= 0 && sourceIndex < CONST_SRC_FIRST_CODE_MATRIX
+                            && codeSource->constVersions[sourceIndex])
+                            values = codeSource->input.consts[sourceIndex];
+                        else if (sourceIndex >= CONST_SRC_FIRST_CODE_MATRIX
+                            && sourceIndex < CONST_SRC_TOTAL_COUNT
+                            && codeSource->matrixVersions[(sourceIndex - CONST_SRC_FIRST_CODE_MATRIX) >> 2])
+                            values = reinterpret_cast<const float *>(R_GetCodeMatrix(codeSource,
+                                static_cast<uint32_t>(sourceIndex), argument.firstRow));
+                    }
+                    if (!values || !argument.rowCount)
+                    {
+                        waterArgumentsReady = false;
+                        continue;
+                    }
+                    const HRESULT hr = vertex
+                        ? device->SetVertexShaderConstantF(argument.dest, values, argument.rowCount)
+                        : device->SetPixelShaderConstantF(argument.dest, values, argument.rowCount);
+                    waterArgumentsReady &= SUCCEEDED(hr);
+                }
+                else if (argument.type == T4::MTL_ARG_MATERIAL_PIXEL_SAMPLER)
+                {
+                    IDirect3DBaseTexture9 *texture = argument.textureIndex < world->textures.size()
+                        ? world->textures[argument.textureIndex].gpuTexture : nullptr;
+                    if (argument.dest >= 16 || !texture)
+                    {
+                        waterArgumentsReady = false;
+                        continue;
+                    }
+                    device->SetTexture(argument.dest, texture);
+                    SetTextureSampler(device, argument.samplerState,
+                        world->textures[argument.textureIndex].mipCount, argument.dest);
+                    const bool srgb = world->textures[argument.textureIndex].sourceImage
+                        && world->textures[argument.textureIndex].sourceImage->semantic == T4::TS_COLOR_MAP;
+                    device->SetSamplerState(argument.dest, D3DSAMP_SRGBTEXTURE, srgb ? TRUE : FALSE);
+                }
+                else if (argument.type == T4::MTL_ARG_CODE_PIXEL_SAMPLER)
+                {
+                    IDirect3DBaseTexture9 *texture = nullptr;
+                    switch (argument.code)
+                    {
+                    case T4::TEXTURE_SRC_CODE_RAW_FLOATZ:
+                        if (gfxRenderTargets[R_RENDERTARGET_FLOAT_Z].image)
+                            texture = gfxRenderTargets[R_RENDERTARGET_FLOAT_Z].image->texture.basemap;
+                        break;
+                    case T4::TEXTURE_SRC_CODE_POST_EFFECT_0:
+                        if (gfxRenderTargets[R_RENDERTARGET_POST_EFFECT_0].image)
+                            texture = gfxRenderTargets[R_RENDERTARGET_POST_EFFECT_0].image->texture.basemap;
+                        break;
+                    case T4::TEXTURE_SRC_CODE_RESOLVED_POST_SUN:
+                        if (gfxRenderTargets[R_RENDERTARGET_RESOLVED_POST_SUN].image)
+                            texture = gfxRenderTargets[R_RENDERTARGET_RESOLVED_POST_SUN].image->texture.basemap;
+                        break;
+                    default:
+                        break;
+                    }
+                    if (argument.dest >= 16 || !texture)
+                    {
+                        waterArgumentsReady = false;
+                        continue;
+                    }
+                    device->SetTexture(argument.dest, texture);
+                    device->SetSamplerState(argument.dest, D3DSAMP_MINFILTER,
+                        argument.code == T4::TEXTURE_SRC_CODE_RAW_FLOATZ ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+                    device->SetSamplerState(argument.dest, D3DSAMP_MAGFILTER,
+                        argument.code == T4::TEXTURE_SRC_CODE_RAW_FLOATZ ? D3DTEXF_POINT : D3DTEXF_LINEAR);
+                    device->SetSamplerState(argument.dest, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+                    device->SetSamplerState(argument.dest, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+                    device->SetSamplerState(argument.dest, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+                    device->SetSamplerState(argument.dest, D3DSAMP_SRGBTEXTURE, FALSE);
+                }
+                else
+                    waterArgumentsReady = false;
+            }
+
+            // The authored pass declares generic T4 view-projection and world
+            // matrix code arguments at c0 and c4. Restore the per-tile pair
+            // after binding those material arguments: every generated water
+            // tile has its own eye-relative world transform, while the
+            // pass's clip transform has the eye translation removed.
+            device->SetVertexShaderConstantF(0, &transposedViewProjection._11, 4);
+            device->SetVertexShaderConstantF(4, &transposedTileWorld._11, 4);
+            if (!waterArgumentsReady)
+            {
+                static bool reportedWaterBindingFailure = false;
+                if (!reportedWaterBindingFailure)
+                {
+                    Com_PrintWarning(CON_CHANNEL_GFX,
+                        "T4 authored water draw skipped: one or more original shader arguments lack a provider binding.\n");
+                    reportedWaterBindingFailure = true;
+                }
+                continue;
+            }
+
+            const GfxViewport &waterViewport = info->viewInfo->sceneViewport;
+            const D3DVIEWPORT9 waterD3dViewport{ static_cast<DWORD>(waterViewport.x),
+                static_cast<DWORD>(waterViewport.y), static_cast<DWORD>(waterViewport.width),
+                static_cast<DWORD>(waterViewport.height), 0.015625f, 1.0f };
+            device->SetViewport(&waterD3dViewport);
+            device->SetRenderState(D3DRS_LIGHTING, FALSE);
+            uint32_t waterStateBits0 = 0;
+            uint32_t waterStateBits1 = 0;
+            GetT4MaterialStateBits(waterStateMaterial, waterStateBits0, waterStateBits1,
+                waterStateTechniqueIndex, false);
+            ApplyPreviewMaterialState(device, waterStateBits0, waterStateBits1);
+            device->SetRenderState(D3DRS_FOGENABLE, FALSE);
+            const HRESULT waterHr = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST,
+                tile.baseVertex, 0, static_cast<UINT>(T4WaterVerticesPerTile), 0,
+                record.indexCount / 3);
+            if (FAILED(waterHr))
+            {
+                s_stateBlock->Apply();
+                Com_Error(ERR_DROP, "T4 authored water tile draw failed (0x%08x).\n", static_cast<unsigned>(waterHr));
+            }
+            if (profileDraw)
+            {
+                ++drawProfile.drawCalls;
+                drawProfile.triangles += record.indexCount / 3;
+            }
+            static bool loggedWaterDraw = false;
+            if (!loggedWaterDraw)
+            {
+                Com_Printf(CON_CHANNEL_GFX,
+                    "T4 authored near/far water submitted from %zu ComWorld-seeded tiles; initial wave snapshots are equal.\n",
+                    frame.waterTiles.size());
+                loggedWaterDraw = true;
+            }
+            continue;
+        }
         D3DMATRIX placement = identity;
-        const bool sky = record.instanceIndex == UINT32_MAX - 1;
-        if (sky)
+        const bool sky = record.instanceIndex == UINT32_MAX - 1 || record.skyPortal;
+        if (record.instanceIndex == UINT32_MAX - 1)
         {
             placement._11 = placement._22 = placement._33 = world->skyScale;
             placement._41 = info->viewInfo->viewParms.origin[0];
@@ -8570,7 +11827,8 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
             BuildStaticModelWorldMatrix(*modelInstance, placement);
         }
         device->SetTransform(D3DTS_WORLD, &placement);
-        ApplyPreviewMaterialState(device, record.stateBits0, record.stateBits1);
+        ApplyPreviewMaterialState(device, record.stateBits0, record.stateBits1, reverseCullFacesForNativeView);
+        if (iw4CullMode == 2 && !sky) device->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
         if (sky)
         {
             // Draw at the far plane after opaque geometry, using the scene's
@@ -8673,15 +11931,17 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         const bool bakedLighting = bakedLightingShaderAvailable && !sky && record.instanceIndex == UINT32_MAX
             && texture && lightmapSecondary && record.lightingMode != T4BakedLightingMode::None
             && !IsT4OriginalNormalDetail(record.lightingMode)
-            && (!IsT4SunLighting(record.lightingMode) || (lightmapPrimary && world->hasSun));
+            && (world->isIw4 || !IsT4SunLighting(record.lightingMode) || (lightmapPrimary && world->hasSun));
         // The fixed-function compatibility pass consumes straight texture
         // color and alpha. Its blend/depth state must therefore come from the
         // original UNLIT technique rather than a lit pass that may output
         // premultiplied color (notably alpha-blended decals and glass).
         if (!sky && !bakedLighting)
-            ApplyPreviewMaterialState(device, record.fallbackStateBits0, record.fallbackStateBits1);
-        device->SetPixelShader(bakedLighting ? s_t4BakedLightingShader : nullptr);
-        device->SetVertexShader(bakedLighting ? s_t4BakedLightingVertexShader : nullptr);
+            ApplyPreviewMaterialState(device, record.fallbackStateBits0, record.fallbackStateBits1,
+                reverseCullFacesForNativeView);
+        device->SetPixelShader(bakedLighting && !world->isIw4 ? s_t4BakedLightingShader : nullptr);
+        device->SetVertexShader(bakedLighting && !world->isIw4 ? s_t4BakedLightingVertexShader : nullptr);
+        if (world->isIw4 && !bakedLighting) device->SetFVF(T4_PREVIEW_FVF);
         if (bakedLighting)
         {
             D3DXMATRIX worldViewProjection;
@@ -8689,14 +11949,39 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
                 reinterpret_cast<const D3DXMATRIX *>(&projection));
             device->SetVertexShaderConstantF(0, &worldViewProjection._11, 4);
         }
-        device->SetRenderState(D3DRS_COLORVERTEX, bakedLighting || !texture ? TRUE : FALSE);
+        const bool modulateVertexLighting = texture && record.usesVertexLighting;
+        // IW4 world layers use interpolated vertex alpha to blend terrain
+        // surfaces over the base. Their diffuse textures can be opaque.
+        // Keep RGB sampling unchanged while applying that weight to alpha.
+        const uint32_t blendState = record.fallbackStateBits0;
+        const bool vertexLayerAlpha = world->isIw4 && !sky && !bakedLighting && texture
+            && record.instanceIndex == UINT32_MAX
+            && (blendState & T4::GFXS0_BLENDOP_RGB_MASK) != 0
+            && PreviewDecodeBlendFactor((blendState & T4::GFXS0_SRCBLEND_RGB_MASK)
+                >> T4::GFXS0_SRCBLEND_RGB_SHIFT) == D3DBLEND_SRCALPHA
+            && PreviewDecodeBlendFactor((blendState & T4::GFXS0_DSTBLEND_RGB_MASK)
+                >> T4::GFXS0_DSTBLEND_RGB_SHIFT) == D3DBLEND_INVSRCALPHA;
+        device->SetRenderState(D3DRS_COLORVERTEX,
+            bakedLighting || !texture || modulateVertexLighting || vertexLayerAlpha ? TRUE : FALSE);
+        device->SetTextureStageState(0, D3DTSS_COLOROP, modulateVertexLighting ? D3DTOP_MODULATE2X : D3DTOP_SELECTARG1);
         device->SetTextureStageState(0, D3DTSS_COLORARG1, texture ? D3DTA_TEXTURE : D3DTA_DIFFUSE);
+        if (modulateVertexLighting) device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
         device->SetTextureStageState(0, D3DTSS_ALPHAARG1, texture ? D3DTA_TEXTURE : D3DTA_DIFFUSE);
+        device->SetTextureStageState(0, D3DTSS_ALPHAOP, vertexLayerAlpha ? D3DTOP_MODULATE : D3DTOP_SELECTARG1);
+        if (vertexLayerAlpha) device->SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
         device->SetTexture(0, texture);
         if (texture) SetTextureSampler(device, record.samplerState, world->textures[record.textureIndex].mipCount);
         device->SetTexture(1, nullptr);
         device->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
-        if (bakedLighting)
+        if (world->isIw4 && bakedLighting)
+        {
+            BindIw4BakedLighting(device, *world, record.stateBits0, record.iw4PrimaryLightIndex,
+                record.iw4WorldMaterialIndex, record.reflectionTexture, info->viewInfo->viewParms.origin,
+                lightmapPrimary, lightmapSecondary);
+            if (lightmapPrimary) ++bakedSunRecordCount;
+            else ++bakedLitRecordCount;
+        }
+        else if (bakedLighting)
         {
             device->SetTexture(2, IsT4SunLighting(record.lightingMode) ? lightmapPrimary : nullptr);
             device->SetTexture(3, lightmapSecondary);
@@ -8722,6 +12007,11 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
         {
             device->SetTexture(2, nullptr);
             device->SetTexture(3, nullptr);
+            if (world->isIw4)
+            {
+                device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+                device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+            }
         }
         // Textured model fallback surfaces normally use D3D9 fixed-function
         // transforms. Its raster depth can differ from the programmable
@@ -8745,8 +12035,29 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
             device->SetVertexShader(s_t4ShadowReceiverVertexShader);
             device->SetVertexShaderConstantF(0, &cameraWvp._11, 4);
         }
+        // IW4 sky portals carry a directional cubemap. Convert camera-space
+        // position back to a world ray without translating the camera.
+        auto *skyCube = record.textureIndex < world->textures.size()
+            ? world->textures[record.textureIndex].gpuCube : nullptr;
+        if (skyCube && DB_IsIW4WorldSession())
+        {
+            D3DXMATRIX rotation;
+            D3DXMatrixTranspose(&rotation, reinterpret_cast<const D3DXMATRIX *>(&view));
+            rotation._14 = rotation._24 = rotation._34 = 0;
+            device->SetTexture(0, skyCube);
+            device->SetTransform(D3DTS_TEXTURE0, &rotation);
+            device->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, D3DTSS_TCI_CAMERASPACEPOSITION);
+            device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_COUNT3);
+            device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+            device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
+        }
         const HRESULT hr = device->DrawIndexedPrimitive(D3DPT_TRIANGLELIST, 0, 0,
             static_cast<UINT>(world->vertices.size()), record.firstIndex, record.indexCount / 3);
+        if (skyCube && DB_IsIW4WorldSession())
+        {
+            device->SetTextureStageState(0, D3DTSS_TEXCOORDINDEX, 0);
+            device->SetTextureStageState(0, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+        }
         traceT4WorldDraw(record, first + n, index, hr, "color");
         if (FAILED(hr))
         {
@@ -8781,7 +12092,13 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
     if (FAILED(restored))
         Com_Error(ERR_DROP, "T4 provider D3D state restore failed (0x%08x).\n", static_cast<unsigned>(restored));
     static bool loggedBakedLighting = false;
-    if (!loggedBakedLighting && bakedLightingShaderAvailable)
+    if (world->isIw4 && !world->reportedIw4Lighting && (bakedLitRecordCount || bakedSunRecordCount))
+    {
+        Com_Printf(CON_CHANNEL_GFX, "IW4 baked lighting drawn: %u ambient and %u directional batches in the native color pass.\n",
+            bakedLitRecordCount, bakedSunRecordCount);
+        world->reportedIw4Lighting = true;
+    }
+    if (!world->isIw4 && !loggedBakedLighting && bakedLightingShaderAvailable)
     {
         Com_Printf(CON_CHANNEL_GFX, "T4 native baked lighting: %u plain LIT, %u plain LIT_SUN, %u original world records, %u original model records.\n",
             bakedLitRecordCount, bakedSunRecordCount, originalNormalDetailCount, originalModelCount);
@@ -8810,7 +12127,7 @@ unsigned int R_T4Scene_DrawSurfaces(const GfxDrawSurfListArgs *args)
 
 void R_T4Scene_DrawSunShadowCasters(const GfxViewInfo *viewInfo, const GfxSunShadowPartition *partition)
 {
-    if (!viewInfo || !partition || !DB_IsT4WorldSession()) return;
+    if (!viewInfo || !partition || (!DB_IsT4WorldSession() && !DB_IsIW4WorldSession())) return;
     const auto *data = static_cast<const GfxBackEndData *>(viewInfo->input.data);
     const int slot = R_T4Scene_FrameIndex(data);
     if (slot < 0 || !R_T4Scene_HasSubmitted(data)) return;
@@ -9379,15 +12696,40 @@ static void R_T4Preview_DrawInternal(bool drawIntoActiveScene, bool preserveScen
 
         if (textureMode && !wireframe)
         {
+            const bool iw4Baked = world->isIw4 && Dvar_GetBool("iw4preview_lightmaps")
+                && EnsureIw4BakedLightingShader(device);
+            D3DXMATRIX viewProjection{};
+            if (iw4Baked)
+                D3DXMatrixMultiply(&viewProjection, reinterpret_cast<const D3DXMATRIX *>(&viewMatrix),
+                    reinterpret_cast<const D3DXMATRIX *>(&projectionMatrix));
             for (const PreviewBatch &batch : world->batches)
             {
                 if (!batch.cameraVisible) continue;
-                ApplyPreviewMaterialState(device, batch.stateBits0, batch.stateBits1);
                 IDirect3DTexture9 *texture = batch.textureIndex < world->textures.size()
                     ? world->textures[batch.textureIndex].gpuTexture : nullptr;
+                IDirect3DTexture9 *secondary = iw4Baked && batch.lightmapSecondaryTexture < world->textures.size()
+                    ? world->textures[batch.lightmapSecondaryTexture].gpuTexture : nullptr;
+                const bool baked = texture && secondary;
+                const bool fallback = world->isIw4 && !baked;
+                ApplyPreviewMaterialState(device, fallback ? batch.fallbackStateBits0 : batch.stateBits0,
+                    fallback ? batch.fallbackStateBits1 : batch.stateBits1, world->reverseCullFaces);
+                if (world->isIw4)
+                {
+                    device->SetVertexShader(nullptr);
+                    device->SetPixelShader(nullptr);
+                    if (!baked) device->SetFVF(T4_PREVIEW_FVF);
+                    device->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+                    device->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE);
+                    device->SetTexture(2, nullptr);
+                    device->SetTexture(3, nullptr);
+                }
                 if (texture)
                 {
-                    device->SetRenderState(D3DRS_COLORVERTEX, FALSE);
+                    device->SetRenderState(D3DRS_COLORVERTEX, baked || batch.usesVertexLighting ? TRUE : FALSE);
+                    if (batch.usesVertexLighting)
+                        device->SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+                    device->SetTextureStageState(0, D3DTSS_COLOROP,
+                        batch.usesVertexLighting ? D3DTOP_MODULATE2X : D3DTOP_SELECTARG1);
                     device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
                     device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
                     device->SetTexture(0, texture);
@@ -9397,10 +12739,19 @@ static void R_T4Preview_DrawInternal(bool drawIntoActiveScene, bool preserveScen
                 else
                 {
                     device->SetRenderState(D3DRS_COLORVERTEX, TRUE);
+                    device->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
                     device->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_DIFFUSE);
                     device->SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_DIFFUSE);
                     device->SetTexture(0, nullptr);
                     fallbackDrawSurfaceCount += batch.surfaceCount;
+                }
+                if (baked)
+                {
+                    IDirect3DTexture9 *primary = batch.lightmapPrimaryTexture < world->textures.size()
+                        ? world->textures[batch.lightmapPrimaryTexture].gpuTexture : nullptr;
+                    device->SetVertexShaderConstantF(0, &viewProjection._11, 4);
+                    BindIw4BakedLighting(device, *world, batch.stateBits0, batch.iw4PrimaryLightIndex,
+                        batch.iw4WorldMaterialIndex, batch.reflectionTexture, cameraEye, primary, secondary);
                 }
                 hr = device->DrawIndexedPrimitive(
                     D3DPT_TRIANGLELIST, 0, 0, static_cast<UINT>(world->vertices.size()),
@@ -9469,7 +12820,7 @@ static void R_T4Preview_DrawInternal(bool drawIntoActiveScene, bool preserveScen
                 {
                     if (batch.lod != selectedLod || !batch.cameraVisible)
                         continue;
-                    ApplyPreviewMaterialState(device, batch.stateBits0, batch.stateBits1);
+                    ApplyPreviewMaterialState(device, batch.stateBits0, batch.stateBits1, world->reverseCullFaces);
                     IDirect3DTexture9 *texture = textureMode && !wireframe && batch.textureIndex < world->textures.size()
                         ? world->textures[batch.textureIndex].gpuTexture : nullptr;
                     if (texture)
@@ -9571,6 +12922,17 @@ void R_T4Preview_Draw()
 
 void R_T4Preview_DrawGameScene(bool preserveSceneDepth, const GfxViewInfo *viewInfo)
 {
+    if (DB_IsIW4WorldSession() && !Dvar_GetInt("iw4preview_drawGameplayWorld"))
+    {
+        static bool loggedSuppressedIw4World = false;
+        if (!loggedSuppressedIw4World)
+        {
+            Com_Printf(CON_CHANNEL_GFX,
+                "IW4 gameplay-world draw suppressed by iw4preview_drawGameplayWorld; server, client, collision, and UI remain active.\n");
+            loggedSuppressedIw4World = true;
+        }
+        return;
+    }
     R_T4Preview_DrawInternal(true, preserveSceneDepth, viewInfo);
 }
 
@@ -9678,6 +13040,11 @@ void R_T4Preview_SetPlayerCamera(const float origin[3], const float axis[3][3], 
 void R_T4Preview_ReleaseForDeviceReset()
 {
     R_T4Scene_ReleaseGpuQueries();
+    ReleasePreviewTextures(s_uploadedWorld.get());
+    ReleasePreviewBuffers();
+    s_uploadedWorld.reset();
+    s_uploadedDevice = nullptr;
+    s_failedUploadWorld = nullptr;
     ReleaseT4BakedLightingShader();
     if (s_stateBlock)
     {

@@ -1,0 +1,63 @@
+# IW3 SP navigation records, confirmed by the retail layout and the IW3 OAT schema.
+record GameWorldSp 0x2C runtime=GameWorldSp header=game/g_bsp.h copy=scalars
+    asset member=gameWorldSp pool=Load_GameWorldSpAsset kind=GameWorldSp alias=inserted body=custom label=single-player-world
+    0x00 name xstring
+    0x04 path.nodeCount u32
+    0x08 path.nodes pointer
+    0x0C path.basenodes pointer
+    0x10 path.chainNodeCount u32
+    0x14 path.chainNodeForNode pointer
+    0x18 path.nodeForChainNode pointer
+    0x1C path.visBytes i32
+    0x20 path.pathVis pointer
+    0x24 path.nodeTreeCount i32
+    0x28 path.nodeTree pointer
+
+record pathnode_constant_t 0x44 runtime=pathnode_constant_t header=game/g_bsp.h copy=scalars
+    0x00 type run[1] to=type
+    0x04 spawnflags u16
+    0x06 targetname u16
+    0x08 script_linkName u16
+    0x0A script_noteworthy u16
+    0x0C target u16
+    0x0E animscript u16
+    0x10 animscriptfunc i32
+    0x14 vOrigin f32[3]
+    0x20 fAngle f32
+    0x24 forward f32[2]
+    0x2C fRadius f32
+    0x30 minUseDistSq f32
+    0x34 wOverlapNode i16[2]
+    0x38 wChainId i16
+    0x3A wChainDepth i16
+    0x3C wChainParent i16
+    0x3E totalLinkCount u16
+    0x40 Links pointer
+
+record pathnode_dynamic_t 0x20 runtime=pathnode_dynamic_t header=game/g_bsp.h copy=scalars
+    0x00 pOwner rawptr
+    0x04 iFreeTime i32
+    0x08 iValidTime i32[3]
+    0x14 inPlayerLOSTime i32
+    0x18 wLinkCount i16
+    0x1A wOverlapCount i16
+    0x1C turretEntNumber i16
+    0x1E userCount i16
+
+record pathnode_transient_t 0x1C runtime=pathnode_transient_t header=game/g_bsp.h
+    0x00 iSearchFrame i32
+    0x04 pNextOpen rawptr
+    0x08 pPrevOpen rawptr
+    0x0C pParent rawptr
+    0x10 transientCosts pad[12]
+
+record pathnode_t 0x80 runtime=pathnode_t header=game/g_bsp.h
+    0x00 constant struct of=pathnode_constant_t
+    0x44 dynamic struct of=pathnode_dynamic_t
+    0x64 transient struct of=pathnode_transient_t
+
+record pathnode_tree_t 0x10 runtime=pathnode_tree_t header=game/g_bsp.h
+    0x00 axis i32
+    0x04 dist f32
+    0x08 u.s.nodeCount u32
+    0x0C u.s.nodes pointer

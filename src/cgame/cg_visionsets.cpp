@@ -8,9 +8,11 @@
 #ifdef KISAK_MP
 #include <client_mp/client_mp.h>
 #include <cgame_mp/cg_local_mp.h>
+#include <database/db_iw4_render_view.h>
 #elif KISAK_SP
 #include "cg_main.h"
 #endif
+#include <cstring>
 
 #if defined(KISAK_MP) || defined(KISAK_SP)
 #include <database/db_t4_oat_adapter.h>
@@ -23,6 +25,26 @@ namespace
         visionSetLerpData_t lerp{};
     };
     T4LastStandVision s_t4LastStandVision;
+#ifdef KISAK_MP
+    struct IW4CampaignPainVision
+    {
+        bool valid = false;
+        visionSetVars_t from{}, to{}, current{};
+        visionSetLerpData_t lerp{};
+        float intensity = 0.0f;
+        int lastUpdateTime = 0;
+    };
+    IW4CampaignPainVision s_iw4CampaignPainVision[MAX_LOCAL_CLIENTS];
+    struct IW4CampaignThermalVision
+    {
+        bool valid = false;
+        visionSetVars_t from{}, to{}, current{};
+        visionSetLerpData_t lerp{};
+    };
+    IW4CampaignThermalVision s_iw4CampaignThermalVision[MAX_LOCAL_CLIENTS];
+    const dvar_t *painVisionLerpInRate;
+    const dvar_t *painVisionLerpOutRate;
+#endif
 }
 
 void CG_T4ResetLastStandVision()
@@ -52,6 +74,138 @@ void CG_T4SetLastStandVision(int32_t localClientNum, const char *name, int durat
     vision.lerp.style = duration ? VISIONSETLERP_TO_SMOOTH : VISIONSETLERP_NONE;
     vision.valid = true;
 }
+
+#ifdef KISAK_MP
+void CG_IW4CampaignResetPainVision()
+{
+    for (auto &vision : s_iw4CampaignPainVision)
+        vision = {};
+}
+
+void CG_IW4CampaignSetNakedVisionForPlayer(int32_t localClientNum, const char *name, int duration)
+{
+    if (!DB_IsIW4CampaignSession() || localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS
+        || !name || !*name || std::strlen(name) >= 64 || duration < 0 || duration > 3600000)
+        return;
+
+    char localName[64]{};
+    I_strncpyz(localName, name, sizeof(localName));
+    if (!CG_VisionSetStartLerp_To(localClientNum, VISIONSETMODE_NAKED,
+        VISIONSETLERP_TO_SMOOTH, localName, duration))
+    {
+        Com_PrintWarning(CON_CHANNEL_SYSTEM,
+            "IW4 campaign player vision set '%s' could not be loaded.\n", name);
+        return;
+    }
+
+    cg_s *cg = CG_GetLocalClientGlobals(localClientNum);
+    I_strncpyz(cg->visionNameNaked, localName, sizeof(cg->visionNameNaked));
+}
+
+void CG_IW4CampaignSetPainVision(int32_t localClientNum, const char *name, int duration)
+{
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
+        return;
+
+    IW4CampaignPainVision &vision = s_iw4CampaignPainVision[localClientNum];
+    if (!name || !*name)
+    {
+        vision = {};
+        return;
+    }
+
+    char localName[64]{};
+    I_strncpyz(localName, name, sizeof(localName));
+    visionSetVars_t target{};
+    if (!GetVisionSet(localClientNum, localName, &target))
+    {
+        Com_PrintWarning(CON_CHANNEL_SYSTEM, "IW4 campaign pain vision '%s' could not be loaded.\n", name);
+        vision = {};
+        return;
+    }
+
+    cg_s *cg = CG_GetLocalClientGlobals(localClientNum);
+    vision.from = vision.valid ? vision.current : cg->visionSetCurrent[VISIONSETMODE_NAKED];
+    vision.to = target;
+    vision.current = duration > 0 ? vision.from : target;
+    vision.lerp.timeStart = cg->time;
+    vision.lerp.timeDuration = duration > 0 ? duration : 0;
+    vision.lerp.style = duration > 0 ? VISIONSETLERP_TO_SMOOTH : VISIONSETLERP_NONE;
+    vision.valid = true;
+    vision.intensity = 0.0f;
+    vision.lastUpdateTime = cg->time;
+}
+
+void CG_IW4CampaignVisionSetConfigString_Pain(int32_t localClientNum)
+{
+    const char *configString = CL_GetConfigString(localClientNum, CS_IW4_VISIONSET_PAIN);
+    const char *cursor = configString;
+    const char *name = (const char *)Com_Parse(&cursor);
+    if (!name || !*name)
+    {
+        CG_IW4CampaignSetPainVision(localClientNum, nullptr, 0);
+        return;
+    }
+
+    const parseInfo_t *durationToken = Com_Parse(&cursor);
+    const int duration = durationToken && durationToken->token[0] ? atoi(durationToken->token) : 1000;
+    CG_IW4CampaignSetPainVision(localClientNum, name, duration);
+}
+
+void CG_IW4CampaignResetThermalVision()
+{
+    for (auto &vision : s_iw4CampaignThermalVision)
+        vision = {};
+}
+
+void CG_IW4CampaignSetThermalVision(int32_t localClientNum, const char *name, int duration)
+{
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
+        return;
+
+    IW4CampaignThermalVision &vision = s_iw4CampaignThermalVision[localClientNum];
+    if (!name || !*name)
+    {
+        vision = {};
+        return;
+    }
+
+    char localName[64]{};
+    I_strncpyz(localName, name, sizeof(localName));
+    visionSetVars_t target{};
+    if (!GetVisionSet(localClientNum, localName, &target))
+    {
+        Com_PrintWarning(CON_CHANNEL_SYSTEM, "IW4 campaign thermal vision '%s' could not be loaded.\n", name);
+        vision = {};
+        return;
+    }
+
+    cg_s *cg = CG_GetLocalClientGlobals(localClientNum);
+    vision.from = vision.valid ? vision.current : cg->visionSetCurrent[VISIONSETMODE_NAKED];
+    vision.to = target;
+    vision.current = duration > 0 ? vision.from : target;
+    vision.lerp.timeStart = cg->time;
+    vision.lerp.timeDuration = duration > 0 ? duration : 0;
+    vision.lerp.style = duration > 0 ? VISIONSETLERP_TO_SMOOTH : VISIONSETLERP_NONE;
+    vision.valid = true;
+}
+
+void CG_IW4CampaignVisionSetConfigString_Thermal(int32_t localClientNum)
+{
+    const char *configString = CL_GetConfigString(localClientNum, CS_IW4_VISIONSET_THERMAL);
+    const char *cursor = configString;
+    const char *name = (const char *)Com_Parse(&cursor);
+    if (!name || !*name)
+    {
+        CG_IW4CampaignSetThermalVision(localClientNum, nullptr, 0);
+        return;
+    }
+
+    const parseInfo_t *durationToken = Com_Parse(&cursor);
+    const int duration = durationToken && durationToken->token[0] ? atoi(durationToken->token) : 1000;
+    CG_IW4CampaignSetThermalVision(localClientNum, name, duration);
+}
+#endif
 #endif
 
 enum {
@@ -112,6 +266,17 @@ void __cdecl CG_RegisterVisionSetsDvars()
         DVAR_SAVED,
         "How long the black-to-nightvision fade lasts when turning on the goggles.");
     nightVisionDisableEffects = Dvar_RegisterBool("nightVisionDisableEffects", 0, DVAR_SAVED, "");
+#ifdef KISAK_MP
+    DvarLimits painVisionRateLimits{};
+    painVisionRateLimits.value.max = 30.0f;
+    painVisionRateLimits.value.min = 0.0f;
+    painVisionLerpInRate = Dvar_RegisterFloat(
+        "painVisionLerpInRate", 10.0f, painVisionRateLimits, DVAR_SAVED,
+        "Rate at which campaign pain vision fades in.");
+    painVisionLerpOutRate = Dvar_RegisterFloat(
+        "painVisionLerpOutRate", 0.3f, painVisionRateLimits, DVAR_SAVED,
+        "Rate at which campaign pain vision fades out.");
+#endif
 }
 
 void __cdecl CG_InitVisionSetsMenu()
@@ -166,6 +331,46 @@ void __cdecl CG_VisionSetsUpdate(int32_t localClientNum)
     if (DB_IsT4CoopSession() && s_t4LastStandVision.valid)
         UpdateVarsLerp(cgameGlob->time, &s_t4LastStandVision.from, &s_t4LastStandVision.to,
             &s_t4LastStandVision.lerp, &s_t4LastStandVision.current);
+#endif
+#ifdef KISAK_MP
+    if (DB_IsIW4CampaignSession() && localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS)
+    {
+        IW4CampaignThermalVision &thermalVision = s_iw4CampaignThermalVision[localClientNum];
+        if (thermalVision.valid && thermalVision.lerp.style >= VISIONSETLERP_TO_LINEAR)
+            UpdateVarsLerp(cgameGlob->time, &thermalVision.from, &thermalVision.to,
+                &thermalVision.lerp, &thermalVision.current);
+
+        IW4CampaignPainVision &painVision = s_iw4CampaignPainVision[localClientNum];
+        if (painVision.valid)
+        {
+            if (painVision.lerp.style >= VISIONSETLERP_TO_LINEAR)
+                UpdateVarsLerp(cgameGlob->time, &painVision.from, &painVision.to,
+                    &painVision.lerp, &painVision.current);
+
+            const int elapsed = cgameGlob->time - painVision.lastUpdateTime;
+            painVision.lastUpdateTime = cgameGlob->time;
+            if (elapsed > 0)
+            {
+                const bool enabled = (cgameGlob->predictedPlayerState.otherFlags & POF_PAIN_VISION) != 0;
+                const float rate = enabled
+                    ? (painVisionLerpInRate ? painVisionLerpInRate->current.value : 10.0f)
+                    : (painVisionLerpOutRate ? painVisionLerpOutRate->current.value : 0.3f);
+                const float amount = static_cast<float>(elapsed) * rate * 0.001f;
+                if (enabled)
+                {
+                    painVision.intensity += amount;
+                    if (painVision.intensity > 1.0f)
+                        painVision.intensity = 1.0f;
+                }
+                else
+                {
+                    painVision.intensity -= amount;
+                    if (painVision.intensity < 0.0f)
+                        painVision.intensity = 0.0f;
+                }
+            }
+        }
+    }
 #endif
 }
 
@@ -372,6 +577,30 @@ char __cdecl LoadVisionFile(const char *name, visionSetVars_t *resultSettings)
     iassert(name);
     iassert(resultSettings);
 #ifdef KISAK_MP
+    if (DB_IsIW4WorldSession())
+    {
+        std::string contents;
+        const char *source = nullptr;
+        Com_sprintf(fullPath, sizeof(fullPath), "vision/%s.vision", name);
+        if (!DB_IW4OatReadRawFile(fullPath, contents, source) && I_stricmp(name, MYDEFAULTVISIONNAME))
+        {
+            Com_sprintf(fullPath, sizeof(fullPath), "vision/%s.vision", MYDEFAULTVISIONNAME);
+            DB_IW4OatReadRawFile(fullPath, contents, source);
+        }
+        if (source)
+        {
+            // Several IW4 profiles omit optional IW3 fields. Clear a reused
+            // cache entry before applying the authored values.
+            *resultSettings = {};
+            const char loaded = LoadVisionSettingsFromBuffer(contents.c_str(), fullPath, resultSettings);
+            if (loaded)
+                Com_Printf(CON_CHANNEL_SYSTEM,
+                    "IW4 vision: loaded %s from %s (%zu bytes), film contrast %.4f, brightness %.4f, glow %d intensity %.4f.\n",
+                    fullPath, source, contents.size(), resultSettings->filmContrast, resultSettings->filmBrightness,
+                    resultSettings->glowEnable, resultSettings->glowBloomIntensity0);
+            return loaded;
+        }
+    }
     if (DB_IsT4WorldSession())
     {
         std::string contents;
@@ -535,7 +764,12 @@ void __cdecl SetDefaultVision(int32_t localClientNum)
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
-    I_strncpyz(cgameGlob->visionNameNaked, (char *)MYDEFAULTVISIONNAME, 64);
+    const char *defaultVision = MYDEFAULTVISIONNAME;
+#ifdef KISAK_MP
+    if (DB_IsIW4WorldSession() && !DB_GetMapSessionDescriptor().mapName.empty())
+        defaultVision = DB_GetMapSessionDescriptor().mapName.c_str();
+#endif
+    I_strncpyz(cgameGlob->visionNameNaked, defaultVision, sizeof(cgameGlob->visionNameNaked));
     CG_VisionSetStartLerp_To(localClientNum, VISIONSETMODE_NAKED, VISIONSETLERP_TO_SMOOTH, cgameGlob->visionNameNaked, 0);
 }
 
@@ -741,6 +975,33 @@ void __cdecl CG_VisionSetApplyToRefdef(int32_t localClientNum)
     {
         selectedVision = &s_t4LastStandVision.current;
         visionEnabled = true;
+    }
+#endif
+#ifdef KISAK_MP
+    visionSetVars_t painBlendedVision{};
+    if (DB_IsIW4CampaignSession() && localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS)
+    {
+        const IW4CampaignThermalVision &thermalVision = s_iw4CampaignThermalVision[localClientNum];
+        if (thermalVision.valid
+            && (cgameGlob->predictedPlayerState.otherFlags & POF_THERMAL_VISION) != 0)
+        {
+            selectedVision = &thermalVision.current;
+            visionEnabled = true;
+        }
+
+        const IW4CampaignPainVision &painVision = s_iw4CampaignPainVision[localClientNum];
+        if (painVision.valid && painVision.intensity > 0.0f)
+        {
+            visionSetLerpData_t painBlend{};
+            painBlend.style = VISIONSETLERP_TO_LINEAR;
+            painBlend.timeDuration = 1000;
+            painBlend.timeStart = cgameGlob->time
+                - static_cast<int>(painVision.intensity * static_cast<float>(painBlend.timeDuration));
+            UpdateVarsLerp(cgameGlob->time, selectedVision, &painVision.current, &painBlend,
+                &painBlendedVision);
+            selectedVision = &painBlendedVision;
+            visionEnabled = true;
+        }
     }
 #endif
     if (visionEnabled)

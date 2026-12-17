@@ -93,7 +93,7 @@ struct AimAssistGlobals // sizeof=0xE34
 };
 static_assert(sizeof(AimAssistGlobals) == 0xE34);
 
-struct AimInput // sizeof=0x30
+struct AimInput // sizeof=0x30 on Win32, 0x38 on native x64
 {                                       // ...
     float deltaTime;                    // ...
     float pitch;                        // ...
@@ -108,7 +108,7 @@ struct AimInput // sizeof=0x30
     int32_t localClientNum;                 // ...
     const struct playerState_s *ps;            // ...
 };
-static_assert(sizeof(AimInput) == 0x30);
+static_assert(sizeof(AimInput) == (sizeof(void *) == 8 ? 0x38 : 0x30));
 
 struct AimOutput // sizeof=0x10
 {                                       // ...
@@ -174,7 +174,7 @@ void __cdecl AimAssist_DrawCenterBox(
     float clipHalfWidth,
     float clipHalfHeight,
     const float *color);
-void __cdecl AimAssist_DrawTargets(int64_t localClientNum, const float *color);
+void __cdecl AimAssist_DrawTargets(int32_t localClientNum, const playerState_s *ps, const float *color);
 
 
 // aim_target_mp

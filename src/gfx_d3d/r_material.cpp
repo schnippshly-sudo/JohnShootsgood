@@ -617,6 +617,17 @@ bool __cdecl R_MaterialCompare(const MaterialMemory &material0, const MaterialMe
 {
     return material0.memory < material1.memory;
 }
+
+struct RMaterialListContext
+{
+    MaterialMemory *materials;
+    uint32_t count;
+    uint32_t capacity;
+    bool overflow;
+};
+
+static void __cdecl R_GetMaterialList(XAssetHeader header, void *data);
+
 void __cdecl R_MaterialList_f()
 {
     const char *fmt; // [esp+8h] [ebp-4150h]
@@ -624,22 +635,23 @@ void __cdecl R_MaterialList_f()
     Material *material; // [esp+13Ch] [ebp-401Ch]
     int v3; // [esp+140h] [ebp-4018h]
     MaterialMemory *v4; // [esp+144h] [ebp-4014h]
-    uint32_t inData; // [esp+148h] [ebp-4010h] BYREF
     MaterialMemory v6[2049]; // [esp+14Ch] [ebp-400Ch] BYREF
     float v7; // [esp+4154h] [ebp-4h]
+    RMaterialListContext listContext;
 
     v3 = 0;
     Com_Printf(CON_CHANNEL_GFX, "-----------------------\n");
-    inData = 0;
-    DB_EnumXAssets(ASSET_TYPE_MATERIAL, (void(__cdecl *)(XAssetHeader, void*))R_GetMaterialList, &inData, 0);
+    listContext = { v6, 0, (uint32_t)ARRAY_COUNT(v6), false };
+    DB_EnumXAssets(ASSET_TYPE_MATERIAL, R_GetMaterialList, &listContext, 0);
+    iassert(!listContext.overflow);
     // std::_Sort<ShadowCandidate *, int, bool(__cdecl *)(ShadowCandidate const &, ShadowCandidate const &)>(
     //     (ShadowCandidate *)v6,
-    //     (ShadowCandidate *)&v6[inData],
-    //     (int)(8 * inData) >> 3,
+    //     (ShadowCandidate *)&v6[listContext.count],
+    //     (int)(sizeof(MaterialMemory) * listContext.count) / sizeof(MaterialMemory),
     //     R_MaterialCompare);
-    std::sort(&v6[0], &v6[inData], R_MaterialCompare);
+    std::sort(&v6[0], &v6[listContext.count], R_MaterialCompare);
     Com_Printf(CON_CHANNEL_GFX, "geo KB   name\n");
-    for (i = 0; i < inData; ++i)
+    for (i = 0; i < listContext.count; ++i)
     {
         v4 = &v6[i];
         material = v4->material;
@@ -655,23 +667,23 @@ void __cdecl R_MaterialList_f()
     }
     Com_Printf(CON_CHANNEL_GFX, "-----------------------\n");
     Com_Printf(CON_CHANNEL_GFX, "current total  %5.1f MB\n", (double)v3 / 1048576.0);
-    Com_Printf(CON_CHANNEL_GFX, "%i total geometry materials\n", inData);
+    Com_Printf(CON_CHANNEL_GFX, "%u total geometry materials\n", listContext.count);
     Com_Printf(CON_CHANNEL_GFX, "Related commands: meminfo, imagelist, gfx_world, gfx_model, cg_drawfps, com_statmon, tempmeminfo\n");
 }
 
-void __cdecl R_GetMaterialList(XAssetHeader header, char *data)
+static void __cdecl R_GetMaterialList(XAssetHeader header, void *data)
 {
-    int memory; // [esp+0h] [ebp-Ch]
-    XAssetHeader *materialMemory; // [esp+4h] [ebp-8h]
+    const int memory = R_GetMaterialMemory(header.material);
+    RMaterialListContext *context = (RMaterialListContext *)data;
 
-    memory = R_GetMaterialMemory(header.material);
     if (memory)
     {
-        //iassert( materialList->count < ARRAY_COUNT( materialList->sorted ) ); // KISAKTODO
-        materialMemory = (XAssetHeader *)&data[8 * *(uint32_t *)data + 4];
-        materialMemory->xmodelPieces = header.xmodelPieces;
-        materialMemory[1].xmodelPieces = (XModelPieces *)memory;
-        ++*(uint32_t *)data;
+        if (context->count >= context->capacity)
+        {
+            context->overflow = true;
+            return;
+        }
+        context->materials[context->count++] = { header.material, memory };
     }
 }
 

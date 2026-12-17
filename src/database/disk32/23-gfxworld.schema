@@ -1,0 +1,224 @@
+# GfxWorld, asset type 0x10: the renderer's world, a 732-byte record that
+# grows to 1032 bytes natively. The format is described in
+# ../db_disk32.schema. The body is custom (db_disk32_gfxworld.cpp): arrays
+# that hold no pointer keep their layout and stay in their zone blocks, and
+# runtime buffers take block 1 (zero-filled). The nested records below are
+# its members; the server loads the world only to parse past it.
+
+# The sun light, a completed object: its def loads through LightDef's step.
+record GfxLight 0x40 runtime=GfxLight header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 type                     u8
+    0x01 canUseShadowMap          u8
+    0x02 unused                   u8[2]
+    0x04 color                    run[14]   to=spotShadowIndex
+    0x3C def                      pointer   asset=GfxLightDef
+
+record GfxReflectionProbe 0x10 runtime=GfxReflectionProbe header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 origin                   f32[3]
+    0x0C reflectionImage          pointer   asset=GfxImage
+
+# A cell's AABB tree node: its children follow it childrenOffset bytes on,
+# which converts to the native stride; its static-model indices keep their
+# layout.
+record GfxAabbTree 0x2C runtime=GfxAabbTree header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 mins                     f32[3]
+    0x0C maxs                     f32[3]
+    0x18 childCount               u16
+    0x1A surfaceCount             u16
+    0x1C startSurfIndex           u16
+    0x1E surfaceCountNoDecal      u16
+    0x20 startSurfIndexNoDecal    u16
+    0x22 smodelIndexCount         u16
+    0x24 smodelIndexes            pointer
+    0x28 childrenOffset           i32
+
+# A portal: its writable state is the renderer's; its cell is an offset to
+# one of the world's cells.
+record GfxPortal 0x44 runtime=GfxPortal header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 writableFlags            pad[4]
+    0x04 writable.hullPoints      rawptr
+    0x08 writable.queuedParent    rawptr
+    0x0C plane.coeffs             f32[4]
+    0x1C plane.side               u8[3]
+    0x1F plane.pad                u8
+    0x20 cell                     pointer
+    0x24 vertices                 pointer   # vertexCount 12-byte vertices
+    0x28 vertexCount              u8
+    0x29 vertexCountPad           pad[3]
+    0x2C hullAxis                 f32[2][3]
+
+record GfxCell 0x38 runtime=GfxCell header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 mins                     f32[3]
+    0x0C maxs                     f32[3]
+    0x18 aabbTreeCount            i32
+    0x1C aabbTree                 pointer
+    0x20 portalCount              i32
+    0x24 portals                  pointer
+    0x28 cullGroupCount           i32
+    0x2C cullGroups               pointer   # 32-bit cull-group indices
+    0x30 reflectionProbeCount     u8
+    0x31 reflectionProbeCountPad  pad[3]
+    0x34 reflectionProbes         pointer   # 8-bit probe indices
+
+record GfxLightmapArray 0x08 runtime=GfxLightmapArray header=gfx_d3d/r_gfx.h
+    0x00 primary                  pointer   asset=GfxImage
+    0x04 secondary                pointer   asset=GfxImage
+
+record MaterialMemory 0x08 runtime=MaterialMemory header=gfx_d3d/r_material.h copy=scalars
+    0x00 material                 pointer   asset=Material
+    0x04 memory                   i32
+
+record GfxWorldVertexData 0x08 runtime=GfxWorldVertexData header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 vertices                 pointer   # vertexCount 44-byte vertices
+    0x04 worldVb                  rawptr    # a D3D buffer the renderer creates
+
+record GfxWorldVertexLayerData 0x08 runtime=GfxWorldVertexLayerData header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 data                     pointer   # vertexLayerDataSize bytes
+    0x04 layerVb                  rawptr    # a D3D buffer the renderer creates
+
+record GfxWorldDpvsPlanes 0x10 runtime=GfxWorldDpvsPlanes header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 cellCount                i32
+    0x04 planes                   pointer   # planeCount 20-byte planes
+    0x08 nodes                    pointer   # nodeCount 16-bit nodes
+    0x0C sceneEntCellBits         pointer   # cellCount x 256 words, block 1
+
+record GfxLightGrid 0x38 runtime=GfxLightGrid header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 hasLightRegions          bool
+    0x01 hasLightRegionsPad       pad[3]
+    0x04 sunPrimaryLightIndex     u32
+    0x08 mins                     u16[3]
+    0x0E maxs                     u16[3]
+    0x14 rowAxis                  u32
+    0x18 colAxis                  u32
+    0x1C rowDataStart             pointer   # a 16-bit start per row
+    0x20 rawRowDataSize           u32
+    0x24 rawRowData               pointer
+    0x28 entryCount               u32
+    0x2C entries                  pointer   # 4-byte entries
+    0x30 colorCount               u32
+    0x34 colors                   pointer   # 168-byte colors
+
+record sunflare_t 0x60 runtime=sunflare_t header=gfx_d3d/r_sky.h copy=scalars
+    0x00 hasValidData             bool
+    0x01 hasValidDataPad          pad[3]
+    0x04 spriteMaterial           pointer   asset=Material
+    0x08 flareMaterial            pointer   asset=Material
+    0x0C spriteSize               run[21]   to=sunFxPosition
+
+# A primary light's shadow casters: sorted static-surface and static-model
+# indices, each keeping its layout in block 4.
+record GfxShadowGeometry 0x0C runtime=GfxShadowGeometry header=gfx_d3d/r_primarylights.h copy=scalars
+    0x00 surfaceCount             u16
+    0x02 smodelCount              u16
+    0x04 sortedSurfIndex          pointer   # 16-bit sorted-surface indices
+    0x08 smodelIndex              pointer   # 16-bit static-model indices
+
+# A light region's hull: its axes hold no pointer and keep their layout.
+record GfxLightRegionHull 0x50 runtime=GfxLightRegionHull header=gfx_d3d/r_primarylights.h copy=scalars
+    0x00 kdopMidPoint             run[18]   to=kdopHalfSize
+    0x48 axisCount                u32
+    0x4C axis                     pointer   # 20-byte axes
+
+record GfxLightRegion 0x08 runtime=GfxLightRegion header=gfx_d3d/r_primarylights.h copy=scalars
+    0x00 hullCount                u32
+    0x04 hulls                    pointer
+
+# A static surface: its triangles and bounds hold no pointer; its material
+# loads through Material's step.
+record GfxSurface 0x30 runtime=GfxSurface header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 tris                     run[4]    to=tris
+    0x10 material                 pointer   asset=Material
+    0x14 lightmapIndex            run[7]    to=bounds
+
+# A static model's draw instance: its model loads through XModel's step.
+record GfxStaticModelDrawInst 0x4C runtime=GfxStaticModelDrawInst header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 cullDist                 run[14]   to=placement
+    0x38 model                    pointer   asset=XModel
+    0x3C smodelCacheIndex         u16[4]
+    0x44 reflectionProbeIndex     u8
+    0x45 primaryLightIndex        u8
+    0x46 lightingHandle           u16
+    0x48 flags                    u8
+    0x49 flagsPad                 pad[3]
+
+record GfxWorldDpvsStatic 0x68 runtime=GfxWorldDpvsStatic header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 smodelCount              u32
+    0x04 staticSurfaceCount       u32
+    0x08 staticSurfaceCountNoDecal u32
+    0x0C litSurfsBegin            run[6]    to=emissiveSurfsEnd
+    0x24 smodelVisDataCount       u32
+    0x28 surfaceVisDataCount      u32
+    0x2C smodelVisData            pointer[3]  # smodelCount bytes each, block 1
+    0x38 surfaceVisData           pointer[3]  # staticSurfaceCount bytes each, block 1
+    0x44 lodData                  pointer   # 2 x smodelVisDataCount words, block 1
+    0x48 sortedSurfIndex          pointer   # 16-bit surface indices
+    0x4C smodelInsts              pointer   # 28-byte instances
+    0x50 surfaces                 pointer   # 48-byte surfaces, each naming a material
+    0x54 cullGroups               pointer   # 32-byte cull groups
+    0x58 smodelDrawInsts          pointer   # 76-byte draw instances, each naming a model
+    0x5C surfaceMaterials         pointer   # 8-byte draw keys, block 1
+    0x60 surfaceCastsSunShadow    pointer   # words, block 1
+    0x64 usageCount               i32
+
+record GfxWorldDpvsDynamic 0x30 runtime=GfxWorldDpvsDynamic header=gfx_d3d/r_gfx.h copy=scalars
+    0x00 dynEntClientWordCount    u32[2]
+    0x08 dynEntClientCount        u32[2]
+    0x10 dynEntCellBits           pointer[2]  # cellCount x word count words, block 1
+    0x18 dynEntVisData            pointer[2][3]  # 32 x word count bytes, block 1
+
+record GfxWorld 0x2DC runtime=GfxWorld header=gfx_d3d/r_bsp.h copy=scalars
+    asset member=gfxWorld pool=Load_GfxWorldAsset kind=GfxWorld alias=inserted body=custom label=world
+    0x000 name                    xstring
+    0x004 baseName                xstring
+    0x008 planeCount              i32
+    0x00C nodeCount               i32
+    0x010 indexCount              i32
+    0x014 indices                 pointer   # 16-bit indices
+    0x018 surfaceCount            i32
+    0x01C streamInfo              pad[4]    # an empty struct and its padding
+    0x020 skySurfCount            i32
+    0x024 skyStartSurfs           pointer   # 32-bit surface indices
+    0x028 skyImage                pointer   asset=GfxImage
+    0x02C skySamplerState         u8
+    0x02D skySamplerStatePad      pad[3]
+    0x030 vertexCount             u32
+    0x034 vd                      struct    of=GfxWorldVertexData
+    0x03C vertexLayerDataSize     u32
+    0x040 vld                     struct    of=GfxWorldVertexLayerData
+    0x048 sunParse                run[32]   to=sunParse
+    0x0C8 sunLight                pointer   # a GfxLight, a completed object
+    0x0CC sunColorFromBsp         f32[3]
+    0x0D8 sunPrimaryLightIndex    u32
+    0x0DC primaryLightCount       u32
+    0x0E0 cullGroupCount          i32
+    0x0E4 reflectionProbeCount    u32
+    0x0E8 reflectionProbes        pointer   # 16-byte probes, each naming an image
+    0x0EC reflectionProbeTextures pointer   # 4-byte textures, block 1
+    0x0F0 dpvsPlanes              struct    of=GfxWorldDpvsPlanes
+    0x100 cellBitsCount           i32
+    0x104 cells                   pointer   # 56-byte cells
+    0x108 lightmapCount           i32
+    0x10C lightmaps               pointer   # 8-byte pairs of images
+    0x110 lightGrid               struct    of=GfxLightGrid
+    0x148 lightmapPrimaryTextures pointer   # 4-byte textures, block 1
+    0x14C lightmapSecondaryTextures pointer # 4-byte textures, block 1
+    0x150 modelCount              i32
+    0x154 models                  pointer   # 56-byte brush models
+    0x158 mins                    f32[3]
+    0x164 maxs                    f32[3]
+    0x170 checksum                u32
+    0x174 materialMemoryCount     i32
+    0x178 materialMemory          pointer   # 8-byte entries, each naming a material
+    0x17C sun                     struct    of=sunflare_t
+    0x1DC outdoorLookupMatrix     f32[4][4]
+    0x21C outdoorImage            pointer   asset=GfxImage
+    0x220 cellCasterBits          pointer   # block 1
+    0x224 sceneDynModel           pointer   # block 1
+    0x228 sceneDynBrush           pointer   # block 1
+    0x22C primaryLightEntityShadowVis pointer  # block 1
+    0x230 primaryLightDynEntShadowVis pointer[2]  # block 1
+    0x238 nonSunPrimaryLightForModelDynEnt pointer  # block 1
+    0x23C shadowGeom              pointer   # 12-byte geometry, one per primary light
+    0x240 lightRegion             pointer   # 8-byte regions, one per primary light
+    0x244 dpvs                    struct    of=GfxWorldDpvsStatic
+    0x2AC dpvsDyn                 struct    of=GfxWorldDpvsDynamic

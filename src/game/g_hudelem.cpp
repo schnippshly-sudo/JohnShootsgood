@@ -113,6 +113,10 @@ game_hudelem_s *__cdecl HudElem_Alloc(int32_t clientNum, int32_t teamNum)
 #ifdef KISAK_MP
             g_hudelems[i].clientNum = clientNum;
             g_hudelems[i].team = teamNum;
+#ifdef KISAK_UNIFIED_RUNTIME
+            if (clientNum == 0 && Com_IsRuntimeDiagnosticsEnabled())
+                Com_Printf(CON_CHANNEL_SYSTEM, "T4 HUD lifetime: allocate index %u owner %d team %d\n", i, clientNum, teamNum);
+#endif
 #endif
             return &g_hudelems[i];
         }
@@ -228,6 +232,11 @@ void __cdecl HudElem_Free(game_hudelem_s *hud)
 {
 	iassert(hud);
 	bcassert(hud - g_hudelems, ARRAY_COUNT(g_hudelems));
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+    if (hud->clientNum == 0 && Com_IsRuntimeDiagnosticsEnabled())
+        Com_Printf(CON_CHANNEL_SYSTEM, "T4 HUD lifetime: free index %td owner %d type %d\n",
+            hud - g_hudelems, hud->clientNum, hud->elem.type);
+#endif
     
     if (hud->elem.type <= HE_TYPE_FREE || hud->elem.type >= HE_TYPE_COUNT)
         MyAssertHandler(
@@ -487,7 +496,10 @@ void __cdecl HudElem_SetFontScale(game_hudelem_s *hud, int32_t offset)
 #ifdef KISAK_MP
     // WaW/BO1 accept every positive scale; only the CoD4 script contract
     // enforces this narrower HUD font range.
-    if (!DB_IsT4CoopSession())
+    // CoD4 campaign scripts share the MP host, but use the SP HUD scale range.
+    // Keep the ordinary CoD4 MP validation while allowing authentic SP scales.
+    if (!DB_IsT4CoopSession()
+        && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
     {
         if (scale >= 1.4f)
         {
@@ -828,6 +840,18 @@ void __cdecl HECmd_ClearAllTextAfterHudElem(scr_entref_t entref)
 
     for (configStringIndex = hud->elem.text + 1; configStringIndex < (CS_LOCALIZED_STRINGS_LAST - CS_LOCALIZED_STRINGS + 1); ++configStringIndex)
         SV_SetConfigstring(CS_LOCALIZED_STRINGS + configStringIndex, (char *)"");
+#if defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
+    if (DB_IsIW3CampaignSession())
+    {
+        int extensionIndex = 0;
+        if (hud->elem.text >= CS_LOCALIZED_STRINGS_COUNT)
+            extensionIndex = hud->elem.text - CS_LOCALIZED_STRINGS_COUNT + 1;
+        for (; extensionIndex < CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_COUNT; ++extensionIndex)
+            SV_SetConfigstring(
+                CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_BASE + extensionIndex,
+                (char *)"");
+    }
+#endif
 }
 
 void __cdecl HECmd_SetMaterial(scr_entref_t entref)
@@ -944,6 +968,30 @@ void __cdecl HECmd_SetTenthsTimerUp(scr_entref_t entref)
     HECmd_SetTimer_Internal(entref, HE_TYPE_TENTHS_TIMER_UP, "setTenthsTimerUp");
 }
 
+#ifdef KISAK_MP
+void __cdecl HECmd_SetTenthsTimerStatic(scr_entref_t entref)
+{
+    game_hudelem_s *hud = HECmd_GetHudElem(entref);
+    if (Scr_GetNumParam() != 1)
+    {
+        Scr_Error("USAGE: <hudelem> settenthstimerstatic(time_in_seconds);\n");
+    }
+
+    const float timeSeconds = Scr_GetFloat(0);
+    const float timeMilliseconds = timeSeconds * 1000.0f;
+    const int32_t time = static_cast<int32_t>(std::ceil(timeMilliseconds));
+    if (time <= 0)
+    {
+        const char *error = va("time %g should be > 0", static_cast<double>(time) * EQUAL_EPSILON);
+        Scr_ParamError(0, error);
+    }
+
+    HudElem_ClearTypeSettings(hud);
+    hud->elem.type = HE_TYPE_TENTHS_TIMER_STATIC;
+    hud->elem.time = time;
+}
+#endif
+
 void __cdecl HECmd_SetClock(scr_entref_t entref)
 {
     HECmd_SetClock_Internal(entref, HE_TYPE_CLOCK_DOWN, "setClock");
@@ -1046,6 +1094,24 @@ void __cdecl HECmd_SetWaypoint(scr_entref_t entref)
     {
         hud->elem.offscreenMaterialIdx = G_MaterialIndex(Scr_GetString(1));
     }
+}
+
+void __cdecl HECmd_SetWaypointEdgeStyleRotatingIcon(scr_entref_t entref)
+{
+    // IW4's edge-style operation promotes the HudElem to waypoint mode; the
+    // renderer consumes the remaining authored state from the existing elem.
+    game_hudelem_s *hud = HECmd_GetHudElem(entref);
+    hud->elem.type = HE_TYPE_WAYPOINT;
+}
+
+void __cdecl HECmd_SetWaypointIconOffscreenOnly(scr_entref_t entref)
+{
+    // IW4 stores waypoint behavior bits in elem.value; bit 2 hides this
+    // waypoint when its world position is offscreen.
+    constexpr int32_t WAYPOINT_HIDE_OFFSCREEN = 0x4;
+    game_hudelem_s *hud = HECmd_GetHudElem(entref);
+    hud->elem.type = HE_TYPE_WAYPOINT;
+    hud->elem.value = static_cast<float>(static_cast<int32_t>(hud->elem.value) | WAYPOINT_HIDE_OFFSCREEN);
 }
 
 void __cdecl HECmd_FadeOverTime(scr_entref_t entref)

@@ -18,81 +18,37 @@ int __cdecl DObjGetNumModels(const DObj_s *obj)
 
 int __cdecl DObjGetSurfaces(const DObj_s *obj, int *partBits, const char *lods)
 {
-    int j; // [esp+0h] [ebp-4Ch]
-    int numBones; // [esp+4h] [ebp-48h]
-    int numBonesa; // [esp+4h] [ebp-48h]
-    int boneIndex; // [esp+8h] [ebp-44h]
-    int numModels; // [esp+10h] [ebp-3Ch]
-    XModel *model; // [esp+14h] [ebp-38h]
-    XModel *modela; // [esp+14h] [ebp-38h]
-    int surfaceCount; // [esp+18h] [ebp-34h]
-    char targBoneIndexLow; // [esp+1Ch] [ebp-30h]
-    int lod; // [esp+24h] [ebp-28h]
-    int loda; // [esp+24h] [ebp-28h]
-    int targBoneIndexHigh; // [esp+28h] [ebp-24h]
-    int surfPartBits[7]; // [esp+2Ch] [ebp-20h] BYREF
-    XModel **models; // [esp+48h] [ebp-4h]
+    iassert(obj);
+    iassert(lods);
+    iassert(obj->numModels > 0);
+    memset(partBits, 0, DOBJ_MAX_PART_BITS * sizeof(*partBits));
 
-    numModels = obj->numModels;
-    iassert(numModels);
-    models = obj->models;
-    model = *models;
-    numBones = XModelNumBones(*models);
-    lod = *lods;
-    if (lod < 0)
+    int surfaceCount = 0;
+    int baseBoneIndex = 0;
+    for (int modelIndex = 0; modelIndex < obj->numModels; ++modelIndex)
     {
-        surfaceCount = 0;
-        partBits[0] = 0;
-        partBits[1] = 0;
-        partBits[2] = 0;
-        partBits[3] = 0;
-    }
-    else
-    {
-        surfaceCount = model->lodInfo[lod].numsurfs;
-        partBits[0] = model->lodInfo[lod].partBits[0];
-        partBits[1] = model->lodInfo[lod].partBits[1];
-        partBits[2] = model->lodInfo[lod].partBits[2];
-        partBits[3] = model->lodInfo[lod].partBits[3];
-    }
-    boneIndex = numBones;
-    memset(surfPartBits, 0, sizeof(surfPartBits));
-    for (j = 1; j < numModels; ++j)
-    {
-        modela = models[j];
-        numBonesa = XModelNumBones(modela);
-        loda = lods[j];
-        if (loda >= 0)
+        XModel *model = obj->models[modelIndex];
+        const int lod = lods[modelIndex];
+        if (lod >= 0)
         {
-            surfaceCount += modela->lodInfo[loda].numsurfs;
-
-            surfPartBits[3] = modela->lodInfo[loda].partBits[0];
-            surfPartBits[4] = modela->lodInfo[loda].partBits[1];
-            surfPartBits[5] = modela->lodInfo[loda].partBits[2];
-            surfPartBits[6] = modela->lodInfo[loda].partBits[3];
-
-            targBoneIndexHigh = boneIndex >> 5;
-            targBoneIndexLow = boneIndex & 0x1F;
-
-            if ((boneIndex & 0x1F) != 0)
+            surfaceCount += model->lodInfo[lod].numsurfs;
+            const int targetWord = baseBoneIndex >> 5;
+            const int bitShift = baseBoneIndex & 0x1F;
+            for (int sourceWord = 0; sourceWord < DOBJ_LEGACY_PART_BITS; ++sourceWord)
             {
-                *partBits |= (uint32_t)surfPartBits[3 - targBoneIndexHigh] >> targBoneIndexLow;
-                partBits[1] |= ((uint32_t)surfPartBits[4 - targBoneIndexHigh] >> targBoneIndexLow)
-                    | (surfPartBits[3 - targBoneIndexHigh] << (32 - targBoneIndexLow));
-                partBits[2] |= ((uint32_t)surfPartBits[5 - targBoneIndexHigh] >> targBoneIndexLow)
-                    | (surfPartBits[4 - targBoneIndexHigh] << (32 - targBoneIndexLow));
-                partBits[3] |= ((uint32_t)surfPartBits[6 - targBoneIndexHigh] >> targBoneIndexLow)
-                    | (surfPartBits[5 - targBoneIndexHigh] << (32 - targBoneIndexLow));
-            }
-            else
-            {
-                partBits[0] |= surfPartBits[3 - targBoneIndexHigh];
-                partBits[1] |= surfPartBits[4 - targBoneIndexHigh];
-                partBits[2] |= surfPartBits[5 - targBoneIndexHigh];
-                partBits[3] |= surfPartBits[6 - targBoneIndexHigh];
+                // Per-model LOD masks retain the CoD4 four-word layout. Shift
+                // those 128 local bone flags into the six-word object space.
+                const uint32_t sourceBits = static_cast<uint32_t>(model->lodInfo[lod].partBits[sourceWord]);
+                const int destinationWord = targetWord + sourceWord;
+                if (!sourceBits || destinationWord >= DOBJ_MAX_PART_BITS)
+                    continue;
+
+                partBits[destinationWord] |= sourceBits >> bitShift;
+                if (bitShift && destinationWord + 1 < DOBJ_MAX_PART_BITS)
+                    partBits[destinationWord + 1] |= sourceBits << (32 - bitShift);
             }
         }
-        boneIndex += numBonesa;
+        baseBoneIndex += XModelNumBones(model);
     }
     return surfaceCount;
 }
@@ -155,10 +111,8 @@ int __cdecl DObjGetLodForDist(const DObj_s *obj, int modelIndex, float dist)
 
 void __cdecl DObjGetSetBones(const DObj_s *obj, int *setPartBits)
 {
-    setPartBits[0] = obj->skel.partBits.anim[0];
-    setPartBits[1] = obj->skel.partBits.anim[1];
-    setPartBits[2] = obj->skel.partBits.anim[2];
-    setPartBits[3] = obj->skel.partBits.anim[3];
+    for (int bitWord = 0; bitWord < DOBJ_MAX_PART_BITS; ++bitWord)
+        setPartBits[bitWord] = obj->skel.partBits.anim[bitWord];
 }
 
 uint32_t __cdecl DObjGetRootBoneCount(const DObj_s *obj)
@@ -362,7 +316,7 @@ void __cdecl DObjCompleteHierarchyBits(const DObj_s *obj, int *partBits)
     iassert(obj->duplicateParts);
 
     duplicatePartBits = (const int *)SL_ConvertToString(obj->duplicateParts);
-    duplicateParts = (const unsigned __int8 *)(duplicatePartBits + 4);
+    duplicateParts = (const unsigned __int8 *)(duplicatePartBits + DOBJ_MAX_PART_BITS);
     newBoneIndex = 0;
     subModel = 0;
     models = obj->models;
@@ -475,7 +429,7 @@ int __cdecl DObjSkelAreBonesUpToDate(const DObj_s *obj, int *partBits)
 
     iassert(obj);
 
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < DOBJ_MAX_PART_BITS; ++i)
     {
         if ((partBits[i] & ~obj->skel.partBits.skel[i]) != 0)
             return 0;
@@ -501,7 +455,7 @@ void __cdecl DObjCreateSkel(DObj_s *obj, char *buf, int timeStamp)
     obj->skel.mat = (DObjAnimMat *)buf;
     obj->skel.timeStamp = timeStamp;
 
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < DOBJ_MAX_PART_BITS; ++i)
     {
         iassert(!obj->skel.partBits.anim[i]);
         iassert(!obj->skel.partBits.control[i]);
@@ -521,6 +475,11 @@ void __cdecl DObjGetHidePartBits(const DObj_s *obj, uint32_t *partBits)
     partBits[1] = obj->hidePartBits[1];
     partBits[2] = obj->hidePartBits[2];
     partBits[3] = obj->hidePartBits[3];
+}
+
+void __cdecl DObjGetHidePartBitsWide(const DObj_s *obj, uint32_t *partBits)
+{
+    memcpy(partBits, obj->hidePartBits, sizeof(obj->hidePartBits));
 }
 
 void __cdecl DObjLock(DObj_s *obj)

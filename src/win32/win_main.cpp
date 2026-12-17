@@ -669,7 +669,7 @@ void __cdecl Sys_Init()
 		Com_Printf(CON_CHANNEL_SYSTEM, "%i physical CPU%s detected\n", sys_info.physicalCpuCount, "s");
 	Com_Printf(CON_CHANNEL_SYSTEM, "Measured CPU speed is %.2lf GHz\n", sys_info.cpuGHz);
 	Com_Printf(CON_CHANNEL_SYSTEM, "Total CPU performance is estimated as %.2lf GHz\n", sys_info.configureGHz);
-	Com_Printf(CON_CHANNEL_SYSTEM, "System memory is %i MB (capped at 1 GB)\n", sys_info.sysMB);
+	Com_Printf(CON_CHANNEL_SYSTEM, "System memory is %i MB\n", sys_info.sysMB);
 	Com_Printf(CON_CHANNEL_SYSTEM, "Video card is \"%s\"\n", sys_info.gpuDescription);
 	if (sys_info.SSE)
 		Com_Printf(CON_CHANNEL_SYSTEM, "Streaming SIMD Extensions (SSE) %ssupported\n", "");
@@ -806,8 +806,6 @@ int __cdecl Sys_SystemMemoryMB()
 		}
 		v8 = (double)statusEx.ullTotalPhys * 0.00000095367431640625;
 		sysMB = (int)(v8 + 0.4999999990686774);
-		if ((double)statusEx.ullTotalPhys > (double)sysMB * 1048576.0 || sysMB > 1024)
-			return 1024;
 		return sysMB;
 	}
 	else

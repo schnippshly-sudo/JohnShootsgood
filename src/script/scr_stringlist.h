@@ -63,12 +63,12 @@ struct __declspec(align(128)) scrStringGlob_t
  };
 
 //#define MT_NODE_SIZE 12
-#define MT_NODE_SIZE (sizeof(MemoryNode))
-#define MT_SIZE 0xC0000
+#define MT_NODE_SIZE MT_STORAGE_UNIT_SIZE
+#define MT_SIZE (MEMORY_NODE_COUNT * MT_NODE_SIZE)
 
 struct scrMemTreePub_t
 {                     
-    char *mt_buffer;  //     scrMemTreePub.mt_buffer = (char*)&scrMemTreeGlob.nodes;
+    char *mt_buffer;  // Base address of the handle-indexed script payload arena.
 };
 
 struct scrStringDebugGlob_t

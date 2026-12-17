@@ -3,6 +3,7 @@
 #include <win32/win_local.h>
 #include <gfx_d3d/r_dpvs.h>
 #include <universal/profile.h>
+#include <universal/phys_obj_id.h>
 
 const dvar_t *dynEntPieces_velocity;
 const dvar_t *dynEntPieces_angularVelocity;
@@ -10,6 +11,59 @@ const dvar_t *dynEntPieces_impactForce;
 
 int32_t numPieces;
 BreakablePiece g_breakablePieces[100];
+
+namespace
+{
+dxBody *DynEntPieces_GetBodyLocked(int32_t index)
+{
+    const BreakablePiece &piece = g_breakablePieces[index];
+    if (piece.physObjId == 0)
+        return nullptr;
+#if defined(_WIN64)
+    return phys_obj_id::ReadResolve<dxBody>(
+        g_breakablePieceBodySidecar,
+        static_cast<phys_obj_id::BodyToken>(piece.physObjId));
+#else
+    return reinterpret_cast<dxBody *>(static_cast<uintptr_t>(piece.physObjId));
+#endif
+}
+
+dxBody *DynEntPieces_ReleaseSlotLocked(int32_t index)
+{
+    BreakablePiece &piece = g_breakablePieces[index];
+#if defined(_WIN64)
+    const phys_obj_id::BodyResult released = g_breakablePieceBodySidecar.ReleaseByOwner(
+        static_cast<phys_obj_id::OwnerIndex>(index));
+    dxBody *body = released ? static_cast<dxBody *>(released.body) : nullptr;
+#else
+    dxBody *body = piece.physObjId != 0
+        ? reinterpret_cast<dxBody *>(static_cast<uintptr_t>(piece.physObjId))
+        : nullptr;
+#endif
+    piece.physObjId = 0;
+    piece.active = false;
+    piece.model = nullptr;
+    piece.lightingHandle = 0;
+    return body;
+}
+} // namespace
+
+void __cdecl DynEntPieces_Shutdown()
+{
+    dxBody *retiredBodies[100];
+    int32_t retiredCount = 0;
+
+    Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+    for (int32_t index = 0; index < 100; ++index)
+    {
+        if (dxBody *const body = DynEntPieces_ReleaseSlotLocked(index))
+            retiredBodies[retiredCount++] = body;
+    }
+    Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+
+    for (int32_t index = 0; index < retiredCount; ++index)
+        Phys_ObjDestroy(PHYS_WORLD_FX, retiredBodies[index]);
+}
 
 void __cdecl DynEntPieces_RegisterDvars()
 {
@@ -58,14 +112,19 @@ void __cdecl DynEntPieces_AddDrawSurfs()
         if (g_breakablePieces[i].active)
         {
             Sys_EnterCriticalSection(CRITSECT_PHYSICS);
-            Phys_ObjGetInterpolatedState(
-                PHYS_WORLD_FX,
-                (dxBody *)g_breakablePieces[i].physObjId,
-                placement.base.origin,
-                placement.base.quat);
-            placement.scale = 1.0;
+            dxBody *const body = DynEntPieces_GetBodyLocked(i);
+            if (body)
+            {
+                Phys_ObjGetInterpolatedState(
+                    PHYS_WORLD_FX,
+                    body,
+                    placement.base.origin,
+                    placement.base.quat);
+                placement.scale = 1.0;
+            }
             Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
-            R_FilterXModelIntoScene(g_breakablePieces[i].model, &placement, 0, &g_breakablePieces[i].lightingHandle);
+            if (body)
+                R_FilterXModelIntoScene(g_breakablePieces[i].model, &placement, 0, &g_breakablePieces[i].lightingHandle);
         }
     }
 }
@@ -106,7 +165,7 @@ bool __cdecl DynEntPieces_SpawnPhysicsModel(
     float forceDir[3]; // [esp+10h] [ebp-5Ch] BYREF
     float velocity[3]; // [esp+1Ch] [ebp-50h] BYREF
     float angularVelocity[3]; // [esp+28h] [ebp-44h] BYREF
-    int32_t physObjId; // [esp+34h] [ebp-38h]
+    dxBody *physObjId; // [esp+34h] [ebp-38h]
     float mins[3]; // [esp+38h] [ebp-34h] BYREF
     float quat[4]; // [esp+44h] [ebp-28h] BYREF
     float maxs[3]; // [esp+54h] [ebp-18h] BYREF
@@ -133,7 +192,7 @@ bool __cdecl DynEntPieces_SpawnPhysicsModel(
         angularVelocity[2] = dynEntPieces_angularVelocity->current.vector[2];
         velocity[2] = velocity[2] + model->physPreset->piecesUpwardVelocity;
         Sys_EnterCriticalSection(CRITSECT_PHYSICS);
-        physObjId = (int)DynEntPieces_SpawnPhysObj(
+        physObjId = DynEntPieces_SpawnPhysObj(
             model->name,
             mins,
             maxs,
@@ -145,19 +204,48 @@ bool __cdecl DynEntPieces_SpawnPhysicsModel(
         Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
         if (physObjId)
         {
+            int32_t slotIndex = -1;
+            bool bound = false;
+            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+            if (numPieces < 100)
+            {
+                slotIndex = numPieces;
+                BreakablePiece &piece = g_breakablePieces[slotIndex];
+#if defined(_WIN64)
+                const auto bind = g_breakablePieceBodySidecar.Bind(
+                    static_cast<phys_obj_id::OwnerIndex>(slotIndex), physObjId);
+                if (bind)
+                {
+                    *reinterpret_cast<phys_obj_id::BodyToken *>(&piece.physObjId) = bind.token;
+                    bound = true;
+                }
+#else
+                piece.physObjId = static_cast<int32_t>(reinterpret_cast<uintptr_t>(physObjId));
+                bound = true;
+#endif
+                if (bound)
+                {
+                    piece.model = model;
+                    piece.lightingHandle = 0;
+                    piece.active = true;
+                    ++numPieces;
+                }
+            }
+            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+            if (!bound)
+            {
+                Phys_ObjDestroy(PHYS_WORLD_FX, physObjId);
+                return 0;
+            }
             DynEntPieces_CalcForceDir(hitDir, model->physPreset->piecesSpreadFraction, forceDir);
             Phys_ObjBulletImpact(
                 PHYS_WORLD_DYNENT,
-                (dxBody *)physObjId,
+                physObjId,
                 hitPos,
                 forceDir,
                 dynEntPieces_impactForce->current.value,
                 model->physPreset->bulletForceScale);
-            g_breakablePieces[numPieces].physObjId = physObjId;
-            g_breakablePieces[numPieces].model = model;
             result = 1;
-            g_breakablePieces[numPieces].lightingHandle = 0;
-            g_breakablePieces[numPieces++].active = 1;
         }
         else
         {

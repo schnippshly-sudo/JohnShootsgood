@@ -16,6 +16,7 @@
 #include "bg_weapons.h"
 
 #include <cstdint>
+#include <cstddef>
 
 #include <game/teams.h>
 
@@ -54,7 +55,12 @@ enum playerStateEFlags
 // Kisak: Custom Enum
 enum playerOtherFlags 
 {
-    POF_PLAYER = 4
+    POF_PLAYER = 4,
+    // IW4 campaign thermal-vision controls are replicated through otherFlags.
+    POF_THERMAL_VISION = 0x8,
+    POF_THERMAL_VISION_OVERLAY_FOF = 0x10,
+    // IW4 campaign PainVisionOn/Off state, replicated in playerState.
+    POF_PAIN_VISION = 0x800
 };
 
 enum animBodyPart_t : __int32
@@ -224,7 +230,7 @@ struct scr_anim_s // sizeof=0x4
     }
     scr_anim_s(int i)
     {
-        linkPointer = (const char *)i; // KISAKHACK
+        linkPointer = reinterpret_cast<const char *>(static_cast<intptr_t>(i)); // KISAKHACK
     }
     // ...
     //$76411D3CC105A18E6E4A61D5A929E310 ___u0; // ...
@@ -238,7 +244,7 @@ struct scr_anim_s // sizeof=0x4
         const char* linkPointer;
     };
 };
-static_assert(sizeof(struct scr_anim_s) == 0x4);
+static_assert(sizeof(struct scr_anim_s) == (sizeof(void *) == 8 ? 0x8 : 0x4));
 
 struct loadAnim_t // sizeof=0x48
 {
@@ -246,7 +252,8 @@ struct loadAnim_t // sizeof=0x48
     int32_t iNameHash;
     char szAnimName[64];
 };
-static_assert((sizeof(struct loadAnim_t) * 512) == 36864);
+static_assert(sizeof(loadAnim_t) == (sizeof(void *) == 8 ? 0x50 : 0x48));
+static_assert((sizeof(struct loadAnim_t) * 512) == (sizeof(void *) == 8 ? 0xA000 : 36864));
 
 struct pml_t // sizeof=0x80
 {                                       // ...
@@ -263,14 +270,15 @@ struct pml_t // sizeof=0x80
     float previous_origin[3];           // ...
     float previous_velocity[3];         // ...
 };
-static_assert(sizeof(pml_t) == 0x80);
+static_assert(sizeof(pml_t) == (sizeof(void *) == 8 ? 0x88 : 0x80));
 
 struct animStringItem_t // sizeof=0x8
 {                                       // ...
     const char *string;                 // ...
     int32_t hash;                           // ...
 };
-static_assert(sizeof(animStringItem_t) == 0x8);
+static_assert(sizeof(animStringItem_t) == (sizeof(void *) == 8 ? 0x10 : 0x8));
+static_assert(offsetof(animStringItem_t, string) == 0);
 
 struct controller_info_t // sizeof=0x60
 {                                       // ...
@@ -285,7 +293,8 @@ struct animConditionTable_t // sizeof=0x8
     animScriptConditionTypes_t type;    // ...
     animStringItem_t *values;           // ...
 };
-static_assert(sizeof(animConditionTable_t) == 0x8);
+static_assert(sizeof(animConditionTable_t) == (sizeof(void *) == 8 ? 0x10 : 0x8));
+static_assert(offsetof(animConditionTable_t, values) == (sizeof(void *) == 8 ? 8 : 4));
 
 struct viewDamage_t // sizeof=0xC
 {                                       // ...
@@ -377,7 +386,7 @@ struct shellshock_t // sizeof=0x20
     float viewDelta[2];
     int32_t hasSavedScreen;
 };
-static_assert(sizeof(shellshock_t) == 0x20);
+static_assert(sizeof(shellshock_t) == (sizeof(void *) == 8 ? 0x28 : 0x20));
 
 struct __declspec(align(8)) animation_s // sizeof=0x68
 {                                       // ...
@@ -415,7 +424,8 @@ struct animScriptCommand_t // sizeof=0x10
     int16_t animDuration[2];
     snd_alias_list_t* soundAlias;
 };
-static_assert(sizeof(animScriptCommand_t) == 0x10);
+static_assert(sizeof(animScriptCommand_t) == (sizeof(void *) == 8 ? 0x18 : 0x10));
+static_assert(offsetof(animScriptCommand_t, soundAlias) == (sizeof(void *) == 8 ? 0x10 : 0xC));
 
 enum animScriptParseMode_t : __int32
 {                                       // ...
@@ -434,14 +444,15 @@ struct animScriptItem_t // sizeof=0x100
     int32_t numCommands;
     animScriptCommand_t commands[8];
 };
-static_assert(sizeof(animScriptItem_t) == 0x100);
+static_assert(sizeof(animScriptItem_t) == (sizeof(void *) == 8 ? 0x140 : 0x100));
 
 struct animScript_t // sizeof=0x204
 {                                       // ...
     int32_t numItems;
     animScriptItem_t* items[128];
 };
-static_assert(sizeof(animScript_t) == 0x204);
+static_assert(sizeof(animScript_t) == (sizeof(void *) == 8 ? 0x408 : 0x204));
+static_assert(offsetof(animScript_t, items) == (sizeof(void *) == 8 ? 8 : 4));
 
 struct scr_animtree_t // sizeof=0x4
 {                                       // ...
@@ -451,7 +462,8 @@ struct scr_animtree_t // sizeof=0x4
     }
     XAnim_s* anims;                     // ...
 };
-static_assert(sizeof(scr_animtree_t) == 0x4);
+static_assert(sizeof(scr_animtree_t) == sizeof(XAnim_s *));
+static_assert(offsetof(scr_animtree_t, anims) == 0);
 
 struct __declspec(align(8)) animScriptData_t // sizeof=0x9A9D0
 {                                       // ...
@@ -476,7 +488,10 @@ struct __declspec(align(8)) animScriptData_t // sizeof=0x9A9D0
     // padding byte
     // padding byte
 };
-static_assert(sizeof(animScriptData_t) == 0x9A9D0);
+static_assert(sizeof(animScriptData_t) == (sizeof(void *) == 8 ? 0xC8390 : 0x9A9D0));
+static_assert(offsetof(animScriptData_t, scriptAnims) == (sizeof(void *) == 8 ? 0xD008 : 0xD004));
+static_assert(offsetof(animScriptData_t, scriptItems) == (sizeof(void *) == 8 ? 0x28368 : 0x1A9B4));
+static_assert(offsetof(animScriptData_t, animTree) == (sizeof(void *) == 8 ? 0xC8370 : 0x9A9B8));
 
 struct lerpFrame_t // sizeof=0x30
 {                                       // ...
@@ -491,7 +506,7 @@ struct lerpFrame_t // sizeof=0x30
     float animSpeedScale;
     int32_t oldFrameSnapshotTime;
 };
-static_assert(sizeof(lerpFrame_t) == 0x30);
+static_assert(sizeof(lerpFrame_t) == (sizeof(void *) == 8 ? 0x38 : 0x30));
 
 struct clientControllers_t // sizeof=0x60
 {                                       // ...
@@ -547,7 +562,7 @@ struct clientInfo_t // sizeof=0x4CC
     // padding byte
     // padding byte
 };
-static_assert(sizeof(clientInfo_t) == 0x4CC);
+static_assert(sizeof(clientInfo_t) == (sizeof(void *) == 8 ? 0x4E8 : 0x4CC));
 
 struct bgs_t_human // sizeof=0x10
 {                                       // ...
@@ -556,7 +571,7 @@ struct bgs_t_human // sizeof=0x10
     scr_anim_s legs;
     scr_anim_s turning;
 };
-static_assert(sizeof(bgs_t_human) == 0x10);
+static_assert(sizeof(bgs_t_human) == (sizeof(void *) == 8 ? 0x20 : 0x10));
 
 struct bgs_t // sizeof=0xADD08
 {                                       // ...
@@ -574,7 +589,7 @@ struct bgs_t // sizeof=0xADD08
     void* (__cdecl* AllocXAnim)(int32_t);   // ...
     clientInfo_t clientinfo[64];        // ...
 };
-static_assert(sizeof(bgs_t) == 0xADD08);
+static_assert(sizeof(bgs_t) == (sizeof(void *) == 8 ? 0xDBDF0 : 0xADD08));
 #endif
 
 struct hudElemSoundInfo_t // sizeof=0x4
@@ -600,7 +615,10 @@ enum he_type_t : __int32
     HE_TYPE_CLOCK_DOWN = 0xB,
     HE_TYPE_CLOCK_UP = 0xC,
     HE_TYPE_WAYPOINT = 0xD,
-    HE_TYPE_COUNT = 0xE,
+    // Retail IW4 uses a static tenths timer type. Keep the existing JSG MP
+    // CoD4/T4 values stable and place its campaign-only type in the free slot.
+    HE_TYPE_TENTHS_TIMER_STATIC = 0xE,
+    HE_TYPE_COUNT = 0xF,
 };
 #elif KISAK_SP
 enum he_type_t : __int32
@@ -858,6 +876,10 @@ enum pmflags_t : __int32 // (MP/SP same)
     PMF_NO_JUMP = 1 << 19,
 #ifdef KISAK_MP
     PMF_VEHICLE_ATTACHED = 1 << 20,
+    // WaW's native disableweaponcycling method has a T4-specific pm_flags
+    // meaning. Map it to a free unified-runtime bit so it cannot collide with
+    // the CoD4 prone-movement flag that occupies T4's original bit position.
+    PMF_SCRIPT_NO_WEAPON_CYCLING = 1 << 26,
 #ifdef KISAK_UNIFIED_RUNTIME
     // CoD4 SP script stance permissions share player movement with MP in the
     // unified runtime. Keep them in otherwise-unused high bits so MP's
@@ -865,6 +887,14 @@ enum pmflags_t : __int32 // (MP/SP same)
     PMF_SCRIPT_NO_STAND = 1 << 27,
     PMF_SCRIPT_NO_CROUCH = 1 << 28,
     PMF_SCRIPT_NO_PRONE = 1 << 29,
+    // MW2 campaign methods temporarily block script-driven player weapon changes.
+    PMF_SCRIPT_NO_WEAPON_SWITCH = 1 << 30,
+    // MW2 campaign disableusability suppresses interaction input and use hints.
+    PMF_SCRIPT_NO_USABILITY = static_cast<__int32>(1u << 31),
+    // Per-player MW2-style shoulder selection for unified CoD4 campaign view.
+    PMF_THIRDPERSON_LEFT_SHOULDER = 1 << 24,
+    PMF_THIRDPERSON_SPRINT_INPUT_HELD = 1 << 21,
+    PMF_THIRDPERSON_SHOULDER_SPRINT_CONSUMED = 1 << 22,
     // CoD4 SP's allowLean script permission uses this unused MP flag bit.
     PMF_SCRIPT_NO_LEAN = 1 << 23,
     // CoD4 SP allowMelee stores this permission in pm_flags bit 25. Consume it
@@ -1036,8 +1066,29 @@ struct playerState_s // sizeof=0x2F64
     // serialized by the unified MP snapshot's playerStateFields table.
     int32_t weapLockFlags;
     int32_t weapLockedEntnum;
+    // Smoothed MW2-style ADS lateral shoulder sign; replicated with snapshots
+    // so the camera and server-side firing correction use the same value.
+    float thirdPersonShoulderLateral;
+    float campaignLinkAngles[3];
+    // JSG controller ownership travels with the player snapshot. Zero retains
+    // the original IW3 controller after spawn and entity recycling.
+    int32_t jsgController;
+    // Model and animation provenance is independent of movement ownership.
+    int32_t jsgCharacter;
 };
-static_assert(sizeof(playerState_s) == 0x2F84);
+static_assert(sizeof(playerState_s) == 0x2F9C);
+
+enum JsgPlayerController : int32_t
+{
+    JSG_CONTROLLER_IW3 = 0,
+    JSG_CONTROLLER_T5 = 1
+};
+
+enum JsgCharacterOwner : int32_t
+{
+    JSG_CHARACTER_IW3 = 0,
+    JSG_CHARACTER_T5 = 1
+};
 
 #elif KISAK_SP
 enum pmtype_t : __int32
@@ -1177,7 +1228,7 @@ struct CEntPlayerInfo // sizeof=0xC
     // padding byte
     // padding byte
 };
-static_assert(sizeof(CEntPlayerInfo) == 0xC);
+static_assert(sizeof(CEntPlayerInfo) == (sizeof(void *) == 8 ? 0x10 : 0xC));
 
 struct CEntTurretAngles // sizeof=0x8
 {                                       // ...
@@ -1198,8 +1249,10 @@ struct CEntTurretInfo // sizeof=0x10
     uint8_t tag_aim;
     uint8_t tag_aim_animated;
     uint8_t tag_flash;
+    uint8_t tag_barrel;
+    float barrelSpinAngle;
 };
-static_assert(sizeof(CEntTurretInfo) == 0x10);
+static_assert(sizeof(CEntTurretInfo) == (sizeof(void *) == 8 ? 0x18 : 0x14));
 
 #if defined(KISAK_MP) || defined(KISAK_RADIANT)
 struct CEntVehicleInfo // sizeof=0x24
@@ -1247,7 +1300,7 @@ struct CEntFx // sizeof=0x8  (SP/MP Same)
     int32_t triggerTime;
     FxEffect* effect;
 };
-static_assert(sizeof(CEntFx) == 0x8);
+static_assert(sizeof(CEntFx) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
 #if defined(KISAK_MP) || defined(KISAK_RADIANT) // radiant: for cpose_t
 struct GfxSkinCacheEntry // sizeof=0xC
@@ -1280,7 +1333,7 @@ struct cpose_t // sizeof=0x64
         CEntFx fx;
     };
 };
-static_assert(sizeof(cpose_t) == 0x64);
+static_assert(sizeof(cpose_t) == (sizeof(void *) == 8 ? 0x68 : 0x64));
 #elif KISAK_SP
 struct CEntActorInfo
 {
@@ -1364,8 +1417,39 @@ struct turretInfo_s // sizeof=0x48
     float originError[3];
     float anglesError[3];
 #endif
+#if defined(KISAK_UNIFIED_RUNTIME)
+    // IW4 turret barrel spin is authored in the retained IW4 WeaponDef and
+    // simulated by the unified MP server. These values contain no pointers
+    // and are part of campaign checkpoint state.
+    uint32_t barrelSpinFlags;
+    float barrelSpinTurnsPerSecond;
+    float barrelSpinUpSeconds;
+    float barrelSpinDownSeconds;
+    float barrelSpinRate;
+    float barrelSpinAngle;
+    int32_t barrelSpinUpdatedTime;
+    int32_t iw4CampaignMode;
+    // IW4 SetTurretCanAIDetach controls whether automatic turret actors may
+    // leave their mount when they cannot engage. Retained as campaign state.
+    int32_t iw4CanAIDetach;
+    // IW4 SetAutoRotationDelay holds unoccupied turret movement until this
+    // campaign timestamp. The value is serialized with the turret state.
+    int32_t iw4AutoRotationDelayUntil;
+    // Keep the sentry owner as an entity identity, not a native pointer or
+    // EntHandle registry index, so campaign archives can restore it directly.
+    int32_t iw4SentryOwnerEntityNum;
+    int32_t iw4SentryOwnerUseCount;
+    // Scripted turret target and optional aim offset are also campaign state.
+    int32_t iw4ScriptTargetEntityNum;
+    int32_t iw4ScriptTargetUseCount;
+    float iw4ScriptTargetOffset[3];
+#endif
 };
-#if defined(KISAK_T4_ACTOR_RUNTIME)
+#if defined(KISAK_UNIFIED_RUNTIME) && defined(KISAK_T4_ACTOR_RUNTIME)
+static_assert(sizeof(turretInfo_s) == 0xB8);
+#elif defined(KISAK_UNIFIED_RUNTIME)
+static_assert(sizeof(turretInfo_s) == 0x90);
+#elif defined(KISAK_T4_ACTOR_RUNTIME)
 static_assert(sizeof(turretInfo_s) == 0x74);
 #else
 static_assert(sizeof(turretInfo_s) == 0x4C);
@@ -1426,7 +1510,7 @@ struct vehicle_pathpos_t // sizeof=0xC0 // (SP/MP Same)
 static_assert(sizeof(vehicle_pathpos_t) == 0xC0);
 
 #ifdef KISAK_MP
-struct vehicle_physic_t // sizeof=0xF8
+struct vehicle_physic_t
 {                                       // ...
     float origin[3];
     float prevOrigin[3];
@@ -1451,13 +1535,13 @@ struct vehicle_physic_t // sizeof=0xF8
     float accel[3];
     float maxPitchAngle;
     float maxRollAngle;
-    float wheelZVel[4];
-    float wheelZPos[4];
-    int32_t wheelSurfType[4];
+    float wheelZVel[6];
+    float wheelZPos[6];
+    int32_t wheelSurfType[6];
     float worldTilt[3];
     float worldTiltVel[3];
 };
-static_assert(sizeof(vehicle_physic_t) == 0xF8);
+static_assert(sizeof(vehicle_physic_t) == 0x110);
 #elif KISAK_SP
 struct vehicle_physic_t
 {
@@ -1485,7 +1569,7 @@ struct vehicle_physic_t
 #endif
 
 #ifdef KISAK_MP
-struct VehicleTags // sizeof=0x60
+struct VehicleTags
 {                                       // ...
     VehicleRideSlot_t riderSlots[VEHICLE_RIDESLOTS_COUNT];
     int32_t detach;
@@ -1495,9 +1579,9 @@ struct VehicleTags // sizeof=0x60
     int32_t turret_base;
     int32_t barrel;
     int32_t flash[5];
-    int32_t wheel[4];
+    int32_t wheel[6];
 };
-static_assert(sizeof(VehicleTags) == 0x60);
+static_assert(sizeof(VehicleTags) == 0x68);
 #elif KISAK_SP
 struct VehicleTags
 {
@@ -1626,7 +1710,7 @@ struct scr_vehicle_s // sizeof=0x354
     int32_t turretHitNum;
     float forcedMaterialSpeed;
 };
-static_assert(sizeof(scr_vehicle_s) == 0x354);
+static_assert(sizeof(scr_vehicle_s) == 0x374);
 #elif KISAK_SP
 struct scr_vehicle_s // sizeof=0x338
 {                                       // XREF: .data:s_vehicles/r
@@ -1773,6 +1857,7 @@ const char *__cdecl GetWeaponTypeName(int32_t type);
 const char *__cdecl GetBodyPart(int32_t bodypart);
 int32_t __cdecl BG_AnimScriptAnimation(playerState_s *ps, aistateEnum_t state, scriptAnimMoveTypes_t movetype, int32_t force);
 int32_t __cdecl BG_AnimScriptEvent(playerState_s *ps, scriptAnimEventTypes_t event, int32_t isContinue, int32_t force);
+int32_t __cdecl BG_AnimScriptNamedEvent(playerState_s *ps, const char *eventName, int32_t isContinue, int32_t force);
 int32_t __cdecl BG_PlayAnim(
     playerState_s *ps,
     int32_t animNum,
@@ -1842,7 +1927,8 @@ void BG_FindAnims();
 void BG_FindAnimTrees();
 scr_animtree_t __cdecl BG_FindAnimTree(const char *filename, int32_t bEnforceExists);
 
-extern bgs_t *bgs;
+// The MP server and CGame can select different animation contexts concurrently.
+extern thread_local bgs_t *bgs;
 
 #endif // KISAK_MP
 
@@ -2255,7 +2341,7 @@ struct BulletTraceResults // sizeof=0x44
     // padding byte
     int32_t depthSurfaceType;               // ...
 };
-static_assert(sizeof(BulletTraceResults) == 0x44);
+static_assert(sizeof(BulletTraceResults) == (sizeof(void *) == 8 ? 0x50 : 0x44));
 
 struct viewState_t // sizeof=0x24
 {                                       // ...
@@ -2269,7 +2355,7 @@ struct viewState_t // sizeof=0x24
     float fLastIdleFactor;              // ...
     int32_t*weapIdleTime;                  // ...
 };
-static_assert(sizeof(viewState_t) == 0x24);
+static_assert(sizeof(viewState_t) == (sizeof(void *) == 8 ? 0x30 : 0x24));
 
 struct weaponState_t // sizeof=0x54
 {                                       // ...
@@ -2287,7 +2373,7 @@ struct weaponState_t // sizeof=0x54
     float swayAngles[3];                // ...
     int32_t*weapIdleTime;                  // ...
 };
-static_assert(sizeof(weaponState_t) == 0x54);
+static_assert(sizeof(weaponState_t) == (sizeof(void *) == 8 ? 0x60 : 0x54));
 
 void __cdecl TRACK_bg_weapons();
 void __cdecl BG_LoadPenetrationDepthTable();

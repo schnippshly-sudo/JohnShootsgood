@@ -1,3 +1,4 @@
+#include <atomic>
 #include <universal/q_shared.h>
 #include "xanim_calc.h"
 #include <qcommon/qcommon.h>
@@ -193,7 +194,7 @@ void __cdecl XAnimCalcParts(
     float time,
     float weightScale,
     DObjAnimMat *rotTransArray,
-    const bitarray<128> *ignorePartBits)
+    const bitarray<256> *ignorePartBits)
 {
 
     char v17; // [esp+B7h] [ebp-1E9h]
@@ -268,7 +269,7 @@ void __cdecl XAnimCalcParts(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
 
         if (!ignorePartBits->testBit(modelPartIndex))
             rotTransArray[modelPartIndex].quat[3] = rotTransArray[modelPartIndex].quat[3] + weightScale;
@@ -281,7 +282,7 @@ void __cdecl XAnimCalcParts(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         tableSize = (unsigned short)*dataShort++;
 
         T *pIndices;
@@ -357,7 +358,7 @@ LABEL_45:
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         tableSize = (unsigned short)*dataShort++;
 
         T *pIndices;
@@ -433,7 +434,7 @@ LABEL_67:
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
 
         if (!ignorePartBits->testBit(modelPartIndex))
         {
@@ -457,7 +458,7 @@ LABEL_67:
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
 
         if (!ignorePartBits->testBit(modelPartIndex))
         {
@@ -537,7 +538,7 @@ LABEL_67:
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte++];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         tableSize = (unsigned short)*dataShort++;
 
         T *pIndices;
@@ -614,7 +615,7 @@ LABEL_119:
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte++];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         tableSize = (unsigned short)*dataShort++;
 
         T *pIndices;
@@ -689,7 +690,7 @@ LABEL_141:
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
 
         if (!ignorePartBits->testBit(modelPartIndex))
             XAnimWeightedAccumTrans(weightScale, dataInt, &rotTransArray[modelPartIndex]);
@@ -703,7 +704,7 @@ LABEL_141:
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
 
         if (!ignorePartBits->testBit(modelPartIndex))
             rotTransArray[modelPartIndex].transWeight = rotTransArray[modelPartIndex].transWeight + weightScale;
@@ -711,6 +712,14 @@ LABEL_141:
         ++animPartIndex;
         ++dataByte;
     }
+}
+
+void XAnim_SampleParts(const XAnimParts *parts,const unsigned char *animToModel,float time,
+                       DObjAnimMat *pose,const bitarray<256> &ignore)
+{
+    // Callers validate the compressed streams and supply a time in [0, 1).
+    if(parts->numframes>=256) XAnimCalcParts<unsigned short>(parts,animToModel,time,1.0f,pose,&ignore);
+    else XAnimCalcParts<unsigned char>(parts,animToModel,time,1.0f,pose,&ignore);
 }
 
 void __cdecl XAnimCalcLeaf(XAnimInfo *info, float weightScale, DObjAnimMat *rotTransArray, XAnimCalcAnimInfo *animInfo)
@@ -727,10 +736,10 @@ void __cdecl XAnimCalcLeaf(XAnimInfo *info, float weightScale, DObjAnimMat *rotT
 
     animToModel = (XAnimToXModel*)SL_ConvertToString(info->animToModel);
 
-    //for (i = 0; i < 4; ++i)
+    //for (i = 0; i < DOBJ_MAX_PART_BITS; ++i)
     //    animInfo->animPartBits.array[i] |= *(uint32_t *)&animToModel[4 * i] & ~animInfo->ignorePartBits.array[i]; // weird exception
 
-    for (i = 0; i < 4; i++)
+    for (i = 0; i < DOBJ_MAX_PART_BITS; i++)
     {
         animInfo->animPartBits.array[i] |= animToModel->partBits.array[i] & ~animInfo->ignorePartBits.array[i];
     }
@@ -769,6 +778,22 @@ void __cdecl XAnimCalcLeaf(XAnimInfo *info, float weightScale, DObjAnimMat *rotT
             rotTransArray,
             &animInfo->ignorePartBits);
     }
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (parts->name && !I_stricmp(parts->name, "roadkill_intro_pickup_player")
+        && parts->names && !I_stricmp(SL_ConvertToString(parts->names[3]), "tag_player"))
+    {
+        static std::atomic<unsigned> sampled{0};
+        const unsigned bit = time < 0.10f ? 1u : (time > 0.45f && time < 0.55f ? 2u : (time > 0.90f ? 4u : 0u));
+        const unsigned bone = animToModel->boneIndex[3];
+        if (bit && bone < DOBJ_MAX_PARTS && !(sampled.fetch_or(bit) & bit))
+        {
+            const auto &pose = rotTransArray[bone];
+            Com_Printf(CON_CHANNEL_SERVER, "Roadkill decoded tag_player phase=%.4f weight=%.3f modelBone=%u trans=[%.4f %.4f %.4f] transWeight=%.3f quat=[%.4f %.4f %.4f %.4f].\n",
+                time, weightScale, bone, pose.trans[0], pose.trans[1], pose.trans[2], pose.transWeight,
+                pose.quat[0], pose.quat[1], pose.quat[2], pose.quat[3]);
+        }
+    }
+#endif
 }
 
 void __cdecl XAnimCalcNonLoopEnd(
@@ -776,7 +801,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     const unsigned __int8 *animToModel,
     float weightScale,
     DObjAnimMat *rotTransArray,
-    const bitarray<128> *ignorePartBits)
+    const bitarray<256> *ignorePartBits)
 {
     float *trans; // edx
     float *v6; // ecx
@@ -852,7 +877,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert((uint32_t)modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || (uint32_t)modelPartIndex < DOBJ_MAX_PARTS);
 
         if (!ignorePartBits->testBit(modelPartIndex))
         {
@@ -866,7 +891,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
 
         tableSize = (uint16_t)*dataShort++;
 
@@ -917,7 +942,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         tableSize = (uint16_t)*dataShort++;
         if (useSmallIndices)
         {
@@ -960,7 +985,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
 
         if (!ignorePartBits->testBit(modelPartIndex))
         {
@@ -990,7 +1015,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[animPartIndex];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         if (!ignorePartBits->testBit(modelPartIndex))
         {
             v10[0] = (double)dataShort[0] * (1.0f/32767.0f);
@@ -1018,7 +1043,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte++];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         tableSize = (uint16_t)*dataShort++;
         if (useSmallIndices)
         {
@@ -1071,7 +1096,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte++];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         tableSize = (uint16_t)*dataShort++;
 
         if (useSmallIndices)
@@ -1132,7 +1157,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         if (!ignorePartBits->testBit(modelPartIndex))
         {
             totalRotTrans = &rotTransArray[modelPartIndex];
@@ -1168,7 +1193,7 @@ void __cdecl XAnimCalcNonLoopEnd(
     while (animPartIndex < size)
     {
         modelPartIndex = animToModel[*dataByte];
-        iassert(modelPartIndex < DOBJ_MAX_PARTS);
+        iassert(modelPartIndex == XANIM_UNMAPPED_BONE || modelPartIndex < DOBJ_MAX_PARTS);
         if (!ignorePartBits->testBit(modelPartIndex))
         {
             totalRotTrans = &rotTransArray[modelPartIndex];
@@ -1186,7 +1211,7 @@ DObjAnimMat *__cdecl XAnimGetCalcBuffer(XAnimCalcAnimInfo *info, const DObj_s *o
 
     calcBuffer = &info->rotTransArray[*rotTransArrayIndex];
     index = *rotTransArrayIndex + obj->numBones;
-    if (index <= 768)
+    if (index <= ARRAYSIZE(info->rotTransArray))
     {
         *rotTransArrayIndex = index;
         return calcBuffer;
@@ -1285,7 +1310,7 @@ void __cdecl XAnimApplyAdditives(
     float r; // [esp+18h] [ebp-1Ch]
     float ra; // [esp+18h] [ebp-1Ch]
     float rot[4]; // [esp+20h] [ebp-14h] BYREF
-    const bitarray<128> *ignorePartBits; // [esp+30h] [ebp-4h]
+    const bitarray<256> *ignorePartBits; // [esp+30h] [ebp-4h]
 
     ignorePartBits = &info->ignorePartBits;
     for (int i = 0; (int)i < boneCount; ++i)
@@ -1675,13 +1700,13 @@ void DObjCalcAnim(const DObj_s *obj, int *partBits)
     iassert(obj);
     p_skel = (DSkel *)&obj->skel;
 
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < DOBJ_MAX_PART_BITS; ++i)
         info.animPartBits.array[i] = partBits[i];
-    for (j = 0; j < 4; ++j)
+    for (j = 0; j < DOBJ_MAX_PART_BITS; ++j)
         info.animPartBits.array[j] = ~info.animPartBits.array[j];
-    for (k = 0; k < 4; ++k)
+    for (k = 0; k < DOBJ_MAX_PART_BITS; ++k)
         info.animPartBits.array[k] |= p_skel->partBits.anim[k];
-    for (m = 0; m < 4; ++m)
+    for (m = 0; m < DOBJ_MAX_PART_BITS; ++m)
     {
         if (info.animPartBits.array[m] != -1)
         {
@@ -1705,17 +1730,19 @@ LABEL_20:
             iassert(!IS_NAN(mat[bone].trans[0]) && !IS_NAN(mat[bone].trans[1]) && !IS_NAN(mat[bone].trans[2]));
         }
     }
-    for (ii = 0; ii < 4; ++ii)
+    for (ii = 0; ii < DOBJ_MAX_PART_BITS; ++ii)
         p_skel->partBits.anim[ii] |= partBits[ii];
-    for (jj = 0; jj < 4; ++jj)
+    for (jj = 0; jj < DOBJ_MAX_PART_BITS; ++jj)
         info.ignorePartBits.array[jj] = info.animPartBits.array[jj];
+    for (jj = DOBJ_MAX_PART_BITS; jj < ARRAYSIZE(info.ignorePartBits.array); ++jj)
+        info.ignorePartBits.array[jj] = 0xFFFFFFFF;
 
     tree = obj->tree;
     if (tree && tree->children)
     {
         InterlockedIncrement(&tree->calcRefCount);
         iassert(!tree->modifyRefCount);
-        info.ignorePartBits.setBit(127);
+        info.ignorePartBits.setBit(XANIM_UNMAPPED_BONE);
         AnimInfo = GetAnimInfo(tree->children);
         XAnimCalc(obj, AnimInfo, 1.0f, 1, 0, &info, 0, p_skel->mat);
         iassert(!tree->modifyRefCount);

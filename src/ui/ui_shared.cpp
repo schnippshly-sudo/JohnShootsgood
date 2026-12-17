@@ -10,6 +10,7 @@
 #include <cgame/cg_local.h>
 
 #include <algorithm>
+#include <limits>
 #include <universal/profile.h>
 #include <universal/com_files.h>
 
@@ -355,14 +356,14 @@ bool __cdecl Window_IsVisible(int localClientNum, const windowDef_t *w)
 {
     if (!w)
         MyAssertHandler("c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h", 60, 0, "%s", "w");
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             23,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     return (w->dynamicFlags[localClientNum] & 4) != 0;
 }
 
@@ -451,6 +452,8 @@ void __cdecl Script_StatClearPerkNew(UiContext *dc, itemDef_s *item, const char 
 
 void __cdecl Menu_Setup(UiContext *dc)
 {
+    if (dc->localClientNum == 1)
+        UI_ClearSecondaryMenuFields();
     dc->menuCount = 0;
     dc->openMenuCount = 0;
     Item_SetupKeywordHash();
@@ -639,16 +642,21 @@ void __cdecl Script_SetItemColor(UiContext *dc, itemDef_s *item, const char **ar
 
 int __cdecl Menu_ItemsMatchingGroup(menuDef_t *menu, char *name)
 {
-    int v2; // eax
+    const char *wildcardPos;
     int wildcard; // [esp+4h] [ebp-Ch]
     int i; // [esp+8h] [ebp-8h]
     int count; // [esp+Ch] [ebp-4h]
 
     count = 0;
     wildcard = -1;
-    v2 = (int)strstr(name, "*");
-    if (v2)
-        wildcard = v2 - (uint32_t)name;
+    wildcardPos = strstr(name, "*");
+    if (wildcardPos)
+    {
+        const auto wildcardOffset = wildcardPos - name;
+        if (wildcardOffset > (std::numeric_limits<int>::max)())
+            return 0;
+        wildcard = static_cast<int>(wildcardOffset);
+    }
     for (i = 0; i < menu->itemCount; ++i)
     {
         if (wildcard == -1)
@@ -670,16 +678,21 @@ int __cdecl Menu_ItemsMatchingGroup(menuDef_t *menu, char *name)
 
 itemDef_s *__cdecl Menu_GetMatchingItemByNumber(menuDef_t *menu, int index, char *name)
 {
-    int v3; // eax
+    const char *wildcardPos;
     int wildcard; // [esp+4h] [ebp-Ch]
     int i; // [esp+8h] [ebp-8h]
     int count; // [esp+Ch] [ebp-4h]
 
     count = 0;
     wildcard = -1;
-    v3 = (int)strstr(name, "*");
-    if (v3)
-        wildcard = v3 - (uint32_t)name;
+    wildcardPos = strstr(name, "*");
+    if (wildcardPos)
+    {
+        const auto wildcardOffset = wildcardPos - name;
+        if (wildcardOffset > (std::numeric_limits<int>::max)())
+            return nullptr;
+        wildcard = static_cast<int>(wildcardOffset);
+    }
     for (i = 0; i < menu->itemCount; ++i)
     {
         if (wildcard == -1)
@@ -813,11 +826,38 @@ void __cdecl Menus_Close(UiContext *dc, menuDef_t *menu)
             }
             if (noFocus)
             {
-                if (!menu->window.name)
-                    MyAssertHandler(".\\ui\\ui_shared.cpp", 976, 0, "%s", "menu->window.name");
-                Com_PrintWarning(CON_CHANNEL_UI, "WARNING: No menu has focus after closing %s.\n Active menus: \n", menu->window.name);
-                for (menuNumb = 0; menuNumb < dc->openMenuCount; ++menuNumb)
-                    Com_PrintWarning(CON_CHANNEL_UI, "  %d:  %s\n", menuNumb, dc->menuStack[menuNumb]->window.name);
+                // A menu can be closed while it is visible but does not own focus
+                // (for example, a connection menu closing over the team menu).
+                // Restore focus to the topmost visible menu before diagnosing a
+                // genuinely broken remaining menu stack.
+                for (menuNum = dc->openMenuCount - 1; menuNum >= 0; --menuNum)
+                {
+                    menuDef = dc->menuStack[menuNum];
+                    if (Window_IsVisible(dc->localClientNum, &menuDef->window))
+                    {
+                        Menu_GainFocusDueToClose(dc, menuDef);
+                        break;
+                    }
+                }
+                noFocus = 1;
+                for (menuNuma = 0; menuNuma < dc->openMenuCount; ++menuNuma)
+                {
+                    menuDefa = dc->menuStack[menuNuma];
+                    if (Window_IsVisible(dc->localClientNum, &menuDefa->window)
+                        && Window_HasFocus(dc->localClientNum, &menuDefa->window))
+                    {
+                        noFocus = 0;
+                        break;
+                    }
+                }
+                if (noFocus)
+                {
+                    if (!menu->window.name)
+                        MyAssertHandler(".\\ui\\ui_shared.cpp", 1001, 0, "%s", "menu->window.name");
+                    Com_PrintWarning(CON_CHANNEL_UI, "WARNING: No menu has focus after closing %s.\n Active menus: \n", menu->window.name);
+                    for (menuNumb = 0; menuNumb < dc->openMenuCount; ++menuNumb)
+                        Com_PrintWarning(CON_CHANNEL_UI, "  %d:  %s\n", menuNumb, dc->menuStack[menuNumb]->window.name);
+                }
             }
         }
     }
@@ -830,26 +870,26 @@ bool __cdecl Window_HasFocus(int localClientNum, const windowDef_t *w)
         MyAssertHandler("c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h", 70, 0, "%s", "w");
     if (Window_IsVisible(localClientNum, w))
     {
-        if (localClientNum)
+        if (static_cast<unsigned int>(localClientNum) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 23,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 localClientNum,
-                1);
+                2);
         return (w->dynamicFlags[localClientNum] & 2) != 0;
     }
     else
     {
-        if (localClientNum)
+        if (static_cast<unsigned int>(localClientNum) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 23,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 localClientNum,
-                1);
+                2);
         if ((w->dynamicFlags[localClientNum] & 2) != 0 && !alwaysfails)
             MyAssertHandler("c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h", 74, 0, "Hidden window has focus!");
         return 0;
@@ -1349,14 +1389,14 @@ void __cdecl Item_ListBox_MouseEnter(int localClientNum, itemDef_s *item, float 
             MyAssertHandler("c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h", 53, 0, "%s", "w");
         if ((item->window.staticFlags & 0x200000) != 0)
         {
-            if (localClientNum)
+            if (static_cast<unsigned int>(localClientNum) >= 2)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                     23,
                     0,
                     "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                     localClientNum,
-                    1);
+                    2);
             if ((item->window.dynamicFlags[localClientNum] & 0x1F00) == 0 && listPtr->elementStyle == 1)
             {
                 r.x = rect->x;
@@ -1377,14 +1417,14 @@ void __cdecl Item_ListBox_MouseEnter(int localClientNum, itemDef_s *item, float 
         }
         else
         {
-            if (localClientNum)
+            if (static_cast<unsigned int>(localClientNum) >= 2)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                     23,
                     0,
                     "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                     localClientNum,
-                    1);
+                    2);
             if ((item->window.dynamicFlags[localClientNum] & 0x1F00) == 0)
             {
                 r.x = rect->x;
@@ -1425,14 +1465,14 @@ void __cdecl Item_MouseEnter(UiContext *dc, itemDef_s *item, float x, float y)
             if (Item_IsVisible(dc->localClientNum, item))
             {
                 localClientNum = dc->localClientNum;
-                if (dc->localClientNum)
+                if (static_cast<unsigned int>(localClientNum) >= 2)
                     MyAssertHandler(
                         "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                         23,
                         0,
                         "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                         localClientNum,
-                        1);
+                        2);
                 flags = item->window.dynamicFlags[localClientNum];
                 if (Rect_ContainsPoint(dc->localClientNum, &r, x, y))
                 {
@@ -1474,14 +1514,14 @@ void __cdecl Item_MouseLeave(UiContext *dc, itemDef_s *item)
     if (item)
     {
         localClientNum = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(localClientNum) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 23,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 localClientNum,
-                1);
+                2);
         if ((item->window.dynamicFlags[localClientNum] & 0x40) != 0)
         {
             Item_RunScript(dc, item, (char *)item->mouseExitText);
@@ -1538,14 +1578,14 @@ BOOL __cdecl Menu_HandleMouseMove(UiContext *dc, menuDef_t *menu)
     if (!menu)
         return 0;
     localClientNum = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             23,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     if ((menu->window.dynamicFlags[localClientNum] & 0x4004) == 0)
         return 0;
     if (itemCapture)
@@ -1560,14 +1600,14 @@ BOOL __cdecl Menu_HandleMouseMove(UiContext *dc, menuDef_t *menu)
         {
             v8 = menu->items[i];
             v9 = dc->localClientNum;
-            if (dc->localClientNum)
+            if (static_cast<unsigned int>(v9) >= 2)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                     23,
                     0,
                     "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                     v9,
-                    1);
+                    2);
             if ((v8->window.dynamicFlags[v9] & 0x4004) != 0
                 && ((menu->items[i]->dvarFlags & 3) == 0 || Item_EnableShowViaDvar(menu->items[i], 1))
                 && ((menu->items[i]->dvarFlags & 0xC) == 0 || Item_EnableShowViaDvar(menu->items[i], 4))
@@ -1590,14 +1630,14 @@ BOOL __cdecl Menu_HandleMouseMove(UiContext *dc, menuDef_t *menu)
                                 Rect_ContainsPoint(dc->localClientNum, v3, x, y)))
                         {
                             v6 = dc->localClientNum;
-                            if (dc->localClientNum)
+                            if (static_cast<unsigned int>(v6) >= 2)
                                 MyAssertHandler(
                                     "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                                     23,
                                     0,
                                     "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                                     v6,
-                                    1);
+                                    2);
                             if (IsVisible(overItem->window.dynamicFlags[v6]))
                             {
                                 Item_MouseEnter(dc, overItem, x, y);
@@ -1615,14 +1655,14 @@ BOOL __cdecl Menu_HandleMouseMove(UiContext *dc, menuDef_t *menu)
                 {
                     v4 = menu->items[i];
                     v5 = dc->localClientNum;
-                    if (dc->localClientNum)
+                    if (static_cast<unsigned int>(v5) >= 2)
                         MyAssertHandler(
                             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                             23,
                             0,
                             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                             v5,
-                            1);
+                            2);
                     if ((v4->window.dynamicFlags[v5] & 1) != 0)
                     {
                         Item_MouseLeave(dc, menu->items[i]);
@@ -1646,14 +1686,14 @@ itemDef_s *__cdecl Menu_FocusFirstSelectableItem(UiContext *dc, menuDef_t *menu)
     if (Menu_HandleMouseMove(dc, menu))
     {
         localClientNum = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(localClientNum) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 localClientNum,
-                1);
+                2);
         cursor = menu->cursorItem[localClientNum];
         if (cursor >= menu->itemCount)
             MyAssertHandler(
@@ -2215,14 +2255,14 @@ int __cdecl Item_SetFocus(UiContext *dc, itemDef_s *item, float x, float y)
 
 const rectDef_s *__cdecl Item_GetTextRect(int localClientNum, const itemDef_s *item)
 {
-    if (localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             43,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     if (!item)
         MyAssertHandler("c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h", 44, 0, "%s", "item");
     return &item->textRect[localClientNum];
@@ -2388,28 +2428,28 @@ int __cdecl Menu_OverActiveItem(int localClientNum, menuDef_t *menu, float x, fl
 
     if (menu)
     {
-        if (localClientNum)
+        if (static_cast<unsigned int>(localClientNum) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 23,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 localClientNum,
-                1);
+                2);
         if ((menu->window.dynamicFlags[localClientNum] & 0x4004) != 0
             && Rect_ContainsPoint(localClientNum, &menu->window.rect, x, y))
         {
             for (i = 0; i < menu->itemCount; ++i)
             {
                 v7 = menu->items[i];
-                if (localClientNum)
+                if (static_cast<unsigned int>(localClientNum) >= 2)
                     MyAssertHandler(
                         "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                         23,
                         0,
                         "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                         localClientNum,
-                        1);
+                        2);
                 if ((v7->window.dynamicFlags[localClientNum] & 0x4004) != 0
                     && (menu->items[i]->window.staticFlags & 0x100000) == 0)
                 {
@@ -2448,14 +2488,14 @@ int __cdecl Display_VisibleMenuCount(UiContext *dc)
     {
         v2 = dc->Menus[i];
         localClientNum = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(localClientNum) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 23,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 localClientNum,
-                1);
+                2);
         if ((v2->window.dynamicFlags[localClientNum] & 0x4004) != 0)
             ++count;
     }
@@ -2538,14 +2578,14 @@ void __cdecl Menus_Open(UiContext *dc, menuDef_t *menu)
     {
         v2 = dc->Menus[i];
         localClientNum = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(localClientNum) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 23,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 localClientNum,
-                1);
+                2);
         if ((v2->window.dynamicFlags[localClientNum] & 2) != 0)
             MyAssertHandler(
                 ".\\ui\\ui_shared.cpp",
@@ -3070,55 +3110,65 @@ void __cdecl Item_TextField_EnsureCursorVisible(int localClientNum, itemDef_s *i
     }
 }
 
+struct scrollInfo_s // sizeof=0x20
+{                                       // ...
+    int nextScrollTime;                 // ...
+    int nextAdjustTime;                 // ...
+    int adjustValue;                    // ...
+    int scrollKey;                      // ...
+    float xStart;                       // ...
+    float yStart;                       // ...
+    itemDef_s *item;                    // ...
+    int scrollDir;                      // ...
+};
+
+// The capture callbacks below receive &scrollInfo. The decompile read it as
+// dwords (*((itemDef_s **)p + 6), *((_DWORD *)p + 6)), which only lands on
+// scrollInfo_s::item while pointers are 4 bytes.
+static void Scroll_ListBox_RepeatKey(UiContext *dc, scrollInfo_s *si)
+{
+    if (dc->realTime > si->nextScrollTime)
+    {
+        Item_ListBox_HandleKey(dc, si->item, si->scrollKey, 1, 0);
+        si->nextScrollTime = si->adjustValue + dc->realTime;
+    }
+    if (dc->realTime > si->nextAdjustTime)
+    {
+        si->nextAdjustTime = dc->realTime + 150;
+        if (si->adjustValue > 20)
+            si->adjustValue -= 40;
+    }
+}
+
 void __cdecl Scroll_ListBox_AutoFunc(UiContext *dc, void *p)
 {
-    if (dc->realTime > *(_DWORD *)p)
-    {
-        Item_ListBox_HandleKey(dc, *((itemDef_s **)p + 6), *((_DWORD *)p + 3), 1, 0);
-        *(_DWORD *)p = *((_DWORD *)p + 2) + dc->realTime;
-    }
-    if (dc->realTime > *((_DWORD *)p + 1))
-    {
-        *((_DWORD *)p + 1) = dc->realTime + 150;
-        if (*((int *)p + 2) > 20)
-            *((_DWORD *)p + 2) -= 40;
-    }
+    Scroll_ListBox_RepeatKey(dc, static_cast<scrollInfo_s *>(p));
 }
 
 void __cdecl Scroll_ListBox_ThumbFunc(UiContext *dc, void *p)
 {
-    int v2; // [esp+0h] [ebp-3Ch]
-    int v3; // [esp+4h] [ebp-38h]
-    int v4; // [esp+8h] [ebp-34h]
+    scrollInfo_s *si = static_cast<scrollInfo_s *>(p);
     int pos; // [esp+10h] [ebp-2Ch]
-    int posa; // [esp+10h] [ebp-2Ch]
     int max; // [esp+14h] [ebp-28h]
-    int maxa; // [esp+14h] [ebp-28h]
-    float r; // [esp+18h] [ebp-24h]
-    float r_4; // [esp+1Ch] [ebp-20h]
-    float r_8; // [esp+20h] [ebp-1Ch]
-    float r_12; // [esp+24h] [ebp-18h]
+    float start;
+    float size;
     listBoxDef_s *listPtr; // [esp+34h] [ebp-8h]
 
     if (dc->isCursorVisible)
     {
-        listPtr = Item_GetListBoxDef(*((itemDef_s **)p + 6));
+        listPtr = Item_GetListBoxDef(si->item);
         if (listPtr)
         {
-            v4 = *((_DWORD *)p + 6);
-            if (!v4)
+            if (!si->item)
                 MyAssertHandler("c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h", 53, 0, "%s", "w");
-            if ((*(_DWORD *)(v4 + 76) & 0x200000) != 0)
+            if ((si->item->window.staticFlags & 0x200000) != 0)
             {
-                if (*((float *)p + 4) == dc->cursor.x)
+                if (si->xStart == dc->cursor.x)
                     return;
-                v3 = *((_DWORD *)p + 6);
-                if (!v3)
-                    MyAssertHandler("c:\\trees\\cod3\\src\\ui\\ui_utils_api.h", 36, 0, "%s", "w");
-                r = *(float *)(v3 + 4) + 16.0 + 1.0;
-                r_8 = *(float *)(v3 + 12) - 32.0 - 2.0;
-                max = Item_ListBox_MaxScroll(dc->localClientNum, *((itemDef_s **)p + 6));
-                pos = (int)((dc->cursor.x - r - 8.0) * (double)max / (r_8 - 16.0));
+                start = si->item->window.rect.x + 16.0 + 1.0;
+                size = si->item->window.rect.w - 32.0 - 2.0;
+                max = Item_ListBox_MaxScroll(dc->localClientNum, si->item);
+                pos = (int)((dc->cursor.x - start - 8.0) * (double)max / (size - 16.0));
                 if (pos >= 0)
                 {
                     if (pos > max)
@@ -3129,40 +3179,27 @@ void __cdecl Scroll_ListBox_ThumbFunc(UiContext *dc, void *p)
                     pos = 0;
                 }
                 listPtr->startPos[dc->localClientNum] = pos;
-                *((float *)p + 4) = dc->cursor.x;
+                si->xStart = dc->cursor.x;
             }
-            else if (*((float *)p + 5) != dc->cursor.y)
+            else if (si->yStart != dc->cursor.y)
             {
-                v2 = *((_DWORD *)p + 6);
-                if (!v2)
-                    MyAssertHandler("c:\\trees\\cod3\\src\\ui\\ui_utils_api.h", 36, 0, "%s", "w");
-                r_4 = *(float *)(v2 + 8) + 16.0 + 1.0;
-                r_12 = *(float *)(v2 + 16) - 32.0 - 2.0;
-                maxa = Item_ListBox_MaxScroll(dc->localClientNum, *((itemDef_s **)p + 6));
-                posa = (int)((dc->cursor.y - r_4 - 8.0) * (double)maxa / (r_12 - 16.0));
-                if (posa >= 0)
+                start = si->item->window.rect.y + 16.0 + 1.0;
+                size = si->item->window.rect.h - 32.0 - 2.0;
+                max = Item_ListBox_MaxScroll(dc->localClientNum, si->item);
+                pos = (int)((dc->cursor.y - start - 8.0) * (double)max / (size - 16.0));
+                if (pos >= 0)
                 {
-                    if (posa > maxa)
-                        posa = maxa;
+                    if (pos > max)
+                        pos = max;
                 }
                 else
                 {
-                    posa = 0;
+                    pos = 0;
                 }
-                listPtr->startPos[dc->localClientNum] = posa;
-                *((float *)p + 5) = dc->cursor.y;
+                listPtr->startPos[dc->localClientNum] = pos;
+                si->yStart = dc->cursor.y;
             }
-            if (dc->realTime > *(_DWORD *)p)
-            {
-                Item_ListBox_HandleKey(dc, *((itemDef_s **)p + 6), *((_DWORD *)p + 3), 1, 0);
-                *(_DWORD *)p = *((_DWORD *)p + 2) + dc->realTime;
-            }
-            if (dc->realTime > *((_DWORD *)p + 1))
-            {
-                *((_DWORD *)p + 1) = dc->realTime + 150;
-                if (*((int *)p + 2) > 20)
-                    *((_DWORD *)p + 2) -= 40;
-            }
+            Scroll_ListBox_RepeatKey(dc, si);
         }
     }
 }
@@ -3189,22 +3226,10 @@ int __cdecl Item_Slider_OverSlider(int localClientNum, itemDef_s *item, float x,
 
 void __cdecl Scroll_Slider_SetThumbPos(UiContext *dc, itemDef_s *item);
 
-void __cdecl Scroll_Slider_ThumbFunc(UiContext *dc, itemDef_s **p)
+void __cdecl Scroll_Slider_ThumbFunc(UiContext *dc, void *p)
 {
-    Scroll_Slider_SetThumbPos(dc, p[6]);
+    Scroll_Slider_SetThumbPos(dc, static_cast<scrollInfo_s *>(p)->item);
 }
-
-struct scrollInfo_s // sizeof=0x20
-{                                       // ...
-    int nextScrollTime;                 // ...
-    int nextAdjustTime;                 // ...
-    int adjustValue;                    // ...
-    int scrollKey;                      // ...
-    float xStart;                       // ...
-    float yStart;                       // ...
-    itemDef_s *item;                    // ...
-    int scrollDir;                      // ...
-};
 scrollInfo_s scrollInfo;
 void __cdecl Item_StartCapture(UiContext *dc, itemDef_s *item, int key)
 {
@@ -3245,7 +3270,7 @@ void __cdecl Item_StartCapture(UiContext *dc, itemDef_s *item, int key)
         scrollInfo.xStart = dc->cursor.x;
         scrollInfo.yStart = dc->cursor.y;
         captureData = &scrollInfo;
-        captureFunc = (void(__cdecl *)(UiContext *, void *))Scroll_Slider_ThumbFunc;
+        captureFunc = Scroll_Slider_ThumbFunc;
         itemCapture = item;
     }
 }
@@ -3337,14 +3362,14 @@ int __cdecl Item_ListBox_HandleKey(UiContext *dc, itemDef_s *item, int key, int 
     else
         v12 = 0;
     localClientNum = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             23,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     flags = item->window.dynamicFlags[localClientNum];
     if (!force && (!v13 || (flags & 2) == 0))
         return 0;
@@ -3807,7 +3832,7 @@ int __cdecl Item_DvarEnum_EnumIndex(itemDef_s *item)
         return enumIndex;
     for (enumIndexa = 0; enumIndexa < enumDvar->domain.enumeration.stringCount; ++enumIndexa)
     {
-        if (!I_stricmp(enumString, *(const char **)(enumDvar->domain.integer.max + 4 * enumIndexa)))
+        if (!I_stricmp(enumString, enumDvar->domain.enumeration.strings[enumIndexa]))
             return enumIndexa;
     }
     return 0;
@@ -4092,24 +4117,24 @@ itemDef_s *__cdecl Menu_SetPrevCursorItem(UiContext *dc, menuDef_t *menu)
 
     wrapped = 0;
     localClientNum = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             36,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     oldCursor = menu->cursorItem[localClientNum];
     v9 = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(v9) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             36,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             v9,
-            1);
+            2);
     if (menu->cursorItem[v9] < 0)
     {
         Menu_SetCursorItem(dc->localClientNum, menu, menu->itemCount - 1);
@@ -4118,49 +4143,49 @@ itemDef_s *__cdecl Menu_SetPrevCursorItem(UiContext *dc, menuDef_t *menu)
     do
     {
         v8 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v8) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v8,
-                1);
+                2);
         if (menu->cursorItem[v8] <= -1)
             goto LABEL_27;
         v7 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v7) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v7,
-                1);
+                2);
         Menu_SetCursorItem(dc->localClientNum, menu, menu->cursorItem[v7] - 1);
         v6 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v6) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v6,
-                1);
+                2);
         if (menu->cursorItem[v6] < 0 && !wrapped)
         {
             wrapped = 1;
             Menu_SetCursorItem(dc->localClientNum, menu, menu->itemCount - 1);
         }
         v5 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v5) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v5,
-                1);
+                2);
         if (menu->cursorItem[v5] < 0)
         {
         LABEL_27:
@@ -4168,24 +4193,24 @@ itemDef_s *__cdecl Menu_SetPrevCursorItem(UiContext *dc, menuDef_t *menu)
             return 0;
         }
         v4 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v4) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v4,
-                1);
+                2);
     } while (!Menu_SetCursorItemKeyboardFocus(dc, menu, menu->cursorItem[v4]));
     v3 = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(v3) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             36,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             v3,
-            1);
+            2);
     return menu->items[menu->cursorItem[v3]];
 }
 
@@ -4203,24 +4228,24 @@ itemDef_s *__cdecl Menu_SetNextCursorItem(UiContext *dc, menuDef_t *menu)
 
     wrapped = 0;
     localClientNum = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             36,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     oldCursor = menu->cursorItem[localClientNum];
     v8 = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(v8) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             36,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             v8,
-            1);
+            2);
     if (menu->cursorItem[v8] == -1)
     {
         Menu_SetCursorItem(dc->localClientNum, menu, 0);
@@ -4229,38 +4254,38 @@ itemDef_s *__cdecl Menu_SetNextCursorItem(UiContext *dc, menuDef_t *menu)
     do
     {
         v7 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v7) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v7,
-                1);
+                2);
         if (menu->cursorItem[v7] >= menu->itemCount)
         {
             Menu_SetCursorItem(dc->localClientNum, menu, oldCursor);
             return 0;
         }
         v6 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v6) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v6,
-                1);
+                2);
         Menu_SetCursorItem(dc->localClientNum, menu, menu->cursorItem[v6] + 1);
         v5 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v5) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v5,
-                1);
+                2);
         if (menu->cursorItem[v5] >= menu->itemCount)
         {
             if (wrapped)
@@ -4269,24 +4294,24 @@ itemDef_s *__cdecl Menu_SetNextCursorItem(UiContext *dc, menuDef_t *menu)
             Menu_SetCursorItem(dc->localClientNum, menu, 0);
         }
         v4 = dc->localClientNum;
-        if (dc->localClientNum)
+        if (static_cast<unsigned int>(v4) >= 2)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                 36,
                 0,
                 "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                 v4,
-                1);
+                2);
     } while (!Menu_SetCursorItemKeyboardFocus(dc, menu, menu->cursorItem[v4]));
     v3 = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(v3) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             36,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             v3,
-            1);
+            2);
     return menu->items[menu->cursorItem[v3]];
 }
 
@@ -4759,7 +4784,7 @@ char __cdecl Menu_Paint(UiContext *dc, menuDef_t *menu)
         return 0;
 #endif
 
-    if (*(_BYTE *)ui_showMenuOnly->current.integer
+    if (ui_showMenuOnly->current.string[0]
         && menu->window.name
         && I_stricmp(menu->window.name, ui_showMenuOnly->current.string))
     {
@@ -4887,14 +4912,14 @@ void __cdecl Window_Paint(
             if (w->background)
             {
                 localClientNum = dc->localClientNum;
-                if (dc->localClientNum)
+                if (static_cast<unsigned int>(localClientNum) >= 2)
                     MyAssertHandler(
                         "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                         23,
                         0,
                         "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                         localClientNum,
-                        1);
+                        2);
                 flags = w->dynamicFlags[localClientNum];
                 Fade(&flags, &w->backColor[3], fadeClamp, &w->nextTime, (int)fadeCycle, 1, fadeAmount, fadeInAmount, dc);
                 Window_SetDynamicFlags(dc->localClientNum, w, flags);
@@ -4927,14 +4952,14 @@ void __cdecl Window_Paint(
             break;
         case 3:
             v11 = dc->localClientNum;
-            if (dc->localClientNum)
+            if (static_cast<unsigned int>(v11) >= 2)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                     23,
                     0,
                     "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                     v11,
-                    1);
+                    2);
             if ((w->dynamicFlags[v11] & 0x10000) != 0)
                 v8 = w->foreColor;
             else
@@ -4955,14 +4980,14 @@ void __cdecl Window_Paint(
             if (w->background)
             {
                 v9 = dc->localClientNum;
-                if (dc->localClientNum)
+                if (static_cast<unsigned int>(v9) >= 2)
                     MyAssertHandler(
                         "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                         23,
                         0,
                         "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                         v9,
-                        1);
+                        2);
                 if ((w->dynamicFlags[v9] & 0x10000) != 0)
                     v6 = w->foreColor;
                 else
@@ -4982,14 +5007,14 @@ void __cdecl Window_Paint(
             break;
         case 6:
             v10 = dc->localClientNum;
-            if (dc->localClientNum)
+            if (static_cast<unsigned int>(v10) >= 2)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
                     23,
                     0,
                     "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
                     v10,
-                    1);
+                    2);
             if ((w->dynamicFlags[v10] & 0x10000) != 0)
                 v7 = w->foreColor;
             else
@@ -5524,14 +5549,14 @@ void __cdecl Item_TextColor(UiContext *dc, itemDef_s *item, float (*newColor)[4]
 
     parent = item->parent;
     localClientNum = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             23,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     flags = item->window.dynamicFlags[localClientNum];
     Fade(
         &flags,
@@ -5865,7 +5890,7 @@ const char *__cdecl Item_DvarEnum_Setting(itemDef_s *item)
             "enumIndex >= 0 && enumIndex < enumDvar->domain.enumeration.stringCount",
             v2);
     }
-    return *(const char **)(enumDvar->domain.integer.max + 4 * enumIndex);
+    return enumDvar->domain.enumeration.strings[enumIndex];
 }
 
 void __cdecl Item_Slider_Paint(UiContext *dc, itemDef_s *item)
@@ -6575,14 +6600,14 @@ void __cdecl Item_OwnerDraw_Paint(UiContext *dc, itemDef_s *item)
         MyAssertHandler(".\\ui\\ui_shared.cpp", 5521, 0, "%s", "item");
     parent = item->parent;
     localClientNum = dc->localClientNum;
-    if (dc->localClientNum)
+    if (static_cast<unsigned int>(localClientNum) >= 2)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\ui\\../ui/ui_utils.h",
             23,
             0,
             "localClientNum doesn't index MAX_POSSIBLE_LOCAL_CLIENTS\n\t%i not in [0, %i)",
             localClientNum,
-            1);
+            2);
     flags = item->window.dynamicFlags[localClientNum];
     Fade(
         &flags,

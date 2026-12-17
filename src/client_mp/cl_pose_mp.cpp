@@ -18,14 +18,14 @@ char *__cdecl CL_AllocSkelMemory(uint32_t size)
     if (!size)
         MyAssertHandler(".\\client_mp\\cl_pose_mp.cpp", 30, 0, "%s", "size");
     sizea = (size + 15) & 0xFFFFFFF0;
-    if (sizea > 0x3FFF0)
+    if (sizea > (sizeof(clients[0].skelMemory) - 16))
         MyAssertHandler(".\\client_mp\\cl_pose_mp.cpp", 33, 0, "%s", "size <= CL_SKEL_MEMORY_SIZE - SKEL_MEM_ALIGNMENT");
     if (!clients[R_GetLocalClientNum()].skelMemoryStart)
         MyAssertHandler(".\\client_mp\\cl_pose_mp.cpp", 35, 0, "%s", "skel_glob->skelMemoryStart");
     Addend = &clients[R_GetLocalClientNum()].skelMemPos;
     skelMemPos = InterlockedExchangeAdd(Addend, sizea);
     result = &clients[R_GetLocalClientNum()].skelMemoryStart[skelMemPos];
-    if (sizea + skelMemPos > 0x3FFF0)
+    if (sizea + skelMemPos > (sizeof(clients[0].skelMemory) - 16))
         return 0;
     if (!result)
         MyAssertHandler(".\\client_mp\\cl_pose_mp.cpp", 46, 0, "%s", "result");

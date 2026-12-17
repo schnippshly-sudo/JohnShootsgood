@@ -3,6 +3,8 @@
 #endif
 
 #include <universal/q_shared.h>
+#include <qcommon/t5_world_dispatch.h>
+#include <win32/win_local.h>
 #include "cg_local_mp.h"
 #include "cg_public_mp.h"
 #include <universal/surfaceflags.h>
@@ -25,21 +27,24 @@
 #include <database/db_t4_oat_adapter.h>
 #include <bgame/bg_public.h>
 #include <gfx_d3d/r_bsp.h>
+#include <gfx_d3d/r_dpvs.h>
 #include <gfx_d3d/r_primarylights.h>
 #include <gfx_d3d/r_model.h>
 #include <script/scr_vm.h>
 #include <game_mp/g_main_mp.h>
+#include <physics/phys_local.h>
+#include <cgame/cg_phys_obj_id.h>
 
 extern const dvar_t *mantle_enable;
 
 bool g_mapLoaded;
 bool g_ambientStarted;
-static bool s_cgameContextInitialized[2] = {};
+static bool s_cgameContextInitialized[MAX_LOCAL_CLIENTS] = {};
 
 static void CG_LogCampaignSecondCGameOwnership(const char *phase, int localClientNum)
 {
-    const dvar_s *probe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
-    if (localClientNum != 1 || !probe || probe->type != DVAR_TYPE_BOOL || !probe->current.enabled)
+    const dvar_s *probe = Dvar_FindVar("iw3_campaign_splitScreenDiagnostics");
+    if (localClientNum == 0 || !probe || probe->type != DVAR_TYPE_BOOL || !probe->current.enabled)
         return;
 
     Com_Printf(CON_CHANNEL_CLIENT,
@@ -60,19 +65,20 @@ static void CG_ResetT4PlayerWorldWeaponModels()
 }
 
 int cg_activeLocalClientNum = 0;
-float cg_entityOriginStorage[2][MAX_GENTITIES][3];
-weaponInfo_s cg_weaponsStorage[2][128];
+float cg_entityOriginStorage[MAX_LOCAL_CLIENTS][MAX_GENTITIES][3];
+weaponInfo_s cg_weaponsStorage[MAX_LOCAL_CLIENTS][128];
 cgMedia_t cgMedia;
-centity_s cg_entitiesStorage[2][MAX_GENTITIES];
-cg_s cgArrayStorage[2];
-cgs_t cgsArrayStorage[2];
-UiContext cgDC[2];
+centity_s cg_entitiesStorage[MAX_LOCAL_CLIENTS][MAX_GENTITIES];
+cg_s cgArrayStorage[MAX_LOCAL_CLIENTS];
+cgs_t cgsArrayStorage[MAX_LOCAL_CLIENTS];
+UiContext cgDC[MAX_LOCAL_CLIENTS];
 
 const dvar_t * cg_hudGrenadeIconEnabledFlash;
 const dvar_t *cg_hudGrenadePointerPulseMax;
 const dvar_t *cg_laserLight;
 const dvar_t *cg_drawVersionY;
 const dvar_t *cg_drawVersion;
+const dvar_t *cg_drawPerformanceWarnings;
 const dvar_t *cg_gun_y  ;
 const dvar_t *cg_hudSayPosition;
 const dvar_t *cg_enemyNameFadeOut;
@@ -84,6 +90,15 @@ const dvar_t *cg_drawFPS;
 const dvar_t *cg_drawVersionX;
 const dvar_t *cg_thirdPerson;
 const dvar_t *iw3_campaign_thirdPerson;
+const dvar_t *nameAboveHead;
+const dvar_t *camera_thirdPerson;
+const dvar_t *camera_thirdPersonOffset;
+const dvar_t *camera_thirdPersonOffsetAds;
+const dvar_t *camera_thirdPersonOffsetTurretAds;
+const dvar_t *camera_thirdPersonFovScale;
+const dvar_t *camera_thirdPersonAdsTransScale;
+const dvar_t *camera_thirdPersonCrosshairOffset;
+const dvar_t *cg_drawThirdPersonAimTrace;
 const dvar_t *cg_overheadNamesNearDist;
 const dvar_t *cg_drawHealth;
 const dvar_t *cg_brass  ;
@@ -174,6 +189,10 @@ const dvar_t *cg_crosshairDynamic;
 const dvar_t *cg_hudDamageIconInScope;
 const dvar_t *cg_drawFriendlyNames;
 const dvar_t *cg_drawCrosshairNames;
+const dvar_t *friendlyNameFontObjective;
+const dvar_t *friendlyNameFontSize;
+const dvar_t *friendlyNameFontColor;
+const dvar_t *friendlyNameFontGlowColor;
 const dvar_t *cg_gun_move_r;
 const dvar_t *cg_constantSizeHeadIcons;
 const dvar_t *cg_viewZSmoothingTime;
@@ -289,9 +308,21 @@ void __cdecl CG_RegisterDvars()
 {
     Dvar_RegisterBool("cg_debugCrosshairColorDiagnostics", 0, DVAR_NOFLAG,
         "Print throttled crosshair identification diagnostics.");
+    Dvar_RegisterBool("iw3_campaignHudDiagnostics", false, DVAR_NOFLAG,
+        "Rate-limit per-viewport campaign HUD dispatch and offhand inventory diagnostics.");
+    cg_drawPerformanceWarnings = Dvar_RegisterBool(
+        "cg_drawPerformanceWarnings", 1, DVAR_CHEAT,
+        "Draw various debug performance warning overlays.");
+    // CL_Init calls this before the first map selects the campaign database,
+    // so the campaign-session predicate is not reliable at registration time.
+    // Register the real SP dvar unconditionally; its MP consumer is campaign-gated.
+    Dvar_RegisterBool("cg_cinematicFullscreen", 1, DVAR_SAVED,
+        "Draw in-game cinematics full screen.");
     if (DB_IsIW3CampaignSession())
+    {
         Dvar_RegisterBool("hud_gasMaskOverlay", 0, DVAR_SAVED,
             "Signals the original FacemaskOverlay HUD menu to draw, controlled by campaign script.");
+    }
 
     DvarLimits min; // [esp+8h] [ebp-10h]
     DvarLimits mina; // [esp+8h] [ebp-10h]
@@ -398,8 +429,8 @@ void __cdecl CG_RegisterDvars()
         (DvarLimits)0x7FFFFFFF00000000LL,
         DVAR_ARCHIVE,
         "Time in milliseconds for the cursor hint to fade");
-    min.value.max = 120.0f;
-    min.value.min = 65.0f;
+    min.value.max = DB_IsIW3CampaignSession() ? 160.0f : 120.0f;
+    min.value.min = DB_IsIW3CampaignSession() ? 1.0f : 65.0f;
     cg_fov = Dvar_RegisterFloat("cg_fov", 65.0f, min, DVAR_ARCHIVE, "The field of view angle in degrees");
     mina.value.max = 2.0f;
     mina.value.min = 0.2f;
@@ -447,6 +478,21 @@ void __cdecl CG_RegisterDvars()
         1,
         DVAR_CHEAT | DVAR_ARCHIVE,
         "Draw the name of an enemy under the crosshair");
+    nameAboveHead = Dvar_RegisterInt(
+        "nameAboveHead", 1, 0, 2, DVAR_ARCHIVE,
+        "Campaign friendly NPC name presentation: 0 hidden, 1 vanilla HUD, 2 above head");
+    friendlyNameFontObjective = Dvar_RegisterBool(
+        "friendlyNameFontObjective", 1, DVAR_NOFLAG,
+        "Use the objective font for campaign friendly names");
+    friendlyNameFontSize = Dvar_RegisterFloat(
+        "friendlyNameFontSize", 0.30000001f, 0.0099999998f, 100.0f, DVAR_NOFLAG,
+        "Font size of popup friendly names");
+    friendlyNameFontColor = Dvar_RegisterVec4(
+        "friendlyNameFontColor", 0.9f, 1.0f, 0.9f, 0.7f, 0.0f, 1.0f, DVAR_NOFLAG,
+        "Campaign friendly name color");
+    friendlyNameFontGlowColor = Dvar_RegisterVec4(
+        "friendlyNameFontGlowColor", 0.0f, 0.3f, 0.0f, 1.0f, 0.0f, 1.0f, DVAR_NOFLAG,
+        "Campaign friendly name glow color");
     cg_drawCrosshairNamesPosX = Dvar_RegisterInt(
         "cg_drawCrosshairNamesPosX",
         300,
@@ -931,6 +977,28 @@ void __cdecl CG_RegisterDvars()
         DVAR_CHEAT,
         "The angle of the camera from the player in third person view");
     cg_thirdPerson = Dvar_RegisterBool("cg_thirdPerson", 0, DVAR_CHEAT, "Use third person view");
+    camera_thirdPerson = Dvar_RegisterBool("camera_thirdPerson", 0, DVAR_ARCHIVE, "Use third person view globally");
+    camera_thirdPersonOffset = Dvar_RegisterVec3(
+        "camera_thirdPersonOffset", -120.0f, 0.0f, 14.0f, -FLT_MAX, FLT_MAX, DVAR_ARCHIVE,
+        "The offset of the camera from the player in global third person view");
+    camera_thirdPersonOffsetAds = Dvar_RegisterVec3(
+        "camera_thirdPersonOffsetAds", -60.0f, -20.0f, 4.0f, -FLT_MAX, FLT_MAX, DVAR_ARCHIVE,
+        "The ADS offset of the camera from the player in global third person view");
+    camera_thirdPersonOffsetTurretAds = Dvar_RegisterVec3(
+        "camera_thirdPersonOffsetTurretAds", -80.0f, 0.0f, 14.0f, -FLT_MAX, FLT_MAX, DVAR_ARCHIVE,
+        "The ADS offset of the camera from the player when on a turret in global third person view");
+    camera_thirdPersonFovScale = Dvar_RegisterFloat(
+        "camera_thirdPersonFovScale", 0.9f, 0.2f, 2.0f, DVAR_ARCHIVE,
+        "Scale applied to the field of view when in global third person view");
+    camera_thirdPersonAdsTransScale = Dvar_RegisterFloat(
+        "camera_thirdPersonAdsTransScale", 2.0f, 0.1f, 10.0f, DVAR_ARCHIVE,
+        "Scale applied to ADS transition time when in third person mode");
+    camera_thirdPersonCrosshairOffset = Dvar_RegisterFloat(
+        "camera_thirdPersonCrosshairOffset", 0.35f, -1.0f, 1.0f, DVAR_ARCHIVE,
+        "Amount to vertically offset the crosshair from the center when in third person mode");
+    cg_drawThirdPersonAimTrace = Dvar_RegisterBool(
+        "cg_drawThirdPersonAimTrace", false, DVAR_ARCHIVE,
+        "Draw the experimental third-person aim trace indicator");
     iw3_campaign_thirdPerson = Dvar_RegisterBool(
         "iw3_campaign_thirdPerson", 0, DVAR_ARCHIVE,
         "Use the native third-person camera in the unified CoD4 campaign runtime");
@@ -1245,10 +1313,10 @@ void __cdecl CG_GetDObjOrientation(int32_t localClientNum, int32_t dobjHandle, m
 
 void __cdecl CG_GetSoundEntityOrientation(SndEntHandle sndEnt, float *origin_out, float (*axis_out)[3])
 {
-    if (sndEnt.handle < 1024)
+    if (sndEnt.handle < MAX_GENTITIES)
         CG_CopyEntityOrientation(0, sndEnt.handle, origin_out, axis_out);
     else
-        CG_CopyClientSideSoundEntityOrientation(sndEnt.field.entIndex - 1024, origin_out, axis_out);
+        CG_CopyClientSideSoundEntityOrientation(sndEnt.field.entIndex - MAX_GENTITIES, origin_out, axis_out);
 }
 
 void __cdecl CG_CopyEntityOrientation(int32_t localClientNum, int32_t entIndex, float *origin_out, float (*axis_out)[3])
@@ -1449,7 +1517,9 @@ void __cdecl CG_StartAmbient(int32_t localClientNum)
     int32_t fadetime; // [esp+10h] [ebp-18h]
     const char *pszInfoString; // [esp+14h] [ebp-14h]
     const char *pszFadeTime; // [esp+18h] [ebp-10h]
+    const char *pszVolumeScale;
     const char *aliasName; // [esp+1Ch] [ebp-Ch]
+    float volumeScale;
     int32_t time; // [esp+20h] [ebp-8h]
     snd_alias_t *alias; // [esp+24h] [ebp-4h]
     const cg_s *cgameGlob;
@@ -1457,6 +1527,8 @@ void __cdecl CG_StartAmbient(int32_t localClientNum)
     pszInfoString = CL_GetConfigString(localClientNum, CS_AMBIENT);
     aliasName = Info_ValueForKey(pszInfoString, "n");
     pszFadeTime = Info_ValueForKey(pszInfoString, "t");
+    pszVolumeScale = Info_ValueForKey(pszInfoString, "v");
+    volumeScale = *pszVolumeScale ? static_cast<float>(atof(pszVolumeScale)) : 1.0f;
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     time = cgameGlob->time;
     fadetime = atoi(pszFadeTime) - time;
@@ -1465,7 +1537,7 @@ void __cdecl CG_StartAmbient(int32_t localClientNum)
     if (strlen(aliasName))
     {
         alias = CL_PickSoundAlias(aliasName);
-        SND_PlayAmbientAlias(localClientNum, alias, fadetime, SASYS_CGAME);
+        SND_PlayAmbientAlias(localClientNum, alias, fadetime, volumeScale, SASYS_CGAME);
     }
     else
     {
@@ -1780,10 +1852,18 @@ float g_t4ObjectivePositions[MAX_OBJECTIVES][8][3];
 
 void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t serverCommandSequence, int32_t clientNum)
 {
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
+    // The game-control campaign settings arrive before DB_IsIW3CampaignSession
+    // becomes true, so the earlier UI dvar write can be replaced when the MP
+    // cgame dvars are registered. Apply this after the campaign map has selected
+    // its database, once the cheat-protected warning dvar is registered.
+    if (localClientNum == 0 && DB_IsIW3CampaignSession())
+        Dvar_SetBool(cg_drawPerformanceWarnings, false);
     cg_activeLocalClientNum = localClientNum;
     CG_LogCampaignSecondCGameOwnership("entry", localClientNum);
-    const bool firstCGameContext = !s_cgameContextInitialized[0] && !s_cgameContextInitialized[1];
+    bool firstCGameContext = true;
+    for (int context = 0; context < MAX_LOCAL_CLIENTS; ++context)
+        firstCGameContext = firstCGameContext && !s_cgameContextInitialized[context];
     if (firstCGameContext)
     {
         memset(g_t4ObjectivePositions, 0, sizeof(g_t4ObjectivePositions));
@@ -1809,7 +1889,8 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
     memset(&cgDC[localClientNum], 0, sizeof(UiContext));
     memset(cg_entitiesStorage[localClientNum], 0, sizeof(cg_entitiesStorage[localClientNum]));
     memset(cg_weaponsStorage[localClientNum], 0, sizeof(weaponInfo_s[128]));
-    CG_T4ResetScriptBlur(localClientNum);
+    CG_ResetCampaignEntityAnimSync(localClientNum);
+    CG_ResetScriptBlur(localClientNum);
 
     cgDC[localClientNum].localClientNum = localClientNum;
     CG_ClearCompassPingData(localClientNum);
@@ -1831,7 +1912,8 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
     cgameGlob->bgs.GetDObj = CG_GetDObj;
     cgameGlob->bgs.SafeDObjFree = Com_SafeClientDObjFree;
     cgameGlob->bgs.AllocXAnim = Hunk_AllocXAnimClient;
-    cgameGlob->bgs.anim_user = localClientNum == 0 ? SCR_XANIM_CLIENT_0 : SCR_XANIM_CLIENT_1;
+    cgameGlob->bgs.anim_user = localClientNum == 0
+        ? SCR_XANIM_CLIENT_0 : SCR_XANIM_CLIENT_1 + localClientNum - 1;
     cgameGlob->clientNum = clientNum;
     cgameGlob->drawHud = 1;
     cgameGlob->lastHealthLerpDelay = 1;
@@ -1840,6 +1922,7 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
     CG_LogCampaignSecondCGameOwnership("client-storage-ready", localClientNum);
     CG_ParseServerInfo(localClientNum);
     CG_ParseCodInfo(localClientNum);
+    const bool externalWorldMap = DB_IsT4WorldSession(cgs->mapname) || DB_IsIW4WorldSession(cgs->mapname) || JSG_T5IsGameplayWorld();
     R_BeginRemoteScreenUpdate();
     UI_LoadIngameMenus(localClientNum);
     SCR_UpdateLoadScreen();
@@ -1876,6 +1959,7 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
 
     CG_InitViewDimensions(localClientNum);
     s = CL_GetConfigString(localClientNum, CS_GAME_VERSION);
+    R_SetCullDist(static_cast<float>(atof(CL_GetConfigString(localClientNum, CS_CULLDIST))));
     if (strcmp(s, "cod"))
         Com_Error(ERR_DROP, "Client/Server game mismatch: %s/%s", "cod", s);
     SCR_UpdateLoadScreen();
@@ -1914,13 +1998,14 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
         CL_CM_LoadMap(cgs->mapname);
     Menu_Setup(&cgDC[localClientNum]);
     CG_LoadingString(localClientNum, "graphics");
-    if (DB_IsT4WorldSession(cgs->mapname))
+    if (externalWorldMap)
     {
-        // The local client shares the server's adapted T4 clipMap. It has no
-        // IW3 GfxMap asset to load; the retained T4 preview renderer follows
-        // the CoD4 cgame camera for this explicit world/gameplay pairing.
+        // The local client shares its selected external provider's adapted
+        // clipMap. Neither T4 nor IW4 supplies an IW3 GfxMap for this session;
+        // the provider renderer follows the CoD4 cgame camera instead.
         g_mapLoaded = true;
-        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: skipped IW3 GfxMap load; T4 world renderer remains active.\n");
+        Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: skipped IW3 GfxMap load; external world renderer remains active.\n",
+            JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
     }
     else if (!g_mapLoaded)
     {
@@ -1946,19 +2031,23 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
 
     SCR_UpdateLoadScreen();
 
-    if (DB_IsT4WorldSession(cgs->mapname))
-        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: registering CoD4 multiplayer graphics and effects.\n");
+    if (externalWorldMap)
+        Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: registering CoD4 multiplayer graphics and effects.\n",
+            JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
     CG_RegisterGraphics(localClientNum, mapname);
-    if (DB_IsT4WorldSession(cgs->mapname))
-        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: graphics registration complete; loading the selected game HUD.\n");
+    if (externalWorldMap)
+        Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: graphics registration complete; loading the selected game HUD.\n",
+            JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
     CG_LoadingString(localClientNum, "clients");
     CG_LoadHudMenu(localClientNum);
-    if (DB_IsT4WorldSession(cgs->mapname))
-        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: HUD load complete; initializing client entities.\n");
+    if (externalWorldMap)
+        Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: HUD load complete; initializing client entities.\n",
+            JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
     CG_InitEntities(localClientNum);
     CG_LogCampaignSecondCGameOwnership("entities-ready", localClientNum);
-    if (DB_IsT4WorldSession(cgs->mapname))
-        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: client entities initialized.\n");
+    if (externalWorldMap)
+        Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: client entities initialized.\n",
+            JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
     CG_InitLocalEntities(localClientNum);
     CG_LogCampaignSecondCGameOwnership("local-entities-ready", localClientNum);
     DynEntCl_InitEntities(localClientNum);
@@ -1968,19 +2057,21 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
     CG_LogCampaignSecondCGameOwnership("config-values-ready", localClientNum);
     CG_LoadingString(localClientNum, "");
     CG_NorthDirectionChanged(localClientNum);
-    if (DB_IsT4WorldSession(cgs->mapname))
-        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: config values initialized; starting primary lights and client effects.\n");
+    if (externalWorldMap)
+        Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: config values initialized; starting primary lights and client effects.\n",
+            JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
     if (!g_mapLoaded)
         SND_StopSounds(SND_STOP_ALL);
     CG_ParseFog(cgameGlob->time);
     CG_LogCampaignSecondCGameOwnership("fog-ready", localClientNum);
-    if (DB_IsT4WorldSession(cgs->mapname))
+    if (externalWorldMap)
     {
-        // There is no IW3 GfxWorld/ComWorld for this T4 session, so no IW3
-        // primary-light table can be copied here. The T4 preview renders its
-        // own adapted world and the CoD4 cgame continues with zero primary lights.
+        // There is no IW3 GfxWorld/ComWorld for these sessions, so no IW3
+        // primary-light table can be copied here. The provider renderer draws
+        // its own world while CoD4 cgame continues with zero primary lights.
         memset(cgameGlob->refdef.primaryLights, 0, sizeof(cgameGlob->refdef.primaryLights));
-        Com_Printf(CON_CHANNEL_CLIENT, "T4 IW3 cgame: initialized with no IW3 primary-light table.\n");
+        Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: initialized with no IW3 primary-light table.\n",
+            JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
     }
     else
     {
@@ -2097,9 +2188,22 @@ void __cdecl CG_RegisterGraphics(int32_t localClientNum, const char *mapname)
             cgs->gameModels[i] = R_RegisterModel(modelName);
         }
     }
-    for (i = 1; i < CS_EFFECT_NAMES_COUNT; ++i)
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    const bool campaignEffects = DB_IsIW3CampaignSession()
+        || DB_IsIW4CampaignSession() || DB_IsT4CoopSession();
+    const int effectCount = campaignEffects ? CS_EFFECT_INDEX_COUNT : CS_EFFECT_NAMES_COUNT;
+#else
+    const int effectCount = CS_EFFECT_NAMES_COUNT;
+#endif
+    for (i = 1; i < effectCount; ++i)
     {
-        effectname = CL_GetConfigString(localClientNum, i + CS_EFFECT_NAMES);
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+        const int effectConfigString = campaignEffects
+            ? CS_EffectConfigString(i) : i + CS_EFFECT_NAMES;
+#else
+        const int effectConfigString = i + CS_EFFECT_NAMES;
+#endif
+        effectname = CL_GetConfigString(localClientNum, effectConfigString);
         if (*effectname)
         {
             cgs->fxs[i] = FX_Register(effectname);
@@ -2160,7 +2264,26 @@ void __cdecl CG_LoadHudMenu(int32_t localClientNum)
     MenuList *menuList; // [esp+8h] [ebp-8h]
     cgs_t *cgs;
 
-    if (DB_IsT4CoopSession())
+    if (DB_IsT4CoopSession() && DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
+    {
+        if (!DB_T4OatFrontendLoaded())
+        {
+            const char *wawPath = Dvar_GetString("fs_wawpath");
+            std::string error;
+            if (!DB_T4OatLoadFrontend(wawPath ? wawPath : "", error))
+            {
+                Com_Error(ERR_DROP, "Could not load the World at War campaign HUD assets: %s", error.c_str());
+                return;
+            }
+        }
+        menuList = DB_T4OatBuildFrontendMenuList("ui/hud.txt");
+        if (!menuList)
+        {
+            Com_PrintWarning(CON_CHANNEL_CLIENT, "World at War campaign HUD menu list ui/hud.txt was not found.\n");
+            return;
+        }
+    }
+    else if (DB_IsT4CoopSession())
     {
         if (!DB_T4OatFindFrontendMenuList("ui_mp/hud.txt"))
         {
@@ -2321,7 +2444,7 @@ void __cdecl CG_FreeWeapons(int32_t localClientNum)
     weaponInfo_s *weapInfo; // [esp+0h] [ebp-8h]
     uint32_t weapIndex; // [esp+4h] [ebp-4h]
 
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
     cg_activeLocalClientNum = localClientNum;
 
     for (weapIndex = 1; weapIndex < BG_GetNumWeapons(); ++weapIndex)
@@ -2343,9 +2466,17 @@ void __cdecl CG_Shutdown(int32_t localClientNum)
     centity_s *cent; // [esp+Ch] [ebp-Ch]
     int32_t entnum; // [esp+14h] [ebp-4h]
 
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
     cg_activeLocalClientNum = localClientNum;
-    const bool lastCGameContext = !s_cgameContextInitialized[1 - localClientNum];
+    bool lastCGameContext = true;
+    for (int context = 0; context < MAX_LOCAL_CLIENTS; ++context)
+    {
+        if (context != localClientNum && s_cgameContextInitialized[context])
+        {
+            lastCGameContext = false;
+            break;
+        }
+    }
     s_cgameContextInitialized[localClientNum] = false;
     cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
@@ -2371,8 +2502,11 @@ void __cdecl CG_Shutdown(int32_t localClientNum)
         {
             if (cent->pose.physObjId != -1)
             {
-                Phys_ObjDestroy(PHYS_WORLD_FX, (dxBody*)cent->pose.physObjId);
-                cent->pose.physObjId = 0;
+                Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                dxBody *physObjId = CG_CPosePhysObjId_TakeBody(localClientNum, cent);
+                Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                if (physObjId)
+                    Phys_ObjDestroy(PHYS_WORLD_FX, physObjId);
             }
         }
     }

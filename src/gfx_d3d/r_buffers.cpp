@@ -14,7 +14,7 @@ GfxBuffers gfxBuf;
 
 void __cdecl TRACK_r_buffers()
 {
-    track_static_alloc_internal(&gfxBuf, 2359456, "gfxBuf", 18);
+    track_static_alloc_internal(&gfxBuf, sizeof(gfxBuf), "gfxBuf", 18);
 }
 
 void *__cdecl R_AllocDynamicVertexBuffer(IDirect3DVertexBuffer9 **vb, int sizeInBytes)
@@ -198,7 +198,7 @@ void __cdecl R_CreateDynamicBuffers()
 #endif
     gfxBuf.dynamicVertexBuffer = gfxBuf.dynamicVertexBufferPool;
     for (bufferItera = 0; bufferItera != 2; ++bufferItera)
-        R_InitDynamicVertexBufferState(&gfxBuf.skinnedCacheVbPool[bufferItera], 0x480000);
+        R_InitDynamicVertexBufferState(&gfxBuf.skinnedCacheVbPool[bufferItera], R_SKIN_CACHE_BYTES);
     R_InitTempSkinBuf();
     for (bufferIterb = 0; bufferIterb != 1; ++bufferIterb)
         R_InitDynamicIndexBufferState(&gfxBuf.dynamicIndexBufferPool[bufferIterb], 0x100000);

@@ -5,7 +5,8 @@
 #include "r_init.h"
 #include "r_rendercmds.h"
 
-#define GFX_MAX_CLIENT_VIEWS 4
+struct GfxModelSkinnedSurface;
+
 #define MTL_SORT_ENVMAP_BITS 8
 
 struct GfxSceneParms // sizeof=0xA0
@@ -29,6 +30,7 @@ struct SceneEntCmd // sizeof=0x4
 {                                       // ...
     const GfxViewInfo *viewInfo;        // ...
 };
+static_assert(sizeof(SceneEntCmd) == sizeof(void *));
 
 struct BModelSurface // sizeof=0x8
 {
@@ -116,8 +118,11 @@ struct GfxSceneBrush // sizeof=0x28
     // padding byte
 };
 
-union GfxEntCellRefInfo // sizeof=0x4
-{                                       // ...
+// Cell membership and entity type can change independently between views.
+// Keep these separate: a stale brush-cell bit must never reinterpret a DObj
+// radius as a pointer while an entity slot is being reused.
+struct GfxEntCellRefInfo
+{
     float radius;
     GfxBrushModel *bmodel;
 };
@@ -131,7 +136,11 @@ struct GfxSceneDpvs // sizeof=0x38
     GfxEntCellRefInfo *entInfo[4];      // ...
 };
 
-struct __declspec(align(64)) GfxScene // sizeof=0x154D00
+constexpr uint32_t R_MAX_SCENE_DOBJS = 2048;
+constexpr uint32_t R_MAX_SCENE_MODELS = 4096;
+constexpr uint32_t R_MAX_SCENE_BRUSHES = 2048;
+
+struct __declspec(align(64)) GfxScene
 {                                       // ...
     GfxDrawSurf bspDrawSurfs[8192];
     GfxDrawSurf smodelDrawSurfsLight[8192]; // ...
@@ -185,14 +194,14 @@ struct __declspec(align(64)) GfxScene // sizeof=0x154D00
     GfxShadowCookie cookie[24];         // ...
     uint32_t *entOverflowedDrawBuf; // ...
     volatile uint32_t sceneDObjCount;        // ...
-    GfxSceneEntity sceneDObj[512];      // ...
-    uint8_t sceneDObjVisData[7][512]; // ...
+    GfxSceneEntity sceneDObj[R_MAX_SCENE_DOBJS];
+    uint8_t sceneDObjVisData[7][R_MAX_SCENE_DOBJS];
     volatile uint32_t sceneModelCount;       // ...
-    GfxSceneModel sceneModel[1024];     // ...
-    uint8_t sceneModelVisData[7][1024]; // ...
+    GfxSceneModel sceneModel[R_MAX_SCENE_MODELS];
+    uint8_t sceneModelVisData[7][R_MAX_SCENE_MODELS];
     volatile uint32_t sceneBrushCount;       // ...
-    GfxSceneBrush sceneBrush[512];      // ...
-    uint8_t sceneBrushVisData[3][512]; // ...
+    GfxSceneBrush sceneBrush[R_MAX_SCENE_BRUSHES];
+    uint8_t sceneBrushVisData[3][R_MAX_SCENE_BRUSHES];
     uint32_t sceneDynModelCount;    // ...
     uint32_t sceneDynBrushCount;    // ...
     DpvsPlane shadowFarPlane[2];        // ...
@@ -234,7 +243,7 @@ GfxDrawSurf *__cdecl R_AddBModelSurfaces(
     MaterialTechniqueType techType,
     GfxDrawSurf *drawSurf,
     GfxDrawSurf *lastDrawSurf);
-const XSurface *__cdecl R_GetXSurface(uint32_t *modelSurf, surfaceType_t surfType);
+const XSurface *__cdecl R_GetXSurface(const GfxModelSkinnedSurface *modelSurf, surfaceType_t surfType);
 void __cdecl R_AddXModelSurfacesCamera(
     XModelDrawInfo *modelInfo,
     const XModel *model,
@@ -272,6 +281,8 @@ void __cdecl R_InitScene();
 void __cdecl R_ClearScene(uint32_t localClientNum);
 void __cdecl R_SetSceneLocalClientNum(uint32_t localClientNum);
 uint32_t __cdecl R_GetLocalClientNum();
+void R_SplitScreenCaptureMarkRecent();
+void R_SplitScreenCaptureDumpRecent();
 void __cdecl R_SetLodOrigin(const refdef_s *refdef);
 void R_UpdateFrameFog();
 uint8_t __cdecl LerpByte(uint8_t from, uint8_t to, float frac);

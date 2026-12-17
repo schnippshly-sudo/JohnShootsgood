@@ -1,5 +1,6 @@
 #include <universal/q_shared.h>
 #include "files.h"
+#include "files_native_contract.h"
 #include <universal/assertive.h>
 #include <universal/com_files.h>
 #include "qcommon.h"
@@ -111,9 +112,8 @@ int __cdecl FS_iwIwd(char *iwd, char *base)
 int __cdecl FS_CompareIwds(char *needediwds, int len, int dlstring)
 {
     char *v4; // eax
-    const char *v5; // [esp+8h] [ebp-20h]
-    const char *string; // [esp+Ch] [ebp-1Ch]
-    uint32_t v7; // [esp+Ch] [ebp-1Ch]
+    const char *gameDirectory = fs_gameDirVar->current.string;
+    const size_t gameDirectoryLength = fs_native_contract::GameDirectoryLength(gameDirectory);
     int haveiwd; // [esp+1Ch] [ebp-Ch]
     searchpath_s *j; // [esp+20h] [ebp-8h]
     int i; // [esp+24h] [ebp-4h]
@@ -121,13 +121,10 @@ int __cdecl FS_CompareIwds(char *needediwds, int len, int dlstring)
     if (!fs_numServerReferencedIwds)
         return 0;
     *needediwds = 0;
-    string = fs_gameDirVar->current.string;
-    v5 = string + 1;
-    v7 = (uint32_t)&string[strlen(string) + 1];
     for (i = 0; i < fs_numServerReferencedIwds; ++i)
     {
         haveiwd = 0;
-        if ((const char *)v7 == v5 || !FS_serverPak(fs_serverReferencedIwdNames[i]))
+        if (!gameDirectoryLength || !FS_serverPak(fs_serverReferencedIwdNames[i]))
         {
             for (j = fs_searchpaths; j; j = j->next)
             {
@@ -139,8 +136,7 @@ int __cdecl FS_CompareIwds(char *needediwds, int len, int dlstring)
             }
             if (!haveiwd && fs_serverReferencedIwdNames[i] && *fs_serverReferencedIwdNames[i])
             {
-                if ((const char *)v7 == v5
-                    || I_strnicmp(fs_serverReferencedIwdNames[i], fs_gameDirVar->current.string, v7 - (_DWORD)v5)
+                if (!fs_native_contract::IsGameDirectoryChild(fs_serverReferencedIwdNames[i], gameDirectory)
                     || FS_iwIwd((char *)fs_serverReferencedIwdNames[i], (char*)"main"))
                 {
                     I_strncpyz(needediwds, (char *)fs_serverReferencedIwdNames[i], len);
@@ -180,9 +176,7 @@ int fs_serverReferencedFFCheckSums[32];
 int __cdecl FS_CompareFFs(char *neededFFs, int len, int dlstring)
 {
     int v4; // eax
-    const char *v5; // [esp+18h] [ebp-28h]
-    const char *string; // [esp+1Ch] [ebp-24h]
-    uint32_t v7; // [esp+1Ch] [ebp-24h]
+    const char *gameDirectory = fs_gameDirVar->current.string;
     char *ffName; // [esp+2Ch] [ebp-14h]
     const char *ffNamea; // [esp+2Ch] [ebp-14h]
     int fileSize; // [esp+30h] [ebp-10h]
@@ -191,9 +185,6 @@ int __cdecl FS_CompareFFs(char *neededFFs, int len, int dlstring)
     if (!fs_numServerReferencedFFs)
         return 0;
     *neededFFs = 0;
-    string = fs_gameDirVar->current.string;
-    v5 = string + 1;
-    v7 = (uint32_t)&string[strlen(string) + 1];
     for (i = 0; i < fs_numServerReferencedFFs; ++i)
     {
         if (I_strncmp(fs_serverReferencedFFNames[i], "mods", 4)
@@ -211,8 +202,7 @@ int __cdecl FS_CompareFFs(char *neededFFs, int len, int dlstring)
         fileSize = v4;
         if (v4 != fs_serverReferencedFFCheckSums[i] && fs_serverReferencedFFNames[i] && *fs_serverReferencedFFNames[i])
         {
-            if ((const char *)v7 == v5
-                || I_strnicmp(fs_serverReferencedFFNames[i], fs_gameDirVar->current.string, v7 - (_DWORD)v5))
+            if (!fs_native_contract::IsGameDirectoryChild(fs_serverReferencedFFNames[i], gameDirectory))
             {
                 I_strncpyz(neededFFs, (char *)fs_serverReferencedFFNames[i], len);
                 I_strncat(neededFFs, len, ".ff");
@@ -246,16 +236,21 @@ int __cdecl FS_CompareFFs(char *neededFFs, int len, int dlstring)
 FS_SERVER_COMPARE_RESULT __cdecl FS_CompareWithServerFiles(char *neededFiles, int len, int dlstring)
 {
     FS_SERVER_COMPARE_RESULT iwdCompareResult; // [esp+10h] [ebp-Ch]
-    int neededIWDStrLen; // [esp+14h] [ebp-8h]
+    size_t neededIWDStrLen;
+    int remainingCapacity;
     FS_SERVER_COMPARE_RESULT ffCompareResult; // [esp+18h] [ebp-4h]
 
+    if (!neededFiles || len <= 0)
+        return NOT_DOWNLOADABLE;
     *neededFiles = 0;
     iwdCompareResult = (FS_SERVER_COMPARE_RESULT)FS_CompareIwds(neededFiles, len, dlstring);
     if (iwdCompareResult == NOT_DOWNLOADABLE)
         return (FS_SERVER_COMPARE_RESULT)2;
     neededIWDStrLen = strlen(neededFiles);
-    iassert( len >= neededIWDStrLen );
-    ffCompareResult = (FS_SERVER_COMPARE_RESULT)FS_CompareFFs(&neededFiles[neededIWDStrLen], len - neededIWDStrLen, dlstring);
+    if (!fs_native_contract::TryGetRemainingCapacity(len, neededIWDStrLen, remainingCapacity))
+        return NOT_DOWNLOADABLE;
+    ffCompareResult = (FS_SERVER_COMPARE_RESULT)FS_CompareFFs(
+        &neededFiles[neededIWDStrLen], remainingCapacity, dlstring);
     if (ffCompareResult == NOT_DOWNLOADABLE)
         return (FS_SERVER_COMPARE_RESULT)2;
     return (FS_SERVER_COMPARE_RESULT)(iwdCompareResult == NEED_DOWNLOAD || ffCompareResult == NEED_DOWNLOAD);
@@ -284,6 +279,7 @@ void __cdecl FS_ShutdownServerReferencedIwds()
 int __cdecl FS_ServerSetReferencedFiles(
     char *fileSums,
     char *fileNames,
+    const char *sourceName,
     int maxFiles,
     int *fs_sums,
     const char **fs_names)
@@ -316,7 +312,12 @@ int __cdecl FS_ServerSetReferencedFiles(
         if (d > maxFiles)
             d = maxFiles;
         if (c != d)
+        {
+            Com_Printf(CON_CHANNEL_FILES,
+                "Referenced file metadata mismatch for %s: checksum count %d, name count %d; checksums='%s'; names='%s'\n",
+                sourceName, c, d, fileSums, fileNames);
             Com_Error(ERR_DROP, "file sum/name mismatch");
+        }
         for (ia = 0; ia < d; ++ia)
         {
             v6 = (char *)Cmd_Argv(ia);
@@ -326,6 +327,9 @@ int __cdecl FS_ServerSetReferencedFiles(
     }
     else if (c)
     {
+        Com_Printf(CON_CHANNEL_FILES,
+            "Referenced file metadata mismatch for %s: checksum count %d, names missing; checksums='%s'\n",
+            sourceName, c, fileSums);
         Com_Error(ERR_DROP, "file sum/name mismatch");
     }
     return c;
@@ -337,6 +341,7 @@ void __cdecl FS_ServerSetReferencedIwds(char *iwdSums, char *iwdNames)
     fs_numServerReferencedIwds = FS_ServerSetReferencedFiles(
         iwdSums,
         iwdNames,
+        "IWD",
         1024,
         fs_serverReferencedIwds,
         fs_serverReferencedIwdNames);
@@ -353,6 +358,7 @@ void __cdecl FS_ServerSetReferencedFFs(char *FFSums, char *FFNames)
     fs_numServerReferencedFFs = FS_ServerSetReferencedFiles(
         FFSums,
         FFNames,
+        "fastfile",
         1024,
         fs_serverReferencedFFCheckSums,
         fs_serverReferencedFFNames);
@@ -427,8 +433,16 @@ void __cdecl FS_PureServerSetLoadedIwds(char *iwdSums, char *iwdNames)
     if (v7)
     {
         Com_DPrintf(CON_CHANNEL_FILES, "Connected to a pure server.\n");
-        Com_Memcpy(fs_serverIwds, src, 4 * fs_numServerIwds);
-        Com_Memcpy(fs_serverIwdNames, s0, 4 * fs_numServerIwds);
+        static_assert(sizeof(fs_serverIwds[0]) == sizeof(src[0]));
+        static_assert(sizeof(fs_serverIwdNames[0]) == sizeof(s0[0]));
+        if (!fs_native_contract::CopyArrayElements(
+                fs_serverIwds, src, static_cast<size_t>(fs_numServerIwds))
+            || !fs_native_contract::CopyArrayElements(
+                fs_serverIwdNames, s0, static_cast<size_t>(fs_numServerIwds)))
+        {
+            Com_Error(ERR_DROP, "invalid pure-server IWD count");
+            return;
+        }
         fs_fakeChkSum = 0;
     }
 }

@@ -957,16 +957,20 @@ void MemFile_Shutdown(MemoryFile *memFile)
     memFile->buffer = 0;
 }
 
-uint8_t *MemFile_CopySegments(MemoryFile *memFile, int index, void *buf)
+uint32_t MemFile_CopySegments(MemoryFile *memFile, int index, void *buf)
 {
     const uint8_t *SegmentAddess; // r4
-    uint8_t *v7; // r31
+    ptrdiff_t segmentOffset;
+    uint32_t segmentSize;
 
     iassert(!memFile->memoryOverflow);
 
     SegmentAddess = MemFile_GetSegmentAddess(memFile, index);
-    v7 = &memFile->buffer[memFile->bufferSize - (_DWORD)SegmentAddess];
+    segmentOffset = SegmentAddess - memFile->buffer;
+    if (segmentOffset < 0 || segmentOffset > memFile->bufferSize)
+        Com_Error(ERR_DROP, "Invalid save segment range");
+    segmentSize = memFile->bufferSize - (uint32_t)segmentOffset;
     if (buf)
-        memcpy(buf, SegmentAddess, (size_t)v7);
-    return v7;
+        memcpy(buf, SegmentAddess, segmentSize);
+    return segmentSize;
 }

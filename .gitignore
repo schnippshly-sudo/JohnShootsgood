@@ -443,6 +443,7 @@ radiant_artifacts/
 /out/
 /deps/
 *.flt.orig
+*.rej
 *.exe
 *.dll
 *.lib

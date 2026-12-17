@@ -12,7 +12,7 @@ struct SavedDObjModel // sizeof=0x2
     uint16_t boneName;
 };
 
-struct SavedDObj // sizeof=0x60
+struct SavedDObj // native archive record for DObj identity and presentation state
 {                                       // ...
     SavedDObjModel dobjModels[32];
     XModel **models;                    // ...
@@ -20,24 +20,35 @@ struct SavedDObj // sizeof=0x60
     uint16_t numModels;         // ...
     uint16_t entnum;            // ...
     XAnimTree_s *tree;                  // ...
-    uint32_t hidePartBits[4];       // ...
+    uint32_t hidePartBits[DOBJ_MAX_PART_BITS];
 };
+static_assert(sizeof(SavedDObj) == (sizeof(void *) == 8 ? 0x70 : 0x68));
 
 uint32_t g_empty;
 
+// Each model list stores native XModel pointers followed by one parent byte
+// per model. The retail x86 representation is 5 bytes per entry; native x64
+// uses 9 bytes per entry.
+static int DObj_ModelListBytes(uint32_t numModels)
+{
+    iassert(numModels <= DOBJ_MAX_SUBMODELS);
+    return static_cast<int>(numModels * (sizeof(XModel *) + sizeof(uint8_t)));
+}
+
 void __cdecl DObjInit()
 {
-    int duplicatePartBits[5]; // [esp+0h] [ebp-14h] BYREF
+    int duplicatePartBits[DOBJ_MAX_PART_BITS + 1];
 
     memset(duplicatePartBits, 0, sizeof(duplicatePartBits));
-    g_empty = SL_GetStringOfSize((char *)duplicatePartBits, 0, 0x11u, MT_TYPE_DUPLICATE_PARTS);
+    g_empty = SL_GetStringOfSize((char *)duplicatePartBits, 0,
+        DOBJ_MAX_PART_BITS * sizeof(uint32_t) + 1, MT_TYPE_DUPLICATE_PARTS);
 }
 
 void __cdecl DObjShutdown()
 {
     if (g_empty)
     {
-        SL_RemoveRefToStringOfSize(g_empty, 0x11u);
+        SL_RemoveRefToStringOfSize(g_empty, DOBJ_MAX_PART_BITS * sizeof(uint32_t) + 1);
         g_empty = 0;
     }
 }
@@ -118,15 +129,12 @@ void __cdecl DObjGetHierarchyBits(const DObj_s *obj, int boneIndex, int *partBit
 
     iassert(obj);
     bcassert(boneIndex, obj->numBones);
-    partBits[0] = 0;
-    partBits[1] = 0;
-    partBits[2] = 0;
-    partBits[3] = 0;
+    memset(partBits, 0, DOBJ_MAX_PART_BITS * sizeof(*partBits));
     numModels = obj->numModels;
     iassert(numModels > 0);
     iassert(obj->duplicateParts);
     duplicatePartBits = (const int *)SL_ConvertToString(obj->duplicateParts);
-    duplicateParts = (const unsigned __int8 *)(duplicatePartBits + 4);
+    duplicateParts = (const unsigned __int8 *)(duplicatePartBits + DOBJ_MAX_PART_BITS);
     newBoneIndex = 0;
     subModel = 0;
     models = obj->models;
@@ -215,10 +223,7 @@ void __cdecl DObjCreate(DObjModel_s *dobjModels, uint32_t numModels, XAnimTree_s
     obj->ignoreCollision = 0;
     obj->locked = 0;
     obj->entnum = entnum;
-    obj->hidePartBits[0] = 0;
-    obj->hidePartBits[1] = 0;
-    obj->hidePartBits[2] = 0;
-    obj->hidePartBits[3] = 0;
+    memset(obj->hidePartBits, 0, sizeof(obj->hidePartBits));
     DObjCreateDuplicateParts(obj, dobjModels, numModels);
     DObjComputeBounds(obj);
     DObjSetTree(obj, tree);
@@ -249,8 +254,8 @@ void __cdecl DObjCreateDuplicateParts(DObj_s *obj, DObjModel_s *dobjModels, uint
 
     PROF_SCOPED("DObjCreateDuplicateParts");
 
-    duplicateParts = (unsigned __int8 *)&duplicatePartBits[4];
-    memset(duplicatePartBits, 0, 16);
+    duplicateParts = (unsigned __int8 *)&duplicatePartBits[DOBJ_MAX_PART_BITS];
+    memset(duplicatePartBits, 0, DOBJ_MAX_PART_BITS * sizeof(uint32_t));
     len = 0;
     boneCount = 0;
     dobjModel = dobjModels;
@@ -261,11 +266,11 @@ void __cdecl DObjCreateDuplicateParts(DObj_s *obj, DObjModel_s *dobjModels, uint
         model = dobjModel->model;
         iassert(model);
         boneCount += XModelNumBones(model);
-        if (boneCount > 128)
+        if (boneCount > DOBJ_MAX_PARTS)
         {
             iassert(currNumModels);
             DObjDumpCreationInfo(dobjModels, numModels);
-            Com_Error(ERR_DROP, "dobj for xmodel %s has more than %d bones (see console for details)", models[0]->name, 128);
+            Com_Error(ERR_DROP, "dobj for xmodel %s has more than %d bones (see console for details)", models[0]->name, DOBJ_MAX_PARTS);
         }
         models[currNumModels] = model;
         modelParents[currNumModels] = -1;
@@ -283,6 +288,15 @@ void __cdecl DObjCreateDuplicateParts(DObj_s *obj, DObjModel_s *dobjModels, uint
                         goto LABEL_2;
                 }
                 iassert(currNumModels);
+                Com_DPrintf(
+                    CON_CHANNEL_ANIM,
+                    "DObj attachment context: entity %d, part '%s', child model %u/%u '%s', root model '%s'.\n",
+                    obj->entnum,
+                    SL_ConvertToString(name),
+                    currNumModels,
+                    numModels,
+                    model->name,
+                    models[0]->name);
                 Com_PrintWarning(CON_CHANNEL_ANIM, "WARNING: Part '%s' not found in model '%s' or any of its descendants\n", SL_ConvertToString(name), models[0]->name);
                 iassert(modelParents[currNumModels] == NO_BONEINDEX);
             }
@@ -338,8 +352,8 @@ void __cdecl DObjCreateDuplicateParts(DObj_s *obj, DObjModel_s *dobjModels, uint
     iassert(boneCount == (byte)boneCount);
     obj->numBones = boneCount;
     iassert(numModels > 0);
-    obj->models = (XModel **)MT_Alloc(5 * numModels, MT_TYPE_MODEL_LIST);
-    memcpy((unsigned __int8 *)obj->models, (unsigned __int8 *)models, 4 * numModels);
+    obj->models = (XModel **)MT_Alloc(DObj_ModelListBytes(numModels), MT_TYPE_MODEL_LIST);
+    memcpy(obj->models, models, sizeof(models[0]) * numModels);
     memcpy((unsigned __int8 *)&obj->models[numModels], modelParents, numModels);
     iassert(g_empty);
     iassert(!obj->duplicateParts);
@@ -347,14 +361,15 @@ void __cdecl DObjCreateDuplicateParts(DObj_s *obj, DObjModel_s *dobjModels, uint
     if (len)
     {
         duplicateParts[len] = 0;
-        size = ++len + 16;
-        obj->duplicatePartsSize = len + 16;
+        size = ++len + DOBJ_MAX_PART_BITS * sizeof(uint32_t);
+        obj->duplicatePartsSize = len + DOBJ_MAX_PART_BITS * sizeof(uint32_t);
         iassert(obj->duplicatePartsSize == size);
-        obj->duplicateParts = SL_GetStringOfSize((char *)duplicatePartBits, 0, obj->duplicatePartsSize, MT_TYPE_DUPLICATE_PARTS);
+        obj->duplicateParts = SL_GetStringOfSize((char *)duplicatePartBits, 0,
+            obj->duplicatePartsSize, MT_TYPE_DUPLICATE_PARTS);
     }
     else
     {
-        obj->duplicatePartsSize = 17;
+        obj->duplicatePartsSize = DOBJ_MAX_PART_BITS * sizeof(uint32_t) + 1;
         obj->duplicateParts = g_empty;
     }
 }
@@ -412,7 +427,7 @@ void __cdecl DObjFree(DObj_s *obj)
     models = obj->models;
     if (models)
     {
-        MT_Free((byte*)models, 5 * obj->numModels);
+        MT_Free((byte *)models, DObj_ModelListBytes(obj->numModels));
         obj->models = 0;
     }
     obj->numModels = 0; // LWSS: blops backport
@@ -510,10 +525,7 @@ void __cdecl DObjArchive(DObj_s *obj)
     DObjGetCreateParms(obj, dobjModels, &savedObj.numModels, &savedObj.tree, &savedObj.entnum);
     savedObj.ignoreCollision = 0;
     savedObj.models = obj->models;
-    savedObj.hidePartBits[0] = obj->hidePartBits[0];
-    savedObj.hidePartBits[1] = obj->hidePartBits[1];
-    savedObj.hidePartBits[2] = obj->hidePartBits[2];
-    savedObj.hidePartBits[3] = obj->hidePartBits[3];
+    memcpy(savedObj.hidePartBits, obj->hidePartBits, sizeof(savedObj.hidePartBits));
     for (modelIndex = 0; modelIndex < savedObj.numModels; ++modelIndex)
     {
         model = &dobjModels[modelIndex];
@@ -526,8 +538,10 @@ void __cdecl DObjArchive(DObj_s *obj)
     obj->models = NULL;
     DObjFree(obj);
 
-    static_assert((sizeof(DObj_s) - sizeof(obj->models)) == 96);
-    memcpy(obj, &savedObj, sizeof(DObj_s) - sizeof(obj->models));
+    // The archive payload is a native in-memory record. Its length follows
+    // its own type, while the DObj allocation provides the backing storage.
+    static_assert(sizeof(SavedDObj) <= sizeof(DObj_s));
+    memcpy(obj, &savedObj, sizeof(savedObj));
 }
 
 void __cdecl DObjUnarchive(DObj_s *obj)
@@ -545,9 +559,9 @@ void __cdecl DObjUnarchive(DObj_s *obj)
         model->model = savedObj.models[modelIndex];
         model->ignoreCollision = (savedObj.ignoreCollision & (1 << modelIndex)) != 0;
     }
-    MT_Free((_BYTE *)savedObj.models, 5 * savedObj.numModels);
+    MT_Free((_BYTE *)savedObj.models, DObj_ModelListBytes(savedObj.numModels));
     DObjCreate(dobjModels, savedObj.numModels, savedObj.tree, obj, savedObj.entnum);
-    DObjSetHidePartBits(obj, savedObj.hidePartBits);
+    DObjSetHidePartBitsWide(obj, savedObj.hidePartBits);
 }
 
 void __cdecl DObjSkelClear(const DObj_s *obj)
@@ -675,7 +689,11 @@ void __cdecl DObjTraceline(DObj_s *obj, float *start, float *end, unsigned __int
     float startOffset[3]; // [esp+1E4h] [ebp-1CCh] BYREF
     float dist1; // [esp+1F0h] [ebp-1C0h]
     int hitT; // [esp+1F4h] [ebp-1BCh]
-    uint16_t classificationArray[128]; // [esp+1F8h] [ebp-1B8h]
+    // DOBJ_MAX_PARTS is 192 in this runtime. Campaign DObjs can include
+    // multiple authored models (for example a 120+ bone actor plus attached
+    // weapon models), so the old 128-entry CoD4-era scratch array could be
+    // overrun while classifying collision bones.
+    uint16_t classificationArray[DOBJ_MAX_PARTS];
     XModel *model; // [esp+2FCh] [ebp-B4h]
     float dist; // [esp+300h] [ebp-B0h]
     uint32_t numModels; // [esp+304h] [ebp-ACh]
@@ -946,10 +964,7 @@ void __cdecl DObjTracelinePartBits(DObj_s *obj, int *partBits)
 
     PROF_SCOPED("DObjTracelinePartBits");
 
-    partBits[0] = 0;
-    partBits[1] = 0;
-    partBits[2] = 0;
-    partBits[3] = 0;
+    memset(partBits, 0, DOBJ_MAX_PART_BITS * sizeof(*partBits));
     globalBoneIndex = 0;
     models = obj->models;
     numModels = obj->numModels;
@@ -1055,10 +1070,7 @@ void __cdecl DObjGeomTracelinePartBits(DObj_s *obj, int contentmask, int *partBi
     uint32_t i; // [esp+Ch] [ebp-8h]
     XModel **models; // [esp+10h] [ebp-4h]
 
-    *partBits = 0;
-    partBits[1] = 0;
-    partBits[2] = 0;
-    partBits[3] = 0;
+    memset(partBits, 0, DOBJ_MAX_PART_BITS * sizeof(*partBits));
     models = obj->models;
     boneIndex = 0;
     numModels = obj->numModels;
@@ -1200,8 +1212,8 @@ int __cdecl DObjGetModelBoneIndex(const DObj_s *obj, const char *modelName, uint
 // LWSS: for ragdolls
 void __cdecl DObjGetBasePoseMatrix(const DObj_s *obj, unsigned __int8 boneIndex, DObjAnimMat *outMat)
 {
-    DObjAnimMat mat[128]; // [esp+8h] [ebp-1010h] BYREF
-    int partBits[4]; // [esp+1008h] [ebp-10h] BYREF
+    DObjAnimMat mat[DOBJ_MAX_PARTS];
+    int partBits[DOBJ_MAX_PART_BITS];
 
     iassert(obj);
     iassert(outMat);
@@ -1221,10 +1233,14 @@ void __cdecl DObjGetBasePoseMatrix(const DObj_s *obj, unsigned __int8 boneIndex,
 
 void __cdecl DObjSetHidePartBits(DObj_s *obj, const uint32_t *partBits)
 {
-    obj->hidePartBits[0] = *partBits;
-    obj->hidePartBits[1] = partBits[1];
-    obj->hidePartBits[2] = partBits[2];
-    obj->hidePartBits[3] = partBits[3];
+    memcpy(obj->hidePartBits, partBits, DOBJ_LEGACY_PART_BITS * sizeof(*partBits));
+    memset(&obj->hidePartBits[DOBJ_LEGACY_PART_BITS], 0,
+        (DOBJ_MAX_PART_BITS - DOBJ_LEGACY_PART_BITS) * sizeof(*partBits));
+}
+
+void __cdecl DObjSetHidePartBitsWide(DObj_s *obj, const uint32_t *partBits)
+{
+    memcpy(obj->hidePartBits, partBits, sizeof(obj->hidePartBits));
 }
 
 int DObjGetNumSurfaces(const DObj_s *obj, char *lods)
@@ -1266,7 +1282,7 @@ void DObjClone(const DObj_s *from, DObj_s *obj)
     if (obj->duplicateParts && duplicateParts != g_empty)
         SL_AddRefToString(duplicateParts);
     obj->tree = 0;
-    v5 = (XModel **)MT_Alloc(from->numModels + __ROL4__(from->numModels, 2), MT_TYPE_MODEL_LIST);
+    v5 = (XModel **)MT_Alloc(DObj_ModelListBytes(from->numModels), MT_TYPE_MODEL_LIST);
     obj->models = v5;
-    memcpy(v5, from->models, from->numModels + __ROL4__(from->numModels, 2));
+    memcpy(v5, from->models, DObj_ModelListBytes(from->numModels));
 }

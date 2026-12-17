@@ -68,7 +68,7 @@ netField_t hudElemFields[43] =
 
 
 #define NETF_PL(x) NETF_BASE(playerState_s, x)
-const netField_t playerStateFields[143] =
+const netField_t playerStateFields[149] =
 {
   { NETF_PL(commandTime), 32},
   { NETF_PL(pm_type), 8},
@@ -213,6 +213,12 @@ const netField_t playerStateFields[143] =
   { NETF_PL(meleeChargeYaw), 32 },
   { NETF_PL(meleeChargeDist), 8 },
   { NETF_PL(meleeChargeTime), 32 },
+  { NETF_PL(thirdPersonShoulderLateral), 0 },
+  { NETF_PL(campaignLinkAngles[0]), 0 },
+  { NETF_PL(campaignLinkAngles[1]), 0 },
+  { NETF_PL(campaignLinkAngles[2]), 0 },
+  { NETF_PL(jsgController), 1 },
+  { NETF_PL(jsgCharacter), 1 },
 };
 
 
@@ -220,7 +226,7 @@ const netField_t playerStateFields[143] =
 
 void __cdecl TRACK_msg()
 {
-    track_static_alloc_internal((void *)playerStateFields, 1716, "playerStateFields", 9);
+    track_static_alloc_internal((void *)playerStateFields, 1728, "playerStateFields", 9);
 }
 
 void __cdecl MSG_Init(msg_t *buf, unsigned __int8 *data, int length)
@@ -1642,7 +1648,7 @@ void __cdecl MSG_WriteDeltaPlayerstate(msg_t *msg, playerState_s *to)
     {
         v8 = 0;
     }
-    v9 = 143;
+    v9 = 144;
     p_bits = &playerStateFields[0].bits;
     do
     {
@@ -2185,7 +2191,7 @@ void __cdecl MSG_ReadDeltaPlayerstate(msg_t *msg, playerState_s *to)
         print = 0;
     }
 
-    v9 = 143;
+    v9 = 144;
     p_bits = &playerStateFields[0].bits;
     do
     {

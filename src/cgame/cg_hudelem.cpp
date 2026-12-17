@@ -12,6 +12,7 @@
 #ifdef KISAK_MP
 #include <client_mp/client_mp.h>
 #include <cgame_mp/cg_local_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #elif KISAK_SP
 #include <ui/ui.h>
 #include "cg_main.h"
@@ -480,6 +481,7 @@ void __cdecl DrawSingleHudElem2d(int32_t localClientNum, const hudelem_s *elem)
             case HE_TYPE_TIMER_UP:
             case HE_TYPE_TENTHS_TIMER_DOWN:
             case HE_TYPE_TENTHS_TIMER_UP:
+            case HE_TYPE_TENTHS_TIMER_STATIC:
                 if (cghe.hudElemText[0])
                     DrawHudElemString(localClientNum, &scrPlaceView[localClientNum], cghe.hudElemText, elem, &cghe);
                 break;
@@ -607,6 +609,7 @@ void __cdecl GetHudElemInfo(int32_t localClientNum, const hudelem_s *elem, cg_hu
         break;
     case HE_TYPE_TENTHS_TIMER_DOWN:
     case HE_TYPE_TENTHS_TIMER_UP:
+    case HE_TYPE_TENTHS_TIMER_STATIC:
         v7 = HudElemTenthsTimerString(elem, cghe->timeNow);
         CopyStringToHudElemString(v7, cghe->hudElemText);
         break;
@@ -660,7 +663,16 @@ void __cdecl SafeTranslateHudElemString(int32_t localClientNum, int32_t index, c
 
     if (index)
     {
-        CG_TranslateHudElemMessage(localClientNum, CL_GetConfigString(localClientNum, CS_LOCALIZED_STRINGS + index), "hudelem string", hudElemString);
+        uint32_t configStringIndex = CS_LOCALIZED_STRINGS + index;
+#if defined(KISAK_MP) && defined(KISAK_T4_ACTOR_RUNTIME)
+        if (index >= CS_LOCALIZED_STRINGS_COUNT)
+        {
+            const int extensionIndex = index - CS_LOCALIZED_STRINGS_COUNT;
+            iassert(extensionIndex < CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_COUNT);
+            configStringIndex = CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_BASE + extensionIndex;
+        }
+#endif
+        CG_TranslateHudElemMessage(localClientNum, CL_GetConfigString(localClientNum, configStringIndex), "hudelem string", hudElemString);
     }
 }
 
@@ -707,6 +719,11 @@ int32_t __cdecl GetHudElemTime(const hudelem_s *elem, int32_t timeNow)
     case HE_TYPE_TENTHS_TIMER_DOWN:
         time = elem->time - timeNow + 99;
         goto LABEL_9;
+#ifdef KISAK_MP
+    case HE_TYPE_TENTHS_TIMER_STATIC:
+        time = elem->time;
+        goto LABEL_9;
+#endif
     case HE_TYPE_CLOCK_DOWN:
         time = elem->time - timeNow;
     LABEL_9:
@@ -760,6 +777,7 @@ float __cdecl HudElemWidth(const ScreenPlacement *scrPlace, const hudelem_s *ele
     case HE_TYPE_TIMER_UP:
     case HE_TYPE_TENTHS_TIMER_DOWN:
     case HE_TYPE_TENTHS_TIMER_UP:
+    case HE_TYPE_TENTHS_TIMER_STATIC:
         v5 = cghe->labelWidth + cghe->textWidth;
         result = v5;
         break;
@@ -865,6 +883,7 @@ float __cdecl HudElemHeight(const ScreenPlacement *scrPlace, const hudelem_s *el
     case HE_TYPE_TIMER_UP:
     case HE_TYPE_TENTHS_TIMER_DOWN:
     case HE_TYPE_TENTHS_TIMER_UP:
+    case HE_TYPE_TENTHS_TIMER_STATIC:
         height = cghe->fontHeight;
         goto LABEL_8;
     case HE_TYPE_MATERIAL:
@@ -1407,6 +1426,13 @@ void __cdecl DrawOffscreenViewableWaypoint(int32_t localClientNum, const hudelem
                     padBottom,
                     clampedDir,
                     &clampedDist);
+#ifdef KISAK_MP
+                if (DB_IsIW4CampaignSession()
+                    && (static_cast<int32_t>(elem->value) & 0x4) != 0
+                    && didClamp
+                    && clampedDist > 0.0f)
+                    return;
+#endif
                 if (didClamp && clampedDist > 0.0f)
                 {
                     colorArrow[0] = color[0];
@@ -1764,7 +1790,7 @@ int32_t __cdecl GetSortedHudElems(int32_t localClientNum, hudelem_s **elems)
     CopyInUseHudElems(elems, &elemCount, ps->hud.elem, 256);
 #endif
 
-    qsort(elems, elemCount, 4, compare_hudelems);
+    qsort(elems, elemCount, sizeof(*elems), compare_hudelems);
     return elemCount;
 }
 

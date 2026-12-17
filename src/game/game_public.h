@@ -138,7 +138,7 @@ struct client_fields_s // sizeof=0x14
     void(__cdecl *setter)(gclient_s *, const client_fields_s *);
     void(__cdecl *getter)(gclient_s *, const client_fields_s *);
 };
-static_assert(sizeof(client_fields_s) == 0x14);
+static_assert(sizeof(client_fields_s) == (sizeof(void *) == 8 ? 0x20 : 0x14));
 
 struct VehicleLocalPhysics // sizeof=0x34
 {                                       // ...
@@ -146,7 +146,7 @@ struct VehicleLocalPhysics // sizeof=0x34
     int32_t hasGround;                      // ...
     int32_t onGround;                       // ...
 };
-static_assert(sizeof(VehicleLocalPhysics) == 0x34);
+static_assert(sizeof(VehicleLocalPhysics) == (sizeof(void *) == 8 ? 0x38 : 0x34));
 
 struct VehiclePhysicsBackup // sizeof=0x1B8
 {                                       // ...
@@ -216,7 +216,7 @@ struct game_hudelem_s
 };
 #endif
 
-struct game_hudelem_field_t // sizeof=0x1C  (SP/MP same)
+struct game_hudelem_field_t // sizeof=0x1C on Win32, 0x28 on native x64 (SP/MP same)
 {                                       // ...
     const char *name;
     int32_t ofs;                            // ...
@@ -226,7 +226,7 @@ struct game_hudelem_field_t // sizeof=0x1C  (SP/MP same)
     void(__cdecl *setter)(game_hudelem_s *, int);
     void(__cdecl *getter)(game_hudelem_s *, int);
 };
-static_assert(sizeof(game_hudelem_field_t) == 0x1C);
+static_assert(sizeof(game_hudelem_field_t) == (sizeof(void *) == 8 ? 0x28 : 0x1C));
 
 
 
@@ -295,11 +295,16 @@ void __cdecl HECmd_SetTimer_Internal(scr_entref_t entref, he_type_t type, const 
 void __cdecl HECmd_SetTimerUp(scr_entref_t entref);
 void __cdecl HECmd_SetTenthsTimer(scr_entref_t entref);
 void __cdecl HECmd_SetTenthsTimerUp(scr_entref_t entref);
+#ifdef KISAK_MP
+void __cdecl HECmd_SetTenthsTimerStatic(scr_entref_t entref);
+#endif
 void __cdecl HECmd_SetClock(scr_entref_t entref);
 void __cdecl HECmd_SetClock_Internal(scr_entref_t entref, he_type_t type, const char *cmdName);
 void __cdecl HECmd_SetClockUp(scr_entref_t entref);
 void __cdecl HECmd_SetValue(scr_entref_t entref);
 void __cdecl HECmd_SetWaypoint(scr_entref_t entref);
+void __cdecl HECmd_SetWaypointEdgeStyleRotatingIcon(scr_entref_t entref);
+void __cdecl HECmd_SetWaypointIconOffscreenOnly(scr_entref_t entref);
 void __cdecl HECmd_FadeOverTime(scr_entref_t entref);
 void __cdecl HECmd_ScaleOverTime(scr_entref_t entref);
 void __cdecl HECmd_MoveOverTime(scr_entref_t entref);
@@ -547,6 +552,13 @@ void __cdecl ScriptMover_SetupMove(
     float *vPos3);
 void __cdecl ScriptEntCmd_GravityMove(scr_entref_t entref);
 void __cdecl ScriptMover_GravityMove(gentity_s *mover, float *velocity, float totalTime);
+void __cdecl ScriptEntCmd_MoveSlide(scr_entref_t entref);
+void __cdecl ScriptEntCmd_StopMoveSlide(scr_entref_t entref);
+bool ScriptMover_IsSliding(const gentity_s *mover);
+void ScriptMover_RunSlide(gentity_s *mover);
+void ScriptMover_ResetSlide(uint32_t entnum);
+bool ScriptMover_GetSlideVelocity(uint32_t entnum, float *velocity);
+bool ScriptMover_SetSlideVelocity(uint32_t entnum, const float *velocity);
 void __cdecl ScriptEnt_MoveAxis(scr_entref_t entref, int32_t iAxis);
 void __cdecl ScriptEntCmd_MoveX(scr_entref_t entref);
 void __cdecl ScriptEntCmd_MoveY(scr_entref_t entref);
@@ -686,6 +698,9 @@ void __cdecl CMD_VEH_SetSpeed(scr_entref_t entref);
 void __cdecl CMD_VEH_Script_SetSpeed(gentity_s *ent);
 void __cdecl CMD_VEH_GetSpeed(scr_entref_t entref);
 void __cdecl CMD_VEH_GetSpeedMPH(scr_entref_t entref);
+#ifdef KISAK_MP
+void VEH_ResetT4CampaignSpeedSample(int entityNum);
+#endif
 void __cdecl CMD_VEH_ResumeSpeed(scr_entref_t entref);
 void __cdecl CMD_VEH_SetYawSpeed(scr_entref_t entref);
 void __cdecl CMD_VEH_SetMaxPitchRoll(scr_entref_t entref);
@@ -720,9 +735,12 @@ bool __cdecl VEH_SlideMove(gentity_s *ent, int32_t gravity, float frameTime);
 void __cdecl VEH_AirMove(gentity_s *ent, int32_t gravity, float frameTime);
 #endif
 
+// Shared SP vehicle controller also handles unmanned campaign ground vehicles.
+void __cdecl VEH_UpdateClient(gentity_s *ent);
+void __cdecl VEH_CalcAccel(gentity_s *ent, char *move, float *bodyAccel, float *rotAccel);
+
 #ifdef KISAK_SP
 // CoD3SP SP-only vehicle physics entry points (kisak ports in g_scr_vehicle.cpp).
-void __cdecl VEH_UpdateClient(gentity_s *ent);
 void __cdecl VEH_VerifyPosition(gentity_s *ent);
 void __cdecl VEH_UpdateWeapon(gentity_s *ent);
 void __cdecl VEH_UpdateBody(gentity_s *ent, float frameTime);
@@ -734,7 +752,6 @@ void VEH_UpdateSounds(gentity_s *ent);
 void __cdecl VEH_DebugCapsule(float *pos, float rad, float height, float r, float g, float b);
 void __cdecl VEH_GroundTrace(gentity_s *ent);
 void __cdecl VEH_GroundMove(gentity_s *ent, float frameTime);
-void __cdecl VEH_CalcAccel(gentity_s *ent, char *move, float *bodyAccel, float *rotAccel);
 #endif
 
 gentity_s *G_IsVehicleUnusable(gentity_s *player);

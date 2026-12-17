@@ -5,6 +5,9 @@
 #include <EffectsCore/fx_system.h>
 #include <universal/q_parse.h>
 #include <qcommon/com_bsp.h>
+#include <win32/win_local.h>
+#include <physics/phys_local.h>
+#include <universal/phys_obj_id.h>
 
 const char *dynEntClassNames[2] =
 {
@@ -609,15 +612,42 @@ void __cdecl DynEnt_LoadEntities()
 }
 #endif // KISAK_MP
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
 void __cdecl DynEnt_LoadEntities(MemoryFile *memFile)
 {
     iassert(memFile);
+#ifdef KISAK_MP
+    const int archiveStart = memFile->bytesUsed;
+    uint16_t archivedModelCount = 0;
+    MemFile_ReadData(memFile, sizeof(archivedModelCount),
+        reinterpret_cast<uint8_t *>(&archivedModelCount));
+    const bool modelCountMatches = !memFile->memoryOverflow
+        && archivedModelCount == cm.dynEntCount[DYNENT_DRAW_MODEL];
+    memFile->bytesUsed = archiveStart;
+    if (!modelCountMatches)
+    {
+        Com_Error(ERR_DROP, "DynEnt_LoadEntities: checkpoint model count does not match the loaded map");
+        return;
+    }
+
+    // A checkpoint restore happens in the current world, unlike the retail SP
+    // load path which has already torn its client physics down with the map.
+    // Release the active bodies before rebinding the archived entity tokens.
+    DynEntCl_Shutdown(0);
+#endif
     for (int drawType = 0; drawType < 2; ++drawType)
     {
         uint16_t count = 0;
         MemFile_ReadData(memFile, sizeof(count), (uint8_t *)&count);
+#ifdef KISAK_MP
+        if (memFile->memoryOverflow || count != cm.dynEntCount[drawType])
+        {
+            Com_Error(ERR_DROP, "DynEnt_LoadEntities: checkpoint entity count does not match the loaded map");
+            return;
+        }
+#else
         cm.dynEntCount[drawType] = count;
+#endif
         if (count == 0)
             continue;
 
@@ -628,16 +658,32 @@ void __cdecl DynEnt_LoadEntities(MemoryFile *memFile)
         {
             uint8_t hasPhys = 0;
             MemFile_ReadData(memFile, 1, &hasPhys);
+            DynEntityClient *const dynEntClient = &cm.dynEntClientList[drawType][dynEntId];
+            dynEntClient->physObjId = 0;
             if (hasPhys)
             {
-                cm.dynEntClientList[drawType][dynEntId].physObjId = (uintptr_t)Phys_ObjLoad(PHYS_WORLD_DYNENT, memFile);
-                DynEnt_SetPhysObjCollision(
-                    &cm.dynEntDefList[drawType][dynEntId],
-                    (dxBody *)cm.dynEntClientList[drawType][dynEntId].physObjId);
-            }
-            else
-            {
-                cm.dynEntClientList[drawType][dynEntId].physObjId = 0;
+                dxBody *const physObjIdBody = Phys_ObjLoad(PHYS_WORLD_DYNENT, memFile);
+                if (physObjIdBody)
+                {
+#if defined(_WIN64)
+                    const phys_obj_id::OwnerIndex owner =
+                        phys_obj_id::DynEntPhysObjId_MakeOwnerIndex(drawType, dynEntId);
+                    Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                    const phys_obj_id::TokenResult bind = phys_obj_id::WriteBind(
+                        g_dynEntClientBodySidecar,
+                        reinterpret_cast<phys_obj_id::BodyToken *>(&dynEntClient->physObjId),
+                        owner,
+                        physObjIdBody);
+                    Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                    if (!bind)
+                        Phys_ObjDestroy(PHYS_WORLD_DYNENT, physObjIdBody);
+                    else
+                        DynEnt_SetPhysObjCollision(&cm.dynEntDefList[drawType][dynEntId], physObjIdBody);
+#else
+                    dynEntClient->physObjId = static_cast<int32_t>(reinterpret_cast<uintptr_t>(physObjIdBody));
+                    DynEnt_SetPhysObjCollision(&cm.dynEntDefList[drawType][dynEntId], physObjIdBody);
+#endif
+                }
             }
             
             if ((cm.dynEntClientList[drawType][dynEntId].flags & DYNENT_CL_LINKED) == 0)
@@ -645,7 +691,7 @@ void __cdecl DynEnt_LoadEntities(MemoryFile *memFile)
         }
     }
 }
-#endif // KISAK_SP
+#endif // KISAK_SP || KISAK_MP
 
 const DynEntityProps *__cdecl DynEnt_GetEntityProps(DynEntityType dynEntType)
 {
@@ -795,11 +841,22 @@ void DynEnt_SaveEntities(MemoryFile *memFile)
                 v5 = 0;
                 do
                 {
+                    DynEntityClient *const dynEntClient = &(*dynEntClientList)[v5];
+#if defined(_WIN64)
+                    Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                    dxBody *const physObjIdBody = phys_obj_id::ReadResolve<dxBody>(
+                        g_dynEntClientBodySidecar, dynEntClient->physObjId);
+                    Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+#else
+                    dxBody *const physObjIdBody = dynEntClient->physObjId
+                        ? reinterpret_cast<dxBody *>(static_cast<uintptr_t>(dynEntClient->physObjId))
+                        : nullptr;
+#endif
                     //v6 = (_cntlzw((*dynEntClientList)[v5].physObjId) & 0x20) == 0;
-                    v6 = (*dynEntClientList)[v5].physObjId != 0;
+                    v6 = physObjIdBody != nullptr;
                     MemFile_WriteData(memFile, 1, &v6);
                     if (v6)
-                        Phys_ObjSave((dxBody*)(*dynEntClientList)[v5].physObjId, memFile);
+                        Phys_ObjSave(physObjIdBody, memFile);
                     v5 = (uint16_t)(v5 + 1);
                 } while (v5 < *dynEntCount);
             }

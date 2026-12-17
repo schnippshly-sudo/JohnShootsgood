@@ -84,20 +84,20 @@ LRESULT __stdcall ConWndProc(HWND__ *hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
 
 extern	void CompleteCommand( void ) ;
 
-LRESULT __stdcall InputLineWndProc(HWND__ *hWnd, UINT uMsg, HWND__ *wParam, LPARAM lParam)
+LRESULT __stdcall InputLineWndProc(HWND__ *hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
 	char displayBuffer[1024]; // [esp+20h] [ebp-808h] BYREF
 	char inputBuffer[1028]; // [esp+420h] [ebp-408h] BYREF
 
 	if (uMsg == 8)
 	{
-		if (wParam == s_wcd.hWnd)
+		if (wParam == reinterpret_cast<WPARAM>(s_wcd.hWnd))
 		{
 			SetFocus(hWnd);
 			return 0;
 		}
 	}
-	else if (uMsg == 258 && (int)wParam == 13)
+	else if (uMsg == 258 && wParam == 13)
 	{
 		GetWindowTextA(s_wcd.hwndInputLine, inputBuffer, 1024);
 		strncat(s_wcd.consoleText, inputBuffer, 512 - strlen(s_wcd.consoleText) - 5);
@@ -107,7 +107,7 @@ LRESULT __stdcall InputLineWndProc(HWND__ *hWnd, UINT uMsg, HWND__ *wParam, LPAR
 		Sys_Print(displayBuffer);
 		return 0;
 	}
-	return CallWindowProcA((WNDPROC)s_wcd.SysInputLineWndProc, hWnd, uMsg, (WPARAM)wParam, lParam);
+	return CallWindowProcA((WNDPROC)s_wcd.SysInputLineWndProc, hWnd, uMsg, wParam, lParam);
 }
 
 uint32_t __cdecl Conbuf_CleanText(const char *source, char *target, int sizeofTarget)
@@ -235,7 +235,7 @@ void __cdecl Sys_CreateConsole(HMODULE hInstance)
 	SendMessageA(s_wcd.hwndBuffer, 0x30u, reinterpret_cast<WPARAM>(s_wcd.hfBufferFont), 0);
 
 	s_wcd.SysInputLineWndProc = reinterpret_cast<WNDPROC>(
-		SetWindowLongA(s_wcd.hwndInputLine, -4, reinterpret_cast<LONG>(InputLineWndProc)));
+		SetWindowLongPtrA(s_wcd.hwndInputLine, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(InputLineWndProc)));
 
 	SendMessageA(s_wcd.hwndInputLine, 0x30u, reinterpret_cast<WPARAM>(s_wcd.hfBufferFont), 0);
 

@@ -72,9 +72,12 @@ namespace checkpoint
         bool Capture(uint64_t epoch, int32_t id, const Identity &identity, const Sections &sections);
         bool FailCapture(uint64_t epoch, int32_t id);
         bool Commit(uint64_t epoch, int32_t id);
+        bool FailCommit(uint64_t epoch, int32_t id);
 
         int32_t PendingId() const;
+        int32_t StagedId() const;
         CaptureState State() const { return m_state; }
+        std::span<const uint8_t> StagedBytes() const { return m_staged; }
         std::span<const uint8_t> CommittedBytes() const { return m_committed; }
 
     private:

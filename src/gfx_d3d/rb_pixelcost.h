@@ -20,9 +20,8 @@ const Material *__cdecl R_PixelCost_GetAccumulationMaterial(const Material *mate
 void __cdecl R_PixelCost_BeginSurface(GfxCmdBufContext context);
 void __cdecl R_PixelCost_SetConstant(GfxCmdBufSourceState *source, int cost);
 int __cdecl RB_PixelCost_GetCostForRecordIndex(int recordIndex);
-unsigned __int64 __cdecl R_PixelCost_PackedKeyForMaterial(__int64 material);
-bool __cdecl RB_PixelCost_DoesPrimMatch(unsigned __int64 packedKey);
-void __cdecl RB_PixelCost_ResetPrim(unsigned __int64 packedKey);
+bool __cdecl RB_PixelCost_DoesPrimMatch(const Material *material, MaterialTechniqueType techType);
+void __cdecl RB_PixelCost_ResetPrim(const Material *material, MaterialTechniqueType techType);
 unsigned __int64 RB_PixelCost_BeginTiming();
 void __cdecl R_HW_FinishGpu();
 void __cdecl R_PixelCost_EndSurface(GfxCmdBufContext context);

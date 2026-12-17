@@ -1,3 +1,4 @@
+#include <qcommon/jsg_trace_origin.h>
 #include <universal/q_shared.h>
 #include "rb_sky.h"
 #include <qcommon/mem_track.h>
@@ -362,14 +363,14 @@ void __cdecl RB_UpdateSunVisibilityWithoutQuery(SunFlareDynamic *sunFlare)
     if (sunFlare->lastVisibility != 0.0)
     {
         Vec3Mad(gfxCmdBufSourceState.viewParms3D->origin, 262144.0, rgp.world->sun.sunFxPosition, sunTraceEnd);
-        sunFlare->hitNum = CM_BoxSightTrace(
+        sunFlare->hitNum = JSG_TRACE_SITE(CM_BoxSightTrace(
             sunFlare->hitNum,
             gfxCmdBufSourceState.viewParms3D->origin,
             sunTraceEnd,
             vec3_origin,
             vec3_origin,
             0,
-            8195);
+            8195));
         if (sunFlare->hitNum)
             sunFlare->lastVisibility = 0.0;
     }

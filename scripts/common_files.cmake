@@ -17,6 +17,15 @@ set(DYNENTITY
 set(EFFECTSCORE
     "${SRC_DIR}/EffectsCore/fxcurve.cpp"
     "${SRC_DIR}/EffectsCore/fx_archive.cpp"
+    "${SRC_DIR}/EffectsCore/fx_archive_asserts.h"
+    "${SRC_DIR}/EffectsCore/fx_archive_disk32.cpp"
+    "${SRC_DIR}/EffectsCore/fx_archive_disk32.h"
+    "${SRC_DIR}/EffectsCore/fx_archive_key.h"
+    "${SRC_DIR}/EffectsCore/fx_archive_pool_state.h"
+    "${SRC_DIR}/EffectsCore/fx_archive_system_disk32.cpp"
+    "${SRC_DIR}/EffectsCore/fx_archive_system_disk32.h"
+    "${SRC_DIR}/EffectsCore/fx_archive_buffers_disk32.cpp"
+    "${SRC_DIR}/EffectsCore/fx_archive_buffers_disk32.h"
     "${SRC_DIR}/EffectsCore/fx_beam.cpp"
     "${SRC_DIR}/EffectsCore/fx_convert.cpp"
     "${SRC_DIR}/EffectsCore/fx_draw.cpp"
@@ -42,6 +51,7 @@ set(AIM_ASSIST
 )
 
 set(BGAME
+    "${SRC_DIR}/bgame/bg_phys_obj_id_tables.cpp"
     "${SRC_DIR}/bgame/bg_jump.cpp"
     "${SRC_DIR}/bgame/bg_local.h"
     "${SRC_DIR}/bgame/bg_mantle.cpp"
@@ -587,6 +597,8 @@ set(WIN32_SRC
 )
 
 set(XANIM
+    "${SRC_DIR}/xanim/buf_cursor.cpp"
+    "${SRC_DIR}/xanim/buf_cursor.hpp"
     "${SRC_DIR}/xanim/dobj.cpp"
     "${SRC_DIR}/xanim/dobj.h"
     "${SRC_DIR}/xanim/dobj_skel.cpp"
@@ -598,6 +610,7 @@ set(XANIM
     "${SRC_DIR}/xanim/xanim_calc.h"
     "${SRC_DIR}/xanim/xanim_load_db.h"
     "${SRC_DIR}/xanim/xanim_load_obj.cpp"
+    "${SRC_DIR}/xanim/xmodel_collision_contract.h"
     "${SRC_DIR}/xanim/xanim_public.h"
     "${SRC_DIR}/xanim/xmodel.cpp"
     "${SRC_DIR}/xanim/xmodel.h"

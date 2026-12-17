@@ -2,6 +2,7 @@
 #include "game_public.h"
 #include <script/scr_vm.h>
 #include <script/scr_const.h>
+#include <script/scr_variable.h>
 
 #ifdef KISAK_SP
 #include "g_local.h"
@@ -10,7 +11,65 @@
 #ifdef KISAK_MP
 #include <client_mp/client_mp.h>
 #include <game_mp/g_public_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #include <server_mp/server_mp.h>
+
+static void __cdecl ClientScr_SetPers(gclient_s *pSelf, const client_fields_s *pField)
+{
+    if (!pSelf)
+        MyAssertHandler(".\\game\\g_client_fields.cpp", 24, 0, "%s", "pSelf");
+    if (!pField)
+        MyAssertHandler(".\\game\\g_client_fields.cpp", 25, 0, "%s", "pField");
+    if (!DB_IsIW4CampaignSession())
+    {
+        ClientScr_ReadOnly(pSelf, pField);
+        return;
+    }
+
+    // Script objects are represented on the VM stack as VAR_POINTER. VAR_ARRAY
+    // is the object-table type stored behind that pointer, not a stack value
+    // type; accepting it here rejects normal authored `player.pers = [];`.
+    if (Scr_GetType(0) != VAR_POINTER)
+    {
+        Scr_ParamError(0, "player.pers must be assigned an array");
+        return;
+    }
+
+    const uint32_t objectId = Scr_GetObject(0);
+    if (!objectId || objectId > UINT16_MAX)
+    {
+        Scr_ParamError(0, "player.pers array is outside the supported script object range");
+        return;
+    }
+
+    const int clientNum = static_cast<int>(pSelf - level.clients);
+    if (clientNum < 0 || clientNum >= level.maxclients || !svs.clients)
+    {
+        Scr_ObjectError("player.pers is not attached to a connected server client");
+        return;
+    }
+
+    client_t *const serverClient = &svs.clients[clientNum];
+    const uint16_t oldObjectId = pSelf->sess.scriptPersId;
+    if (serverClient->scriptId != oldObjectId)
+    {
+        Scr_ObjectError("player.pers does not match the server client's persistent script object");
+        return;
+    }
+
+    const uint16_t newObjectId = static_cast<uint16_t>(objectId);
+    if (newObjectId == oldObjectId)
+        return;
+
+    // client_t::scriptId owns this VM object; gclient_s::scriptPersId mirrors
+    // the same object for script field access. Take the new reference before
+    // replacing both aliases, then release the previous owned reference.
+    AddRefToObject(newObjectId);
+    serverClient->scriptId = newObjectId;
+    pSelf->sess.scriptPersId = newObjectId;
+    if (oldObjectId)
+        RemoveRefToObject(oldObjectId);
+}
 
 const client_fields_s fields[18] =
 {
@@ -70,7 +129,7 @@ const client_fields_s fields[18] =
   // multiplayer playerState_t. The former SP byte offset points into player
   // state in the MP layout, so generic field access returned an unrelated
   // value instead of the array allocated by SV_DirectConnect.
-  { "pers", offsetof(gclient_s, sess.scriptPersId), F_OBJECT, &ClientScr_ReadOnly, NULL },
+  { "pers", offsetof(gclient_s, sess.scriptPersId), F_OBJECT, &ClientScr_SetPers, NULL },
   { NULL, 0, F_INT, NULL, NULL }
 }; // idb
 

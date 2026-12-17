@@ -1,4 +1,5 @@
 #include <universal/q_shared.h>
+#include <database/db_t4_oat_adapter.h>
 #include "fx_marks.h"
 #include "fx_system.h"
 
@@ -25,13 +26,14 @@
 #include <aim_assist/aim_assist.h>
 #include <universal/profile.h>
 
-FxMarkPoint g_fxMarkPoints[765];
+constexpr int kFxMarkScratchTriangleCapacity = 255;
+FxMarkPoint g_fxMarkPoints[kFxMarkScratchTriangleCapacity * 3];
 
 static uint g_markThread[1];
 
 void __cdecl TRACK_fx_marks()
 {
-    track_static_alloc_internal(g_fxMarkPoints, 24480, "g_fxMarkPoints", 8);
+    track_static_alloc_internal(g_fxMarkPoints, sizeof(g_fxMarkPoints), "g_fxMarkPoints", 8);
 }
 
 uint16_t __cdecl FX_MarkToHandle(FxMarksSystem *marksSystem, FxMark *mark)
@@ -573,6 +575,17 @@ static void __cdecl FX_ImpactMark_Generate_AddEntityBrush(
     if (!ent->nextValid || ent->nextState.solid != SOLID_BMODEL)
         return;
 
+    // Provider campaign snapshots can describe brush collision entities, but
+    // those worlds have no IW3 GfxWorld::models table. These entities must not
+    // enter the IW3 brush-mark projector (which indexes that absent table).
+    // Keep the provider world and DObj impact-mark paths active.
+#ifdef KISAK_MP
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession())
+#else
+    if (DB_IsT4WorldSession())
+#endif
+        return;
+
     GfxBrushModel* brushModel = R_GetBrushModel(ent->nextState.index.brushmodel);
     float entAxis[3][3];
     AnglesToAxis(ent->pose.angles, entAxis);
@@ -652,7 +665,7 @@ static void __cdecl FX_ImpactMark_Generate(
     float radius,
     uint32_t markEntnum)
 {
-    FxMarkTri tris[256]; // [esp+230h] [ebp-1058h] BYREF
+    FxMarkTri tris[kFxMarkScratchTriangleCapacity + 1];
     MarkInfo markInfo; // [esp+E28h] [ebp-460h] BYREF
     FxSystem *System; // [esp+1274h] [ebp-14h]
 
@@ -1020,7 +1033,7 @@ static void __cdecl FX_EmitMarkTri(
         index.value[0] = *indices + baseVertex;
         index.value[1] = indices[1] + baseVertex;
         pIndex = (r_double_index_t *)&outSurf->indices[outSurf->indexCount];
-        if (((uint8_t)pIndex & 3) != 0)
+        if ((reinterpret_cast<uintptr_t>(pIndex) & 3) != 0)
             MyAssertHandler(".\\EffectsCore\\fx_marks.cpp", 1255, 0, "%s", "!((uint)pIndex & 3)");
         *pIndex = index;
         marksSystem->hasCarryIndex = 1;

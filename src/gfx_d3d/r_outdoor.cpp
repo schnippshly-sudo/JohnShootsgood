@@ -1,3 +1,4 @@
+#include <qcommon/jsg_trace_origin.h>
 #include <universal/q_shared.h>
 #include "r_outdoor.h"
 #include <universal/assertive.h>
@@ -97,9 +98,8 @@ void Outdoor_TempHunkFreePic()
     Hunk_FreeTempMemory((char *)outdoorGlob.pic);
 }
 
-uint8_t *Outdoor_ComputeTexels()
+void Outdoor_ComputeTexels()
 {
-    uint8_t *result; // eax
     int zTexture; // [esp+24h] [ebp-1Ch]
     float zWorld; // [esp+28h] [ebp-18h]
     float yWorld; // [esp+2Ch] [ebp-14h]
@@ -109,14 +109,12 @@ uint8_t *Outdoor_ComputeTexels()
     float xWorld; // [esp+3Ch] [ebp-4h]
 
     iassert( outdoorGlob.pic );
-    result = outdoorGlob.pic;
     outByte = outdoorGlob.pic;
     for (y = 0; y != outdoorMapSize[1]; ++y)
     {
         yWorld = outdoorGlob.invScale[1] * ((double)y + 0.5 - outdoorGlob.add[1]);
         for (x = 0; ; ++x)
         {
-            result = (uint8_t *)x;
             if (x == outdoorMapSize[0])
                 break;
             xWorld = outdoorGlob.invScale[0] * ((double)x + 0.5 - outdoorGlob.add[0]);
@@ -127,7 +125,6 @@ uint8_t *Outdoor_ComputeTexels()
             ++outByte;
         }
     }
-    return result;
 }
 
 double __cdecl Outdoor_TraceHeightInWorld(float worldX, float worldY)
@@ -148,7 +145,7 @@ double __cdecl Outdoor_TraceHeightInWorld(float worldX, float worldY)
     traceEnd[2] = traceEndHeight;
     memset((uint8_t *)&results, 0, sizeof(results));
     results.fraction = 1.0;
-    CM_BoxTrace(&results, traceStart, traceEnd, vec3_origin, vec3_origin, 0, 8193);
+    JSG_TRACE_SITE(CM_BoxTrace(&results, traceStart, traceEnd, vec3_origin, vec3_origin, 0, 8193));
     return (float)((traceEndHeight - traceStartHeight) * results.fraction + traceStartHeight);
 }
 

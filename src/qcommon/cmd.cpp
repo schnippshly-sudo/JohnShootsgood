@@ -14,15 +14,139 @@
 #include <script/scr_debugger.h>
 #include <server/sv_game.h>
 #include <universal/profile.h>
+#include <universal/memfile.h>
 
 #ifdef KISAK_MP
 #include <script/scr_stringlist.h>
 #include <script/scr_vm.h>
 #include <game_mp/iw3_campaign_coop.h>
+extern cmd_function_s IN_ForwardDown_VAR;
 void G_AddIW3CampaignCommandNotify(uint16_t notify);
 #endif
 
+#ifdef KISAK_MP
+static constexpr int CBUF_LOCAL_CLIENT_COUNT = CLIENT_OBSERVER_CONTEXT_COUNT;
+#else
+static constexpr int CBUF_LOCAL_CLIENT_COUNT = 1;
+#endif
+
 static cmd_function_s* cmd_functions = NULL;
+
+// Keep a process-owned registry alongside the legacy linked list. The list is
+// still rebuilt for code that expects cmd_function_s::next, while command
+// dispatch uses these stable records so one damaged next/name field cannot
+// turn an ordinary console command into an arbitrary pointer dereference.
+static constexpr int CMD_REGISTRY_CAPACITY = 4096;
+static constexpr int CMD_REGISTRY_NAME_SIZE = 128;
+struct CmdRegistryEntry
+{
+    cmd_function_s *node = nullptr;
+    void(__cdecl *function)() = nullptr;
+    const char *autoCompleteDir = nullptr;
+    const char *autoCompleteExt = nullptr;
+    int nextIndex = -1;
+    bool active = false;
+    char name[CMD_REGISTRY_NAME_SIZE]{};
+};
+
+static CmdRegistryEntry s_cmdRegistry[CMD_REGISTRY_CAPACITY]{};
+static int s_cmdRegistryCount = 0;
+static int s_cmdRegistryHead = -1;
+static unsigned int s_cmdRegistryCorruptionReports = 0;
+
+static int Cmd_FindRegistryEntryByNode(const cmd_function_s *node)
+{
+    for (int index = 0; index < s_cmdRegistryCount; ++index)
+    {
+        if (s_cmdRegistry[index].active && s_cmdRegistry[index].node == node)
+            return index;
+    }
+    return -1;
+}
+
+static void Cmd_RepairCommandList()
+{
+    cmd_function_s *expectedHead = nullptr;
+    int index = s_cmdRegistryHead;
+    int visited = 0;
+    while (index >= 0 && visited++ < s_cmdRegistryCount)
+    {
+        if (index >= s_cmdRegistryCount || !s_cmdRegistry[index].active
+            || !s_cmdRegistry[index].node)
+        {
+            if (s_cmdRegistryCorruptionReports < 8)
+            {
+                ++s_cmdRegistryCorruptionReports;
+                Com_Printf(CON_CHANNEL_ERROR,
+                    "Command registry metadata is invalid: index=%d count=%d head=%d.\n",
+                    index, s_cmdRegistryCount, s_cmdRegistryHead);
+            }
+            break;
+        }
+
+        CmdRegistryEntry &entry = s_cmdRegistry[index];
+        cmd_function_s *expectedNext = nullptr;
+        if (entry.nextIndex >= 0 && entry.nextIndex < s_cmdRegistryCount
+            && s_cmdRegistry[entry.nextIndex].active)
+            expectedNext = s_cmdRegistry[entry.nextIndex].node;
+
+        if (entry.node->name != entry.name || entry.node->function != entry.function
+            || entry.node->autoCompleteDir != entry.autoCompleteDir
+            || entry.node->autoCompleteExt != entry.autoCompleteExt
+            || entry.node->next != expectedNext)
+        {
+            if (s_cmdRegistryCorruptionReports < 8)
+            {
+                ++s_cmdRegistryCorruptionReports;
+                Com_Printf(CON_CHANNEL_ERROR,
+                    "Repairing command registry node %u: name='%s' node=%p namePtr=%p next=%p expectedNext=%p function=%p expectedFunction=%p.\n",
+                    s_cmdRegistryCorruptionReports, entry.name, entry.node,
+                    entry.node->name, entry.node->next, expectedNext,
+                    entry.node->function, entry.function);
+            }
+        }
+
+        entry.node->name = entry.name;
+        entry.node->function = entry.function;
+        entry.node->autoCompleteDir = entry.autoCompleteDir;
+        entry.node->autoCompleteExt = entry.autoCompleteExt;
+        entry.node->next = expectedNext;
+        if (!expectedHead)
+            expectedHead = entry.node;
+        index = entry.nextIndex;
+    }
+
+    if (index >= 0 && visited > s_cmdRegistryCount && s_cmdRegistryCorruptionReports < 8)
+    {
+        ++s_cmdRegistryCorruptionReports;
+        Com_Printf(CON_CHANNEL_ERROR,
+            "Command registry metadata contains a cycle: head=%d count=%d.\n",
+            s_cmdRegistryHead, s_cmdRegistryCount);
+    }
+    if (cmd_functions != expectedHead && s_cmdRegistryCorruptionReports < 8)
+    {
+        ++s_cmdRegistryCorruptionReports;
+        Com_Printf(CON_CHANNEL_ERROR,
+            "Repairing command registry head: current=%p expected=%p.\n",
+            cmd_functions, expectedHead);
+    }
+    cmd_functions = expectedHead;
+}
+
+static bool Cmd_HasRegisteredName(const cmd_function_s *cmd, const char *context)
+{
+    if (Cmd_FindRegistryEntryByNode(cmd) >= 0)
+        return true;
+
+    if (cmd && s_cmdRegistryCorruptionReports < 8)
+    {
+        ++s_cmdRegistryCorruptionReports;
+        Com_Printf(CON_CHANNEL_ERROR,
+            "Command registry contains unregistered node %u during %s: node=%p.\n",
+            s_cmdRegistryCorruptionReports, context ? context : "<unknown>", cmd);
+    }
+    return false;
+}
 
 
 static cmd_function_s Cmd_Wait_f_VAR;
@@ -43,23 +167,36 @@ CmdArgs cmd_args;
 CmdArgsPrivate cmd_argsPrivate;
 CmdArgsPrivate sv_cmd_argsPrivate;
 CmdText sv_cmd_text;
-CmdText cmd_textArray[1];
-uint8_t cmd_text_buf[1][65536];
+CmdText cmd_textArray[CBUF_LOCAL_CLIENT_COUNT];
+uint8_t cmd_text_buf[CBUF_LOCAL_CLIENT_COUNT][65536];
 uint8_t sv_cmd_text_buf[65536];
 
 int32_t  marker_cmd;
-int32_t  cmd_wait;
-bool cmd_insideCBufExecute[1];
+int32_t  cmd_wait[CBUF_LOCAL_CLIENT_COUNT];
+bool cmd_insideCBufExecute[CBUF_LOCAL_CLIENT_COUNT];
+
+static int32_t Cmd_CurrentLocalClientNum()
+{
+    if (cmd_args.nesting < 0)
+        return 0;
+    const int32_t localClientNum = cmd_args.localClientNum[cmd_args.nesting];
+    return localClientNum >= 0 && localClientNum < CBUF_LOCAL_CLIENT_COUNT ? localClientNum : 0;
+}
 
 
 cmd_function_s *__cdecl _Cmd_FindCommand(const char *cmdName)
 {
-    cmd_function_s *cmd; // [esp+14h] [ebp-4h]
+    if (!cmdName)
+        return nullptr;
 
-    for (cmd = cmd_functions; cmd; cmd = cmd->next)
+    Cmd_RepairCommandList();
+    for (int index = s_cmdRegistryHead, visited = 0;
+        index >= 0 && index < s_cmdRegistryCount && visited++ < s_cmdRegistryCount;
+        index = s_cmdRegistry[index].nextIndex)
     {
-        if (!strcmp(cmdName, cmd->name))
-            return cmd;
+        CmdRegistryEntry &entry = s_cmdRegistry[index];
+        if (entry.active && !strcmp(cmdName, entry.name))
+            return entry.node;
     }
     return 0;
 }
@@ -158,11 +295,12 @@ bind g "cmd use rocket ; +attack ; wait ; -attack ; cmd use blaster"
 ============
 */
 void Cmd_Wait_f(void) {
+	const int32_t localClientNum = Cmd_CurrentLocalClientNum();
 	if (Cmd_Argc() == 2) {
-		cmd_wait = atoi(Cmd_Argv(1));
+		cmd_wait[localClientNum] = atoi(Cmd_Argv(1));
 	}
 	else {
-		cmd_wait = 1;
+		cmd_wait[localClientNum] = 1;
 	}
 }
 /*
@@ -278,7 +416,7 @@ void Cmd_Dumpraw_f(void)
 {
     auto DumpFileType = [](XAssetType type) -> void
     {
-		auto rawDir = std::format("{}\\raw\\", (char*)fs_basepath->current.integer);
+		auto rawDir = std::format("{}\\raw\\", fs_basepath->current.string);
 
         XAssetHeader files[10000]{ 0 };
 		int read = DB_GetAllXAssetOfType_FastFile(type, files, 10000);
@@ -397,7 +535,7 @@ void Cmd_Dumpraw_f(void)
 		}
     }; 
 
-    auto zoneDir = std::format("{}\\zone\\english\\", (char *)fs_basepath->current.integer);
+    auto zoneDir = std::format("{}\\zone\\english\\", fs_basepath->current.string);
 
 
     // just dump from common ff's
@@ -457,6 +595,7 @@ void Cmd_Init()
 void Cmd_AddCommandInternal(const char* cmdName, void(__cdecl* function)(), cmd_function_s* allocedCmd)
 {
 	iassert(cmdName);
+	iassert(allocedCmd);
 
 	cmd_function_s* cmd = Cmd_FindCommand(cmdName);
 	if (cmd)
@@ -470,34 +609,39 @@ void Cmd_AddCommandInternal(const char* cmdName, void(__cdecl* function)(), cmd_
 	}
 	else
 	{
-		allocedCmd->name = cmdName;
-		allocedCmd->function = function;
-		allocedCmd->next = cmd_functions;
-		cmd_functions = allocedCmd;
+		const size_t nameLength = strlen(cmdName);
+		if (nameLength >= CMD_REGISTRY_NAME_SIZE)
+			Com_Error(ERR_FATAL, "Cmd_AddCommandInternal: command name is too long (%u)",
+				static_cast<unsigned int>(nameLength));
+		if (s_cmdRegistryCount >= CMD_REGISTRY_CAPACITY)
+			Com_Error(ERR_FATAL, "Cmd_AddCommandInternal: command registry capacity %d exceeded",
+				CMD_REGISTRY_CAPACITY);
+
+		const int index = s_cmdRegistryCount++;
+		CmdRegistryEntry &entry = s_cmdRegistry[index];
+		entry.node = allocedCmd;
+		entry.function = function;
+		entry.autoCompleteDir = nullptr;
+		entry.autoCompleteExt = nullptr;
+		entry.nextIndex = s_cmdRegistryHead;
+		entry.active = true;
+		I_strncpyz(entry.name, cmdName, sizeof(entry.name));
+		s_cmdRegistryHead = index;
+		Cmd_RepairCommandList();
 	}
 }
 
 cmd_function_s* Cmd_FindCommand(const char* cmdName)
 {
-	cmd_function_s* cmd;
-
-	for (cmd = cmd_functions; cmd; cmd = cmd->next)
-	{
-		if (!strcmp(cmdName, cmd->name))
-		{
-			return cmd;
-		}
-	}
-
-	return NULL;
+	return _Cmd_FindCommand(cmdName);
 }
 
 void __cdecl TRACK_cmd()
 {
     track_static_alloc_internal(&cmd_args, 132, "cmd_args", 10);
     track_static_alloc_internal(&cmd_argsPrivate, 10280, "cmd_argsPrivate", 10);
-    track_static_alloc_internal(cmd_textArray, 12, "cmd_textArray", 10);
-    track_static_alloc_internal(cmd_text_buf, 0x10000, "cmd_text_buf", 10);
+    track_static_alloc_internal(cmd_textArray, sizeof(cmd_textArray), "cmd_textArray", 10);
+    track_static_alloc_internal(cmd_text_buf, sizeof(cmd_text_buf), "cmd_text_buf", 10);
     track_static_alloc_internal(&sv_cmd_args, 132, "sv_cmd_args", 10);
     track_static_alloc_internal(&sv_cmd_argsPrivate, 10280, "sv_cmd_argsPrivate", 10);
     track_static_alloc_internal(&sv_cmd_text, 12, "sv_cmd_text", 10);
@@ -507,15 +651,16 @@ void __cdecl TRACK_cmd()
 void __cdecl _Cmd_Wait_f()
 {
     const char *v0; // eax
+    const int32_t localClientNum = Cmd_CurrentLocalClientNum();
 
     if (Cmd_Argc() == 2)
     {
         v0 = Cmd_Argv(1);
-        cmd_wait = atoi(v0);
+        cmd_wait[localClientNum] = atoi(v0);
     }
     else
     {
-        cmd_wait = 1;
+        cmd_wait[localClientNum] = 1;
     }
 }
 
@@ -524,12 +669,13 @@ void __cdecl Cbuf_Init()
     int32_t  client; // [esp+0h] [ebp-4h]
 
     Sys_EnterCriticalSection(CRITSECT_CBUF);
-    for (client = 0; client < 1; ++client)
+    for (client = 0; client < CBUF_LOCAL_CLIENT_COUNT; ++client)
     {
         cmd_textArray[client].data = cmd_text_buf[client];
         cmd_textArray[client].maxsize = 0x10000;
         cmd_textArray[client].cmdsize = 0;
         cmd_insideCBufExecute[client] = 0;
+        cmd_wait[client] = 0;
     }
     sv_cmd_text.data = sv_cmd_text_buf;
     sv_cmd_text.maxsize = 0x10000;
@@ -549,6 +695,7 @@ void __cdecl Cbuf_AddText(int32_t  localClientNum, const char *text)
         for (text += 2; *text == 32; ++text)
             ;
     }
+    iassert(localClientNum >= 0 && localClientNum < CBUF_LOCAL_CLIENT_COUNT);
     cmd_text = &cmd_textArray[localClientNum];
     length = strlen_noncrt(text);
     if (cmd_text->cmdsize + length < cmd_text->maxsize)
@@ -589,6 +736,7 @@ void __cdecl Cbuf_InsertText(int32_t  localClientNum, const char *text)
     int32_t  i; // [esp+18h] [ebp-8h]
     int32_t  length; // [esp+1Ch] [ebp-4h]
 
+    iassert(localClientNum >= 0 && localClientNum < CBUF_LOCAL_CLIENT_COUNT);
     Sys_EnterCriticalSection(CRITSECT_CBUF);
     cmd_text = &cmd_textArray[localClientNum];
     v2 = strlen(text);
@@ -700,7 +848,7 @@ void __cdecl Cmd_AddServerCommandInternal(const char *cmdName, void(__cdecl *fun
             sv_cmd_functions = allocedCmd;
             return;
         }
-        if (!strcmp(cmdName, cmd->name))
+        if (Cmd_HasRegisteredName(cmd, "remove") && !strcmp(cmdName, cmd->name))
             break;
     }
     iassert( cmd == allocedCmd );
@@ -744,6 +892,7 @@ void __cdecl Cbuf_ExecuteBuffer(int32_t  localClientNum, int32_t  controllerInde
 void __cdecl Cbuf_Execute(int32_t  localClientNum, int32_t  controllerIndex)
 {
     PROF_SCOPED("Cbuf_Execute");
+    iassert(localClientNum >= 0 && localClientNum < CBUF_LOCAL_CLIENT_COUNT);
     if (cmd_insideCBufExecute[localClientNum])
         MyAssertHandler(
             ".\\qcommon\\cmd.cpp",
@@ -767,13 +916,14 @@ void __cdecl Cbuf_ExecuteInternal(int32_t  localClientNum, int32_t  controllerIn
     char dst[4096]; // [esp+Ch] [ebp-1008h] BYREF
     uint8_t *src; // [esp+1010h] [ebp-4h]
 
+    iassert(localClientNum >= 0 && localClientNum < CBUF_LOCAL_CLIENT_COUNT);
     Sys_EnterCriticalSection(CRITSECT_CBUF);
     v3 = &cmd_textArray[localClientNum];
     while (v3->cmdsize)
     {
-        if (cmd_wait)
+        if (cmd_wait[localClientNum])
         {
-            --cmd_wait;
+            --cmd_wait[localClientNum];
             break;
         }
         src = v3->data;
@@ -789,6 +939,15 @@ void __cdecl Cbuf_ExecuteInternal(int32_t  localClientNum, int32_t  controllerIn
             count = 4095;
         memcpy((uint8_t *)dst, src, count);
         dst[count] = 0;
+        if (localClientNum == 0)
+        {
+            const dvar_s *diagnostics = Dvar_FindVar("iw3_inputDiagnostics");
+            if (diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled
+                && (!strncmp(dst, "jsg_nativekey", 13) || !strncmp(dst, "__jsg_mcp_complete", 18)
+                    || !strncmp(dst, "+forward", 8) || !strncmp(dst, "-forward", 8)
+                    || !strncmp(dst, "+attack", 7) || !strncmp(dst, "-attack", 7)))
+                Com_Printf(CON_CHANNEL_SYSTEM, "IW3 inputdiag cbuf execute: local=0 text=%s\n", dst);
+        }
         if (count == v3->cmdsize)
         {
             v3->cmdsize = 0;
@@ -1131,20 +1290,29 @@ void __cdecl SV_Cmd_EndTokenizedString()
 
 void __cdecl Cmd_RemoveCommand(const char *cmdName)
 {
-    cmd_function_s **back; // [esp+14h] [ebp-8h]
-    cmd_function_s *cmd; // [esp+18h] [ebp-4h]
+	if (!cmdName)
+		return;
 
-    for (back = &cmd_functions; ; back = (cmd_function_s **)*back)
-    {
-        cmd = *back;
-        if (!*back)
-            break;
-        if (!strcmp(cmdName, cmd->name))
-        {
-            *back = cmd->next;
-            return;
-        }
-    }
+	int previousIndex = -1;
+	for (int index = s_cmdRegistryHead, visited = 0;
+		index >= 0 && index < s_cmdRegistryCount && visited++ < s_cmdRegistryCount;)
+	{
+		CmdRegistryEntry &entry = s_cmdRegistry[index];
+		const int nextIndex = entry.nextIndex;
+		if (entry.active && !strcmp(cmdName, entry.name))
+		{
+			if (previousIndex < 0)
+				s_cmdRegistryHead = nextIndex;
+			else
+				s_cmdRegistry[previousIndex].nextIndex = nextIndex;
+			entry.active = false;
+			entry.nextIndex = -1;
+			Cmd_RepairCommandList();
+			return;
+		}
+		previousIndex = index;
+		index = nextIndex;
+	}
 }
 
 void __cdecl Cmd_SetAutoComplete(const char *cmdName, const char *dir, const char *ext)
@@ -1158,22 +1326,37 @@ void __cdecl Cmd_SetAutoComplete(const char *cmdName, const char *dir, const cha
     iassert( cmd );
     iassert( cmd->autoCompleteDir == NULL );
     iassert( cmd->autoCompleteExt == NULL );
-    cmd->autoCompleteDir = dir;
-    cmd->autoCompleteExt = ext;
+	const int registryIndex = Cmd_FindRegistryEntryByNode(cmd);
+	if (registryIndex >= 0)
+	{
+		s_cmdRegistry[registryIndex].autoCompleteDir = dir;
+		s_cmdRegistry[registryIndex].autoCompleteExt = ext;
+	}
+	Cmd_RepairCommandList();
 }
 
 void __cdecl Cmd_Shutdown()
 {
     cmd_functions = 0;
     sv_cmd_functions = 0;
+	s_cmdRegistryCount = 0;
+	s_cmdRegistryHead = -1;
+	s_cmdRegistryCorruptionReports = 0;
 }
 
 void __cdecl Cmd_ForEach(void(__cdecl *callback)(const char *))
 {
-    cmd_function_s *cmd; // [esp+0h] [ebp-4h]
-
-    for (cmd = cmd_functions; cmd; cmd = cmd->next)
-        callback(cmd->name);
+	if (!callback)
+		return;
+	Cmd_RepairCommandList();
+	for (int index = s_cmdRegistryHead, visited = 0;
+		index >= 0 && index < s_cmdRegistryCount && visited++ < s_cmdRegistryCount;
+		index = s_cmdRegistry[index].nextIndex)
+	{
+		const CmdRegistryEntry &entry = s_cmdRegistry[index];
+		if (entry.active && Cmd_HasRegisteredName(entry.node, "foreach"))
+			callback(entry.name);
+	}
 }
 
 void __cdecl Cmd_ComErrorCleanup()
@@ -1182,8 +1365,11 @@ void __cdecl Cmd_ComErrorCleanup()
 
     Cmd_ResetArgs(&cmd_args, &cmd_argsPrivate);
     Cmd_ResetArgs(&sv_cmd_args, &sv_cmd_argsPrivate);
-    for (client = 0; client < 1; ++client)
+    for (client = 0; client < CBUF_LOCAL_CLIENT_COUNT; ++client)
+    {
         cmd_insideCBufExecute[client] = 0;
+        cmd_wait[client] = 0;
+    }
 }
 
 void __cdecl Cmd_ExecuteSingleCommand(int32_t  localClientNum, int32_t  controllerIndex, char *text)
@@ -1192,14 +1378,7 @@ void __cdecl Cmd_ExecuteSingleCommand(int32_t  localClientNum, int32_t  controll
     cmd_function_s *itr; // [esp+28h] [ebp-4h]
 
     iassert( Sys_IsMainThread() );
-    if (localClientNum)
-        MyAssertHandler(
-            ".\\qcommon\\cmd.cpp",
-            1333,
-            0,
-            "localClientNum doesn't index STATIC_MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
-            localClientNum,
-            1);
+    iassert(localClientNum >= 0 && localClientNum < CBUF_LOCAL_CLIENT_COUNT);
     //if (!PbTrapPreExecCmd(text))
     {
         Cmd_TokenizeString(text);
@@ -1211,16 +1390,47 @@ void __cdecl Cmd_ExecuteSingleCommand(int32_t  localClientNum, int32_t  controll
             Cmd_CheckNotify();
 #endif
             arg0 = Cmd_Argv(0);
-            for (itr = cmd_functions; itr->next; itr = itr->next)
+            const dvar_s *inputDiagnostics = Dvar_FindVar("iw3_inputDiagnostics");
+            const bool traceInputDispatch = localClientNum == 0 && inputDiagnostics
+                && inputDiagnostics->type == DVAR_TYPE_BOOL && inputDiagnostics->current.enabled
+                && (arg0[0] == '+' || arg0[0] == '-' || !I_stricmp(arg0, "gocrouch")
+                    || !I_stricmp(arg0, "goprone") || !I_stricmp(arg0, "weapnext"));
+            bool inputCommandFound = false;
+            bool forwardHandlerNodeVisited = false;
+            Cmd_RepairCommandList();
+            for (int registryIndex = s_cmdRegistryHead, visited = 0;
+                registryIndex >= 0 && registryIndex < s_cmdRegistryCount
+                    && visited++ < s_cmdRegistryCount;
+                registryIndex = s_cmdRegistry[registryIndex].nextIndex)
             {
-                if (!I_stricmp(arg0, itr->name))
+                CmdRegistryEntry &registered = s_cmdRegistry[registryIndex];
+                itr = registered.node;
+                if (!registered.active || !Cmd_HasRegisteredName(itr, "dispatch"))
+                    continue;
+                if (traceInputDispatch && !I_stricmp(arg0, "+forward")
+                    && itr == &IN_ForwardDown_VAR)
                 {
+                    forwardHandlerNodeVisited = true;
+                    Com_Printf(CON_CHANNEL_SYSTEM,
+                        "IW3 inputdiag command node: local=0 name=+forward expectedNode=1 function=%d next=%d\n",
+                        registered.function ? 1 : 0, registered.nextIndex >= 0 ? 1 : 0);
+                }
+                if (!I_stricmp(arg0, registered.name))
+                {
+                    inputCommandFound = true;
+                    if (traceInputDispatch)
+                        Com_Printf(CON_CHANNEL_SYSTEM,
+                            "IW3 inputdiag command resolution: local=0 name=%s found=1 function=%d expectedForwardNode=%d\n",
+                            arg0, registered.function ? 1 : 0, itr == &IN_ForwardDown_VAR ? 1 : 0);
                     //prev->next = cmd->next;
                     //cmd->next = cmd_functions;
                     //cmd_functions = cmd;
-                    if (itr->function)
+                    if (registered.function)
                     {
-                        if (itr->function == Cbuf_AddServerText_f)
+                        if (traceInputDispatch)
+                            Com_Printf(CON_CHANNEL_SYSTEM,
+                                "IW3 inputdiag command invoke: local=0 name=%s\n", arg0);
+                        if (registered.function == Cbuf_AddServerText_f)
                         {
 #ifndef KISAK_RADIANT
                             SV_WaitServer();
@@ -1230,13 +1440,18 @@ void __cdecl Cmd_ExecuteSingleCommand(int32_t  localClientNum, int32_t  controll
                         }
                         else
                         {
-                            itr->function();
+                            registered.function();
                         }
                         goto LABEL_26;
                     }
                     break;
                 }
             }
+            if (traceInputDispatch && !inputCommandFound)
+                Com_Printf(CON_CHANNEL_SYSTEM,
+                    "IW3 inputdiag command resolution: local=0 name=%s found=0 forwardNodeVisited=%d forwardNodeIsTail=%d\n",
+                    arg0, forwardHandlerNodeVisited ? 1 : 0,
+                    IN_ForwardDown_VAR.name && !IN_ForwardDown_VAR.next ? 1 : 0);
 
             //if (!I_strnicmp(text, "pb_", 3))
             //{
@@ -1276,18 +1491,22 @@ void __cdecl Cmd_List_f()
 {
     const char *match; // [esp+0h] [ebp-Ch]
     int32_t  i; // [esp+4h] [ebp-8h]
-    cmd_function_s *cmd; // [esp+8h] [ebp-4h]
 
     if (Cmd_Argc() <= 1)
         match = 0;
     else
         match = Cmd_Argv(1);
     i = 0;
-    for (cmd = cmd_functions; cmd; cmd = cmd->next)
+    Cmd_RepairCommandList();
+    for (int index = s_cmdRegistryHead, visited = 0;
+        index >= 0 && index < s_cmdRegistryCount && visited++ < s_cmdRegistryCount;
+        index = s_cmdRegistry[index].nextIndex)
     {
-        if (!match || Com_Filter(match, (char *)cmd->name, 0))
+        const CmdRegistryEntry &entry = s_cmdRegistry[index];
+        if (entry.active && Cmd_HasRegisteredName(entry.node, "list")
+            && (!match || Com_Filter(match, const_cast<char *>(entry.name), 0)))
         {
-            Com_Printf(CON_CHANNEL_DONT_FILTER, "%s\n", cmd->name);
+            Com_Printf(CON_CHANNEL_DONT_FILTER, "%s\n", entry.name);
             ++i;
         }
     }
@@ -1560,5 +1779,63 @@ void Cmd_UnregisterAllNotifications()
         SL_RemoveRefToString(iw3CampaignCmdNotify[i].notify);
     }
     iw3CampaignCmdNotifyCount = 0;
+}
+
+void Cmd_LoadNotifications(MemoryFile *memFile)
+{
+    if (!memFile)
+        Com_Error(ERR_DROP, "Cmd_LoadNotifications: missing save memory file");
+
+    Cmd_UnregisterAllNotifications();
+    int count = 0;
+    MemFile_ReadData(memFile, sizeof(count), reinterpret_cast<unsigned char *>(&count));
+    if (memFile->memoryOverflow || count < 0 || count > IW3_CAMPAIGN_CMD_NOTIFY_MAX)
+    {
+        Com_Error(ERR_DROP, "Cmd_LoadNotifications: invalid campaign notification count");
+        return;
+    }
+
+    for (int i = 0; i < count; ++i)
+    {
+        const char *commandText = MemFile_ReadCString(memFile);
+        const char *notifyText = MemFile_ReadCString(memFile);
+        if (memFile->memoryOverflow || !commandText || !notifyText)
+        {
+            Com_Error(ERR_DROP, "Cmd_LoadNotifications: truncated campaign notification record");
+            Cmd_UnregisterAllNotifications();
+            return;
+        }
+
+        const uint32_t commandID = SL_GetLowercaseString(commandText, 0);
+        const uint32_t notifyID = SL_GetString(notifyText, 0);
+        if (commandID > UINT16_MAX || notifyID > UINT16_MAX)
+        {
+            SL_RemoveRefToString(commandID);
+            SL_RemoveRefToString(notifyID);
+            Com_Error(ERR_DROP, "Cmd_LoadNotifications: campaign notification string is out of range");
+            Cmd_UnregisterAllNotifications();
+            return;
+        }
+        iw3CampaignCmdNotify[i] = {
+            static_cast<uint16_t>(commandID), static_cast<uint16_t>(notifyID)
+        };
+        ++iw3CampaignCmdNotifyCount;
+    }
+}
+
+void Cmd_SaveNotifications(MemoryFile *memFile)
+{
+    if (!memFile)
+    {
+        Com_Error(ERR_DROP, "Cmd_SaveNotifications: missing save memory file");
+        return;
+    }
+    const int count = iw3CampaignCmdNotifyCount;
+    MemFile_WriteData(memFile, sizeof(count), &count);
+    for (int i = 0; i < count; ++i)
+    {
+        MemFile_WriteCString(memFile, SL_ConvertToString(iw3CampaignCmdNotify[i].command));
+        MemFile_WriteCString(memFile, SL_ConvertToString(iw3CampaignCmdNotify[i].notify));
+    }
 }
 #endif

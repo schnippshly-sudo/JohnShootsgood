@@ -191,7 +191,7 @@ actor_think_result_t __fastcall Actor_Exposed_Think(actor_s *self)
             if (Actor_GetTargetEntity(self))
                 Actor_Human_Exposed_AnimCombat(self);
             else
-                Actor_AnimStop(self, &g_animScriptTable[self->species]->stop);
+                Actor_AnimStop(self, Actor_GetStopAnim(self));
             Actor_SetOrientMode(self, AI_ORIENT_TO_ENEMY);
         }
         break;

@@ -1,6 +1,8 @@
 #include <universal/q_shared.h>
 #include "xanim.h"
 #include "xmodel.h"
+#include <algorithm>
+#include <bit>
 #include <gfx_d3d/r_model.h>
 #include <universal/com_files.h>
 #include <qcommon/qcommon.h>
@@ -48,6 +50,11 @@ HunkUser *g_animUser;
 XAnimPartQuatPtr *g_partQuatArray;
 XAnimPartTransPtr *g_partTransArray;
 char *g_simpleQuatBits;
+
+static_assert(sizeof(XAnimPartQuatPtr) == (sizeof(void *) == 8 ? 16 : 8));
+static_assert(offsetof(XAnimPartQuatPtr, partIndex) == sizeof(void *));
+static_assert(sizeof(XAnimPartTransPtr) == (sizeof(void *) == 8 ? 16 : 8));
+static_assert(offsetof(XAnimPartTransPtr, partIndex) == sizeof(void *));
 
 uint32_t __cdecl XAnimGetPartQuatType(uint32_t animPartIndex)
 {
@@ -206,7 +213,16 @@ void* XAnimTempAlloc(uint32_t size)
 {
     iassert(g_animUser);
 
-    return Hunk_UserAlloc(g_animUser, size, 4);
+    return Hunk_UserAlloc(g_animUser, size, alignof(void *));
+}
+
+void __cdecl XAnimResetLoadState()
+{
+    if (g_animUser)
+    {
+        Hunk_UserDestroy(g_animUser);
+        g_animUser = 0;
+    }
 }
 
 XModelPieces *__cdecl XModelPiecesLoadFile(const char *name, void *(__cdecl *Alloc)(int))
@@ -219,7 +235,6 @@ XModelPieces *__cdecl XModelPiecesLoadFile(const char *name, void *(__cdecl *All
     unsigned __int8 *buf = NULL; // [esp+C8h] [ebp-14h] BYREF
     int version; // [esp+CCh] [ebp-10h]
     XModelPieces *xmodelPieces; // [esp+D0h] [ebp-Ch]
-    int len; // [esp+D4h] [ebp-8h]
     int fileSize; // [esp+D8h] [ebp-4h]
 
     if (Com_sprintf(filename, 0x40u, "xmodelpieces/%s", name) < 0)
@@ -247,51 +262,64 @@ XModelPieces *__cdecl XModelPiecesLoadFile(const char *name, void *(__cdecl *All
     iassert(buf);
 
     pos = buf;
+    buf_cursor::Activate(buf, fileSize);
+    buf_cursor::AnchorPos(&pos);
     version = Buf_Read<unsigned short>(&pos);
 
     if (version == 1)
     {
-        xmodelPieces = (XModelPieces *)Alloc(12);
+        xmodelPieces = (XModelPieces *)Alloc(sizeof(XModelPieces));
         iassert(xmodelPieces);
         xmodelPieces->numpieces = Buf_Read<unsigned short>(&pos);
+        const buf_cursor::BufCursor *cursor = buf_cursor::Current();
+        const size_t minimumBytesPerPiece = 1 + sizeof(float) * 3;
+        if (buf_cursor::Failed() || !cursor
+            || static_cast<size_t>(cursor->end - cursor->current)
+                < static_cast<size_t>(xmodelPieces->numpieces) * minimumBytesPerPiece)
+        {
+            buf_cursor::Deactivate();
+            FS_FreeFile((char *)buf);
+            Com_PrintError(19, "ERROR: xmodelpieces '%s' has malformed piece count\n", name);
+            return 0;
+        }
         xmodelPieces->pieces = (XModelPiece *)Alloc(sizeof(XModelPiece) * xmodelPieces->numpieces);
         for (pieceIndex = 0; pieceIndex < xmodelPieces->numpieces; ++pieceIndex)
         {
             piece = &xmodelPieces->pieces[pieceIndex];
-            len = strlen((const char *)pos) + 1;
-            if (len > 64)
+            if (!buf_cursor::ReadString(piecename, sizeof(piecename)))
             {
-                Com_PrintError(CON_CHANNEL_ANIM, "ERROR: piecename '%s' too long\n", (const char *)pos);
+                Com_PrintError(19, "ERROR: xmodelpieces '%s' has malformed piece name\n", name);
+                buf_cursor::Deactivate();
                 FS_FreeFile((char *)buf);
                 return 0;
             }
-
-            char *v5 = (char *)pos;
-            char *v4 = piecename;
-            char v3;
-            do
-            {
-                v3 = *v5;
-                *v4++ = *v5++;
-            } while (v3);
-            pos = &pos[len];
 
             piece->model = R_RegisterModel(piecename);
             if (!piece->model)
             {
                 Com_PrintError(CON_CHANNEL_ERROR, "ERROR: xmodel piece '%s' missing from pieces model 's%'\n", piecename, filename);
+                buf_cursor::Deactivate();
                 FS_FreeFile((char *)buf);
                 return 0;
             }
             piece->offset[0] = Buf_Read<float>(&pos);
             piece->offset[1] = Buf_Read<float>(&pos);
             piece->offset[2] = Buf_Read<float>(&pos);
+            if (buf_cursor::Failed())
+            {
+                buf_cursor::Deactivate();
+                FS_FreeFile((char *)buf);
+                Com_PrintError(19, "ERROR: xmodelpieces '%s' has truncated piece data\n", name);
+                return 0;
+            }
         }
+        buf_cursor::Deactivate();
         FS_FreeFile((char *)buf);
         return xmodelPieces;
     }
     else
     {
+        buf_cursor::Deactivate();
         FS_FreeFile((char *)buf);
         Com_PrintError(CON_CHANNEL_ANIM, "ERROR: xmodelpieces '%s' out of date (version %d, expecting %d).\n", name, version, 1);
         return 0;
@@ -355,8 +383,10 @@ unsigned __int8 *__cdecl LoadTrans(
 
     trans->u.frames.frames._1 = (unsigned __int8 (*)[3])Alloc(size);
 
-    memcpy(trans->u.frames.frames._1, pos, size);
-    return &pos[size];
+    if (!buf_cursor::ReadBytes(trans->u.frames.frames._1, size, size))
+        return pos;
+    pos += size;
+    return pos;
 }
 
 void __cdecl ConsumeQuat(unsigned __int8 **pos, __int16 *out)
@@ -453,6 +483,30 @@ void __cdecl ConsumeQuatNoSwap(unsigned __int8 **pos, __int16 *out)
     out[3] = v2;
 }
 
+// The delta records' extents, from their native layout: the retail literals at
+// 32-bit (the n32 arms below), wide enough for the native records and their
+// trailing indices at 64-bit.
+RUNTIME_OFFSET(XAnimDeltaPartQuat, u, 0x4, 0x8);
+RUNTIME_OFFSET(XAnimDeltaPartQuat, u.frames.indices, 0x8, 0x10);
+RUNTIME_OFFSET(XAnimPartTrans, u, 0x4, 0x8);
+RUNTIME_OFFSET(XAnimPartTrans, u.frames.indices, 0x20, 0x28);
+constexpr int kDeltaQuatFrame0Bytes =
+    static_cast<int>(offsetof(XAnimDeltaPartQuat, u) + sizeof(XAnimDeltaPartQuatData::frame0));
+constexpr int kDeltaQuatIndices = static_cast<int>(offsetof(XAnimDeltaPartQuat, u.frames.indices));
+constexpr int kDeltaTransFrame0Bytes =
+    static_cast<int>(offsetof(XAnimPartTrans, u) + sizeof(XAnimPartTransData::frame0));
+constexpr int kDeltaTransIndices = static_cast<int>(offsetof(XAnimPartTrans, u.frames.indices));
+
+// The same extents for the per-bone parts (GetQuaternions / GetTranslations),
+// whose decompiled literals were the 32-bit offsets.
+RUNTIME_OFFSET(XAnimPartQuat, u, 0x4, 0x8);
+RUNTIME_OFFSET(XAnimPartQuat, u.frames.indices, 0x8, 0x10);
+constexpr int kPartQuatFrame02Bytes =
+    static_cast<int>(offsetof(XAnimPartQuat, u) + sizeof(XAnimPartQuatData::frame02));
+constexpr int kPartQuatFrame0Bytes =
+    static_cast<int>(offsetof(XAnimPartQuat, u) + sizeof(XAnimPartQuatData::frame0));
+constexpr int kPartQuatIndices = static_cast<int>(offsetof(XAnimPartQuat, u.frames.indices));
+
 unsigned __int8 *__cdecl GetDeltaQuaternions(
     XAnimDeltaPart *deltaPart,
     void *(__cdecl *Alloc)(int),
@@ -470,13 +524,18 @@ unsigned __int8 *__cdecl GetDeltaQuaternions(
     uint16_t numQuatIndices; // [esp+30h] [ebp-4h]
 
     numQuatIndices = Buf_Read<unsigned short>(&pos);
+    if (buf_cursor::Failed() || numQuatIndices > numloopframes)
+    {
+        buf_cursor::Fail();
+        return pos;
+    }
 
     if (numQuatIndices)
     {
         if (numQuatIndices == 1)
         {
             ConsumeQuat2(&pos, quat);
-            deltaPart->quat = (XAnimDeltaPartQuat *)Alloc(8);
+            deltaPart->quat = static_cast<XAnimDeltaPartQuat *>(Alloc(kDeltaQuatFrame0Bytes));
             deltaPart->quat->size = 0;
             deltaPart->quat->u.frame0[0] = quat[0];
             deltaPart->quat->u.frame0[1] = quat[1];
@@ -487,7 +546,7 @@ unsigned __int8 *__cdecl GetDeltaQuaternions(
 
             if (useSmallIndices)
             {
-                deltaPart->quat = (XAnimDeltaPartQuat *)Alloc(numQuatIndices + 8);
+                deltaPart->quat = static_cast<XAnimDeltaPartQuat *>(Alloc(kDeltaQuatIndices + numQuatIndices));
                 if (numQuatIndices >= numloopframes)
                 {
                     for (i = 0; i < numQuatIndices; ++i)
@@ -496,13 +555,14 @@ unsigned __int8 *__cdecl GetDeltaQuaternions(
                 else
                 {
                     size = numQuatIndices;
-                    memcpy(deltaPart->quat->u.frames.indices._1, pos, numQuatIndices);
+                    if (!buf_cursor::ReadBytes(deltaPart->quat->u.frames.indices._1, size, size))
+                        return pos;
                     pos += numQuatIndices;
                 }
             }
             else
             {
-                deltaPart->quat = (XAnimDeltaPartQuat *)Alloc(2 * numQuatIndices + 8);
+                deltaPart->quat = static_cast<XAnimDeltaPartQuat *>(Alloc(kDeltaQuatIndices + 2 * numQuatIndices));
                 if (numQuatIndices >= numloopframes)
                 {
                     for (j = 0; j < numQuatIndices; ++j)
@@ -511,7 +571,8 @@ unsigned __int8 *__cdecl GetDeltaQuaternions(
                 else
                 {
                     size = 2 * numQuatIndices;
-                    memcpy(deltaPart->quat->u.frames.indices._1, pos, size);
+                    if (!buf_cursor::ReadBytes(deltaPart->quat->u.frames.indices._1, size, size))
+                        return pos;
                     pos += size;
                 }
             }
@@ -556,6 +617,11 @@ unsigned __int8 *__cdecl GetDeltaTranslations(
     float mins[3];
 
     numTransIndices = Buf_Read<unsigned short>(&pos);
+    if (buf_cursor::Failed() || numTransIndices > numloopframes)
+    {
+        buf_cursor::Fail();
+        return pos;
+    }
 
     if (numTransIndices)
     {
@@ -565,7 +631,7 @@ unsigned __int8 *__cdecl GetDeltaTranslations(
             mins[1] = Buf_Read<float>(&pos);
             mins[2] = Buf_Read<float>(&pos);
 
-            deltaPart->trans = (XAnimPartTrans*)Alloc(16);
+            deltaPart->trans = static_cast<XAnimPartTrans *>(Alloc(kDeltaTransFrame0Bytes));
             deltaPart->trans->size = 0;
             p_u = &deltaPart->trans->u;
             p_u->frames.mins[0] = mins[0];
@@ -578,7 +644,7 @@ unsigned __int8 *__cdecl GetDeltaTranslations(
 
             if (useSmallIndices)
             {
-                deltaPart->trans = (XAnimPartTrans *)Alloc(numTransIndices + 32);
+                deltaPart->trans = static_cast<XAnimPartTrans *>(Alloc(kDeltaTransIndices + numTransIndices));
                 if (numTransIndices >= numloopframes)
                 {
                     for (i = 0; i < numTransIndices; ++i)
@@ -586,13 +652,14 @@ unsigned __int8 *__cdecl GetDeltaTranslations(
                 }
                 else
                 {
-                    memcpy(deltaPart->trans->u.frames.indices._1, pos, numTransIndices);
+                    if (!buf_cursor::ReadBytes(deltaPart->trans->u.frames.indices._1, numTransIndices, numTransIndices))
+                        return pos;
                     pos += numTransIndices;
                 }
             }
             else
             {
-                deltaPart->trans = (XAnimPartTrans *)Alloc(2 * numTransIndices + 32);
+                deltaPart->trans = static_cast<XAnimPartTrans *>(Alloc(kDeltaTransIndices + 2 * numTransIndices));
                 if (numTransIndices >= numloopframes)
                 {
                     for (j = 0; j < numTransIndices; ++j)
@@ -600,7 +667,8 @@ unsigned __int8 *__cdecl GetDeltaTranslations(
                 }
                 else
                 {
-                    memcpy(deltaPart->trans->u.frames.indices._1, pos, 2 * numTransIndices);
+                    if (!buf_cursor::ReadBytes(deltaPart->trans->u.frames.indices._1, 2 * numTransIndices, 2 * numTransIndices))
+                        return pos;
                     pos += 2 * numTransIndices;
                 }
             }
@@ -612,6 +680,19 @@ unsigned __int8 *__cdecl GetDeltaTranslations(
         deltaPart->trans = 0;
     }
     return pos;
+}
+
+// The delta part: its rotation, then its translation.
+unsigned __int8 *__cdecl GetDeltaPart(
+    XAnimDeltaPart **deltaPart,
+    void *(__cdecl *Alloc)(int),
+    unsigned __int8 *pos,
+    uint16_t numloopframes,
+    bool useSmallIndices)
+{
+    *deltaPart = static_cast<XAnimDeltaPart *>(Alloc(sizeof(XAnimDeltaPart)));
+    pos = GetDeltaQuaternions(*deltaPart, Alloc, pos, numloopframes, useSmallIndices);
+    return GetDeltaTranslations(*deltaPart, Alloc, pos, numloopframes, useSmallIndices);
 }
 
 unsigned __int8 *__cdecl GetQuaternions(
@@ -636,6 +717,11 @@ unsigned __int8 *__cdecl GetQuaternions(
     uint16_t numQuatIndices; // [esp+44h] [ebp-4h]
 
     numQuatIndices = Buf_Read<unsigned short>(&pos);
+    if (buf_cursor::Failed() || numQuatIndices > numloopframes)
+    {
+        buf_cursor::Fail();
+        return pos;
+    }
 
     if (numQuatIndices)
     {
@@ -649,7 +735,7 @@ unsigned __int8 *__cdecl GetQuaternions(
                     quat[0] = -quat[0];
                     quat[1] = -quat[1];
                 }
-                part->quat = (XAnimPartQuat*)XAnimTempAlloc(8);
+                part->quat = (XAnimPartQuat*)XAnimTempAlloc(kPartQuatFrame02Bytes);
                 part->quat->u.frame0[0] = quat[0];
                 part->quat->u.frame0[1] = quat[1];
             }
@@ -663,7 +749,7 @@ unsigned __int8 *__cdecl GetQuaternions(
                     quat[2] = -quat[2];
                     quat[3] = -quat[3];
                 }
-                part->quat = (XAnimPartQuat *)XAnimTempAlloc(0xCu);
+                part->quat = (XAnimPartQuat *)XAnimTempAlloc(kPartQuatFrame0Bytes);
                 //part->quat->u = *(XAnimPartQuatData*)quat;
                 part->quat->u.frame0[0] = quat[0];
                 part->quat->u.frame0[1] = quat[1];
@@ -678,7 +764,7 @@ unsigned __int8 *__cdecl GetQuaternions(
 
             if (useSmallIndices)
             {
-                part->quat = (XAnimPartQuat*)XAnimTempAlloc(numQuatIndices + 8);
+                part->quat = (XAnimPartQuat*)XAnimTempAlloc(kPartQuatIndices + numQuatIndices);
                 if (numQuatIndices >= numloopframes)
                 {
                     for (i = 0; i < numQuatIndices; ++i)
@@ -687,13 +773,14 @@ unsigned __int8 *__cdecl GetQuaternions(
                 else
                 {
                     size = numQuatIndices;
-                    memcpy(part->quat->u.frames.indices._1, pos, numQuatIndices);
+                    if (!buf_cursor::ReadBytes(part->quat->u.frames.indices._1, size, size))
+                        return pos;
                     pos += numQuatIndices;
                 }
             }
             else
             {
-                part->quat = (XAnimPartQuat*)XAnimTempAlloc(2 * numQuatIndices + 8);
+                part->quat = (XAnimPartQuat*)XAnimTempAlloc(kPartQuatIndices + 2 * numQuatIndices);
                 if (numQuatIndices >= numloopframes)
                 {
                     for (j = 0; j < numQuatIndices; ++j)
@@ -702,7 +789,8 @@ unsigned __int8 *__cdecl GetQuaternions(
                 else
                 {
                     size = 2 * numQuatIndices;
-                    memcpy(part->quat->u.frames.indices._1, pos, size);
+                    if (!buf_cursor::ReadBytes(part->quat->u.frames.indices._1, size, size))
+                        return pos;
                     pos += size;
                 }
             }
@@ -745,7 +833,10 @@ unsigned __int8 *__cdecl GetQuaternions(
                     quat[2] = -quat[2];
                     quat[3] = -quat[3];
                 }
-                *(XAnimPartQuatData*)&(*part->quat->u.frames.u.frames)[0] = *(XAnimPartQuatData*)quat;
+                // The decompile copied the four components as one XAnimPartQuatData,
+                // which is 8 bytes only while its frames pointer is 4.
+                for (n = 0; n < 4; ++n)
+                    part->quat->u.frames.u.frames[0][n] = quat[n];
                 for (n = 1; n < numQuatIndices; ++n)
                 {
                     ConsumeQuat(&pos, quat);
@@ -792,6 +883,11 @@ unsigned __int8 *__cdecl GetTranslations(
     float mins[3];
 
     numTransIndices = Buf_Read<unsigned short>(&pos);
+    if (buf_cursor::Failed() || numTransIndices > numloopframes)
+    {
+        buf_cursor::Fail();
+        return pos;
+    }
 
     if (numTransIndices)
     {
@@ -801,7 +897,7 @@ unsigned __int8 *__cdecl GetTranslations(
             mins[1] = Buf_Read<float>(&pos);
             mins[2] = Buf_Read<float>(&pos);
 
-            part->trans = (XAnimPartTrans*)XAnimTempAlloc(0x10u);
+            part->trans = (XAnimPartTrans*)XAnimTempAlloc(kDeltaTransFrame0Bytes);
             part->trans->size = 0;
             p_u = &part->trans->u;
             p_u->frames.mins[0] = mins[0];
@@ -814,7 +910,7 @@ unsigned __int8 *__cdecl GetTranslations(
 
             if (useSmallIndices)
             {
-                part->trans = (XAnimPartTrans *)XAnimTempAlloc(numTransIndices + 32);
+                part->trans = (XAnimPartTrans *)XAnimTempAlloc(kDeltaTransIndices + numTransIndices);
                 if (numTransIndices >= numloopframes)
                 {
                     for (i = 0; i < numTransIndices; ++i)
@@ -822,13 +918,14 @@ unsigned __int8 *__cdecl GetTranslations(
                 }
                 else
                 {
-                    memcpy(part->trans->u.frames.indices._1, pos, numTransIndices);
+                    if (!buf_cursor::ReadBytes(part->trans->u.frames.indices._1, numTransIndices, numTransIndices))
+                        return pos;
                     pos += numTransIndices;
                 }
             }
             else
             {
-                part->trans = (XAnimPartTrans *)XAnimTempAlloc(2 * numTransIndices + 32);
+                part->trans = (XAnimPartTrans *)XAnimTempAlloc(kDeltaTransIndices + 2 * numTransIndices);
                 if (numTransIndices >= numloopframes)
                 {
                     for (j = 0; j < numTransIndices; ++j)
@@ -836,7 +933,8 @@ unsigned __int8 *__cdecl GetTranslations(
                 }
                 else
                 {
-                    memcpy(part->trans->u.frames.indices._1, pos, 2 * numTransIndices);
+                    if (!buf_cursor::ReadBytes(part->trans->u.frames.indices._1, 2 * numTransIndices, 2 * numTransIndices))
+                        return pos;
                     pos += 2 * numTransIndices;
                 }
             }
@@ -850,7 +948,7 @@ unsigned __int8 *__cdecl GetTranslations(
     return pos;
 }
 
-void __cdecl ReadNoteTracks(const char *name, unsigned char **pos, XAnimParts *parts, void *(__cdecl *Alloc)(int))
+bool __cdecl ReadNoteTracks(const char *name, unsigned char **pos, XAnimParts *parts, void *(__cdecl *Alloc)(int))
 {
     double v5; // [esp+8h] [ebp-30h]
     uint16_t v6; // [esp+24h] [ebp-14h]
@@ -858,17 +956,26 @@ void __cdecl ReadNoteTracks(const char *name, unsigned char **pos, XAnimParts *p
     XAnimNotifyInfo *notify; // [esp+30h] [ebp-8h]
     int i; // [esp+34h] [ebp-4h]
 
-    numNoteTracks = Buf_Read<unsigned char>(pos);
+    xanim::layout::RawNotifyTrackCounts trackCounts{};
+    if (!xanim::layout::TryGetRawNotifyTrackCounts(Buf_Read<unsigned char>(pos), &trackCounts))
+    {
+        Com_PrintError(CON_CHANNEL_ANIM, "ERROR: xanim '%s' has too many notetracks\n", name);
+        return false;
+    }
 
-    iassert(numNoteTracks < 255);
-
-    parts->notifyCount = numNoteTracks + 1;
-    notify = (XAnimNotifyInfo*)Alloc(8 * parts->notifyCount);
+    numNoteTracks = trackCounts.trackCount;
+    parts->notifyCount = trackCounts.notifyCount;
+    notify = (XAnimNotifyInfo*)Alloc(sizeof(XAnimNotifyInfo) * parts->notifyCount);
     parts->notify = notify;
     for (i = 0; i < numNoteTracks; ++i)
     {
-        notify->name = SL_GetString_((const char*)*pos, 0, MT_TYPE_NOTETRACK);
-        *pos += strlen((const char *)*pos) + 1;
+        char notifyName[128];
+        if (!buf_cursor::ReadString(notifyName, sizeof(notifyName)))
+        {
+            Com_PrintError(19, "ERROR: xanim '%s' has malformed notetrack name\n", name);
+            return false;
+        }
+        notify->name = SL_GetString_(notifyName, 0, MT_TYPE_NOTETRACK);
 
         v6 = Buf_Read<unsigned short>(pos);
 
@@ -883,6 +990,7 @@ void __cdecl ReadNoteTracks(const char *name, unsigned char **pos, XAnimParts *p
     }
     notify->name = SL_GetString_("end", 0, MT_TYPE_NOTETRACK);
     notify->time = 1.0;
+    return true;
 }
 
 int g_checkBoneOrder;
@@ -891,12 +999,6 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
 {
     __int16 prev; // ax
     unsigned __int8 *Quaternions; // eax
-    int v6; // eax
-    uint32_t v7; // ecx
-    int v8; // eax
-    uint32_t v9; // ecx
-    int v10; // ecx
-    __int16 *v11; // edx
     void *v12; // [esp+8h] [ebp-14DCh]
     void *v13; // [esp+Ch] [ebp-14D8h]
     int *v14; // [esp+10h] [ebp-14D4h]
@@ -924,9 +1026,10 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     unsigned __int8 *pos; // [esp+DCh] [ebp-1408h] BYREF
     bool useSmallIndices; // [esp+E3h] [ebp-1401h]
     unsigned __int8 dst[16]; // [esp+E4h] [ebp-1400h] BYREF
+    unsigned __int8 simpleBits[16];
     uint32_t i; // [esp+F4h] [ebp-13F0h]
     uint32_t v43; // [esp+F8h] [ebp-13ECh]
-    char dest[1092]; // [esp+FCh] [ebp-13E8h] BYREF
+    char dest[64]; // [esp+FCh] [ebp-13E8h] BYREF
     __int16 *dataShort; // [esp+540h] [ebp-FA4h] BYREF
     uint32_t animPartIndex; // [esp+544h] [ebp-FA0h]
     uint32_t dataByteCount; // [esp+548h] [ebp-F9Ch]
@@ -952,7 +1055,11 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     _WORD v68[128]; // [esp+ABCh] [ebp-A28h]
     BOOL v69; // [esp+BBCh] [ebp-928h]
     uint32_t PartQuatType; // [esp+BC0h] [ebp-924h]
-    _DWORD v71[256]; // [esp+BC4h] [ebp-920h]
+    // The parts sorted by quat type and by trans type. The decompile kept
+    // them as x86 XAnimPart{Quat,Trans}Ptr images: a _DWORD array and the
+    // tail of dest, read back through 32-bit pointers and x86 offsets.
+    XAnimPartQuatPtr sortedQuats[128];
+    XAnimPartTransPtr sortedTrans[128];
     unsigned short boneIndexes[130]; // [esp+FC4h] [ebp-520h] BYREF
     XAnimPartTransPtr v73[128]; // [esp+10CCh] [ebp-418h] BYREF
     XAnimParts *parts; // [esp+14CCh] [ebp-18h]
@@ -961,9 +1068,6 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     int dataShortCount; // [esp+14D8h] [ebp-Ch]
     int randomDataByteCount; // [esp+14DCh] [ebp-8h]
     int randomDataIntCount; // [esp+14E0h] [ebp-4h]
-
-    iassert(sizeof(XAnimPartTransPtr) == 8);
-    iassert(sizeof(XAnimParts) == 88);
 
 #ifdef _DEBUG
     if (!g_checkBoneOrder)
@@ -1001,11 +1105,14 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     iassert(buf);
 
     pos = buf;
+    buf_cursor::Activate(buf, fileSize);
+    buf_cursor::AnchorPos(&pos);
 
     version = Buf_Read<short>(&pos);
 
     if (version != 17)
     {
+        buf_cursor::Deactivate();
         FS_FreeFile((char *)buf);
         Com_PrintError(CON_CHANNEL_ANIM, (char *)"ERROR: xanim '%s' out of date (version %d, expecting %d)\n", name, version, 17);
         return 0;
@@ -1018,7 +1125,25 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     numframes = Buf_Read<unsigned short>(&pos);
     numBones = Buf_Read<short>(&pos);
 
-    iassert(numBones <= DOBJ_MAX_PARTS);
+    if (buf_cursor::Failed())
+    {
+        buf_cursor::Deactivate();
+        FS_FreeFile((char *)buf);
+        Com_PrintError(19, (char *)"ERROR: xanim '%s' has truncated header\n", name);
+        return 0;
+    }
+
+    iassert(numBones <= DOBJ_MAX_MODEL_PARTS);
+
+    // This loose-file parser has per-animation 128-track scratch arrays. The
+    // 192-bone limit applies to a combined DObj skeleton, not one XAnim.
+    if (numBones < 0 || numBones > DOBJ_MAX_MODEL_PARTS)
+    {
+        buf_cursor::Deactivate();
+        FS_FreeFile((char *)buf);
+        Com_PrintError(19, (char *)"ERROR: xanim '%s' has invalid bone count (%d)\n", name, numBones);
+        return 0;
+    }
 
     parts->boneCount[9] = numBones;
     partFlags = Buf_Read<unsigned char>(&pos);
@@ -1026,6 +1151,14 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     parts->bDelta = (partFlags & 2) != 0;
     parts->assetType = Buf_Read<unsigned char>(&pos);
     parts->framerate = (float)Buf_Read<short>(&pos);
+
+    if (buf_cursor::Failed() || !numframes || (parts->bLoop && numframes == 0xFFFFu))
+    {
+        buf_cursor::Deactivate();
+        FS_FreeFile((char *)buf);
+        Com_PrintError(19, (char *)"ERROR: xanim '%s' has invalid frame data\n", name);
+        return 0;
+    }
 
     iassert(numframes);
 
@@ -1045,20 +1178,29 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     iassert(parts->frequency >= 0);
 
     if (parts->bDelta)
+        pos = GetDeltaPart(&parts->deltaPart, Alloc, pos, numLoopFrames, useSmallIndices);
+    if (buf_cursor::Failed())
     {
-        parts->deltaPart = (XAnimDeltaPart *)Alloc(8);
-        pos = GetDeltaQuaternions(parts->deltaPart, Alloc, pos, numLoopFrames, useSmallIndices);
-        pos = GetDeltaTranslations(parts->deltaPart, Alloc, pos, numLoopFrames, useSmallIndices);
+        buf_cursor::Deactivate();
+        FS_FreeFile((char *)buf);
+        Com_PrintError(19, (char *)"ERROR: xanim '%s' has malformed delta data\n", name);
+        return 0;
     }
     if (numBones)
     {
         count = ((uint32_t)(numBones - 1) >> 3) + 1;
-        v63 = pos;
-        pos += count;
-        memcpy(dst, pos, count);
-        pos += count;
-        memset((unsigned __int8 *)part, 0, 8 * numBones);
-        memset((unsigned __int8 *)v73, 0, 8 * numBones);
+        if (count > sizeof(dst)
+            || !buf_cursor::ReadBytes(simpleBits, sizeof(simpleBits), count)
+            || !buf_cursor::ReadBytes(dst, sizeof(dst), count))
+        {
+            buf_cursor::Deactivate();
+            FS_FreeFile((char *)buf);
+            Com_PrintError(19, (char *)"ERROR: xanim '%s' has malformed bone data\n", name);
+            return 0;
+        }
+        v63 = simpleBits;
+        memset((unsigned __int8 *)part, 0, sizeof(part[0]) * numBones);
+        memset((unsigned __int8 *)v73, 0, sizeof(v73[0]) * numBones);
         for (i = 0; i < numBones; ++i)
         {
             part[i].partIndex = i;
@@ -1071,12 +1213,19 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     }
     for (i = 0; i < numBones; ++i)
     {
-        count = strlen((const char *)pos) + 1;
-        prev = SL_GetStringOfSize((char *)pos, 0, count, MT_TYPE_ANIM_PART);
+        char partNameBuf[128];
+        if (!buf_cursor::ReadString(partNameBuf, sizeof(partNameBuf)))
+        {
+            buf_cursor::Deactivate();
+            FS_FreeFile((char *)buf);
+            Com_PrintError(19, "ERROR: xanim '%s' has malformed part name\n", name);
+            return 0;
+        }
+        count = (int)strlen(partNameBuf) + 1;
+        prev = SL_GetStringOfSize(partNameBuf, 0, count, MT_TYPE_ANIM_PART);
         v68[i] = prev;
-        v27 = v69 || XAnimIsHighPrecisionPart((const char *)pos);
+        v27 = v69 || XAnimIsHighPrecisionPart(partNameBuf);
         g_highPrecisionPart[i] = v27;
-        pos += count;
     }
 
     iassert(!g_animUser);
@@ -1093,10 +1242,26 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
             useSmallIndices);
         pos = GetTranslations(&v73[i], Quaternions, numLoopFrames, useSmallIndices);
     }
-    ReadNoteTracks(name, &pos, parts, Alloc);
+    if (!ReadNoteTracks(name, &pos, parts, Alloc))
+    {
+        buf_cursor::Deactivate();
+        FS_FreeFile((char *)buf);
+        XAnimResetLoadState();
+        return 0;
+    }
+
+    if (buf_cursor::Failed() || pos != buf + fileSize)
+    {
+        buf_cursor::Deactivate();
+        FS_FreeFile((char *)buf);
+        XAnimResetLoadState();
+        Com_PrintError(19, (char *)"ERROR: xanim '%s' has malformed or trailing data\n", name);
+        return 0;
+    }
 
     iassert(buf + fileSize == pos);
 
+    buf_cursor::Deactivate();
     FS_FreeFile((char *)buf);
     if (numBones)
     {
@@ -1113,10 +1278,7 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
             animPartIndex = (uint16_t)base[i];
             part[animPartIndex].partIndex = i;
             v73[animPartIndex].partIndex = i;
-            v6 = *(_DWORD *)&part[animPartIndex].partIndex;
-            v7 = i;
-            v71[2 * i] = (DWORD)part[animPartIndex].quat;
-            v71[2 * v7 + 1] = v6;
+            sortedQuats[i] = part[animPartIndex];
             parts->names[i] = v68[animPartIndex];
             PartQuatType = XAnimGetPartQuatType(animPartIndex);
             v51[PartQuatType] = i + 1;
@@ -1209,10 +1371,7 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
         {
             //animPartIndex = *(uint16_t *)&v72[2 * i];
             animPartIndex = boneIndexes[i];
-            v8 = *(_DWORD *)&v73[animPartIndex].partIndex;
-            v9 = i;
-            *(_DWORD *)&dest[8 * i + 64] = (DWORD)v73[animPartIndex].trans;
-            *(_DWORD *)&dest[8 * v9 + 68] = v8;
+            sortedTrans[i] = v73[animPartIndex];
             PartQuatType = XAnimGetPartTransType(animPartIndex);
             v51[PartQuatType] = i + 1;
         }
@@ -1250,7 +1409,7 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
 
         while (animPartIndex < v56)
         {
-            tableSize = *(uint16_t *)v71[2 * animPartIndex];
+            tableSize = sortedQuats[animPartIndex].quat->size;
             ++dataShortCount;
             if (useSmallIndices)
             {
@@ -1272,7 +1431,7 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
         v56 += parts->boneCount[PART_TYPE_FULL_QUAT];
         while (animPartIndex < v56)
         {
-            tableSize = *(uint16_t *)v71[2 * animPartIndex];
+            tableSize = sortedQuats[animPartIndex].quat->size;
             ++dataShortCount;
             if (useSmallIndices)
             {
@@ -1308,7 +1467,7 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
 
         while (animPartIndex < v56)
         {
-            tableSize = **(uint16_t **)&dest[8 * animPartIndex + 64];
+            tableSize = sortedTrans[animPartIndex].trans->size;
             ++dataShortCount;
             if (useSmallIndices)
             {
@@ -1331,7 +1490,7 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
         dataIntCount += 6 * parts->boneCount[PART_TYPE_TRANS];
         while (animPartIndex < v56)
         {
-            tableSize = **(uint16_t **)&dest[8 * animPartIndex + 64];
+            tableSize = sortedTrans[animPartIndex].trans->size;
             ++dataShortCount;
             if (useSmallIndices)
             {
@@ -1426,7 +1585,7 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
         v56 += parts->boneCount[1];
         while (animPartIndex < v56)
         {
-            tableSize = *(uint16_t *)v71[2 * animPartIndex];
+            tableSize = sortedQuats[animPartIndex].quat->size;
             if (tableSize != (uint16_t)tableSize)
                 MyAssertHandler(
                     (char *)"c:\\trees\\cod3\\src\\qcommon\\../universal/assertive.h",
@@ -1436,20 +1595,20 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
                     tableSize,
                     (uint16_t)tableSize);
             *dataShort++ = tableSize;
-            memcpy(randomDataShort, *(unsigned __int8 **)(v71[2 * animPartIndex] + 4), 2 * (2 * tableSize + 2));
+            std::copy_n(&sortedQuats[animPartIndex].quat->u.frames.u.frames2[0][0], 2 * tableSize + 2, (__int16 *)randomDataShort);
             randomDataShort += 4 * tableSize + 4;
             XAnimEmitFrameIndices(
                 tableSize,
                 &dataByte,
                 &dataShort,
                 &indices,
-                (XAnimDynamicIndices *)(v71[2 * animPartIndex++] + 8),
+                &sortedQuats[animPartIndex++].quat->u.frames.indices,
                 useSmallIndices);
         }
         v56 += parts->boneCount[2];
         while (animPartIndex < v56)
         {
-            tableSize = *(uint16_t *)v71[2 * animPartIndex];
+            tableSize = sortedQuats[animPartIndex].quat->size;
             if (tableSize != (uint16_t)tableSize)
                 MyAssertHandler(
                     (char *)"c:\\trees\\cod3\\src\\qcommon\\../universal/assertive.h",
@@ -1459,30 +1618,30 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
                     tableSize,
                     (uint16_t)tableSize);
             *dataShort++ = tableSize;
-            memcpy(randomDataShort, *(unsigned __int8 **)(v71[2 * animPartIndex] + 4), 2 * (4 * tableSize + 4));
+            std::copy_n(&sortedQuats[animPartIndex].quat->u.frames.u.frames[0][0], 4 * tableSize + 4, (__int16 *)randomDataShort);
             randomDataShort += 8 * tableSize + 8;
             XAnimEmitFrameIndices(
                 tableSize,
                 &dataByte,
                 &dataShort,
                 &indices,
-                (XAnimDynamicIndices *)(v71[2 * animPartIndex++] + 8),
+                &sortedQuats[animPartIndex++].quat->u.frames.indices,
                 useSmallIndices);
         }
         v56 += parts->boneCount[3];
         while (animPartIndex < v56)
         {
-            *(_DWORD *)dataShort = *(_DWORD *)(v71[2 * animPartIndex++] + 4);
+            const XAnimPartQuat *quat = sortedQuats[animPartIndex++].quat;
+            dataShort[0] = quat->u.frame02[0];
+            dataShort[1] = quat->u.frame02[1];
             dataShort += 2;
         }
         v56 += parts->boneCount[4];
         while (animPartIndex < v56)
         {
-            v10 = v71[2 * animPartIndex];
-            v11 = dataShort;
-            *(_DWORD *)dataShort = *(_DWORD *)(v10 + 4);
-            *((_DWORD *)v11 + 1) = *(_DWORD *)(v10 + 8);
-            ++animPartIndex;
+            const XAnimPartQuat *quat = sortedQuats[animPartIndex++].quat;
+            for (int component = 0; component < 4; ++component)
+                dataShort[component] = quat->u.frame0[component];
             dataShort += 4;
         }
 
@@ -1491,21 +1650,22 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
         v56 = parts->boneCount[5];
         while (animPartIndex < v56)
         {
-            *dataByte++ = dest[8 * animPartIndex + 68];
-            *dataShort = **(_WORD **)&dest[8 * animPartIndex + 64];
+            *dataByte++ = sortedTrans[animPartIndex].partIndex;
+            *dataShort = sortedTrans[animPartIndex].trans->size;
             tableSize = (uint16_t)*dataShort++;
-            *dataInt = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 4);
-            dataInt[1] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 8);
-            dataInt[2] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 12);
-            dataInt[3] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 16);
-            dataInt[4] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 20);
-            dataInt[5] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 24);
+            *dataInt = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.mins[0]);
+            dataInt[1] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.mins[1]);
+            dataInt[2] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.mins[2]);
+            dataInt[3] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.size[0]);
+            dataInt[4] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.size[1]);
+            dataInt[5] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.size[2]);
             v43 = 0;
             while (v43 <= tableSize)
             {
-                *randomDataByte = *(_BYTE *)(3 * v43 + *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 28));
-                randomDataByte[1] = *(_BYTE *)(*(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 28) + 3 * v43 + 1);
-                randomDataByte[2] = *(_BYTE *)(*(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 28) + 3 * v43++ + 2);
+                const unsigned __int8 *frame = sortedTrans[animPartIndex].trans->u.frames.frames._1[v43++];
+                randomDataByte[0] = frame[0];
+                randomDataByte[1] = frame[1];
+                randomDataByte[2] = frame[2];
                 randomDataByte += 3;
             }
             XAnimEmitFrameIndices(
@@ -1513,30 +1673,29 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
                 &dataByte,
                 &dataShort,
                 &indices,
-                (XAnimDynamicIndices *)(*(_DWORD *)&dest[8 * animPartIndex++ + 64] + 32),
+                &sortedTrans[animPartIndex++].trans->u.frames.indices,
                 useSmallIndices);
             dataInt += 6;
         }
         v56 += parts->boneCount[6];
         while (animPartIndex < v56)
         {
-            *dataByte++ = dest[8 * animPartIndex + 68];
-            *dataShort = **(_WORD **)&dest[8 * animPartIndex + 64];
+            *dataByte++ = sortedTrans[animPartIndex].partIndex;
+            *dataShort = sortedTrans[animPartIndex].trans->size;
             tableSize = (uint16_t)*dataShort++;
-            *dataInt = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 4);
-            dataInt[1] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 8);
-            dataInt[2] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 12);
-            dataInt[3] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 16);
-            dataInt[4] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 20);
-            dataInt[5] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 24);
+            *dataInt = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.mins[0]);
+            dataInt[1] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.mins[1]);
+            dataInt[2] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.mins[2]);
+            dataInt[3] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.size[0]);
+            dataInt[4] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.size[1]);
+            dataInt[5] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frames.size[2]);
             v43 = 0;
             while (v43 <= tableSize)
             {
-                *(_WORD *)randomDataShort = *(_WORD *)(6 * v43 + *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 28));
-                *((_WORD *)randomDataShort + 1) = *(_WORD *)(*(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 28) + 6 * v43 + 2);
-                *((_WORD *)randomDataShort + 2) = *(_WORD *)(*(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 28)
-                    + 6 * v43++
-                    + 4);
+                const uint16_t *frame = sortedTrans[animPartIndex].trans->u.frames.frames._2[v43++];
+                ((uint16_t *)randomDataShort)[0] = frame[0];
+                ((uint16_t *)randomDataShort)[1] = frame[1];
+                ((uint16_t *)randomDataShort)[2] = frame[2];
                 randomDataShort += 6;
             }
             XAnimEmitFrameIndices(
@@ -1544,23 +1703,23 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
                 &dataByte,
                 &dataShort,
                 &indices,
-                (XAnimDynamicIndices *)(*(_DWORD *)&dest[8 * animPartIndex++ + 64] + 32),
+                &sortedTrans[animPartIndex++].trans->u.frames.indices,
                 useSmallIndices);
             dataInt += 6;
         }
         v56 += parts->boneCount[7];
         while (animPartIndex < v56)
         {
-            *dataByte = dest[8 * animPartIndex + 68];
-            *dataInt = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 4);
-            dataInt[1] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex + 64] + 8);
-            dataInt[2] = *(_DWORD *)(*(_DWORD *)&dest[8 * animPartIndex++ + 64] + 12);
+            *dataByte = sortedTrans[animPartIndex].partIndex;
+            *dataInt = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frame0[0]);
+            dataInt[1] = std::bit_cast<int>(sortedTrans[animPartIndex].trans->u.frame0[1]);
+            dataInt[2] = std::bit_cast<int>(sortedTrans[animPartIndex++].trans->u.frame0[2]);
             ++dataByte;
             dataInt += 3;
         }
         v56 += parts->boneCount[8];
         while (animPartIndex < v56)
-            *dataByte++ = dest[8 * animPartIndex++ + 68];
+            *dataByte++ = sortedTrans[animPartIndex++].partIndex;
 
         iassert(animPartIndex == parts->boneCount[PART_TYPE_ALL]);
 
@@ -1588,5 +1747,13 @@ XAnimParts *__cdecl XAnimLoadFile(char *name, void *(__cdecl *Alloc)(int))
     iassert(g_animUser);
     Hunk_UserDestroy(g_animUser);
     g_animUser = 0;
+    // The cursor scope was already torn down at the end of the buffer
+    // read (before FS_FreeFile above). Everything between there and
+    // here is straight-line hunk post-processing: no buffer reads, no
+    // returns or gotos. Deactivating again here would pop the NEXT
+    // scope frame — beneath a nested load that destroys the
+    // still-running caller's cursor and drops its remaining bounded
+    // reads to the unbounded fallback (codex P2, PR #140 review at
+    // 03178b6f). The success path therefore deactivates exactly once.
     return parts;
 }

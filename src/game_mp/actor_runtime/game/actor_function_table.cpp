@@ -4,6 +4,7 @@
 #include "actor_generic.h"
 #include "actor_animapi.h"
 #include "actor_exposed.h"
+#include "actor_dog_exposed.h"
 #include "actor_negotiation.h"
 #include "actor_pain.h"
 #include "actor_zombie_exposed.h"
@@ -137,9 +138,23 @@ static const ai_funcs_t s_humanFuncs[AIS_COUNT] =
     AI_NEGOTIATION_ROW,
 };
 
-// Nacht's first-round enemies are human zombies; BO1's dog species remain in
-// the species numbering but are not dispatched through a dog-only thinker.
-static const ai_funcs_t s_dogFuncs[AIS_COUNT] = {};
+// CoD4 dog transitions use the SP dog handlers with the unified state indices.
+static const ai_funcs_t s_dogFuncs[AIS_COUNT] =
+{
+    AI_NULL_ROW,
+    { Actor_Dog_Exposed_Start, Actor_Dog_Exposed_Finish, Actor_Dog_Exposed_Suspend, Actor_Generic_Resume,
+      Actor_Dog_Exposed_Think, Actor_Exposed_Touch, Actor_Generic_Pain },
+    AI_NULL_ROW,
+    AI_NULL_ROW,
+    AI_BADPLACE_ROW,
+    AI_NULL_ROW,
+    AI_DEATH_ROW,
+    AI_PAIN_ROW,
+    AI_NULL_ROW,
+    AI_SCRIPTED_ANIM_ROW,
+    AI_CUSTOM_ANIM_ROW,
+    AI_NEGOTIATION_ROW,
+};
 
 static const ai_funcs_t s_zombieFuncs[AIS_COUNT] =
 {

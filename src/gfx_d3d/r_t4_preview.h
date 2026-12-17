@@ -3,6 +3,7 @@
 #include <cstdint>
 
 struct T4OatGfxWorldView;
+struct IW4OatMapView;
 struct GfxViewInfo;
 struct GfxBackEndData;
 struct GfxDrawSurfListArgs;
@@ -15,7 +16,9 @@ struct snd_alias_list_t;
 namespace T4 { struct Material; struct GfxLightDef; }
 
 bool R_T4Preview_SetWorld(const T4OatGfxWorldView *worldView);
+bool R_IW4Preview_SetWorld(const IW4OatMapView *worldView);
 Material *R_T4Preview_GetHudImage(const char *imageName);
+const GfxImage *R_T4Preview_GetIW4ModelImage(const char *imageName);
 Material *R_T4Preview_GetFxMaterial(const T4::Material *source, bool forDecal = false);
 Material *R_T4Preview_GetXModelMaterial(const T4::Material *source);
 struct GfxLightDef;
@@ -36,6 +39,7 @@ void R_T4Preview_PrepareEffects();
 const FxEffectDef *R_T4Preview_GetEffect(const char *effectName);
 void R_T4Preview_StartEffects(int localClientNum);
 void R_T4Preview_UpdateEffects(int localClientNum, int time);
+void R_T4Preview_TriggerExploder(int localClientNum, int time, int signedId);
 void R_T4Preview_BeginDynamicModels();
 bool R_T4Preview_QueueDynamicModel(const char *modelName, const float origin[3], const float angles[3]);
 bool R_T4Preview_QueueDynamicModelAxis(const char *modelName, const float origin[3], const float axis[3][3]);
@@ -44,7 +48,13 @@ const char *R_T4Preview_GetDestroyedBarrelModelName();
 bool R_T4Preview_PlayBarrelEffect(int localClientNum, unsigned int effectRole, const float origin[3], const float angles[3], int time);
 void R_T4Preview_PlayBarrelSound(unsigned int effectRole, int barrelEntityNum, const float origin[3]);
 void R_T4Preview_ClearSoundAliases();
+struct SndT4Bus;
+const SndT4Bus &R_T4Preview_GetSoundBus(unsigned int flags);
+struct SndT4AliasPolicy;
+const SndT4AliasPolicy *R_T4Preview_GetSoundAliasPolicy(const char *aliasName);
 const GfxImage *R_T4Preview_GetOutdoorImage();
+const GfxImage *R_T4Preview_GetReflectionProbeImage(uint32_t probeIndex);
+uint32_t R_T4Preview_CalcReflectionProbeIndex(const float origin[3]);
 const float (*R_T4Preview_GetOutdoorLookupMatrix())[4];
 bool R_T4Preview_IsLineEffectElement(const FxElemDef *element);
 float R_T4Preview_GetWindInfluence(const FxElemDef *element);

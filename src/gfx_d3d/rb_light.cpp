@@ -1,3 +1,4 @@
+#include <qcommon/jsg_trace_origin.h>
 #include <universal/q_shared.h>
 #include "rb_light.h"
 
@@ -873,7 +874,7 @@ bool __cdecl R_IsValidLightGridSample(
     Vec3Sub(samplePos, gridPos, traceDir);
     Vec3Normalize(traceDir);
     Vec3Mad(gridPos, 0.0099999998f, traceDir, nudgedGridPos);
-    return CM_BoxSightTrace(0, samplePos, nudgedGridPos, vec3_origin, vec3_origin, 0, 8193) == 0;
+    return JSG_TRACE_SITE(CM_BoxSightTrace(0, samplePos, nudgedGridPos, vec3_origin, vec3_origin, 0, 8193)) == 0;
 }
 
 uint32_t __cdecl R_GetLightingAtPoint(
@@ -992,6 +993,7 @@ bool __cdecl R_GetT4LightingAtPoint(
     const GfxLightGrid *lightGrid,
     const float *samplePos,
     uint8_t sunPrimaryLightIndex,
+    uint8_t nonSunPrimaryLightIndex,
     uint8_t *sampledPrimaryLightIndex,
     uint16_t dest,
     GfxModelLightExtrapolation extrapolateBehavior)
@@ -1033,6 +1035,10 @@ bool __cdecl R_GetT4LightingAtPoint(
     R_GetLightGridSampleEntryQuad(lightGrid, pos, cornerEntry, &defaultGridEntry);
     ++pos[lightGrid->rowAxis];
     R_GetLightGridSampleEntryQuad(lightGrid, pos, cornerEntry + 4, &defaultGridEntry);
+    // R_IsValidLightGridSample expects the shared lower-corner origin and
+    // applies each corner's row/column/height bits itself. Keep the upper-quad
+    // lookup local, matching R_LightGridLookup's increment/decrement sequence.
+    --pos[lightGrid->rowAxis];
 
     uint8_t primaryLightIndex = 0;
     float bestPrimaryLightWeight = 0.0f;
@@ -1099,6 +1105,8 @@ bool __cdecl R_GetT4LightingAtPoint(
 
     if (primaryLightIndex == 255)
         primaryLightIndex = sunPrimaryLightIndex;
+    else if (lightGrid->hasLightRegions && primaryLightIndex != sunPrimaryLightIndex)
+        primaryLightIndex = nonSunPrimaryLightIndex;
     *sampledPrimaryLightIndex = primaryLightIndex;
 
     uint16_t colorsIndex[8]{};
@@ -1170,7 +1178,7 @@ GfxModelLightingPatch *__cdecl R_BackEndDataAllocAndClearModelLightingPatch(GfxB
     uint32_t patchIndex; // [esp+4h] [ebp-4h]
 
     patchIndex = InterlockedExchangeAdd(&frontEndDataOut->modelLightingPatchCount, 1);
-    if (patchIndex >= 0x1000)
+    if (patchIndex >= ARRAY_COUNT(frontEndDataOut->modelLightingPatchList))
         Com_Error(ERR_FATAL, "modelLightingPatchList ran out of elements.");
     v1 = &frontEndDataOut->modelLightingPatchList[patchIndex];
     memset(v1, 0, sizeof(*v1));
@@ -1306,10 +1314,10 @@ char __cdecl R_CanLightInfluenceLightGridCorner(
 
 void __cdecl R_GetAverageLightingAtPoint(const float *samplePos, uint8_t *outColor)
 {
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession())
     {
-        // Castle has no IW3 light grid/sun asset. Give CoD4 scene models the
-        // neutral no-light-grid result rather than touching a stale GfxWorld.
+        // External worlds have no IW3 light grid. Use the neutral sample
+        // for native effects until the provider supplies its own lighting.
         outColor[0] = 255;
         outColor[1] = 255;
         outColor[2] = 255;

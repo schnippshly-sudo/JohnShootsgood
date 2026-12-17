@@ -20,7 +20,7 @@
 #define MAX_CLIENT_CORPSES 8
 
 #define STATIC_MAX_LOCAL_CLIENTS 1
-#define MAX_LOCAL_CLIENTS 2
+#define MAX_LOCAL_CLIENTS CLIENT_OBSERVER_CONTEXT_COUNT
 
 #define MAX_COMPASS_ACTORS 64
 
@@ -233,6 +233,7 @@ struct cg_s // entity-index arrays are sized from MAX_GENTITIES
     // padding byte
     // padding byte
     // padding byte
+    Material *weaponHudIconOverrides[4];
     int32_t stepViewStart;
     float stepViewChange;
     //cg_s::<unnamed_type_lastFrame> lastFrame;
@@ -267,7 +268,8 @@ void __cdecl CG_AddPacketEntity(int32_t localClientNum, int32_t entnum);
 void __cdecl CG_UpdateClientDobjPartBits(centity_s *cent, int32_t entnum, int32_t localClientNum);
 int32_t __cdecl CG_AddPacketEntities(int32_t localClientNum);
 void __cdecl CG_DObjUpdateInfo(const cg_s *cgameGlob, DObj_s *obj, bool notify);
-void __cdecl CG_T4ActorSyncAnimTree(const cg_s *cgameGlob, centity_s *cent);
+bool __cdecl CG_T4ActorSyncAnimTree(const cg_s *cgameGlob, centity_s *cent);
+void __cdecl CG_ResetCampaignEntityAnimSync(int32_t localClientNum);
 int32_t __cdecl CG_DObjGetWorldBoneMatrix(
     const cpose_t *pose,
     DObj_s *obj,
@@ -283,21 +285,27 @@ int32_t __cdecl CG_DObjGetWorldTagMatrix(
     float *origin);
 DObjAnimMat *__cdecl CG_DObjGetLocalTagMatrix(const cpose_t *pose, DObj_s *obj, uint32_t tagName);
 int32_t __cdecl CG_DObjGetWorldTagPos(const cpose_t *pose, DObj_s *obj, uint32_t tagName, float *pos);
+bool __cdecl CG_CampaignGetLinkedPlayerViewTag(
+    int32_t localClientNum,
+    int32_t playerNum,
+    float (*tagAxis)[3],
+    float *tagOrigin);
 cpose_t *__cdecl CG_GetPose(int32_t localClientNum, uint32_t handle);
 void __cdecl CG_CalcEntityLerpPositions(int32_t localClientNum, centity_s *cent);
 void __cdecl CG_InterpolateEntityPosition(cg_s *cgameGlob, centity_s *cent);
 void __cdecl CG_CalcEntityPhysicsPositions(int32_t localClientNum, centity_s *cent);
 void __cdecl CG_CreatePhysicsObject(int32_t localClientNum, centity_s *cent);
-void __cdecl CG_UpdatePhysicsPose(centity_s *cent);
+void __cdecl CG_UpdatePhysicsPose(int32_t localClientNum, centity_s *cent);
 char __cdecl CG_ExpiredLaunch(int32_t localClientNum, centity_s *cent);
 void __cdecl CG_CalcEntityRagdollPositions(int32_t localClientNum, centity_s *cent);
 void __cdecl CG_CreateRagdollObject(int32_t localClientNum, centity_s *cent);
 void __cdecl CG_UpdateRagdollPose(centity_s *cent);
 DObj_s *__cdecl CG_PreProcess_GetDObj(int32_t localClientNum, int32_t entIndex, int32_t entType, XModel *model);
+DObj_s *CG_CampaignScriptModelDObj(int localClientNum, centity_s *cent, XModel *fallbackModel);
 XAnim_s *__cdecl CG_GetAnimations(int32_t localClientNum, uint32_t entIndex, int32_t entType);
 XAnim_s *__cdecl CG_GetMG42Anims(centity_s *cent);
 XAnim_s *__cdecl CG_GetHelicopterAnims(centity_s *cent);
-char *__cdecl CG_AllocAnimTree(int32_t size);
+void *__cdecl CG_AllocAnimTree(int32_t size);
 void __cdecl CG_DObjCalcBone(const cpose_t *pose, DObj_s *obj, int32_t boneIndex);
 void __cdecl CG_ClearUnion(int32_t localClientNum, centity_s *cent);
 void __cdecl CG_SetUnionType(int32_t localClientNum, centity_s *cent);
@@ -452,7 +460,11 @@ struct cgs_t // sizeof=0x3A24
     int32_t voteNo;
     char voteString[256];
     XModel *gameModels[512];
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    const FxEffectDef *fxs[CS_EFFECT_INDEX_COUNT];
+#else
     const FxEffectDef *fxs[100];
+#endif
     const FxEffectDef *smokeGrenadeFx;
     shellshock_parms_t holdBreathParams;
     char teamChatMsgs[8][160];
@@ -468,9 +480,9 @@ struct cgs_t // sizeof=0x3A24
 // KISAK: a stray '#define CS_EFFECT_NAMES 244' (the SP value) lived here and shadowed the CS_EFFECT_NAMES = 1598
 // enumerator from client_mp.h, so CG_ConfigStringModified indexed cgs->fxs[] 1354 slots too far.
 
-extern weaponInfo_s cg_weaponsStorage[2][128];
-extern cg_s cgArrayStorage[2];
-extern cgs_t cgsArrayStorage[2];
+extern weaponInfo_s cg_weaponsStorage[MAX_LOCAL_CLIENTS][128];
+extern cg_s cgArrayStorage[MAX_LOCAL_CLIENTS];
+extern cgs_t cgsArrayStorage[MAX_LOCAL_CLIENTS];
 
 struct clientConnection_t;
 struct snd_alias_t;
@@ -1242,6 +1254,13 @@ extern const dvar_t *cg_drawFPS;
 extern const dvar_t *cg_drawVersionX;
 extern const dvar_t *cg_thirdPerson;
 extern const dvar_t *iw3_campaign_thirdPerson;
+extern const dvar_t *nameAboveHead;
+extern const dvar_t *friendlyNameFontObjective;
+extern const dvar_t *friendlyNameFontSize;
+extern const dvar_t *friendlyNameFontColor;
+extern const dvar_t *friendlyNameFontGlowColor;
+bool CG_CampaignPrefersThirdPerson(int localClientNum);
+void CG_ToggleCampaignThirdPerson(int localClientNum);
 extern const dvar_t *cg_overheadNamesNearDist;
 extern const dvar_t *cg_drawHealth;
 extern const dvar_t *cg_brass;
@@ -1393,6 +1412,14 @@ extern const dvar_t *cg_deadHearTeamLiving;
 extern const dvar_t *cg_paused;
 extern const dvar_t *cg_cursorHints;
 extern const dvar_t *cg_thirdPersonAngle;
+extern const dvar_t *camera_thirdPerson;
+extern const dvar_t *camera_thirdPersonOffset;
+extern const dvar_t *camera_thirdPersonOffsetAds;
+extern const dvar_t *camera_thirdPersonOffsetTurretAds;
+extern const dvar_t *camera_thirdPersonFovScale;
+extern const dvar_t *camera_thirdPersonAdsTransScale;
+extern const dvar_t *camera_thirdPersonCrosshairOffset;
+extern const dvar_t *cg_drawThirdPersonAimTrace;
 extern const dvar_t *cg_gun_ofs_f;
 extern const dvar_t *cg_laserLightBeginOffset;
 extern const dvar_t *cg_overheadIconSize;
@@ -1403,24 +1430,29 @@ extern const dvar_t *cg_hudVotePosition;
 extern const dvar_t *cg_fs_debug;
 
 extern int cg_activeLocalClientNum;
-extern float cg_entityOriginStorage[2][MAX_GENTITIES][3];
-extern weaponInfo_s cg_weaponsStorage[2][128];
+extern float cg_entityOriginStorage[MAX_LOCAL_CLIENTS][MAX_GENTITIES][3];
+extern weaponInfo_s cg_weaponsStorage[MAX_LOCAL_CLIENTS][128];
 extern cgMedia_t cgMedia;
-extern centity_s cg_entitiesStorage[2][MAX_GENTITIES];
-extern UiContext cgDC[2];
+extern centity_s cg_entitiesStorage[MAX_LOCAL_CLIENTS][MAX_GENTITIES];
+extern UiContext cgDC[MAX_LOCAL_CLIENTS];
 
-extern vehicleEffects vehEffects[2][8];
+extern vehicleEffects vehEffects[MAX_LOCAL_CLIENTS][8];
 
-void CG_T4ResetScriptBlur(int32_t localClientNum);
-void CG_T4SetScriptBlur(int32_t localClientNum, int32_t durationMilliseconds, float blurRadius, int32_t priority);
-float CG_T4GetScriptBlurRadius(int32_t localClientNum);
+void CG_ResetScriptBlur(int32_t localClientNum);
+void CG_SetScriptBlur(int32_t localClientNum, int32_t durationMilliseconds, float blurRadius, int32_t priority);
+float CG_GetScriptBlurRadius(int32_t localClientNum);
+void CG_SetScriptWaterSheeting(int32_t localClientNum, int32_t mode, int32_t durationMilliseconds);
+float CG_GetScriptWaterSheetingFade(int32_t localClientNum);
+void CG_SetScriptDoubleVision(int32_t localClientNum, int32_t durationMilliseconds, float amount);
+void CG_StartScriptCameraTween(int32_t localClientNum, int32_t durationMilliseconds);
+float CG_GetScriptDoubleVisionAmount(int32_t localClientNum);
 
 extern uint16_t *wheelTags[4];
 extern uint16_t *s_flashTags[];
 
 inline centity_s *__cdecl CG_GetEntity(int32_t localClientNum, uint32_t entityIndex)
 {
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
     bcassert(entityIndex, MAX_GENTITIES);
 
     return &cg_entitiesStorage[localClientNum][entityIndex];
@@ -1428,21 +1460,21 @@ inline centity_s *__cdecl CG_GetEntity(int32_t localClientNum, uint32_t entityIn
 
 inline cg_s *CG_GetLocalClientGlobals(int32_t localClientNum)
 {
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
 
     return &cgArrayStorage[localClientNum];
 }
 
 inline cgs_t *CG_GetLocalClientStaticGlobals(int32_t localClientNum)
 {
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
 
     return &cgsArrayStorage[localClientNum];
 }
 
 inline weaponInfo_s *__cdecl CG_GetLocalClientWeaponInfo(int localClientNum, int weaponIndex)
 {
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
 
     return &cg_weaponsStorage[localClientNum][weaponIndex];
 }

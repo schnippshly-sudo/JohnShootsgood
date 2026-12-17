@@ -19,7 +19,7 @@ static int __cdecl R_CullSphereDpvs(const float *origin, float radius, const Dpv
 }
 
 // Blops augmented 
-void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
+void R_AddCellSceneEntSurfacesInFrustumCmd(const DpvsDynamicCellCmd *data)
 {
     bool v2; // zf
     DWORD v3; // eax
@@ -52,9 +52,14 @@ void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
     GfxWorldDpvsPlanes *worldDpvsPlanes; // [esp+BCh] [ebp-1Ch]
     uint32_t localClientNum; // [esp+C0h] [ebp-18h]
     GfxSceneDpvs *sceneDpvs; // [esp+C4h] [ebp-14h]
-    DpvsDynamicCellCmd *dpvsCell; // [esp+C8h] [ebp-10h]
+    const DpvsDynamicCellCmd *dpvsCell; // [esp+C8h] [ebp-10h]
 
-    dpvsCell = (DpvsDynamicCellCmd*)data;
+    if (!data)
+    {
+        iassert(data);
+        return;
+    }
+    dpvsCell = data;
     sceneDpvs = &scene.dpvs;
     localClientNum = scene.dpvs.localClientNum;
     worldDpvsPlanes = &rgp.world->dpvsPlanes;
@@ -79,14 +84,8 @@ void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
     dpvsEntity.planeCount = planeCount;
     dpvsEntity.cellIndex = cellIndex;
 
-    offset = wordCount * localClientNum;
-
-    bcassert(offset, MAX_TOTAL_ENT_COUNT >> 5);
-
-    //offseta = offset + (cellIndex << 8);
-    offset += (cellIndex << 7);
     planes = planesEA;
-    entCellBits = &worldDpvsPlanes->sceneEntCellBits[offset];
+    entCellBits = R_SceneEntityCellBits(cellIndex, localClientNum);
 
     iassert(frustumPlaneCount <= planeCount);
 
@@ -153,9 +152,9 @@ void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
                         LABEL_36:
                             dpvsEntity.sceneEnt = &scene.sceneDObj[sceneEntIndex];
                             if (sceneEnt->cull.state < 2)
-                                R_AddWorkerCmd(WRKCMD_DPVS_ENTITY, (uint8_t *)&dpvsEntity);
+                                R_AddWorkerCmd<WRKCMD_DPVS_ENTITY>(dpvsEntity);
                             else
-                                R_AddEntitySurfacesInFrustumCmd((uint16_t *)&dpvsEntity);
+                                R_AddEntitySurfacesInFrustumCmd(&dpvsEntity);
                         }
                     }
                 }
@@ -164,8 +163,7 @@ void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
     }
 
 
-    //entCellBits = &worldDpvsPlanes->sceneEntCellBits[256 * worldDpvsPlanes->cellCount + offset];
-    entCellBits = &worldDpvsPlanes->sceneEntCellBits[128 * worldDpvsPlanes->cellCount + offset];
+    entCellBits = R_SceneEntityCellBits(worldDpvsPlanes->cellCount + cellIndex, localClientNum);
     for (wordIndex = 0; wordIndex < wordCount; ++wordIndex)
     {
         bits = entCellBits[wordIndex];
@@ -185,7 +183,20 @@ void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data)
             bits &= ~(bit);
             if (!dpvsEntity.entVisData[entnum])
             {
-                mins = entInfo[entnum].bmodel->writable.mins;
+                // A stale brush-cell bit can survive a slot changing into a
+                // DObj. Treat an absent brush conservatively as visible; the
+                // radius is stored separately and is never used as a pointer.
+                const GfxBrushModel *brush = entInfo[entnum].bmodel;
+                if (!brush)
+                {
+                    // A recycled DObj/model must still go through its own
+                    // culling and skinning. Marking it visible here skips
+                    // those steps and can leave its geometry unprepared.
+                    if (sceneDObjIndex[entnum] == 0xFFFF && sceneXModelIndex[entnum] == 0xFFFF)
+                        dpvsEntity.entVisData[entnum] = 1;
+                    continue;
+                }
+                mins = brush->writable.mins;
                 int itr = 0;
                 const DpvsPlane *plane = innerPlanes;
                 while (itr < innerPlaneCount)

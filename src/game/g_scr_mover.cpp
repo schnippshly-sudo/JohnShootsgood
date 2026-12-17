@@ -6,9 +6,13 @@
 #include <script/scr_vm.h>
 
 #ifdef KISAK_MP
+#include <game_mp/g_main_mp.h>
 #include <game_mp/g_utils_mp.h>
 #include <game_mp/iw3_campaign_coop.h>
 #include <database/db_t4_oat_adapter.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
 #elif KISAK_SP
 #include "g_main.h"
 #include "g_local.h"
@@ -207,11 +211,12 @@ void __cdecl SP_script_brushmodel(gentity_s *self)
         if ((self->spawnflags & 1) != 0)
             self->flags |= FL_DYNAMICPATH | FL_AUTO_BLOCKPATHS;
 #elif defined(KISAK_MP)
-        // CoD4 campaign and WaW co-op script_brushmodels use spawnflag bit 0
-        // for dynamic path blocking. MP's flag value is FL_DYNAMICPATH (0x800).
+        // CoD4/IW4 campaign and WaW co-op script_brushmodels use spawnflag bit 0
+        // for dynamic path blocking. MP's path provider tests entity flag 0x800.
         // Retain the same authored behavior for campaign clips so ConnectPaths
         // can restore nav links after destructible vehicle or door changes.
-        if ((DB_IsT4CoopSession() || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        if ((DB_IsT4CoopSession() || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+                || DB_IsIW4CampaignSession())
             && (self->spawnflags & 1) != 0)
             self->flags |= static_cast<gentityFlags_t>(0x800);
 #endif
@@ -408,7 +413,15 @@ void __cdecl ScriptMover_SetupMove(
 
     Vec3Sub(vPos, vCurrPos, vMove);
     if (pTr->trType != TR_STATIONARY)
+    {
         BG_EvaluateTrajectory(pTr, level.time, vCurrPos);
+#ifdef KISAK_MP
+        // Campaign scripts can retarget before this tick's mover update.
+        // Derive displacement from the same evaluated pose used for trBase.
+        if (DB_IsIW3CampaignSession())
+            Vec3Sub(vPos, vCurrPos, vMove);
+#endif
+    }
     if (fAccelTime == 0.0 && fDecelTime == 0.0f)
     {
         pTr->trTime = level.time;
@@ -630,6 +643,397 @@ void __cdecl ScriptMover_GravityMove(gentity_s *mover, float *velocity, float to
     SV_LinkEntity(mover);
 }
 
+#ifdef KISAK_MP
+namespace
+{
+    struct ScriptSlideState
+    {
+        bool active = false;
+        float center[3] = {};
+        float radius = 0.0f;
+        float velocity[3] = {};
+        int lastUpdateTime = 0;
+        int accumulatorMs = 0;
+    };
+
+    std::array<ScriptSlideState, MAX_GENTITIES> s_scriptSlideStates{};
+    constexpr float SCRIPT_SLIDE_TICK_SECONDS = 0.05f;
+    constexpr int SCRIPT_SLIDE_TICK_MILLISECONDS = 50;
+    constexpr float SCRIPT_SLIDE_GRAVITY = 800.0f;
+
+    bool ScriptMover_IsSlideEntity(const gentity_s *entity)
+    {
+        return entity && (entity->classname == scr_const.script_brushmodel
+            || entity->classname == scr_const.script_model
+            || entity->classname == scr_const.script_origin
+            || entity->classname == scr_const.light);
+    }
+
+    float ScriptMover_SlideDot(const float *a, const float *b)
+    {
+        return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    }
+
+    bool ScriptMover_SlideVectorIsFinite(const float *value)
+    {
+        return std::isfinite(value[0]) && std::isfinite(value[1]) && std::isfinite(value[2]);
+    }
+
+    void ScriptMover_SlideClipVelocity(const float *velocity, const float *normal, float *out)
+    {
+        const float dot = ScriptMover_SlideDot(velocity, normal);
+        const float backoff = -(dot - std::fabs(dot) * 0.001f);
+        out[0] = velocity[0] + backoff * normal[0];
+        out[1] = velocity[1] + backoff * normal[1];
+        out[2] = velocity[2] + backoff * normal[2];
+    }
+
+    void ScriptMover_SlideTrace(
+        trace_t *trace,
+        const float *start,
+        const float *mins,
+        const float *maxs,
+        const float *end,
+        int entityNum)
+    {
+        IgnoreEntParams ignore;
+        SV_SetupIgnoreEntParams(&ignore, entityNum);
+        SV_Trace(trace, start, mins, maxs, end, &ignore, MASK_PLAYERSOLID, 0, nullptr, 0);
+    }
+
+    void ScriptMover_SlideTraceEndpos(const trace_t *trace, const float *start, const float *end, float *endpos)
+    {
+        const float fraction = (std::max)(0.0f, (std::min)(trace->fraction, 1.0f));
+        endpos[0] = start[0] + (end[0] - start[0]) * fraction;
+        endpos[1] = start[1] + (end[1] - start[1]) * fraction;
+        endpos[2] = start[2] + (end[2] - start[2]) * fraction;
+    }
+
+    void ScriptMover_SlideSweep(
+        ScriptSlideState *slide,
+        float *origin,
+        const float *mins,
+        const float *maxs,
+        int entityNum,
+        bool *bumped)
+    {
+        float endVelocity[3] = { slide->velocity[0], slide->velocity[1], slide->velocity[2] };
+        endVelocity[2] -= SCRIPT_SLIDE_GRAVITY * SCRIPT_SLIDE_TICK_SECONDS;
+        slide->velocity[2] = (slide->velocity[2] + endVelocity[2]) * 0.5f;
+
+        float planes[5][3] = {};
+        const float speed = std::sqrt(ScriptMover_SlideDot(slide->velocity, slide->velocity));
+        if (speed > 0.0001f)
+        {
+            planes[0][0] = slide->velocity[0] / speed;
+            planes[0][1] = slide->velocity[1] / speed;
+            planes[0][2] = slide->velocity[2] / speed;
+        }
+        int planeCount = 1;
+        float remainingTime = SCRIPT_SLIDE_TICK_SECONDS;
+        *bumped = false;
+
+        for (int bump = 0; bump < 4; ++bump)
+        {
+            const float end[3] = {
+                origin[0] + slide->velocity[0] * remainingTime,
+                origin[1] + slide->velocity[1] * remainingTime,
+                origin[2] + slide->velocity[2] * remainingTime
+            };
+            if (!ScriptMover_SlideVectorIsFinite(end))
+            {
+                slide->velocity[0] = slide->velocity[1] = slide->velocity[2] = 0.0f;
+                return;
+            }
+
+            trace_t trace{};
+            ScriptMover_SlideTrace(&trace, origin, mins, maxs, end, entityNum);
+            if (trace.allsolid)
+            {
+                slide->velocity[2] = 0.0f;
+                return;
+            }
+            if (trace.fraction > 0.0f)
+                ScriptMover_SlideTraceEndpos(&trace, origin, end, origin);
+            if (trace.fraction == 1.0f)
+                break;
+
+            *bumped = true;
+            remainingTime *= 1.0f - trace.fraction;
+            if (planeCount == 5)
+            {
+                slide->velocity[0] = slide->velocity[1] = slide->velocity[2] = 0.0f;
+                return;
+            }
+
+            bool duplicatePlane = false;
+            for (int i = 0; i < planeCount; ++i)
+            {
+                if (ScriptMover_SlideDot(trace.normal, planes[i]) > 0.99f)
+                {
+                    duplicatePlane = true;
+                    break;
+                }
+            }
+            if (duplicatePlane)
+            {
+                slide->velocity[0] += trace.normal[0];
+                slide->velocity[1] += trace.normal[1];
+                slide->velocity[2] += trace.normal[2];
+                continue;
+            }
+
+            Vec3Copy(trace.normal, planes[planeCount++]);
+            for (int i = 0; i < planeCount; ++i)
+            {
+                if (ScriptMover_SlideDot(slide->velocity, planes[i]) >= 0.1f)
+                    continue;
+
+                float clippedVelocity[3];
+                float clippedEndVelocity[3];
+                ScriptMover_SlideClipVelocity(slide->velocity, planes[i], clippedVelocity);
+                ScriptMover_SlideClipVelocity(endVelocity, planes[i], clippedEndVelocity);
+
+                for (int j = 0; j < planeCount; ++j)
+                {
+                    if (i == j || ScriptMover_SlideDot(clippedVelocity, planes[j]) >= 0.1f)
+                        continue;
+                    ScriptMover_SlideClipVelocity(clippedVelocity, planes[j], clippedVelocity);
+                    ScriptMover_SlideClipVelocity(clippedEndVelocity, planes[j], clippedEndVelocity);
+                    if (ScriptMover_SlideDot(clippedVelocity, planes[i]) >= 0.0f)
+                        continue;
+
+                    float crease[3] = {
+                        planes[i][1] * planes[j][2] - planes[i][2] * planes[j][1],
+                        planes[i][2] * planes[j][0] - planes[i][0] * planes[j][2],
+                        planes[i][0] * planes[j][1] - planes[i][1] * planes[j][0]
+                    };
+                    const float creaseLength = std::sqrt(ScriptMover_SlideDot(crease, crease));
+                    if (creaseLength > 0.0001f)
+                    {
+                        crease[0] /= creaseLength;
+                        crease[1] /= creaseLength;
+                        crease[2] /= creaseLength;
+                    }
+                    const float velocityAlongCrease = ScriptMover_SlideDot(crease, slide->velocity);
+                    const float endAlongCrease = ScriptMover_SlideDot(crease, endVelocity);
+                    clippedVelocity[0] = crease[0] * velocityAlongCrease;
+                    clippedVelocity[1] = crease[1] * velocityAlongCrease;
+                    clippedVelocity[2] = crease[2] * velocityAlongCrease;
+                    clippedEndVelocity[0] = crease[0] * endAlongCrease;
+                    clippedEndVelocity[1] = crease[1] * endAlongCrease;
+                    clippedEndVelocity[2] = crease[2] * endAlongCrease;
+
+                    for (int k = 0; k < planeCount; ++k)
+                    {
+                        if (k != i && k != j
+                            && ScriptMover_SlideDot(clippedVelocity, planes[k]) < 0.1f)
+                        {
+                            slide->velocity[0] = slide->velocity[1] = slide->velocity[2] = 0.0f;
+                            return;
+                        }
+                    }
+                }
+
+                Vec3Copy(clippedVelocity, slide->velocity);
+                Vec3Copy(clippedEndVelocity, endVelocity);
+                break;
+            }
+        }
+        Vec3Copy(endVelocity, slide->velocity);
+    }
+
+    void ScriptMover_AdvanceSlide(ScriptSlideState *slide, gentity_s *mover)
+    {
+        const float mins[3] = {
+            slide->center[0] - slide->radius,
+            slide->center[1] - slide->radius,
+            slide->center[2] - slide->radius
+        };
+        const float maxs[3] = {
+            slide->center[0] + slide->radius,
+            slide->center[1] + slide->radius,
+            slide->center[2] + slide->radius
+        };
+        const float startVelocity[3] = {
+            slide->velocity[0], slide->velocity[1], slide->velocity[2]
+        };
+        float at[3];
+        Vec3Copy(mover->r.currentOrigin, at);
+        bool bumped = false;
+        ScriptMover_SlideSweep(slide, at, mins, maxs, mover->s.number, &bumped);
+        if (!bumped)
+        {
+            Vec3Copy(at, mover->r.currentOrigin);
+            return;
+        }
+
+        float downEnd[3] = {
+            mover->r.currentOrigin[0], mover->r.currentOrigin[1], mover->r.currentOrigin[2] - 18.0f
+        };
+        trace_t down{};
+        ScriptMover_SlideTrace(&down, mover->r.currentOrigin, mins, maxs, downEnd, mover->s.number);
+        if (startVelocity[2] > 0.0f && (down.fraction == 1.0f || down.normal[2] < 0.7f))
+        {
+            Vec3Copy(at, mover->r.currentOrigin);
+            return;
+        }
+
+        float upEnd[3] = {
+            mover->r.currentOrigin[0], mover->r.currentOrigin[1], mover->r.currentOrigin[2] + 18.0f
+        };
+        trace_t up{};
+        ScriptMover_SlideTrace(&up, mover->r.currentOrigin, mins, maxs, upEnd, mover->s.number);
+        if (up.startsolid)
+        {
+            Vec3Copy(at, mover->r.currentOrigin);
+            return;
+        }
+
+        ScriptMover_SlideTraceEndpos(&up, mover->r.currentOrigin, upEnd, at);
+        const float elevation = at[2] - mover->r.currentOrigin[2];
+        Vec3Copy(startVelocity, slide->velocity);
+        ScriptMover_SlideSweep(slide, at, mins, maxs, mover->s.number, &bumped);
+        downEnd[0] = at[0];
+        downEnd[1] = at[1];
+        downEnd[2] = at[2] - elevation;
+        ScriptMover_SlideTrace(&down, at, mins, maxs, downEnd, mover->s.number);
+        if (!down.startsolid)
+            ScriptMover_SlideTraceEndpos(&down, at, downEnd, at);
+        if (down.fraction < 1.0f)
+            ScriptMover_SlideClipVelocity(slide->velocity, down.normal, slide->velocity);
+        Vec3Copy(at, mover->r.currentOrigin);
+    }
+}
+
+bool ScriptMover_IsSliding(const gentity_s *mover)
+{
+    return mover && mover->s.number >= 0 && mover->s.number < MAX_GENTITIES
+        && s_scriptSlideStates[mover->s.number].active;
+}
+
+void ScriptMover_ResetSlide(uint32_t entnum)
+{
+    if (entnum < s_scriptSlideStates.size())
+        s_scriptSlideStates[entnum] = {};
+}
+
+bool ScriptMover_GetSlideVelocity(uint32_t entnum, float *velocity)
+{
+    if (!velocity || entnum >= s_scriptSlideStates.size())
+        return false;
+    const ScriptSlideState &slide = s_scriptSlideStates[entnum];
+    if (slide.active)
+        Vec3Copy(slide.velocity, velocity);
+    else
+        Vec3Clear(velocity);
+    return true;
+}
+
+bool ScriptMover_SetSlideVelocity(uint32_t entnum, const float *velocity)
+{
+    if (!velocity || entnum >= s_scriptSlideStates.size()
+        || !s_scriptSlideStates[entnum].active || !ScriptMover_SlideVectorIsFinite(velocity))
+        return false;
+    Vec3Copy(velocity, s_scriptSlideStates[entnum].velocity);
+    return true;
+}
+
+void ScriptMover_RunSlide(gentity_s *mover)
+{
+    if (!mover || mover->s.number < 0 || mover->s.number >= MAX_GENTITIES)
+        return;
+    ScriptSlideState &slide = s_scriptSlideStates[mover->s.number];
+    if (!slide.active || !mover->r.inuse || !ScriptMover_IsSlideEntity(mover))
+    {
+        slide = {};
+        return;
+    }
+
+    int elapsed = level.time - slide.lastUpdateTime;
+    slide.lastUpdateTime = level.time;
+    elapsed = (std::max)(0, (std::min)(elapsed, 250));
+    slide.accumulatorMs = (std::min)(slide.accumulatorMs + elapsed, 250);
+    bool moved = false;
+    while (slide.accumulatorMs >= SCRIPT_SLIDE_TICK_MILLISECONDS)
+    {
+        ScriptMover_AdvanceSlide(&slide, mover);
+        slide.accumulatorMs -= SCRIPT_SLIDE_TICK_MILLISECONDS;
+        moved = true;
+    }
+    if (moved)
+    {
+        G_SetOrigin(mover, mover->r.currentOrigin);
+        SV_LinkEntity(mover);
+    }
+}
+
+void __cdecl ScriptEntCmd_MoveSlide(scr_entref_t entref)
+{
+    if (entref.classnum || entref.entnum < 0 || entref.entnum >= MAX_GENTITIES)
+    {
+        Scr_ObjectError("MoveSlide requires an entity receiver");
+        return;
+    }
+    gentity_s *mover = &g_entities[entref.entnum];
+    if (!ScriptMover_IsSlideEntity(mover))
+    {
+        Scr_ObjectError("MoveSlide requires a script_brushmodel, script_model, script_origin, or light");
+        return;
+    }
+    if (Scr_GetNumParam() != 3)
+    {
+        Scr_Error("MoveSlide expects center offset, radius and velocity");
+        return;
+    }
+
+    float center[3];
+    float velocity[3];
+    Scr_GetVector(0, center);
+    const float radius = Scr_GetFloat(1);
+    Scr_GetVector(2, velocity);
+    if (!ScriptMover_SlideVectorIsFinite(center)
+        || !ScriptMover_SlideVectorIsFinite(velocity)
+        || !std::isfinite(radius) || radius < 0.0f
+        || !ScriptMover_SlideVectorIsFinite(mover->r.currentOrigin))
+    {
+        Scr_Error("MoveSlide requires finite center and velocity vectors and a finite nonnegative radius");
+        return;
+    }
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!std::isfinite(center[i] - radius) || !std::isfinite(center[i] + radius))
+        {
+            Scr_Error("MoveSlide collision bounds must be finite");
+            return;
+        }
+    }
+
+    ScriptSlideState &slide = s_scriptSlideStates[entref.entnum];
+    slide = {};
+    slide.active = true;
+    Vec3Copy(center, slide.center);
+    slide.radius = radius;
+    Vec3Copy(velocity, slide.velocity);
+    slide.lastUpdateTime = level.time;
+}
+
+void __cdecl ScriptEntCmd_StopMoveSlide(scr_entref_t entref)
+{
+    if (entref.classnum || entref.entnum < 0 || entref.entnum >= MAX_GENTITIES)
+    {
+        Scr_ObjectError("StopMoveSlide requires an entity receiver");
+        return;
+    }
+    if (Scr_GetNumParam() != 0)
+    {
+        Scr_Error("StopMoveSlide expects no arguments");
+        return;
+    }
+    ScriptMover_ResetSlide(static_cast<uint32_t>(entref.entnum));
+}
+#endif
+
 void __cdecl ScriptEnt_MoveAxis(scr_entref_t entref, int iAxis)
 {
     const char *v2; // eax
@@ -714,10 +1118,16 @@ void __cdecl ScriptEntCmd_RotateTo(scr_entref_t entref)
     }
     Scr_GetVector(0, vDest);
     ScriptEntCmdGetCommandTimes(&fTotalTime, &fAccelTime, &fDecelTime);
+    float startAngles[3];
+    Vec3Copy(pSelf->r.currentAngles, startAngles);
+#ifdef KISAK_MP
+    if (DB_IsIW3CampaignSession() && pSelf->s.lerp.apos.trType != TR_STATIONARY)
+        BG_EvaluateTrajectory(&pSelf->s.lerp.apos, level.time, startAngles);
+#endif
     for (i = 0; i < 3; ++i)
     {
-        v2 = AngleDelta(vDest[i], pSelf->r.currentAngles[i]);
-        vRot[i] = v2 + pSelf->r.currentAngles[i];
+        v2 = AngleDelta(vDest[i], startAngles[i]);
+        vRot[i] = v2 + startAngles[i];
     }
     ScriptMover_Rotate(pSelf, vRot, fTotalTime, fAccelTime, fDecelTime);
 }

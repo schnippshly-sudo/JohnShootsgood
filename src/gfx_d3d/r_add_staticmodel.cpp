@@ -16,11 +16,34 @@
 #include <universal/profile.h>
 #include "r_buffers.h"
 #include "r_staticmodelcache.h"
+#include "r_model_lighting.h"
 #include <cgame/cg_local.h>
 
 int g_dumpStaticModelCount;
 int g_dumpStaticModelFileHandle;
 char g_dumpStaticModelFilePath[20] = "staticModelInfo.csv";
+
+static void R_LogStaticModelLightingAllocationFailure(const char *stage, uint32_t smodelIndex)
+{
+    const dvar_s *diagnostics = Dvar_FindVar("iw3_campaign_splitScreenDiagnostics");
+    if (!diagnostics || diagnostics->type != DVAR_TYPE_BOOL || !diagnostics->current.enabled)
+        return;
+
+    static int lastLogTime[GFX_MAX_CLIENT_VIEWS] = { -10000, -10000, -10000, -10000 };
+    const uint32_t client = scene.dpvs.localClientNum < GFX_MAX_CLIENT_VIEWS ? scene.dpvs.localClientNum : 0;
+    const int now = Sys_Milliseconds();
+    if (now - lastLogTime[client] < 500)
+        return;
+    lastLogTime[client] = now;
+
+    GfxStaticModelLightingStats stats{};
+    R_GetStaticModelLightingStats(&stats);
+    Com_PrintWarning(CON_CHANNEL_GFX,
+        "IW3 static-model lighting allocation failed: stage=%s client=%u rendererFrame=%u entity=%u assigned=%u capacity=%u freeable=%u lightingFrame=%u totalFailures=%u.\n",
+        stage, client, rg.frontEndFrameCount, smodelIndex,
+        stats.assignedCount, stats.capacity, stats.freeableCount,
+        stats.frameCount, stats.allocationFailures);
+}
 
 char __cdecl R_PreTessStaticModelCachedList(
     const XModel *model,
@@ -100,7 +123,9 @@ GfxStaticModelId __cdecl R_GetStaticModelId(uint32_t smodelIndex, int lod)
 
     model = rgp.world->dpvs.smodelDrawInsts[smodelIndex].model;
     iassert( R_StaticModelHasLighting( smodelIndex ) );
-    if (!r_smc_enable->current.enabled)
+    // Cached vertices store lighting coordinates in bytes. Larger atlases
+    // require the existing rigid/skinned path with full-precision coordinates.
+    if (!r_smc_enable->current.enabled || !R_CanPackStaticModelLightingCoords())
         goto LABEL_9;
     lodInfo = XModelGetLodInfo(model, lod);
     if (!lodInfo->smcIndexPlusOne)
@@ -200,6 +225,9 @@ void __cdecl R_AddAllStaticModelSurfacesCamera()
     int allocatedLighting; // [esp+1100h] [ebp-Ch]
     uint32_t entryCount; // [esp+1104h] [ebp-8h]
     int smodelIndex; // [esp+1108h] [ebp-4h]
+    uint32_t cameraCandidateCount = 0;
+    uint32_t cameraLightingFailureCount = 0;
+    const bool disableCameraCulling = Dvar_GetBool("r_splitScreenDisableCulling");
 
     PROF_SCOPED("SModelSurfaces");
     smodelCount = rgp.world->dpvs.smodelCount;
@@ -235,7 +263,7 @@ void __cdecl R_AddAllStaticModelSurfacesCamera()
 
     for (smodelIndex = 0; smodelIndex < smodelCount; ++smodelIndex)
     {
-        if (!visData[smodelIndex])
+        if (!visData[smodelIndex] && !disableCameraCulling)
         {
             continue;
         }
@@ -243,7 +271,7 @@ void __cdecl R_AddAllStaticModelSurfacesCamera()
         inst = &smodelDrawInsts[smodelIndex];
         originDist = Vec3Distance(inst->placement.origin, origin) * scale + bias;
 
-        if (originDist >= inst->cullDist)
+        if (originDist >= inst->cullDist && !disableCameraCulling)
         {
             visData[smodelIndex] = 0;
             continue;
@@ -270,6 +298,7 @@ void __cdecl R_AddAllStaticModelSurfacesCamera()
         lod = XModelGetLodForDist(model, dist);
         if (lod >= 0)
         {
+            ++cameraCandidateCount;
             if (r_showCullSModels->current.enabled)
                 R_AddDebugBox(
                     &frontEndDataOut->debugGlobals,
@@ -319,6 +348,8 @@ void __cdecl R_AddAllStaticModelSurfacesCamera()
             }
             else
             {
+                ++cameraLightingFailureCount;
+                R_LogStaticModelLightingAllocationFailure("camera", smodelIndex);
                 R_WarnOncePerFrame(R_WARN_SMODEL_LIGHTING);
                 visData[smodelIndex] = 0;
             }
@@ -340,6 +371,25 @@ void __cdecl R_AddAllStaticModelSurfacesCamera()
     scene.drawSurfCount[DRAW_SURF_SMODEL_CAMERA_LIT] = surfData.drawSurf[0].current - scene.drawSurfs[DRAW_SURF_SMODEL_CAMERA_LIT];
     scene.drawSurfCount[DRAW_SURF_SMODEL_CAMERA_DECAL] = surfData.drawSurf[1].current - scene.drawSurfs[DRAW_SURF_SMODEL_CAMERA_DECAL];
     scene.drawSurfCount[DRAW_SURF_SMODEL_CAMERA_EMISSIVE] = surfData.drawSurf[2].current - scene.drawSurfs[DRAW_SURF_SMODEL_CAMERA_EMISSIVE];
+
+    if (cameraCandidateCount)
+    {
+        const dvar_s *diagnostics = Dvar_FindVar("iw3_campaign_splitScreenDiagnostics");
+        static int lastSummaryTime[GFX_MAX_CLIENT_VIEWS] = { -10000, -10000, -10000, -10000 };
+        const uint32_t client = scene.dpvs.localClientNum < GFX_MAX_CLIENT_VIEWS ? scene.dpvs.localClientNum : 0;
+        const int now = Sys_Milliseconds();
+        if (diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled
+            && now - lastSummaryTime[client] >= 1000)
+        {
+            lastSummaryTime[client] = now;
+            GfxStaticModelLightingStats stats{};
+            R_GetStaticModelLightingStats(&stats);
+            Com_Printf(CON_CHANNEL_GFX,
+                "IW3 static-model camera summary: client=%u rendererFrame=%u visibleCandidates=%u allocationFailures=%u assigned=%u capacity=%u freeable=%u lightingFrame=%u.\n",
+                client, rg.frontEndFrameCount, cameraCandidateCount, cameraLightingFailureCount,
+                stats.assignedCount, stats.capacity, stats.freeableCount, stats.frameCount);
+        }
+    }
 }
 
 void __cdecl R_SkinStaticModelsCameraForLod(
@@ -529,8 +579,10 @@ float radius2pixels;
 void __cdecl R_StaticModelWriteInfo(int fileHandle, const GfxStaticModelDrawInst *smodelDrawInst, const float dist)
 {
     float v3; // [esp+5Ch] [ebp-101Ch]
-    char dest; // [esp+60h] [ebp-1018h] BYREF
-    _BYTE v5[4103]; // [esp+61h] [ebp-1017h] BYREF
+    // One buffer on x86 (dest + v5); separate locals overflow on 64-bit.
+    char destBuf[4104];
+    char &dest = destBuf[0];
+    _BYTE *v5 = (_BYTE *)&destBuf[1];
     float v6; // [esp+1068h] [ebp-10h]
     XModel *xmodel; // [esp+106Ch] [ebp-Ch]
     float v8; // [esp+1070h] [ebp-8h]
@@ -721,6 +773,7 @@ void __cdecl R_AddAllStaticModelSurfacesRangeSunShadow(uint32_t partitionIndex, 
         }
         else
         {
+            R_LogStaticModelLightingAllocationFailure("sun-shadow", i);
             R_WarnOncePerFrame(R_WARN_SMODEL_LIGHTING);
         }
     }
@@ -940,6 +993,7 @@ void __cdecl R_AddAllStaticModelSurfacesSpotShadow(uint32_t spotShadowIndex, uin
                     }
                     else
                     {
+                        R_LogStaticModelLightingAllocationFailure("spot-shadow", v28);
                         R_WarnOncePerFrame(R_WARN_SMODEL_LIGHTING);
                     }
                 }

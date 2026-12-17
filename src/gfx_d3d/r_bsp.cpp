@@ -10,7 +10,11 @@
 #include "r_dpvs.h"
 #include "r_shadowcookie.h"
 #include "r_sky.h"
+#include <qcommon/com_bsp.h>
 #include <database/database.h>
+#if defined(KISAK_MP) || defined(KISAK_SP)
+#include <database/db_t4_oat_adapter.h>
+#endif
 
 
 //struct GfxWorld s_world    85b28080     gfx_d3d : r_bsp.obj // LWSS: moved to db_registry for DEDICATED
@@ -138,7 +142,11 @@ void __cdecl R_LoadWorld(char *name, int *checksum, int savegame)
 
     iassert( !rgp.world );
     R_InitLightVisHistory(name);
+#if defined(KISAK_MP) || defined(KISAK_SP)
+    if (IsFastFileLoad() && !DB_IsIW2WorldSession(name))
+#else
     if (IsFastFileLoad())
+#endif
         R_SetWorldPtr_FastFile(name);
     else
         R_SetWorldPtr_LoadObj(name);

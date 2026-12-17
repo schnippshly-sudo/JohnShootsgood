@@ -1,5 +1,6 @@
 #include <universal/q_shared.h>
 #include "devgui.h"
+#include "devgui_native_contracts.h"
 #include <qcommon/mem_track.h>
 #include <qcommon/qcommon.h>
 #include <qcommon/cmd.h>
@@ -54,7 +55,7 @@ void __cdecl DevGui_AddDvar(const char *path, const dvar_s *dvar)
             || menu->menus[0].childType == 1 && menu->menus[0].child.dvar == dvar)
         {
             menu->menus[0].childType = 1;
-            menu->menus[0].child.command = (const char *)dvar;
+            menu->menus[0].child.dvar = dvar;
         }
         else
         {
@@ -78,7 +79,7 @@ devguiGlob_t *__cdecl DevGui_GetMenu(uint16_t handle)
             handle,
             1,
             600);
-    return (devguiGlob_t *)((char *)&devguiGlob + 40 * handle - 40);
+    return reinterpret_cast<devguiGlob_t *>(&devguiGlob.menus[handle - 1]);
 }
 
 uint16_t __cdecl DevGui_ConstructPath_r(uint16_t parent, const char *path)
@@ -109,8 +110,6 @@ uint16_t __cdecl DevGui_RegisterMenu(uint16_t parentHandle, const char *label, _
 
 uint16_t __cdecl DevGui_CreateMenu(uint16_t parentHandle, const char *label, __int16 sortKey)
 {
-    char v4; // [esp+3h] [ebp-25h]
-    DevMenuItem *v5; // [esp+8h] [ebp-20h]
     uint16_t handle; // [esp+10h] [ebp-18h]
     uint16_t *prevNext; // [esp+14h] [ebp-14h]
     DevMenuItem *menu; // [esp+18h] [ebp-10h]
@@ -121,15 +120,9 @@ uint16_t __cdecl DevGui_CreateMenu(uint16_t parentHandle, const char *label, __i
     menu = devguiGlob.nextFreeMenu;
     if (!devguiGlob.nextFreeMenu)
         Com_Error(ERR_DROP, "Too many devgui entries (more than %i)", 600);
-    devguiGlob.nextFreeMenu = *(DevMenuItem **)menu->label;
+    devguiGlob.nextFreeMenu = DevGuiNativeContracts::ReadFreeLink(menu);
     handle = DevGui_GetMenuHandle(menu);
-    v5 = menu;
-    do
-    {
-        v4 = *label;
-        v5->label[0] = *label++;
-        v5 = (DevMenuItem *)((char *)v5 + 1);
-    } while (v4);
+    DevGuiNativeContracts::CopyMenuLabel(menu, label);
     menu->childType = 0;
     menu->childMenuMemory = 0;
     menu->sortKey = sortKey;
@@ -161,8 +154,8 @@ uint16_t __cdecl DevGui_GetMenuHandle(DevMenuItem *menu)
 {
     uint16_t handle; // [esp+0h] [ebp-4h]
 
-    handle = ((char *)menu - (char *)&devguiGlob) / 40 + 1;
-    if ((uint16_t)(((char *)menu - (char *)&devguiGlob) / 40) == 0xFFFF || handle > 0x258u)
+    handle = DevGuiNativeContracts::MenuHandle(devguiGlob.menus, menu);
+    if ((uint16_t)((menu - devguiGlob.menus)) == 0xFFFF || handle > 0x258u)
         MyAssertHandler(
             ".\\devgui\\devgui.cpp",
             137,
@@ -171,7 +164,7 @@ uint16_t __cdecl DevGui_GetMenuHandle(DevMenuItem *menu)
             handle,
             1,
             600);
-    return ((char *)menu - (char *)&devguiGlob) / 40 + 1;
+    return DevGuiNativeContracts::MenuHandle(devguiGlob.menus, menu);
 }
 
 int32_t __cdecl DevGui_CompareMenus(const DevMenuItem *menu0, const DevMenuItem *menu1)
@@ -386,7 +379,7 @@ void __cdecl DevGui_AddGraph(const char *path, DevGraph *graph)
             || menu->menus[0].childType == 3 && menu->menus[0].child.graph == graph)
         {
             menu->menus[0].childType = 3;
-            menu->menus[0].child.command = (const char *)graph;
+            menu->menus[0].child.graph = graph;
         }
         else
         {
@@ -480,7 +473,7 @@ void __cdecl DevGui_FreeMenu_r(uint16_t handle)
             DevGui_FreeMenu_r(menu->menus[0].child.menu);
         }
         DevGui_FreeMenu_r(menu->menus[0].nextSibling);
-        *(uint32_t*)menu->menus[0].label = (uint32_t)devguiGlob.nextFreeMenu;
+        DevGuiNativeContracts::WriteFreeLink(menu->menus, devguiGlob.nextFreeMenu);
         devguiGlob.nextFreeMenu = (DevMenuItem *)menu;
     }
 }
@@ -528,13 +521,7 @@ void __cdecl DevGui_OpenMenu(const char *path)
 
 bool __cdecl DevGui_EditableMenuItem(const DevMenuItem *menu)
 {
-    if (menu->childType == 3)
-        return 1;
-    if (menu->childType != 1)
-        return 0;
-    if (*((_BYTE *)menu->child.command + 10) == 7)
-        return 0;
-    return *((_BYTE *)menu->child.command + 10) != 6 || *((uint32_t *)menu->child.command + 15);
+    return DevGuiNativeContracts::IsEditableMenuItem(menu);
 }
 
 void __cdecl DevGui_Draw(int32_t localClientNum)
@@ -1159,14 +1146,7 @@ void __cdecl DevGui_DrawGraph(const DevMenuItem *menu, int32_t localClientNum)
     v3 = graph->knots[graph->selectedKnot];
     knot[0] = *v3;
     knot[1] = v3[1];
-    if (graph->textCallback)
-        ((void(__cdecl *)(DevGraph *, _DWORD, _DWORD, char *, int))graph->textCallback)(
-            graph,
-            LODWORD(knot[0]),
-            LODWORD(knot[1]),
-            text,
-            256);
-    else
+    if (!DevGuiNativeContracts::DispatchGraphText(graph, knot[0], knot[1], text, 256))
         snprintf(text, ARRAYSIZE(text), "X: %.4f, Y: %.4f", knot[0], knot[1]);
     DevGui_DrawFont(x, x_4, (const uint8_t *)&devgui_colorText->current, text);
     x_4 += rowHeight + 2;
@@ -1185,9 +1165,9 @@ void __cdecl DevGui_Init()
     screen_xPad = RETURN_ZERO32();
     screen_yPad = RETURN_ZERO32();
     for (menuIndex = 0; menuIndex < 0x257; ++menuIndex)
-        *(uint32_t *)devguiGlob.menus[menuIndex].label = (uint32_t)&devguiGlob.menus[menuIndex + 1];
-    *(uint32_t *)devguiGlob.menus[menuIndex].label = 0;
-    devguiGlob.nextFreeMenu = (DevMenuItem *)&devguiGlob;
+        DevGuiNativeContracts::WriteFreeLink(&devguiGlob.menus[menuIndex], &devguiGlob.menus[menuIndex + 1]);
+    DevGuiNativeContracts::WriteFreeLink(&devguiGlob.menus[menuIndex], nullptr);
+    devguiGlob.nextFreeMenu = &devguiGlob.menus[0];
     devguiGlob.topmostMenu.childType = 0;
     devguiGlob.topmostMenu.childMenuMemory = 0;
     devguiGlob.topmostMenu.child.menu = 0;
@@ -1633,8 +1613,8 @@ void __cdecl DevGui_Accept(int32_t localClientNum)
         {
             if (devguiGlob.editingMenuItem)
             {
-                Dvar_MakeLatchedValueCurrent((dvar_s *)menu->menus[0].child.command);
-                Dvar_SetModified((dvar_s*)menu->menus[0].child.dvar);
+                Dvar_MakeLatchedValueCurrent((dvar_s *)menu->menus[0].child.dvar);
+                Dvar_SetModified((dvar_s *)menu->menus[0].child.dvar);
             }
             devguiGlob.editingMenuItem = !devguiGlob.editingMenuItem;
             devguiGlob.selRow = 0;
@@ -1646,11 +1626,7 @@ void __cdecl DevGui_Accept(int32_t localClientNum)
     case 3u:
         devguiGlob.editingMenuItem = !devguiGlob.editingMenuItem;
         devguiGlob.selRow = 0;
-        if (menu->menus[0].child.command && *((uint32_t *)menu->menus[0].child.command + 4))
-            (*((void(__cdecl **)(DevMenuChild, uint32_t, int))menu->menus[0].child.command + 4))(
-                menu->menus[0].child,
-                0,
-                localClientNum);
+        DevGuiNativeContracts::DispatchGraphEvent(menu->menus[0].child.graph, EVENT_ACTIVATE, localClientNum);
         break;
     default:
         if (!alwaysfails)
@@ -1668,7 +1644,7 @@ void DevGui_Reject()
     menu = DevGui_GetMenu(devguiGlob.selectedMenu);
     if (devguiGlob.editingMenuItem)
     {
-        Dvar_ClearLatchedValue((dvar_s *)menu->menus[0].child.command);
+        Dvar_ClearLatchedValue((dvar_s *)menu->menus[0].child.dvar);
         devguiGlob.editingMenuItem = 0;
     }
     else if (menu->menus[0].parent)
@@ -1994,7 +1970,7 @@ void __cdecl DevGui_UpdateGraph(int32_t localClientNum, float deltaTime)
         MyAssertHandler(".\\devgui\\devgui.cpp", 1882, 0, "%s", "menu");
     if (menu->menus[0].childType != 3)
         MyAssertHandler(".\\devgui\\devgui.cpp", 1883, 0, "%s", "menu->childType == DEV_CHILD_GRAPH");
-    if (!menu->menus[0].child.command)
+    if (!menu->menus[0].child.graph)
         MyAssertHandler(".\\devgui\\devgui.cpp", 1884, 0, "%s", "menu->child.graph");
     graph = menu->menus[0].child.graph;
     if (!graph)

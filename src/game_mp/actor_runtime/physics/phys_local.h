@@ -237,7 +237,7 @@ struct __declspec(align(16)) plane_lt // sizeof=0x20
     // padding byte
 };
 
-struct chull_t // sizeof=0x20
+struct chull_t // sizeof=0x20 on Win32, 0x38 on native x64
 {
     unsigned int key;
     int nverts;
@@ -248,7 +248,7 @@ struct chull_t // sizeof=0x20
     int touched;
     chull_t *next_list;
 };
-static_assert(sizeof(chull_t) == 0x20);
+static_assert(sizeof(chull_t) == (sizeof(void *) == 8 ? 0x38 : 0x20));
 
 struct minspec_mutex // sizeof=0x4
 {                                       // XREF: .data:minspec_mutex g_render_mutex/r
@@ -1220,8 +1220,7 @@ struct phys_inplace_avl_tree
         {
             T2 *root = *cur_item->m_node;
 
-            iassert(cur_item + 1 - the_stack < 32,
-                "phys_avl_tree.h", 103, "cur_item + 1 - the_stack < 32");
+            iassert(cur_item + 1 - the_stack < 32);
 
             stack_item *next_item = cur_item + 1;
 
@@ -1232,8 +1231,7 @@ struct phys_inplace_avl_tree
             }
             else
             {
-                iassert(Accessor::less(root, key),
-                    "phys_avl_tree.h", 112, "key > accessor::get_avl_key(root)");
+                iassert(Accessor::less(root, key));
 
                 cur_item->m_child = +1;
                 next_item->m_node = &ni(root)->m_right;
@@ -1262,30 +1260,24 @@ struct phys_inplace_avl_tree
             if (ni(*m_node)->m_balance == -2)
             {
                 iassert(ni(ni(*m_node)->m_left)->m_balance == -1
-                    || ni(ni(*m_node)->m_left)->m_balance == +1,
-                    "phys_avl_tree.h", 130,
-                    "accessor::get_avl_node(accessor::get_avl_node(root)->m_left)->m_balance == -1 || ...== 1");
+                    || ni(ni(*m_node)->m_left)->m_balance == +1);
 
                 if (ni(ni(*m_node)->m_left)->m_balance == 1)
                     rotate_left(&ni(*m_node)->m_left);
                 rotate_right(m_node);
 
-                iassert(ni(*m_node)->m_balance == 0,
-                    "phys_avl_tree.h", 134, "accessor::get_avl_node(root)->m_balance == 0");
+                iassert(ni(*m_node)->m_balance == 0);
             }
             else if (ni(*m_node)->m_balance == 2)
             {
                 iassert(ni(ni(*m_node)->m_right)->m_balance == -1
-                    || ni(ni(*m_node)->m_right)->m_balance == +1,
-                    "phys_avl_tree.h", 138,
-                    "accessor::get_avl_node(accessor::get_avl_node(root)->m_right)->m_balance == -1 || ...== 1");
+                    || ni(ni(*m_node)->m_right)->m_balance == +1);
 
                 if (ni(ni(*m_node)->m_right)->m_balance == -1)
                     rotate_right(&ni(*m_node)->m_right);
                 rotate_left(m_node);
 
-                iassert(ni(*m_node)->m_balance == 0,
-                    "phys_avl_tree.h", 142, "accessor::get_avl_node(root)->m_balance == 0");
+                iassert(ni(*m_node)->m_balance == 0);
             }
         } while (ni(*cur_item->m_node)->m_balance != 0);
     }
@@ -1306,10 +1298,8 @@ struct phys_inplace_avl_tree
         {
             T2 *root = *cur_item->m_node;
 
-            iassert(root != nullptr,
-                "phys_avl_tree.h", 161, "root");
-            iassert(cur_item + 1 - the_stack < 32,
-                "phys_avl_tree.h", 162, "cur_item + 1 - the_stack < 32");
+            iassert(root != nullptr);
+            iassert(cur_item + 1 - the_stack < 32);
 
             stack_item *next_item = cur_item + 1;
 
@@ -1327,8 +1317,7 @@ struct phys_inplace_avl_tree
             }
             else
             {
-                iassert(Accessor::equals(root, key),
-                    "phys_avl_tree.h", 176, "key == accessor::get_avl_key(root)");
+                iassert(Accessor::equals(root, key));
                 break;
             }
         }
@@ -1346,8 +1335,7 @@ struct phys_inplace_avl_tree
 
             while (ni(*cur_item->m_node)->m_left)
             {
-                iassert(cur_item + 1 - the_stack < 32,
-                    "phys_avl_tree.h", 191, "cur_item + 1 - the_stack < 32");
+                iassert(cur_item + 1 - the_stack < 32);
 
                 stack_item *next_item = cur_item + 1;
                 cur_item->m_child = -1;
@@ -1393,9 +1381,7 @@ struct phys_inplace_avl_tree
                     rotate_left(&ni(*m_node)->m_left);
                 rotate_right(m_node);
 
-                iassert((unsigned int)ni(*m_node)->m_balance < 2u,
-                    "phys_avl_tree.h", 218,
-                    "accessor::get_avl_node(root)->m_balance == 0 || accessor::get_avl_node(root)->m_balance == +1");
+                iassert((unsigned int)ni(*m_node)->m_balance < 2u);
 
                 if (ni(*m_node)->m_balance != 0)
                     break;
@@ -1406,9 +1392,7 @@ struct phys_inplace_avl_tree
                     rotate_right(&ni(*m_node)->m_right);
                 rotate_left(m_node);
 
-                iassert(ni(*m_node)->m_balance == 0 || ni(*m_node)->m_balance == -1,
-                    "phys_avl_tree.h", 225,
-                    "accessor::get_avl_node(root)->m_balance == 0 || accessor::get_avl_node(root)->m_balance == -1");
+                iassert(ni(*m_node)->m_balance == 0 || ni(*m_node)->m_balance == -1);
 
                 if (ni(*m_node)->m_balance != 0)
                     break;
@@ -1480,7 +1464,7 @@ struct __declspec(align(16)) cached_query_info_t // sizeof=0x30
         const phys_vec3 *query_aabb_max);
 };
 
-struct __declspec(align(2)) geom_plane // sizeof=0x30
+struct __declspec(align(16)) geom_plane // sizeof=0x30
 {
     phys_vec3 m_normal;
     phys_vec3 m_arm;
@@ -1869,7 +1853,7 @@ static const phys_vec3 PHYS_ZERO_VEC = { 0.0f, 0.0f, 0.0f, 0.0f };
 static const phys_mat44 PHYS_IDENTITY_MATRIX(&PHYS_X_VEC, &PHYS_Y_VEC, &PHYS_Z_VEC, &PHYS_ZERO_VEC);
 
 static const float PHYS_PI = 3.1415927f;
-static const float PHYS_PI_TIMES_2 = 3.1415927 * 2.0;// 6.2831855f;
-static const float PHYS_PI_OVER_2 = 3.1415927 / 2.0;// 1.5707964f;
+static const float PHYS_PI_TIMES_2 = 3.1415927f * 2.0f;
+static const float PHYS_PI_OVER_2 = 3.1415927f / 2.0f;
 
 #define PHYS_ALIGNOF(type) alignof(type)

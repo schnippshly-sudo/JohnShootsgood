@@ -75,7 +75,7 @@ const NetField hudElemFields[40] =
 
 const NetField vehicleEntityStateFields[60] =
 {
-  { NETF(eType), 8, 1u },
+  { NETF(eType), 8, 0u },
   { NETF(lerp.u.vehicle.teamAndOwnerIndex), 8, 0u },
   { NETF(lerp.pos.trTime), -97, 0u },
   { NETF(lerp.pos.trBase[0]), -92, 0u },
@@ -139,7 +139,7 @@ const NetField vehicleEntityStateFields[60] =
 
 const NetField planeStateFields[60] =
 {
-  { NETF(eType), 8, 1u },
+  { NETF(eType), 8, 0u },
   { NETF(lerp.pos.trBase[0]), 0, 2u },
   { NETF(lerp.pos.trBase[1]), 0, 2u },
   { NETF(lerp.pos.trBase[2]), 0, 2u },
@@ -204,7 +204,7 @@ const NetField planeStateFields[60] =
 
 const NetField helicopterEntityStateFields[58] =
 {
-  { NETF(eType), 8, 1u },
+  { NETF(eType), 8, 0u },
   { NETF(lerp.pos.trBase[0]), -92, 0u },
   { NETF(lerp.apos.trBase[0]), -100, 0u },
   { NETF(lerp.apos.trBase[2]), -100, 0u },
@@ -357,7 +357,7 @@ const NetField clientStateFields[24] = // LWSS: edit SV_GetAnalyzeEntityFields()
 }; // idb
 
 #define NETF_PL(x) NETF_BASE(playerState_s, x)
-const NetField playerStateFields[149] = // LWSS: edit SV_GetAnalyzeEntityFields() if you change this
+const NetField playerStateFields[154] = // LWSS: edit SV_GetAnalyzeEntityFields() if you change this
 {
   { NETF_PL(commandTime), -97, 0u },
   { NETF_PL(viewangles[1]), -87, 0u },
@@ -510,7 +510,12 @@ const NetField playerStateFields[149] = // LWSS: edit SV_GetAnalyzeEntityFields(
   { NETF_PL(forcedViewAnimWeaponState), 5, 0u },
   { NETF_PL(forcedViewAnimOriginalWeaponIdx), 7, 0u },
   { NETF_PL(weapLockFlags), 6, 0u },
-  { NETF_PL(weapLockedEntnum), 12, 0u }
+  { NETF_PL(weapLockedEntnum), 12, 0u },
+  { NETF_PL(campaignLinkAngles[0]), 0, 0u },
+  { NETF_PL(campaignLinkAngles[1]), 0, 0u },
+  { NETF_PL(campaignLinkAngles[2]), 0, 0u },
+  { NETF_PL(jsgController), 1, 0u },
+  { NETF_PL(jsgCharacter), 1, 0u }
 };
 
 #define NETF_ARC(x) NETF_BASE(archivedEntity_s, s.x)
@@ -561,7 +566,9 @@ const NetField archivedEntityFields[69] = // LWSS: change SV_GetAnalyzeEntityFie
   { NETF_ARC(eventParm), -93, 0u },
   { NETF_ARC(eventParms[2]), -93, 0u },
   { NETF_ARC(un1), 8, 0u },
-  { NETF_ARC(eventParms[3]), 8, 0u },
+  // Archived entity state can carry full-width helicopter union data in this slot.
+  // Keep the compact 8-bit form, with the same 32-bit escape as the other params.
+  { NETF_ARC(eventParms[3]), -93, 0u },
   { NETF_ARC(lerp.pos.trDuration), 32, 0u },
   { NETF_ARC(fWaistPitch), 0, 0u },
   { NETF_ARC(fTorsoPitch), 0, 0u },
@@ -621,7 +628,7 @@ struct serverStaticHeader_t // sizeof=0x84
     uint32_t pad[3];
 };
 
-struct svEntity_s // sizeof=0x178
+struct svEntity_s
 {                                       // ...
     uint16_t worldSector;
     uint16_t nextEntityInWorldSector; // ...
@@ -780,7 +787,7 @@ struct tempBanSlot_t // sizeof=0x24
     char cdkeyHash[32];                 // ...
     int banTime;                        // ...
 };
-struct __declspec(align(128)) serverStatic_t // sizeof=0xB227480
+struct __declspec(align(128)) serverStatic_t
 {                                       // ...
     cachedSnapshot_t cachedSnapshotFrames[512];
     archivedEntity_s cachedSnapshotEntities[16384]; // ...
@@ -894,6 +901,17 @@ void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed);
 bool __cdecl SV_BotSetUsercmdWeapon(int clientNum, int weaponIndex);
 void __cdecl SV_BotClearUsercmd(int clientNum);
 void __cdecl SV_BotResetUsercmd(int clientNum);
+bool __cdecl SV_IsCampaignPlayerBotModeEnabled(int clientNum);
+bool __cdecl SV_IsCampaignPlayerBotModeSlotEnabled(int clientNum);
+bool __cdecl SV_GetCampaignPendingWeaponSelection(int clientNum, int *weaponIndex);
+bool __cdecl SV_CanCampaignPlayerBotMove(int clientNum);
+bool __cdecl SV_CampaignBotCommandProcessing();
+bool __cdecl SV_SetCampaignPlayerBotMode(int clientNum, bool enabled);
+bool __cdecl SV_SetCampaignPlayerBotRole(int clientNum, int role, int leaderClientNum);
+int __cdecl SV_GetCampaignPlayerBotRole(int clientNum);
+int __cdecl SV_GetCampaignPlayerBotLeader(int clientNum);
+bool __cdecl SV_SetCampaignPlayerInvincible(int clientNum, bool enabled);
+bool __cdecl SV_IsCampaignPlayerInvincible(int clientNum);
 void __cdecl SV_UpdateBots();
 void __cdecl SV_WaitServer();
 void __cdecl SV_InitSnapshot();
@@ -1074,6 +1092,7 @@ void __cdecl SV_ExecuteClientMessage(client_t *cl, msg_t *msg);
 int __cdecl SV_ClientCommand(client_t *cl, msg_t *msg, int fromOldServer);
 void __cdecl SV_ExecuteClientCommand(client_t *cl, char *s, int clientOK, int fromOldServer);
 gentity_s *__cdecl SV_AddTestClient();
+bool SV_AddCampaignLocalClient(int localClientNum, int qport);
 void __cdecl SV_CloseDownload(client_t *cl);
 
 extern serverStaticHeader_t svsHeader;

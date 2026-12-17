@@ -11,6 +11,7 @@
 
 #ifdef KISAK_MP
 #include <database/db_t4_oat_adapter.h>
+#include <database/db_iw4_render_view.h>
 #include <cstring>
 
 namespace
@@ -23,7 +24,7 @@ namespace
 
     AnimTreeSource animTreeSources[MAX_XANIMTREE_NUM];
     unsigned int animTreeSourceCount;
-    bool unavailableT4AnimTrees[SCR_XANIM_USER_COUNT][MAX_XANIMTREE_NUM]{};
+    bool unavailableCampaignAnimTrees[SCR_XANIM_USER_COUNT][MAX_XANIMTREE_NUM]{};
 
     const AnimTreeSource *FindAnimTreeSource(const char *name)
     {
@@ -61,11 +62,12 @@ namespace
     }
 }
 
-bool Scr_IsT4AnimTreeUnavailable(uint32_t index, int user)
+bool Scr_IsUnavailableCampaignAnimTree(uint32_t index, int user)
 {
 #ifdef KISAK_MP
-    return DB_IsT4CoopSession() && user >= 0 && user < SCR_XANIM_USER_COUNT && index < MAX_XANIMTREE_NUM
-        && unavailableT4AnimTrees[user][index];
+    return (DB_IsT4CoopSession() || DB_IsIW4CampaignSession())
+        && user >= 0 && user < SCR_XANIM_USER_COUNT && index < MAX_XANIMTREE_NUM
+        && unavailableCampaignAnimTrees[user][index];
 #else
     (void)index;
     (void)user;
@@ -76,11 +78,14 @@ bool Scr_IsT4AnimTreeUnavailable(uint32_t index, int user)
 void Scr_EnsureAnimTreeAvailable(uint32_t index, int user)
 {
 #ifdef KISAK_MP
-    if (Scr_IsT4AnimTreeUnavailable(index, user))
+    if (Scr_IsUnavailableCampaignAnimTree(index, user))
     {
         const XAnim_s *anims = scrAnimPub.xanim_lookup[user][index].anims;
-        Com_Error(ERR_DROP, "WaW animation tree '%s' is absent from the retained map fastfiles and cannot be used",
-            anims ? XAnimGetAnimTreeDebugName(anims) : "<unknown>");
+        const char *treeName = anims ? XAnimGetAnimTreeDebugName(anims) : "<unknown>";
+        if (DB_IsIW4CampaignSession())
+            Com_Error(ERR_DROP, "IW4 animation tree '%s' is absent from the retained map fastfiles and cannot be used", treeName);
+        else
+            Com_Error(ERR_DROP, "WaW animation tree '%s' is absent from the retained map fastfiles and cannot be used", treeName);
     }
 #else
     (void)index;
@@ -108,11 +113,11 @@ bool Scr_IsT4AnimTreeSource(const char *filename)
 }
 #endif
 
-void Scr_ResetT4AnimTreeAvailability(int user)
+void Scr_ResetUnavailableCampaignAnimTreeAvailability(int user)
 {
 #ifdef KISAK_MP
     if (user >= 0 && user < SCR_XANIM_USER_COUNT)
-        std::memset(unavailableT4AnimTrees[user], 0, sizeof(unavailableT4AnimTrees[user]));
+        std::memset(unavailableCampaignAnimTrees[user], 0, sizeof(unavailableCampaignAnimTrees[user]));
 #else
     (void)user;
 #endif
@@ -244,12 +249,16 @@ uint32_t __cdecl Scr_UsingTreeInternal(const char *filename, uint32_t *index, in
     }
     else
     {
+        // Index 0 means no tree, so a user holds MAX_XANIMTREE_NUM - 1 trees.
+        // The assert-only check let a release build write one past the end
+        // of using_xanim_lookup[user] (#199).
+        if (scrAnimPub.xanim_num[user] >= MAX_XANIMTREE_NUM - 1)
+            Com_Error(ERR_DROP, "MAX_XANIMTREE_NUM exceeded");
+
         ida = GetNewVariable(scrAnimPub.animtrees, name);
         fileId = GetObject(ida);
 
         scrAnimPub.xanim_num[user]++;
-
-        iassert(scrAnimPub.xanim_num[user] < MAX_XANIMTREE_NUM);
 
         scrAnimGlob.using_xanim_lookup[user][scrAnimPub.xanim_num[user]] = ida;
         *index = scrAnimPub.xanim_num[user];
@@ -300,7 +309,7 @@ void __cdecl Scr_LoadAnimTreeAtIndex(uint32_t index, void *(__cdecl *Alloc)(int)
     uint32_t fileId; // [esp+18h] [ebp-10h]
     VariableValue tempValue; // [esp+1Ch] [ebp-Ch] BYREF
     uint32_t id; // [esp+24h] [ebp-4h]
-    bool unavailableT4Tree = false;
+    bool unavailableCampaignTree = false;
 
     id = scrAnimGlob.using_xanim_lookup[user][index];
     iassert(scrAnimPub.animtree_loading);
@@ -328,19 +337,28 @@ void __cdecl Scr_LoadAnimTreeAtIndex(uint32_t index, void *(__cdecl *Alloc)(int)
             if (!Scr_LoadAnimTreeInternal(SL_ConvertToString(filenameId), animtree_node, names))
             {
 #ifdef KISAK_MP
-                // WaW's shared script set includes dormant helpers for maps with
-                // campaign-only animation trees. Keep an empty, explicitly
-                // unavailable tree only when no compiled script references any
-                // animation in it; a runtime attempt to use it still hard-fails.
-                // This lets unrelated script assets link without fabricating
-                // animation behavior for the active Nacht startup path.
-                if (IsT4AnimTreeName(SL_ConvertToString(filenameId)) && !FindFirstSibling(names))
+                // Campaign script sets can contain dormant helpers that select
+                // an animation tree while all animation references are
+                // commented out. Keep an empty, explicitly unavailable tree
+                // only when the compiler found no animation references at all;
+                // any runtime attempt to use it still hard-fails. This supports
+                // authentic MW2 scripts such as maps/_shutter.gsc, whose
+                // desert_props.atr is an empty rawfile in the retail fastfiles.
+                const char *unavailableTreeProvider = nullptr;
+                if (!FindFirstSibling(names))
+                {
+                    if (IsT4AnimTreeName(SL_ConvertToString(filenameId)))
+                        unavailableTreeProvider = "WaW";
+                    else if (DB_IsIW4CampaignSession())
+                        unavailableTreeProvider = "IW4";
+                }
+                if (unavailableTreeProvider)
                 {
                     Scr_AnimTreeParse("", animtree_node, names);
-                    unavailableT4Tree = true;
+                    unavailableCampaignTree = true;
                     Com_PrintWarning(CON_CHANNEL_ANIM,
-                        "WaW animation tree '%s' is absent from the retained map fastfiles; registering unavailable tree for unused script references\n",
-                        SL_ConvertToString(filenameId));
+                        "%s animation tree '%s' is absent from the retained map fastfiles; registering unavailable tree because no compiled animations reference it\n",
+                        unavailableTreeProvider, SL_ConvertToString(filenameId));
                 }
                 else
 #endif
@@ -373,14 +391,14 @@ void __cdecl Scr_LoadAnimTreeAtIndex(uint32_t index, void *(__cdecl *Alloc)(int)
             RemoveRefToObject(scrAnimPub.animtree_node);
             scrAnimPub.animtree_node = 0;
             tempValue.type = VAR_CODEPOS;
-            tempValue.u.intValue = (int)animtree;
+            tempValue.u.codePosValue = reinterpret_cast<const char *>(animtree);
             Variable = GetVariable(fileId, 1);
             SetVariableValue(Variable, &tempValue);
             XAnimSetupSyncNodes(animtree);
 
             scrAnimPub.xanim_lookup[user][index].anims = animtree;
 #ifdef KISAK_MP
-            unavailableT4AnimTrees[user][index] = unavailableT4Tree;
+            unavailableCampaignAnimTrees[user][index] = unavailableCampaignTree;
 #endif
         }
         else
@@ -573,11 +591,11 @@ void __cdecl Scr_CheckAnimsDefined(uint32_t names, uint32_t filename)
         iassert(name < SL_MAX_STRING_INDEX);
 
         value = GetVariableValueAddress(animId);
-        if (value->u.intValue)
+        if (value->u.codePosValue)
         {
             msg = va("animation '%s' not defined in anim tree '%s'", SL_ConvertToString(name), SL_ConvertToString(filename));
             if (Scr_IsInOpcodeMemory(value->u.codePosValue))
-                CompileError2((char *)value->u.intValue, "%s", msg);
+                CompileError2(const_cast<char *>(value->u.codePosValue), "%s", msg);
             else
                 Com_Error(ERR_DROP, "%s", msg);
         }

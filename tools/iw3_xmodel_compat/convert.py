@@ -42,6 +42,21 @@ def sha256(file: Path) -> str:
     return h.hexdigest()
 
 
+def invalidate_target_cache(cache_root: Path, asset_name: str) -> list[str]:
+    """Remove stale Mod Tools target-cache entries for one generated XModel."""
+    target_cache = cache_root.resolve() / "assettgtcache"
+    if not target_cache.is_dir():
+        return []
+
+    asset_pattern = re.compile(rf"^{re.escape(asset_name)}(?:_lod\d+)?$", re.IGNORECASE)
+    removed: list[str] = []
+    for entry in target_cache.rglob("*"):
+        if entry.is_file() and asset_pattern.fullmatch(entry.name):
+            removed.append(str(entry.relative_to(cache_root.resolve())))
+            entry.unlink()
+    return sorted(removed)
+
+
 def numeric3(line: str) -> np.ndarray:
     values = re.findall(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", line)
     if len(values) < 3:
@@ -95,30 +110,189 @@ def parse_xmodel(path: Path) -> tuple[list[str], list[Bone], int, int]:
     if found != expected:
         raise ConversionError(f"{path} declares {expected} positions but contains {found}")
     validate_weights(lines, vert_i, face_i, count)
+    validate_faces(lines, face_i, expected)
     return lines, bones, vert_i, face_i
 
 
-def validate_weights(lines: list[str], vert_i: int, face_i: int, bone_count: int) -> dict[int, int]:
+def vertex_blocks(lines: list[str], vert_i: int, face_i: int) -> list[list[str]]:
+    blocks: list[list[str]] = []
+    current: list[str] = []
+    for line in lines[vert_i + 1:face_i]:
+        if line.startswith("VERT "):
+            if current:
+                blocks.append(current)
+            current = [line]
+        elif current:
+            current.append(line)
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+def parse_vertex_records(lines: list[str], vert_i: int, face_i: int, bone_count: int):
+    expected = int(lines[vert_i].split()[1])
+    blocks = vertex_blocks(lines, vert_i, face_i)
+    if len(blocks) != expected:
+        raise ConversionError(f"declares {expected} vertices but contains {len(blocks)} vertex blocks")
+    records = []
     usage: dict[int, int] = {}
-    active_weight_block = False
-    remaining = 0
-    for i in range(vert_i + 1, face_i):
-        if lines[i].startswith("VERT "):
-            active_weight_block = False
-        elif lines[i].startswith("BONES "):
-            remaining = int(lines[i].split()[1])
-            active_weight_block = remaining > 0
-        elif active_weight_block:
-            m = re.fullmatch(r"\s*BONE\s+(\d+)\s+([-+0-9.eE]+)\s*", lines[i])
-            if not m:
-                raise ConversionError(f"invalid weight at line {i + 1}: {lines[i]}")
-            ix, weight = int(m[1]), float(m[2])
-            if not (0 <= ix < bone_count) or not np.isfinite(weight) or weight < 0:
-                raise ConversionError(f"invalid bone weight at line {i + 1}")
-            usage[ix] = usage.get(ix, 0) + 1
-            remaining -= 1
-            active_weight_block = remaining > 0
+    weight_sums = []
+    weight_line = re.compile(r"\s*BONE\s+(\d+)\s+([-+0-9.eE]+)\s*")
+    for expected_index, block in enumerate(blocks):
+        if not re.fullmatch(rf"VERT\s+{expected_index}", block[0]):
+            raise ConversionError(f"vertex block {expected_index} has an invalid or reordered index: {block[0]}")
+        offsets = [line for line in block if line.startswith("OFFSET ")]
+        bone_headers = [i for i, line in enumerate(block) if line.startswith("BONES ")]
+        if len(offsets) != 1 or len(bone_headers) != 1:
+            raise ConversionError(f"vertex {expected_index} must have exactly one OFFSET and BONES block")
+        offset = numeric3(offsets[0])
+        header_index = bone_headers[0]
+        influence_count = int(block[header_index].split()[1])
+        if influence_count <= 0:
+            raise ConversionError(f"vertex {expected_index} has no skinning influences")
+        weights = []
+        cursor = header_index + 1
+        while cursor < len(block) and len(weights) < influence_count:
+            if not block[cursor].strip():
+                cursor += 1
+                continue
+            match = weight_line.fullmatch(block[cursor])
+            if not match:
+                raise ConversionError(f"invalid weight at vertex {expected_index}: {block[cursor]}")
+            bone_index, weight = int(match[1]), float(match[2])
+            if not 0 <= bone_index < bone_count or not np.isfinite(weight) or weight < 0:
+                raise ConversionError(f"invalid bone weight at vertex {expected_index}")
+            weights.append((bone_index, weight))
+            usage[bone_index] = usage.get(bone_index, 0) + 1
+            cursor += 1
+        if len(weights) != influence_count:
+            raise ConversionError(f"vertex {expected_index} declares {influence_count} influences but contains {len(weights)}")
+        if any(line.lstrip().startswith("BONE ") for line in block[cursor:]):
+            raise ConversionError(f"vertex {expected_index} contains undeclared extra skinning influences")
+        total = sum(weight for _, weight in weights)
+        if not np.isfinite(total) or abs(total - 1.0) > 0.002:
+            raise ConversionError(f"vertex {expected_index} skin weights sum to {total:.6f}, expected 1.0")
+        weight_sums.append(total)
+        records.append({"index": expected_index, "offset": offset, "weights": weights})
+    return records, usage, weight_sums
+
+
+def validate_weights(lines: list[str], vert_i: int, face_i: int, bone_count: int) -> dict[int, int]:
+    _, usage, _ = parse_vertex_records(lines, vert_i, face_i, bone_count)
     return usage
+
+
+def validate_faces(lines: list[str], face_i: int, vertex_count: int) -> None:
+    face_count = int(lines[face_i].split()[1])
+    section = lines[face_i + 1:]
+    triangles = [line for line in section if line.startswith("TRI ")]
+    references = [line for line in section if line.startswith("VERT ")]
+    if len(triangles) != face_count:
+        raise ConversionError(f"declares {face_count} faces but contains {len(triangles)} triangle records")
+    if len(references) != face_count * 3:
+        raise ConversionError(f"contains {len(references)} triangle vertex references for {face_count} faces")
+    for line in references:
+        fields = line.split()
+        if len(fields) != 2 or not 0 <= int(fields[1]) < vertex_count:
+            raise ConversionError(f"invalid triangle vertex reference: {line}")
+
+
+def bone_bind_matrix(bone: Bone) -> np.ndarray:
+    matrix = np.eye(4, dtype=np.float64)
+    scale = numeric3(bone.transform[2])
+    basis = np.column_stack([numeric3(line) for line in bone.transform[3:6]]) @ np.diag(scale)
+    matrix[:3, :3] = basis
+    matrix[:3, 3] = numeric3(bone.transform[1])
+    if not np.isfinite(matrix).all() or abs(np.linalg.det(matrix[:3, :3])) < 1e-8:
+        raise ConversionError(f"singular or non-finite bind frame for {bone.name}")
+    return matrix
+
+
+def attachment_rebase(source_bones: list[Bone], target_bones: list[Bone], mapping: dict[int, int], profile: dict):
+    attachment_root = profile.get("attachment_root_bone")
+    if not attachment_root:
+        return None, None
+    matches = [bone for bone in source_bones if bone.name.casefold() == str(attachment_root).casefold()]
+    if len(matches) != 1:
+        raise ConversionError(f"attachment root {attachment_root!r} must name exactly one source bone")
+    source_root = matches[0]
+    if source_root.parent != -1:
+        raise ConversionError(f"attachment root {source_root.name} must be the source model root")
+    target_root = target_bones[mapping[source_root.index]]
+    source_bind = bone_bind_matrix(source_root)
+    target_bind = bone_bind_matrix(target_root)
+    transform = target_bind @ np.linalg.inv(source_bind)
+    details = {
+        "source_model_root": source_root.name,
+        "destination_attachment_bone": target_root.name,
+        "source_root_bind_matrix": source_bind.tolist(),
+        "destination_attachment_bind_matrix": target_bind.tolist(),
+        "source_to_character_root_matrix": transform.tolist(),
+        "space": "source attachment-local vertex coordinates to destination character-root coordinates",
+    }
+    return transform, details
+
+
+def rewrite_vertex_data(lines: list[str], vert_i: int, face_i: int, mapping: dict[int, int], rebase: np.ndarray | None):
+    output_section: list[str] = []
+    weight_line = re.compile(r"\s*BONE\s+(\d+)\s+([-+0-9.eE]+)\s*")
+    for block in vertex_blocks(lines, vert_i, face_i):
+        rewritten: list[str] = []
+        cursor = 0
+        while cursor < len(block):
+            line = block[cursor]
+            if line.startswith("OFFSET ") and rebase is not None:
+                position = numeric3(line)
+                converted = rebase[:3, :3] @ position + rebase[:3, 3]
+                rewritten.append("OFFSET " + ", ".join(f"{value:.6f}" for value in converted))
+                cursor += 1
+                continue
+            if line.startswith("BONES "):
+                count = int(line.split()[1])
+                totals: dict[int, float] = {}
+                cursor += 1
+                consumed = 0
+                while cursor < len(block) and consumed < count:
+                    if not block[cursor].strip():
+                        cursor += 1
+                        continue
+                    match = weight_line.fullmatch(block[cursor])
+                    if not match:
+                        raise ConversionError(f"cannot safely remap vertex weight: {block[cursor]}")
+                    old_index, weight = int(match[1]), float(match[2])
+                    if old_index not in mapping:
+                        raise ConversionError(f"weight refers to unmapped source bone index {old_index}")
+                    new_index = mapping[old_index]
+                    totals[new_index] = totals.get(new_index, 0.0) + weight
+                    consumed += 1
+                    cursor += 1
+                if consumed != count:
+                    raise ConversionError(f"vertex declares {count} weights but only {consumed} are present")
+                rewritten.append(f"BONES {len(totals)}")
+                rewritten.extend(f"BONE {bone_index} {weight:.6f}" for bone_index, weight in totals.items())
+                continue
+            rewritten.append(line)
+            cursor += 1
+        output_section.extend(rewritten)
+    return lines[:vert_i + 1] + output_section + lines[face_i:]
+
+
+def geometry_summary(lines: list[str], vert_i: int, face_i: int, bone_count: int):
+    vertices, usage, weight_sums = parse_vertex_records(lines, vert_i, face_i, bone_count)
+    positions = np.asarray([vertex["offset"] for vertex in vertices], dtype=np.float64)
+    influence_counts = [len(vertex["weights"]) for vertex in vertices]
+    return {
+        "vertex_count": len(vertices),
+        "face_count": int(lines[face_i].split()[1]),
+        "bounds_min": positions.min(axis=0).tolist(),
+        "bounds_max": positions.max(axis=0).tolist(),
+        "rigid_vertices": sum(count == 1 for count in influence_counts),
+        "blended_vertices": sum(count > 1 for count in influence_counts),
+        "max_influences_per_vertex": max(influence_counts, default=0),
+        "weighted_bone_count": len(usage),
+        "invalid_weighted_bones": 0,
+        "weight_sum_range": [min(weight_sums), max(weight_sums)],
+    }
 
 
 def transform_delta(a: Bone, b: Bone) -> tuple[float, float]:
@@ -174,12 +348,15 @@ def make_mapping(source_bones: list[Bone], target_bones: list[Bone], profile: di
     return resolved, decisions
 
 
-def build_lod(source: Path, target_bones: list[Bone], mapping: dict[int, int], material_prefix_map: dict[str, str], out_file: Path):
+def build_lod(source: Path, target_bones: list[Bone], mapping: dict[int, int], material_prefix_map: dict[str, str],
+              out_file: Path, profile: dict):
     lines, src_bones, vert_i, face_i = parse_xmodel(source)
     if len(mapping) != len(src_bones):
         raise ConversionError(f"bone mapping/source skeleton mismatch for {source}")
     if any(ix >= len(target_bones) for ix in mapping.values()):
         raise ConversionError("weight remap index exceeds destination skeleton")
+    source_geometry = geometry_summary(lines, vert_i, face_i, len(src_bones))
+    vertex_rebase, rebase_details = attachment_rebase(src_bones, target_bones, mapping, profile)
     num_bones_i = next(i for i, x in enumerate(lines) if x.startswith("NUMBONES "))
     table_end = num_bones_i + 1
     while table_end < len(lines) and lines[table_end].startswith("BONE "):
@@ -200,21 +377,7 @@ def build_lod(source: Path, target_bones: list[Bone], mapping: dict[int, int], m
     lines[transform_i:vert_i] = transforms
     vert_i = next(i for i, x in enumerate(lines) if x.startswith("NUMVERTS "))
     face_i = next(i for i, x in enumerate(lines) if x.startswith("NUMFACES "))
-    weights_remaining = 0
-    for i in range(vert_i + 1, face_i):
-        if lines[i].startswith("VERT "):
-            weights_remaining = 0
-        elif lines[i].startswith("BONES "):
-            weights_remaining = int(lines[i].split()[1])
-        elif weights_remaining > 0:
-            m = re.fullmatch(r"(\s*BONE\s+)(\d+)(\s+[-+0-9.eE]+\s*)", lines[i])
-            if not m:
-                raise ConversionError(f"cannot safely remap weight line {i + 1}: {lines[i]}")
-            old = int(m[2])
-            if old not in mapping:
-                raise ConversionError(f"weight refers to unmapped source bone index {old}")
-            lines[i] = f"{m[1]}{mapping[old]}{m[3]}"
-            weights_remaining -= 1
+    lines = rewrite_vertex_data(lines, vert_i, face_i, mapping, vertex_rebase)
     material_line = re.compile(r'^(MATERIAL\s+\d+\s+")([^"]+)(".*)$')
     for i, line in enumerate(lines):
         match = material_line.match(line)
@@ -229,7 +392,13 @@ def build_lod(source: Path, target_bones: list[Bone], mapping: dict[int, int], m
     out_file.parent.mkdir(parents=True, exist_ok=True)
     out_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     # Parse the generated file again; malformed outputs never receive a success manifest.
-    parse_xmodel(out_file)
+    output_lines, output_bones, output_vert_i, output_face_i = parse_xmodel(out_file)
+    output_geometry = geometry_summary(output_lines, output_vert_i, output_face_i, len(output_bones))
+    return {
+        "source": source_geometry,
+        "converted": output_geometry,
+        "attachment_rebase": rebase_details,
+    }
 
 
 def q(value: str) -> str:
@@ -299,9 +468,12 @@ def convert(args):
     lod_dists = profile.get("lod_distances", [300, 500, 1200, 1000000])
     material_prefix_map = {str(k): str(v) for k, v in profile.get("material_path_prefix_map", {}).items()}
     lod_files = []
+    geometry_lods = []
     for lod_no, source in enumerate(source_files):
         filename = f"{name}_lod{lod_no}.XMODEL_EXPORT"
-        build_lod(source, target_bones, mapping, material_prefix_map, model_export_dir / filename)
+        geometry = build_lod(source, target_bones, mapping, material_prefix_map, model_export_dir / filename, profile)
+        geometry["lod"] = lod_no
+        geometry_lods.append(geometry)
         dist = float(lod_dists[min(lod_no, len(lod_dists) - 1)]) if lod_dists else 1000000.0
         lod_files.append((filename, dist))
     gdt_path = model_export_dir / f"{name}.gdt"
@@ -319,13 +491,15 @@ def convert(args):
         delta_rows.append({"bone": bone, "global_bind_translation_delta": distance, "global_bind_rotation_delta_degrees": angle,
                            "hierarchy_changed": src_by_name[bone].parent != target_by_name[bone].parent})
     manifest = {
-        "tool": "iw3-xmodel-compat", "version": "0.3.0", "asset_name": name,
+        "tool": "iw3-xmodel-compat", "version": "0.4.0", "asset_name": name,
         "destination_family": profile["destination_family"], "profile": str(profile_file), "profile_sha256": sha256(profile_file),
         "source_lods": [{"path": str(p), "sha256": sha256(p), "bones": len(parse_xmodel(p)[1])} for p in source_files],
         "destination_skeleton": str(target_file), "destination_skeleton_sha256": sha256(target_file),
         "source_bone_count": len(source_first[1]), "destination_bone_count": len(target_bones),
         "converted_bone_count": len(target_bones), "source_weighted_bone_count": len(used),
         "source_to_destination_weight_map": decisions,
+        "attachment_root_bone": profile.get("attachment_root_bone"),
+        "geometry_lods": geometry_lods,
         "source_only_bones_dropped": [b.name for b in source_first[1] if b.name.casefold() not in target_by_name],
         "destination_only_bones_added": [b.name for b in target_bones if b.name.casefold() not in src_by_name],
         "shared_bind_frame_comparison": delta_rows,
@@ -363,16 +537,25 @@ def main() -> int:
     parser.add_argument("--profile", required=True, type=Path, help="destination skeleton and native compiler metadata profile JSON")
     parser.add_argument("--name", required=True, help="new generated asset name")
     parser.add_argument("--out", required=True, type=Path, help="generated Mod Tools staging project directory")
+    parser.add_argument("--invalidate-target-cache-root", type=Path,
+                        help="Mod Tools project root; clear cached xmodel/xmodelparts/xmodelsurfs entries matching --name after export")
     args = parser.parse_args()
     try:
         manifest_path, manifest = convert(args)
+        if args.invalidate_target_cache_root:
+            manifest["target_cache_invalidation"] = {
+                "root": str(args.invalidate_target_cache_root.resolve()),
+                "removed_entries": invalidate_target_cache(args.invalidate_target_cache_root, manifest["asset_name"]),
+            }
+            manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     except (OSError, ValueError, KeyError, IndexError, ConversionError) as exc:
         print(f"conversion failed: {exc}", file=sys.stderr)
         return 2
     print(json.dumps({"manifest": str(manifest_path), "name": manifest["asset_name"],
                       "source_bones": manifest["source_bone_count"],
                       "destination_bones": manifest["destination_bone_count"],
-                      "converted_lods": len(manifest["source_lods"]), "compile_required": True}, indent=2))
+                      "converted_lods": len(manifest["source_lods"]), "compile_required": True,
+                      "target_cache_invalidation": manifest.get("target_cache_invalidation")}, indent=2))
     return 0
 
 

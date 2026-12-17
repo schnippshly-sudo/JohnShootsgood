@@ -1,3 +1,6 @@
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+#include "actor_runtime/game/actor_spawner.h"
+#endif
 #ifndef KISAK_MP
 #error This File is MultiPlayer Only
 #endif
@@ -159,7 +162,9 @@ int __cdecl G_FindConfigstringIndex(char *name, int start, int max, int create, 
             }
             if (ic == max)
             {
-                Com_PrintWarning(CON_CHANNEL_CLIENT, "Warning: abandoning const config string model slot for string %s\n", name);
+                Com_PrintWarning(CON_CHANNEL_CLIENT,
+                    "Warning: configstring range [%d, %d) is full; using a reserved slot for string %s\n",
+                    start, start + max, name);
                 for (ic = 1; ic < max && SV_GetConfigstringConst(ic + start) != scr_const._; ++ic)
                     ;
             }
@@ -190,6 +195,85 @@ int __cdecl G_FindConfigstringIndex(char *name, int start, int max, int create, 
     }
 }
 
+#if defined(KISAK_UNIFIED_RUNTIME) && defined(KISAK_T4_ACTOR_RUNTIME)
+static int G_FindCampaignLocalizedStringExtension(const char *string, bool create)
+{
+    const uint32_t stringConst = SL_FindString(string);
+    for (int i = 0; i < CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_COUNT; ++i)
+    {
+        if (SV_GetConfigstringConst(CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_BASE + i) == stringConst)
+            return i;
+    }
+    if (!create)
+        return -1;
+
+    for (int i = 0; i < CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_COUNT; ++i)
+    {
+        const int configStringIndex = CS_IW3_CAMPAIGN_LOCALIZED_STRINGS_BASE + i;
+        if (SV_GetConfigstringConst(configStringIndex) == scr_const._
+            && !CCS_IsConfigStringIndexConstant(configStringIndex))
+        {
+            SV_SetConfigstring(configStringIndex, string);
+            return i;
+        }
+    }
+
+    Com_Error(ERR_DROP, "G_LocalizedStringIndex: campaign localized-string extension overflow");
+    return -1;
+}
+
+static bool G_CampaignLocalizedStringRangeHasFreeSlot()
+{
+    for (int i = 1; i < CS_LOCALIZED_STRINGS_COUNT; ++i)
+    {
+        const int configStringIndex = CS_LOCALIZED_STRINGS + i;
+        if (SV_GetConfigstringConst(configStringIndex) == scr_const._
+            && !CCS_IsConfigStringIndexConstant(configStringIndex))
+            return true;
+    }
+    return false;
+}
+
+static int G_FindCampaignLocalizedStringIndex(char *string, int create, const char *errormsg)
+{
+    const int existingIndex = G_FindConfigstringIndex(
+        string, CS_LOCALIZED_STRINGS, CS_LOCALIZED_STRINGS_COUNT, 0, 0);
+    if (existingIndex)
+        return existingIndex;
+
+    if (create)
+    {
+        const int constIndex = CCS_GetConstConfigStringIndex(string);
+        if (constIndex >= 0)
+        {
+            const int configStringIndex = CCS_GetConfigStringNumForConstIndex(constIndex);
+            if (configStringIndex >= CS_LOCALIZED_STRINGS
+                && configStringIndex < CS_LOCALIZED_STRINGS + CS_LOCALIZED_STRINGS_COUNT)
+            {
+                return G_FindConfigstringIndex(
+                    string, CS_LOCALIZED_STRINGS, CS_LOCALIZED_STRINGS_COUNT, 1, 0);
+            }
+        }
+
+        if (G_CampaignLocalizedStringRangeHasFreeSlot())
+        {
+            return G_FindConfigstringIndex(
+                string, CS_LOCALIZED_STRINGS, CS_LOCALIZED_STRINGS_COUNT, 1, 0);
+        }
+
+        const int extensionIndex = G_FindCampaignLocalizedStringExtension(string, true);
+        return extensionIndex < 0 ? 0 : CS_LOCALIZED_STRINGS_COUNT + extensionIndex;
+    }
+
+    const int extensionIndex = G_FindCampaignLocalizedStringExtension(string, false);
+    if (extensionIndex >= 0)
+        return CS_LOCALIZED_STRINGS_COUNT + extensionIndex;
+    if (errormsg)
+        Scr_Error(va("%s \"%s\" not precached", errormsg, string));
+    return 0;
+}
+#endif
+
 const char *origErrorMsg;
 int __cdecl G_LocalizedStringIndex(char *string)
 {
@@ -210,33 +294,51 @@ int __cdecl G_LocalizedStringIndex(char *string)
         if (!loc_warnings->current.enabled)
         {
             allowCreate = 1;
-            v2 = G_FindConfigstringIndex(
-                string,
-                CS_LOCALIZED_STRINGS,
-                CS_LOCALIZED_STRINGS_COUNT,
-                1,
-                origErrorMsg);
+            v2 =
+#if defined(KISAK_UNIFIED_RUNTIME) && defined(KISAK_T4_ACTOR_RUNTIME)
+                Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+                    ? G_FindCampaignLocalizedStringIndex(string, 1, origErrorMsg)
+                    :
+#endif
+                G_FindConfigstringIndex(
+                    string,
+                    CS_LOCALIZED_STRINGS,
+                    CS_LOCALIZED_STRINGS_COUNT,
+                    1,
+                    origErrorMsg);
             goto LABEL_11;
         }
         if (!loc_warningsAsErrors->current.enabled)
             errormsg = 0;
     }
-    v2 = G_FindConfigstringIndex(
-        string,
-        CS_LOCALIZED_STRINGS,
-        CS_LOCALIZED_STRINGS_COUNT,
-        level.initializing,
-        errormsg);
+    v2 =
+#if defined(KISAK_UNIFIED_RUNTIME) && defined(KISAK_T4_ACTOR_RUNTIME)
+        Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            ? G_FindCampaignLocalizedStringIndex(string, level.initializing, errormsg)
+            :
+#endif
+        G_FindConfigstringIndex(
+            string,
+            CS_LOCALIZED_STRINGS,
+            CS_LOCALIZED_STRINGS_COUNT,
+            level.initializing,
+            errormsg);
 LABEL_11:
     configStringIndex = v2;
     if (!v2 && !allowCreate && loc_warnings->current.enabled && !loc_warningsAsErrors->current.enabled)
     {
-        configStringIndex = G_FindConfigstringIndex(
-            string,
-            CS_LOCALIZED_STRINGS,
-            CS_LOCALIZED_STRINGS_COUNT,
-            1,
-            origErrorMsg);
+        configStringIndex =
+#if defined(KISAK_UNIFIED_RUNTIME) && defined(KISAK_T4_ACTOR_RUNTIME)
+            Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+                ? G_FindCampaignLocalizedStringIndex(string, 1, origErrorMsg)
+                :
+#endif
+            G_FindConfigstringIndex(
+                string,
+                CS_LOCALIZED_STRINGS,
+                CS_LOCALIZED_STRINGS_COUNT,
+                1,
+                origErrorMsg);
         if (configStringIndex)
             Com_PrintWarning(CON_CHANNEL_SCRIPT, "WARNING: %s \"%s\" not precached\n", origErrorMsg, string);
     }
@@ -300,7 +402,30 @@ int __cdecl G_ModelIndex(const char *name)
                 return i;
             }
         }
-        if (!level.initializing)
+        if (!level.initializing && DB_IsIW4CampaignSession())
+        {
+            // MW2 campaign animscripts resolve a weapon's authored world
+            // model only when placing it on an actor (getWeaponModel ->
+            // attach). The IW4 asset is already present in the active OAT
+            // zone, but the campaign adapter does not have an earlier MP
+            // CS_MODELS entry for it. Register that same native XModel in a
+            // free, non-constant slot so DObj creation can resolve the real
+            // model and its authored attachment tags.
+            for (i = 1; i < MAX_MODELS; ++i)
+            {
+                const int configStringIndex = i + CS_MODELS;
+                if (SV_GetConfigstringConst(configStringIndex) == scr_const._
+                    && !CCS_IsConfigStringIndexConstant(configStringIndex))
+                {
+                    break;
+                }
+            }
+            if (i == MAX_MODELS)
+                Com_Error(ERR_DROP, "IW4 campaign XModel registration overflow for '%s'", name);
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 campaign registering authored XModel '%s' in model slot %d.\n", name, i);
+        }
+        else if (!level.initializing)
         {
             Scr_Error(va("model '%s' not precached", name));
         }
@@ -398,6 +523,63 @@ int __cdecl G_EffectIndex(char *name)
 {
     if (!name)
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 359, 0, "%s", "name");
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    if (DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession() || DB_IsT4CoopSession())
+    {
+        const int stockIndex = G_FindConfigstringIndex(
+            name, CS_EFFECT_NAMES, CS_EFFECT_NAMES_COUNT, 0, 0);
+        if (stockIndex)
+            return stockIndex;
+
+        const int extensionIndex = G_FindConfigstringIndex(
+            name, CS_T4_EFFECT_NAMES_BASE, CS_T4_EFFECT_NAMES_COUNT, 0, 0);
+        if (extensionIndex)
+            return CS_EFFECT_NAMES_COUNT + extensionIndex;
+
+        const int secondExtensionIndex = G_FindConfigstringIndex(
+            name, CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE, CS_IW4_CAMPAIGN_EFFECT_NAMES_COUNT, 0, 0);
+        if (secondExtensionIndex)
+            return CS_EFFECT_NAMES_COUNT + CS_T4_EFFECT_NAMES_COUNT - 1 + secondExtensionIndex;
+
+        if (!level.initializing)
+        {
+            Scr_Error(va("effect \"%s\" not precached", name));
+            return 0;
+        }
+
+        for (int i = 1; i < CS_EFFECT_NAMES_COUNT; ++i)
+        {
+            if (SV_GetConfigstringConst(CS_EFFECT_NAMES + i) == scr_const._
+                && !CCS_IsConfigStringIndexConstant(CS_EFFECT_NAMES + i))
+            {
+                SV_SetConfigstring(CS_EFFECT_NAMES + i, name);
+                return i;
+            }
+        }
+        for (int i = 1; i < CS_T4_EFFECT_NAMES_COUNT; ++i)
+        {
+            const int configString = CS_T4_EFFECT_NAMES_BASE + i;
+            if (SV_GetConfigstringConst(configString) == scr_const._
+                && !CCS_IsConfigStringIndexConstant(configString))
+            {
+                SV_SetConfigstring(configString, name);
+                return CS_EFFECT_NAMES_COUNT + i;
+            }
+        }
+        for (int i = 1; i < CS_IW4_CAMPAIGN_EFFECT_NAMES_COUNT; ++i)
+        {
+            const int configString = CS_IW4_CAMPAIGN_EFFECT_NAMES_BASE + i;
+            if (SV_GetConfigstringConst(configString) == scr_const._
+                && !CCS_IsConfigStringIndexConstant(configString))
+            {
+                SV_SetConfigstring(configString, name);
+                return CS_EFFECT_NAMES_COUNT + CS_T4_EFFECT_NAMES_COUNT - 1 + i;
+            }
+        }
+        Com_Error(ERR_DROP, "G_FindConfigstringIndex: campaign effect-name extension overflow");
+        return 0;
+    }
+#endif
     return G_FindConfigstringIndex(
         name,
         CS_EFFECT_NAMES,
@@ -417,6 +599,38 @@ int __cdecl G_SoundAliasIndex(char *name)
 {
     if (!name)
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 374, 0, "%s", "name");
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    if (DB_IsIW4CampaignSession())
+    {
+        if (!name || !*name) return 0;
+        const int stock = G_FindConfigstringIndex(name, CS_SOUNDALIASES, CS_SOUNDALIASES_COUNT, 0, 0);
+        if (stock) return stock;
+        const int stringId = SL_FindLowercaseString(name);
+        for (int i = 0; i < CS_IW4_CAMPAIGN_SOUNDALIASES_COUNT; ++i)
+            if (SV_GetConfigstringConst(CS_IW4_CAMPAIGN_SOUNDALIASES_BASE + i) == stringId)
+                return CS_SOUNDALIASES_COUNT + i;
+        for (int i = 1; i < CS_SOUNDALIASES_COUNT; ++i)
+        {
+            const int slot = CS_SOUNDALIASES + i;
+            if (SV_GetConfigstringConst(slot) == scr_const._ && !CCS_IsConfigStringIndexConstant(slot))
+            {
+                SV_SetConfigstring(slot, name);
+                return i;
+            }
+        }
+        for (int i = 0; i < CS_IW4_CAMPAIGN_SOUNDALIASES_COUNT; ++i)
+        {
+            const int slot = CS_IW4_CAMPAIGN_SOUNDALIASES_BASE + i;
+            if (SV_GetConfigstringConst(slot) == scr_const._ && !CCS_IsConfigStringIndexConstant(slot))
+            {
+                SV_SetConfigstring(slot, name);
+                return CS_SOUNDALIASES_COUNT + i;
+            }
+        }
+        Com_Error(ERR_DROP, "G_SoundAliasIndex: IW4 campaign sound-alias range exhausted: %s", name);
+        return 0;
+    }
+#endif
     return G_FindConfigstringIndex(name, CS_SOUNDALIASES, CS_SOUNDALIASES_COUNT, 1, 0);
 }
 
@@ -538,6 +752,7 @@ int __cdecl G_EntAttach(gentity_s *ent, char *modelName, uint32_t tagName, int i
 {
     int i; // [esp+0h] [ebp-8h]
     int modelIndex; // [esp+4h] [ebp-4h]
+    static unsigned iw4WeaponAttachmentTraceCount = 0;
 
     if (!tagName)
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 539, 0, "%s", "tagName");
@@ -564,6 +779,18 @@ int __cdecl G_EntAttach(gentity_s *ent, char *modelName, uint32_t tagName, int i
     if (ignoreCollision)
         ent->attachIgnoreCollision |= 1 << i;
     G_DObjUpdate(ent);
+    if (DB_IsIW4CampaignSession() && Dvar_GetInt("developer") != 0
+        && !I_strnicmp(modelName, "weapon_", 7) && iw4WeaponAttachmentTraceCount < 32)
+    {
+        ++iw4WeaponAttachmentTraceCount;
+        const DObj_s *dobj = Com_GetServerDObj(ent->s.number);
+        unsigned __int8 flashBone = NO_BONEINDEX;
+        const bool hasFlash = dobj && DObjGetBoneIndex(dobj, scr_const.tag_flash, &flashBone);
+        Com_Printf(CON_CHANNEL_ANIM,
+            "IW4 campaign weapon DObj attach %u: entity=%u model='%s' tag='%s' models=%d bones=%d DObjTagFlash=%u bone=%u.\n",
+            iw4WeaponAttachmentTraceCount, ent->s.number, modelName, SL_ConvertToString(tagName),
+            dobj ? DObjGetNumModels(dobj) : 0, dobj ? DObjNumBones(dobj) : 0, hasFlash, flashBone);
+    }
     return 1;
 }
 
@@ -742,6 +969,8 @@ int __cdecl G_EntLinkToWithOffset(
     return 1;
 }
 
+extern void CM_IW4DiagnosticPositionProbe(const float *origin, const float *mins, const float *maxs, int mask);
+
 void __cdecl G_EntUnlink(gentity_s *ent)
 {
     gclient_s *client; // ecx
@@ -755,6 +984,32 @@ void __cdecl G_EntUnlink(gentity_s *ent)
     tagInfo = ent->tagInfo;
     if (tagInfo)
     {
+        if (DB_IsIW4CampaignSession() && Dvar_GetBool("iw4_campaignPlayerDiagnostics"))
+        {
+            const uint32_t modelName = ent->model ? G_ModelName(ent->model) : 0;
+            const char *name = modelName ? SL_ConvertToString(modelName) : "";
+            static unsigned int unlinkSamples = 0;
+            if (ent->client && ent->s.number == 0)
+            {
+                CM_IW4DiagnosticPositionProbe(ent->r.currentOrigin, ent->r.mins, ent->r.maxs, CONTENTS_PLAYERCLIP);
+                CM_IW4DiagnosticPositionProbe(ent->r.currentOrigin, ent->r.mins, ent->r.maxs, CONTENTS_SOLID);
+            }
+            if ((ent->client || !I_strnicmp(name, "viewhands_", 10)) && unlinkSamples < 100)
+            {
+                ++unlinkSamples;
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW4 campaign unlink %u: time=%d entity=%d model='%s' parent=%d tag='%s' "
+                    "origin=[%.2f %.2f %.2f].\n", unlinkSamples, level.time, ent->s.number, name,
+                    tagInfo->parent->s.number, tagInfo->name ? SL_ConvertToString(tagInfo->name) : "<origin>",
+                    ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
+            }
+        }
+        if (DB_IsIW3CampaignSession() && (ent->s.eType == ET_SCRIPTMOVER || ent->s.eType == ET_MG42)
+            && (static_cast<uint32_t>(ent->s.lerp.u.anonymous.data[6])
+                & IW3_CAMPAIGN_LINK_TAG_SIGNATURE_MASK) == IW3_CAMPAIGN_LINK_TAG_SIGNATURE)
+        {
+            ent->s.lerp.u.anonymous.data[6] = 0;
+        }
         G_SetOrigin(ent, ent->r.currentOrigin);
         G_SetAngle(ent, ent->r.currentAngles);
         parent = tagInfo->parent;
@@ -798,7 +1053,7 @@ void __cdecl G_EntUnlink(gentity_s *ent)
             {
                 ent->client->ps.pm_type = PM_DEAD;
             }
-            if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            if (DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
             {
                 ent->client->campaignLinkAnglesLocked = false;
                 ent->client->campaignLinkRotationMovesEyePos = false;
@@ -806,6 +1061,8 @@ void __cdecl G_EntUnlink(gentity_s *ent)
                 ent->client->campaignPrevLinkAnglesSet = false;
                 ent->client->campaignLinkDoCollision = false;
                 ent->client->campaignLinkAnglesFrac = 0.0f;
+                ent->client->campaignLinkBlendActive = false;
+                ent->client->campaignViewClampLerpActive = false;
                 ent->client->ps.pm_flags &= ~0x1000000u;
             }
         }
@@ -824,7 +1081,15 @@ void __cdecl G_UpdateTagInfo(gentity_s *ent, int bParentHasDObj)
     if (tagInfo->name)
     {
         if (!bParentHasDObj || (tagInfo->index = SV_DObjGetBoneIndex(tagInfo->parent, tagInfo->name), tagInfo->index < 0))
+        {
+            if (DB_IsIW4CampaignSession() && Dvar_GetBool("iw4_campaignPlayerDiagnostics"))
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW4 campaign tag lost: time=%d entity=%d parent=%d hasDObj=%d tag='%s' index=%d "
+                    "origin=[%.2f %.2f %.2f].\n", level.time, ent->s.number, tagInfo->parent->s.number,
+                    bParentHasDObj, SL_ConvertToString(tagInfo->name), tagInfo->index,
+                    ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2]);
             G_EntUnlink(ent);
+        }
     }
     else
     {
@@ -927,6 +1192,34 @@ void __cdecl G_CalcTagParentAxis(gentity_s *ent, float (*parentAxis)[3])
         axis[2][2] = 1.0 - (v11 + v3);
         MatrixMultiply(axis, *(const mat3x3*)&tempAxis, *(mat3x3*)parentAxis);
         MatrixTransformVector43(mat->trans, tempAxis, &(*parentAxis)[9]);
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+        // A PlayerLinkToDelta camera derives its view-height direction from
+        // this animated tag basis. Capture the first few matrices for the
+        // IW4 opening scene so an invalid pose can be distinguished from a
+        // camera interpolation or collision problem.
+        if (ent->s.number == 0 && DB_IsIW4CampaignSession()
+            && Dvar_GetBool("iw4_campaignPlayerDiagnostics"))
+        {
+            static unsigned int iw4PlayerLinkAxisSamples = 0;
+            if (iw4PlayerLinkAxisSamples < 20)
+            {
+                ++iw4PlayerLinkAxisSamples;
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW4 campaign PlayerLink tag basis %u: time=%d player=%d parent=%d tag='%s' bone=%d quat=[%.6f %.6f %.6f %.6f] transWeight=%.6f boneTrans=[%.3f %.3f %.3f] parentAngles=[%.2f %.2f %.2f] worldAxis0=[%.3f %.3f %.3f] worldAxis1=[%.3f %.3f %.3f] worldAxis2=[%.3f %.3f %.3f] axisLengths=[%.3f %.3f %.3f] tagOrigin=[%.3f %.3f %.3f].\n",
+                    iw4PlayerLinkAxisSamples, level.time, ent->s.number, parent->s.number,
+                    tagInfo->name ? SL_ConvertToString(tagInfo->name) : "<none>", tagInfo->index,
+                    mat->quat[0], mat->quat[1], mat->quat[2], mat->quat[3], mat->transWeight,
+                    mat->trans[0], mat->trans[1], mat->trans[2],
+                    parent->r.currentAngles[0], parent->r.currentAngles[1], parent->r.currentAngles[2],
+                    parentAxis[0][0], parentAxis[0][1], parentAxis[0][2],
+                    parentAxis[1][0], parentAxis[1][1], parentAxis[1][2],
+                    parentAxis[2][0], parentAxis[2][1], parentAxis[2][2],
+                    Vec3Length(parentAxis[0]), Vec3Length(parentAxis[1]), Vec3Length(parentAxis[2]),
+                    parentAxis[3][0], parentAxis[3][1], parentAxis[3][2]);
+            }
+        }
+#endif
     }
 
 }
@@ -969,19 +1262,133 @@ void __cdecl G_CalcTagAxis(gentity_s *ent, int bAnglesOnly)
     }
 }
 
+static float G_IW4Campaign_TransitionProgress(float startTime, float duration, float accel, float decel);
+
 void __cdecl G_UpdateIW3CampaignViewAngleClamp(gclient_s *client, const float *worldAnglesCenter)
 {
     if (!client || !worldAnglesCenter)
         return;
 
+    float minClamp[2];
+    float maxClamp[2];
+    Vec2Copy(client->campaignLinkAnglesMinClamp, minClamp);
+    Vec2Copy(client->campaignLinkAnglesMaxClamp, maxClamp);
+
+    if (DB_IsIW4CampaignSession() && client->campaignViewClampLerpActive)
+    {
+        const float progress = G_IW4Campaign_TransitionProgress(client->campaignViewClampLerpStartTime,
+            client->campaignViewClampLerpDuration, client->campaignViewClampLerpAccel,
+            client->campaignViewClampLerpDecel);
+        for (int axis = 0; axis < 2; ++axis)
+        {
+            minClamp[axis] = client->campaignViewClampLerpFromMin[axis]
+                + (client->campaignLinkAnglesMinClamp[axis] - client->campaignViewClampLerpFromMin[axis]) * progress;
+            maxClamp[axis] = client->campaignViewClampLerpFromMax[axis]
+                + (client->campaignLinkAnglesMaxClamp[axis] - client->campaignViewClampLerpFromMax[axis]) * progress;
+        }
+        if (progress >= 1.0f)
+            client->campaignViewClampLerpActive = false;
+    }
+
     for (int axis = 0; axis < 2; ++axis)
     {
-        const float minClamp = client->campaignLinkAnglesMinClamp[axis];
-        const float maxClamp = client->campaignLinkAnglesMaxClamp[axis];
-        const float range = (maxClamp - minClamp) * 0.5f;
+        const float range = (maxClamp[axis] - minClamp[axis]) * 0.5f;
         client->ps.viewAngleClampRange[axis] = range;
-        client->ps.viewAngleClampBase[axis] = AngleNormalize360(worldAnglesCenter[axis] + maxClamp - range);
+        client->ps.viewAngleClampBase[axis] = AngleNormalize360(worldAnglesCenter[axis] + maxClamp[axis] - range);
     }
+}
+
+void __cdecl G_SetIW4CampaignViewAngleClampLerp(gclient_s *client, float duration, float accel, float decel,
+    const float minClamp[2], const float maxClamp[2])
+{
+    if (!client || !minClamp || !maxClamp)
+        return;
+
+    float fromMin[2];
+    float fromMax[2];
+    if (client->campaignViewClampLerpActive)
+    {
+        const float progress = G_IW4Campaign_TransitionProgress(client->campaignViewClampLerpStartTime,
+            client->campaignViewClampLerpDuration, client->campaignViewClampLerpAccel,
+            client->campaignViewClampLerpDecel);
+        for (int axis = 0; axis < 2; ++axis)
+        {
+            fromMin[axis] = client->campaignViewClampLerpFromMin[axis]
+                + (client->campaignLinkAnglesMinClamp[axis] - client->campaignViewClampLerpFromMin[axis]) * progress;
+            fromMax[axis] = client->campaignViewClampLerpFromMax[axis]
+                + (client->campaignLinkAnglesMaxClamp[axis] - client->campaignViewClampLerpFromMax[axis]) * progress;
+        }
+    }
+    else
+    {
+        Vec2Copy(client->campaignLinkAnglesMinClamp, fromMin);
+        Vec2Copy(client->campaignLinkAnglesMaxClamp, fromMax);
+    }
+
+    Vec2Copy(fromMin, client->campaignViewClampLerpFromMin);
+    Vec2Copy(fromMax, client->campaignViewClampLerpFromMax);
+    Vec2Copy(minClamp, client->campaignLinkAnglesMinClamp);
+    Vec2Copy(maxClamp, client->campaignLinkAnglesMaxClamp);
+    client->campaignViewClampLerpStartTime = static_cast<float>(level.time) * 0.001f;
+    client->campaignViewClampLerpDuration = duration;
+    client->campaignViewClampLerpAccel = accel;
+    client->campaignViewClampLerpDecel = decel;
+    client->campaignViewClampLerpActive = duration > 0.001f;
+}
+
+static float G_IW4Campaign_TransitionProgress(float startTime, float duration, float accel, float decel)
+{
+    if (duration <= 0.001f)
+        return 1.0f;
+
+    const float denominator = (2.0f * duration) - accel - decel;
+    if (denominator <= 0.0f)
+        return 1.0f;
+
+    float elapsed = static_cast<float>(level.time) * 0.001f - startTime;
+    if (elapsed < 0.0f)
+        elapsed = 0.0f;
+
+    // Integrate the retail acceleration, cruise, and deceleration profile.
+    const float scale = 2.0f / denominator;
+    float progress = 0.0f;
+    if (accel > 0.0f)
+    {
+        const float accelElapsed = elapsed < accel ? elapsed : accel;
+        progress += (accelElapsed * accelElapsed) * (scale / (2.0f * accel));
+    }
+
+    float cruiseDuration = duration - accel - decel;
+    if (cruiseDuration < 0.0f)
+        cruiseDuration = 0.0f;
+    float cruiseElapsed = elapsed - accel;
+    if (cruiseElapsed < 0.0f)
+        cruiseElapsed = 0.0f;
+    if (cruiseElapsed > cruiseDuration)
+        cruiseElapsed = cruiseDuration;
+    progress += cruiseElapsed * scale;
+
+    if (decel > 0.0f)
+    {
+        float decelElapsed = elapsed - (duration - decel);
+        if (decelElapsed < 0.0f)
+            decelElapsed = 0.0f;
+        if (decelElapsed > decel)
+            decelElapsed = decel;
+        progress += (decelElapsed - (decelElapsed * decelElapsed) / (2.0f * decel)) * scale;
+    }
+
+    if (progress < 0.0f)
+        return 0.0f;
+    if (progress > 1.0f)
+        return 1.0f;
+    return progress;
+}
+
+static float G_IW4Campaign_PlayerLinkBlendProgress(const gclient_s *client)
+{
+    return G_IW4Campaign_TransitionProgress(client->campaignLinkBlendStartTime,
+        client->campaignLinkBlendDuration, client->campaignLinkBlendAccel, client->campaignLinkBlendDecel);
 }
 
 void __cdecl G_SetFixedLink(gentity_s *ent, int eAngles)
@@ -995,10 +1402,11 @@ void __cdecl G_SetFixedLink(gentity_s *ent, int eAngles)
     if (!tagInfo)
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 995, 0, "%s", "tagInfo");
 
-    // The CoD4 SP player-link methods carry view rotation, clamp, and eye
-    // offset state in gclient_s. Reproduce that behavior only for the IW3
-    // campaign profile; ordinary MP and WaW retain their native link path.
-    if (eAngles == 2 && ent->client && DB_IsIW3CampaignSession())
+    // CoD4 SP carries player-link view rotation, clamp, and eye offset in
+    // gclient_s. T4 scripted first-person attachments use the same tag-space
+    // contract, while ordinary MP retains its native player-link path.
+    if (eAngles == 2 && ent->client
+        && (DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession() || DB_IsT4CoopSession()))
     {
         gclient_s *client = ent->client;
         playerState_s *ps = &client->ps;
@@ -1016,40 +1424,66 @@ void __cdecl G_SetFixedLink(gentity_s *ent, int eAngles)
         }
         else
         {
-            float worldQuat[4];
-            float linkChangeQuat[4];
-            float identityQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
-            float viewMat[3][3];
-            float viewQuat[4];
-            float newViewQuat[4];
-            float newViewMat[3][3];
-            float newViewAngles[3];
-
             G_UpdateIW3CampaignViewAngleClamp(client, linkedAngles);
-            AxisToQuat(parentAxis, worldQuat);
-            if (client->campaignPrevLinkAnglesSet)
+            float linkChangeQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+            if (DB_IsIW4CampaignSession() && client->campaignLinkBlendActive)
             {
-                QuatMultiply(client->campaignPrevLinkedInvQuat, worldQuat, linkChangeQuat);
+                const float progress = G_IW4Campaign_PlayerLinkBlendProgress(client);
+                float worldQuat[4];
+                AxisToQuat(parentAxis, worldQuat);
                 QuatInverse(worldQuat, client->campaignPrevLinkedInvQuat);
-                QuatLerp(identityQuat, linkChangeQuat, client->campaignLinkAnglesFrac, linkChangeQuat);
+                client->campaignPrevLinkAnglesSet = true;
+
+                for (int i = 0; i < 2; ++i)
+                {
+                    const float targetDelta = AngleNormalize180(
+                        linkedAngles[i] - client->campaignLinkBlendStartAngles[i]);
+                    const float blendedAngle = client->campaignLinkBlendStartAngles[i]
+                        + targetDelta * progress;
+                    const float delta = AngleNormalize180(blendedAngle - ps->viewangles[i]);
+                    ps->delta_angles[i] += delta;
+                    ps->viewangles[i] += delta;
+                }
+
+                if (progress >= 1.0f)
+                    client->campaignLinkBlendActive = false;
             }
             else
             {
-                client->campaignPrevLinkAnglesSet = true;
-                QuatInverse(worldQuat, client->campaignPrevLinkedInvQuat);
-                memcpy(linkChangeQuat, identityQuat, sizeof(linkChangeQuat));
-            }
+                float worldQuat[4];
+                float identityQuat[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+                float viewMat[3][3];
+                float viewQuat[4];
+                float newViewQuat[4];
+                float newViewMat[3][3];
+                float newViewAngles[3];
 
-            AnglesToAxis(ps->viewangles, viewMat);
-            AxisToQuat(viewMat, viewQuat);
-            QuatMultiply(viewQuat, linkChangeQuat, newViewQuat);
-            QuatToAxis(newViewQuat, (mat3x3&)newViewMat);
-            AxisToAngles(*(const mat3x3 *)&newViewMat, newViewAngles);
-            for (int i = 0; i < 2; ++i)
-            {
-                const float delta = AngleNormalize180(newViewAngles[i] - ps->viewangles[i]);
-                ps->delta_angles[i] += delta;
-                ps->viewangles[i] += delta;
+                AxisToQuat(parentAxis, worldQuat);
+                if (client->campaignPrevLinkAnglesSet)
+                {
+                    QuatMultiply(client->campaignPrevLinkedInvQuat, worldQuat, linkChangeQuat);
+                    QuatInverse(worldQuat, client->campaignPrevLinkedInvQuat);
+                    QuatLerp(identityQuat, linkChangeQuat, client->campaignLinkAnglesFrac, linkChangeQuat);
+                }
+                else
+                {
+                    client->campaignPrevLinkAnglesSet = true;
+                    QuatInverse(worldQuat, client->campaignPrevLinkedInvQuat);
+                    memcpy(linkChangeQuat, identityQuat, sizeof(linkChangeQuat));
+                }
+
+                AnglesToAxis(ps->viewangles, viewMat);
+                AxisToQuat(viewMat, viewQuat);
+                QuatMultiply(viewQuat, linkChangeQuat, newViewQuat);
+                QuatToAxis(newViewQuat, (mat3x3&)newViewMat);
+                AxisToAngles(*(const mat3x3 *)&newViewMat, newViewAngles);
+                for (int i = 0; i < 2; ++i)
+                {
+                    const float delta = AngleNormalize180(newViewAngles[i] - ps->viewangles[i]);
+                    ps->delta_angles[i] += delta;
+                    ps->viewangles[i] += delta;
+                }
             }
 
             if (client->campaignLinkUseTagAnglesForViewAngles)
@@ -1123,6 +1557,24 @@ void __cdecl G_GeneralLink(gentity_s *ent)
     ent->s.lerp.apos.trDelta[2] = 0.0;
     ent->s.lerp.apos.trTime = 0;
     ent->s.lerp.apos.trDuration = 0;
+    // TR_INTERPOLATE uses the trajectory bases for gameplay interpolation.
+    // Carry fixed-link local translation and Euler orientation in its unused
+    // deltas, under a type-specific snapshot marker.
+    if (DB_IsIW3CampaignSession() && (ent->s.eType == ET_SCRIPTMOVER || ent->s.eType == ET_MG42))
+    {
+        const auto *link = ent->tagInfo;
+        auto &state = ent->s.lerp;
+        state.u.anonymous.data[6] = 0;
+        if (link->parent && link->parent->s.number >= 0 && link->parent->s.number < 0x800
+            && link->index >= 0 && link->index < 0x100)
+        {
+            state.u.anonymous.data[6] = static_cast<int>(IW3_CAMPAIGN_LINK_TAG_SIGNATURE
+                | (static_cast<uint32_t>(link->parent->s.number) << 8)
+                | static_cast<uint32_t>(link->index));
+            Vec3Copy(link->axis[3], state.pos.trDelta);
+            AxisToAngles(*(const mat3x3 *)link->axis, state.apos.trDelta);
+        }
+    }
     SV_LinkEntity(ent);
 }
 
@@ -1159,7 +1611,7 @@ void __cdecl G_DObjCalcBone(const gentity_s *ent, int boneIndex)
 {
     void(__cdecl * controller)(const gentity_s *, int *); // [esp+0h] [ebp-18h]
     DObj_s *obj; // [esp+4h] [ebp-14h]
-    int partBits[4]; // [esp+8h] [ebp-10h] BYREF
+    int partBits[DOBJ_MAX_PART_BITS];
 
     obj = Com_GetServerDObj(ent->s.number);
     if (!obj)
@@ -1395,6 +1847,8 @@ void __cdecl G_InitGentity(gentity_s *e)
     e->r.inuse = 1;
     Scr_SetString(&e->classname, scr_const.noclass);
     e->s.number = e - g_entities;
+    ScriptMover_ResetSlide(static_cast<uint32_t>(e->s.number));
+    VEH_ResetT4CampaignSpeedSample(e->s.number);
 
     iassert(!e->r.ownerNum.isDefined());
 
@@ -1470,6 +1924,12 @@ gentity_s *__cdecl G_SpawnPlayerClone()
     if (e->r.inuse)
         G_FreeEntity(e);
     G_InitGentity(e);
+    // Player clone slots are reused. These event fields are not populated by
+    // player corpse setup, so clear the previous occupant's replicated values.
+    e->s.eventSequence = 0;
+    memset(e->s.events, 0, sizeof(e->s.events));
+    memset(e->s.eventParms, 0, sizeof(e->s.eventParms));
+    e->s.eventParm = 0;
     e->s.lerp.eFlags = flags;
     return e;
 }
@@ -1553,7 +2013,11 @@ void __cdecl G_FreeEntity(gentity_s *ed)
     XAnimTree_s *tree; // [esp+0h] [ebp-8h]
     int useCount; // [esp+4h] [ebp-4h]
 
+    if (ed && ed->s.number >= 0 && ed->s.number < MAX_GENTITIES)
+        ScriptMover_ResetSlide(static_cast<uint32_t>(ed->s.number));
 #if defined(KISAK_T4_ACTOR_RUNTIME)
+    if (DB_IsIW3CampaignSession())
+        CampaignSpawnRecordFree(ed);
     // Keep the WaW actor-corpse table in sync with the reserved clone entity
     // pool. Corpses can be freed by clone reuse as well as by corpse eviction.
     if ((DB_IsT4CoopSession() || DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
@@ -1561,6 +2025,8 @@ void __cdecl G_FreeEntity(gentity_s *ed)
         ActorCorpse_Free(ed);
 #endif
     IW3Campaign_AnimScriptedStop(ed);
+    Scr_SetString(&ed->lookAtText0, 0);
+    Scr_SetString(&ed->lookAtText1, 0);
     Targ_RemoveMP(ed);
     G_EntUnlink(ed);
     while (ed->tagChildren)
@@ -1717,7 +2183,7 @@ void __cdecl G_AddEvent(gentity_s *ent, uint32_t event, uint32_t eventParm)
     ent->r.eventTime = level.time;
 }
 
-void __cdecl G_PlaySoundAlias(gentity_s *ent, uint8_t index)
+void __cdecl G_PlaySoundAlias(gentity_s *ent, uint16_t index)
 {
     if (!ent)
         MyAssertHandler(".\\game_mp\\g_utils_mp.cpp", 1760, 0, "%s", "ent");
@@ -1793,7 +2259,7 @@ void __cdecl G_RunSoundWait(gentity_s *ent)
 
 int __cdecl G_AnimScriptSound(int client, snd_alias_list_t *aliasList)
 {
-    uint8_t v2; // al
+    uint16_t v2;
 
     if (aliasList && aliasList->aliasName && aliasList->head
         && aliasList->head->subtitle && aliasList->head->subtitle[0]

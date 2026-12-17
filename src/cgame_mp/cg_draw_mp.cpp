@@ -7,6 +7,8 @@
 #include "cg_public_mp.h"
 #include <qcommon/mem_track.h>
 #include <client/client.h>
+#include <gfx_d3d/r_scene.h>
+#include <gfx_d3d/r_cinematic.h>
 #include <xanim/xmodel.h>
 
 #include <EffectsCore/fx_system.h>
@@ -20,6 +22,27 @@
 #include <database/db_t4_oat_adapter.h>
 #include <universal/profile.h>
 
+static void CG_DrawCampaignFullscreenCinematic(int localClientNum)
+{
+    if (localClientNum != 0 || !DB_IsIW3CampaignSession())
+        return;
+
+    bool cinematicActive = false;
+    if (R_Cinematic_IsNextReady())
+    {
+        R_Cinematic_StartNextPlayback();
+        cinematicActive = true;
+    }
+    if (R_Cinematic_IsFinished())
+        R_Cinematic_StopPlayback();
+    if (R_Cinematic_IsStarted() || R_Cinematic_IsPending())
+        cinematicActive = true;
+
+    const dvar_s *fullscreen = Dvar_FindVar("cg_cinematicFullscreen");
+    if (cinematicActive && fullscreen && fullscreen->current.enabled)
+        R_Cinematic_DrawStretchPic_Letterboxed();
+}
+
 extern const dvar_t *ui_showEndOfGame;
 
 struct CenterPrint // sizeof=0x408
@@ -30,8 +53,8 @@ struct CenterPrint // sizeof=0x408
 };
 
 menuDef_t * menuScoreboard;
-CenterPrint s_centerPrint[2];
-OverheadFade overheadFade[2][64];
+CenterPrint s_centerPrint[MAX_LOCAL_CLIENTS];
+OverheadFade overheadFade[MAX_LOCAL_CLIENTS][64];
 
 void __cdecl TRACK_cg_draw()
 {
@@ -114,7 +137,7 @@ void __cdecl CG_DrawCenterString(
 
 void __cdecl CG_ClearOverheadFade(int32_t localClientNum)
 {
-    iassert(localClientNum >= 0 && localClientNum < 2);
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
     memset(overheadFade[localClientNum], 0, sizeof(overheadFade[localClientNum]));
 }
 
@@ -129,8 +152,11 @@ void __cdecl CG_Draw2D(int32_t localClientNum)
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
+    if (cg_draw2D->current.enabled)
+        CG_DrawCampaignFullscreenCinematic(localClientNum);
+
     static bool loggedHybridHudState = false;
-    if (!loggedHybridHudState && cgameGlob->nextSnap
+    if (Com_IsRuntimeDiagnosticsEnabled() && !loggedHybridHudState && cgameGlob->nextSnap
         && cgameGlob->nextSnap->ps.pm_type == PM_NORMAL)
     {
         Com_Printf(CON_CHANNEL_UI,
@@ -181,6 +207,14 @@ void __cdecl CG_Draw2D(int32_t localClientNum)
                             CG_DrawChatMessages(localClientNum);
                         CG_Draw2dHudElems(localClientNum, 0);
                         Menu_PaintAll(&cgDC[localClientNum]);
+                        if (DB_IsIW3CampaignSession())
+                        {
+                            // Alignment 4 covers the full local viewport in virtual coordinates.
+                            const rectDef_s rect{0.0f, 0.0f, 640.0f, 480.0f, 4, 4};
+                            float color[4]{1.0f, 1.0f, 1.0f, 1.0f};
+                            CG_DrawPlayerLowHealthOverlay(localClientNum, &rect,
+                                Material_RegisterHandle("overlay_low_health", IMAGE_TRACK_HUD), color);
+                        }
                         CG_Draw2dHudElems(localClientNum, 1);
                     }
                 }
@@ -345,10 +379,107 @@ void __cdecl CG_DrawChatMessages(int32_t localClientNum)
     }
 }
 
+static bool CG_CampaignActorUnderAimRay(
+    int localClientNum,
+    const float *start,
+    const float *direction,
+    float maxDistance,
+    uint16_t *actorEntityNum,
+    float *aimDistance)
+{
+    const cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    const snapshot_s *snapshot = cgameGlob->nextSnap;
+    const float rayLengthSq = Vec3LengthSq(direction);
+    float bestDistance = maxDistance;
+    uint16_t bestEntity = ENTITYNUM_NONE;
+
+    if (!snapshot || rayLengthSq < 0.99f)
+        return false;
+
+    for (int i = 0; i < snapshot->numEntities; ++i)
+    {
+        const centity_s *cent = CG_GetEntity(localClientNum, snapshot->entities[i].number);
+        if (!cent->nextValid || cent->nextState.eType != ET_T4_ACTOR
+            || (cent->nextState.lerp.eFlags & EF_DEAD))
+            continue;
+
+        float head[3];
+        DObj_s *obj = Com_GetClientDObj(cent->nextState.number, localClientNum);
+        if (!obj || !CG_DObjGetWorldTagPos(&cent->pose, obj, scr_const.j_head, head))
+        {
+            Vec3Copy(cent->pose.origin, head);
+            head[2] += 64.0f;
+        }
+
+        // The stock CoD4 SP target query is locational: it tests the actor's
+        // animated body, not only the compact world collision proxy used by the
+        // MP-hosted compatibility trace. Approximate that client-side identity
+        // volume with an animated foot-to-head capsule; this does not touch the
+        // authoritative combat hitboxes.
+        float bodyStart[3] = { cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2] + 8.0f };
+        float bodyAxis[3];
+        Vec3Sub(head, bodyStart, bodyAxis);
+        const float axisLengthSq = Vec3LengthSq(bodyAxis);
+        if (axisLengthSq < 1.0f)
+            continue;
+
+        float toBodyStart[3];
+        Vec3Sub(start, bodyStart, toBodyStart);
+        const float b = Vec3Dot(direction, bodyAxis);
+        const float d = Vec3Dot(direction, toBodyStart);
+        const float e = Vec3Dot(bodyAxis, toBodyStart);
+        const float denominator = rayLengthSq * axisLengthSq - b * b;
+        float bodyFraction = denominator > 0.0001f
+            ? (rayLengthSq * e - b * d) / denominator
+            : 0.0f;
+        bodyFraction = fmaxf(0.0f, fminf(1.0f, bodyFraction));
+        float rayDistance = (b * bodyFraction - d) / rayLengthSq;
+        if (rayDistance < 0.0f)
+        {
+            rayDistance = 0.0f;
+            bodyFraction = fmaxf(0.0f, fminf(1.0f, e / axisLengthSq));
+        }
+        if (rayDistance >= bestDistance)
+            continue;
+
+        float rayPoint[3];
+        float bodyPoint[3];
+        float separation[3];
+        Vec3Mad(start, rayDistance, direction, rayPoint);
+        Vec3Mad(bodyStart, bodyFraction, bodyAxis, bodyPoint);
+        Vec3Sub(rayPoint, bodyPoint, separation);
+        if (Vec3LengthSq(separation) > 20.0f * 20.0f)
+            continue;
+
+        trace_t lineOfSight;
+        CG_TraceCapsule(
+            &lineOfSight,
+            (float *)start,
+            (float *)vec3_origin,
+            (float *)vec3_origin,
+            rayPoint,
+            snapshot->ps.clientNum,
+            MASK_PLAYER_VISIBILITY);
+        const uint16_t obstruction = Trace_GetEntityHitId(&lineOfSight);
+        if (lineOfSight.fraction < 0.999f && obstruction != cent->nextState.number)
+            continue;
+
+        bestDistance = rayDistance;
+        bestEntity = cent->nextState.number;
+    }
+
+    if (bestEntity == ENTITYNUM_NONE)
+        return false;
+
+    *actorEntityNum = bestEntity;
+    *aimDistance = bestDistance;
+    return true;
+}
+
 void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
 {
-    static int s_lastActorTraceTime[2]{};
-    static int s_lastActorTraceEntity[2] = { -1, -1 };
+    static int s_lastActorTraceTime[MAX_LOCAL_CLIENTS]{};
+    static int s_lastActorTraceEntity[MAX_LOCAL_CLIENTS] = { -1, -1, -1, -1 };
     centity_s *target;
     float diff[3];
     float checkDistance;
@@ -365,14 +496,18 @@ void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
     uint16_t hitEntId;
     int traceMask;
     bool campaignSession;
+    bool campaignActorAim;
+    float campaignActorAimDistance;
 
     PROF_SCOPED("CG_ScanForCrosshairEntity");
 
-    checkDistance = 8192.0f;
+    checkDistance = DB_IsIW3CampaignSession() ? 15000.0f : 8192.0f;
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     iassert(cgameGlob->nextSnap);
     cgameGlob->predictedPlayerState.weapFlags &= 0xFFFFFFE7;
     campaignSession = DB_IsIW3CampaignSession();
+    campaignActorAim = false;
+    campaignActorAimDistance = 0.0f;
 
     if (!CG_Flashbanged(localClientNum))
     {
@@ -392,6 +527,23 @@ void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
             cgameGlob->nextSnap->ps.clientNum,
             traceMask);
         hitEntId = Trace_GetEntityHitId(&trace);
+        if (campaignSession)
+        {
+            uint16_t aimedActor = ENTITYNUM_NONE;
+            float aimedDistance = 0.0f;
+            if (CG_CampaignActorUnderAimRay(
+                    localClientNum,
+                    start,
+                    cgameGlob->refdef.viewaxis[0],
+                    checkDistance,
+                    &aimedActor,
+                    &aimedDistance))
+            {
+                hitEntId = aimedActor;
+                campaignActorAim = true;
+                campaignActorAimDistance = aimedDistance;
+            }
+        }
         if (hitEntId < MAX_GENTITIES)
         {
             target = CG_GetEntity(localClientNum, hitEntId);
@@ -421,6 +573,8 @@ void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
             }
             else if (target->nextState.eType == ET_T4_ACTOR)
             {
+                if (target->nextState.lerp.eFlags & EF_DEAD)
+                    return;
                 const int actorTeam = target->nextState.lerp.u.actor.team;
                 if (actorTeam == TEAM_AXIS || actorTeam == TEAM_ALLIES)
                     targetTeam = static_cast<team_t>(actorTeam);
@@ -431,8 +585,9 @@ void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
                     s_lastActorTraceEntity[localClientNum] = hitEntId;
                     s_lastActorTraceTime[localClientNum] = cgameGlob->time;
                     const unsigned int actorNum = target->nextState.lerp.u.actor.actorNum;
+                    const int nameClientNum = DB_IsIW3CampaignSession() ? 0 : localClientNum;
                     const char *actorName = actorNum < CS_T4_ACTOR_NAME_SLOTS
-                        ? CL_GetConfigString(localClientNum, CS_T4_ACTOR_NAMES_BASE + actorNum) : "<invalid actor index>";
+                        ? CL_GetConfigString(nameClientNum, CS_T4_ActorNameConfigString(actorNum)) : "<invalid actor index>";
                     Com_Printf(CON_CHANNEL_CLIENT,
                         "Crosshair actor trace: entity=%u actor=%u team=%d localTeam=%d nextValid=%d fraction=%.3f visibility pending name='%s'.\n",
                         hitEntId, actorNum, actorTeam, localTeam, target->nextValid, trace.fraction,
@@ -479,7 +634,10 @@ void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum)
                     fadeOutTime = cg_enemyNameFadeOut->current.integer;
                 }
             }
-            Vec3Lerp(start, end, trace.fraction, contactEnd);
+            if (campaignActorAim)
+                Vec3Mad(start, campaignActorAimDistance, cgameGlob->refdef.viewaxis[0], contactEnd);
+            else
+                Vec3Lerp(start, end, trace.fraction, contactEnd);
             visibility = FX_GetClientVisibility(localClientNum, start, contactEnd);
             if (visibility >= 0.2000000029802322)
             {
@@ -1356,7 +1514,7 @@ bool __cdecl CG_CanSeeFriendlyHead(int32_t localClientNum, const centity_s *cent
         ps->clientNum,
         MASK_PLAYER_VISIBILITY);
     hitEntId = Trace_GetEntityHitId(&trace);
-    if (hitEntId != ENTITYNUM_NONE && hitEntId != cent->nextState.clientNum)
+    if (hitEntId != ENTITYNUM_NONE && hitEntId != cent->nextState.number)
         return 0;
     Vec3Lerp(start, end, trace.fraction, contactEnd);
     vis = FX_GetClientVisibility(localClientNum, start, contactEnd);
@@ -1367,7 +1525,7 @@ char __cdecl CG_CalcNamePosition(int32_t localClientNum, float *origin, float *x
 
 static void CG_DrawFriendlyTargetCrosshairName(int32_t localClientNum, const centity_s *cent, const char *name, float alpha)
 {
-    static int s_lastNameProjectionTraceTime[2]{};
+    static int s_lastNameProjectionTraceTime[MAX_LOCAL_CLIENTS]{};
     float origin[3];
     float x;
     float y;
@@ -1383,8 +1541,16 @@ static void CG_DrawFriendlyTargetCrosshairName(int32_t localClientNum, const cen
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     displayName = SEH_LocalizeTextMessage(name, "Friendly Target Name", LOCMSG_SAFE);
-    Vec3Copy(cent->pose.origin, origin);
-    origin[2] += 82.0f;
+    DObj_s *obj = Com_GetClientDObj(cent->nextState.number, localClientNum);
+    if (!obj || !CG_DObjGetWorldTagPos(&cent->pose, obj, scr_const.j_head, origin))
+    {
+        Vec3Copy(cent->pose.origin, origin);
+        origin[2] += 64.0f;
+    }
+    else
+    {
+        origin[2] += 10.0f;
+    }
     if (!CG_CalcNamePosition(localClientNum, origin, &x, &y))
     {
         if (Dvar_GetBool("cg_debugCrosshairColorDiagnostics")
@@ -1436,9 +1602,47 @@ static void CG_DrawFriendlyTargetCrosshairName(int32_t localClientNum, const cen
         0);
 }
 
+static void CG_DrawCampaignFriendlyHudName(int localClientNum, const char *name, float alpha)
+{
+    if (!name || !*name || alpha <= EQUAL_EPSILON)
+        return;
+
+    const char *displayName = SEH_LocalizeTextMessage(name, "Friend Name", LOCMSG_SAFE);
+    float color[4] = {
+        friendlyNameFontColor->current.value,
+        friendlyNameFontColor->current.vector[1],
+        friendlyNameFontColor->current.vector[2],
+        friendlyNameFontColor->current.vector[3] };
+    float glow[4] = {
+        friendlyNameFontGlowColor->current.value,
+        friendlyNameFontGlowColor->current.vector[1],
+        friendlyNameFontGlowColor->current.vector[2],
+        friendlyNameFontGlowColor->current.vector[3] };
+    color[3] *= alpha;
+    glow[3] *= alpha;
+    const int fontIndex = friendlyNameFontObjective->current.enabled ? 6 : 0;
+    const ScreenPlacement *place = &scrPlaceView[localClientNum];
+    Font_s *font = UI_GetFontHandle(place, fontIndex, friendlyNameFontSize->current.value);
+    UI_DrawTextWithGlow(
+        place,
+        displayName,
+        0x7FFFFFFF,
+        font,
+        25.0f,
+        -2.0f,
+        2,
+        2,
+        friendlyNameFontSize->current.value,
+        color,
+        3,
+        glow,
+        false,
+        false);
+}
+
 void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
 {
-    static int s_lastActorDrawTraceTime[2]{};
+    static int s_lastActorDrawTraceTime[MAX_LOCAL_CLIENTS]{};
     int32_t entityIndex; // [esp+4h] [ebp-1Ch]
     team_t myTeam; // [esp+Ch] [ebp-14h]
     snapshot_s* nextSnap; // [esp+10h] [ebp-10h]
@@ -1453,7 +1657,8 @@ void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
             ? TEAM_ALLIES
             : cgameGlob->bgs.clientinfo[cgameGlob->nextSnap->ps.clientNum].team;
 
-        if (!cgameGlob->renderingThirdPerson
+        if (DB_IsIW3CampaignSession()
+            && nameAboveHead->current.integer != 0
             && (cgameGlob->predictedPlayerState.weapFlags & 8u) != 0
             && cgameGlob->crosshairClientNum >= MAX_CLIENTS
             && cgameGlob->crosshairClientNum < ENTITYNUM_WORLD)
@@ -1472,7 +1677,11 @@ void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
                     const unsigned int actorNum = cent->nextState.lerp.u.actor.actorNum;
                     if (actorNum < CS_T4_ACTOR_NAME_SLOTS)
                     {
-                        const char *name = CL_GetConfigString(localClientNum, CS_T4_ACTOR_NAMES_BASE + actorNum);
+                        // Actor names are world-global configstrings. The campaign's
+                        // secondary observer CGame copies can lag or diverge, so all
+                        // local views use the primary world's authored display name.
+                        const int nameClientNum = DB_IsIW3CampaignSession() ? 0 : localClientNum;
+                        const char *name = CL_GetConfigString(nameClientNum, CS_T4_ActorNameConfigString(actorNum));
                         alpha = CG_FadeCrosshairNameAlpha(
                             cgameGlob->time,
                             cgameGlob->crosshairClientStartTime,
@@ -1490,7 +1699,10 @@ void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
                                 name ? name : "<null>");
                             Com_FlushLogFile(true);
                         }
-                        CG_DrawFriendlyTargetCrosshairName(localClientNum, cent, name, alpha);
+                        if (nameAboveHead->current.integer == 1)
+                            CG_DrawCampaignFriendlyHudName(localClientNum, name, alpha);
+                        else if (CG_CanSeeFriendlyHead(localClientNum, cent))
+                            CG_DrawFriendlyTargetCrosshairName(localClientNum, cent, name, alpha);
                     }
                     return;
                 }
@@ -1513,6 +1725,9 @@ void __cdecl CG_DrawCrosshairNames(int32_t localClientNum)
                 return;
             }
         }
+
+        if (DB_IsIW3CampaignSession())
+            return;
 
         if (!cgameGlob->renderingThirdPerson
             && cgameGlob->crosshairClientNum < MAX_CLIENTS
@@ -1591,7 +1806,7 @@ void __cdecl DrawViewmodelInfo(int32_t localClientNum)
     font = UI_GetFontHandle(scrPlace, 6, 0.25);
     if (weaponIndex > 0)
     {
-        if (localClientNum < 0 || localClientNum >= 2)
+        if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
             MyAssertHandler(
                 "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                 1095,
@@ -1659,6 +1874,8 @@ void __cdecl CG_DrawActive(int32_t localClientNum)
 {
     float angles[3]; // [esp+8h] [ebp-10h] BYREF
     float fovSensitivityScale; // [esp+14h] [ebp-4h]
+    refdef_s matchedCameraRefdef;
+    const refdef_s *renderRefdef;
 
     cg_s *cgameGlob; // [esp+0h] [ebp-8h]
 
@@ -1675,7 +1892,26 @@ void __cdecl CG_DrawActive(int32_t localClientNum)
     CL_SetUserCmdWeapons(localClientNum, cgameGlob->weaponSelect, cgameGlob->equippedOffHand);
     CL_SetExtraButtons(localClientNum, cgameGlob->extraButtons);
     cgameGlob->extraButtons = 0;
-    CL_RenderScene(&cgameGlob->refdef);
+    renderRefdef = &cgameGlob->refdef;
+    if (localClientNum > 0 && CL_IsCampaignBotViewActive(localClientNum)
+        && Dvar_GetBool("iw3_campaign_splitScreenMatchedCamera"))
+    {
+        // Diagnostic only: leave client 1 prediction, pose, HUD and viewport
+        // intact, and match the world camera to client 0 for a controlled
+        // same-angle comparison of the two independent CGame scenes.
+        const cg_s *primaryClient = CG_GetLocalClientGlobals(0);
+        matchedCameraRefdef = cgameGlob->refdef;
+        Vec3Copy(primaryClient->refdef.vieworg, matchedCameraRefdef.vieworg);
+        Vec3Copy(primaryClient->refdef.viewOffset, matchedCameraRefdef.viewOffset);
+        memcpy(matchedCameraRefdef.viewaxis, primaryClient->refdef.viewaxis,
+            sizeof(matchedCameraRefdef.viewaxis));
+        matchedCameraRefdef.tanHalfFovX = primaryClient->refdef.tanHalfFovX;
+        matchedCameraRefdef.tanHalfFovY = primaryClient->refdef.tanHalfFovY;
+        matchedCameraRefdef.zNear = primaryClient->refdef.zNear;
+        R_SetLodOrigin(&matchedCameraRefdef);
+        renderRefdef = &matchedCameraRefdef;
+    }
+    CL_RenderScene(renderRefdef);
 }
 
 void __cdecl CG_AddSceneTracerBeams(int32_t localClientNum)

@@ -1,3 +1,4 @@
+#include <database/db_t4_oat_adapter.h>
 #include <universal/q_shared.h>
 #include "bg_public.h"
 #include "bg_local.h"
@@ -197,6 +198,8 @@ const char *bg_soundRoomTypes[27] =
     "drugged",
     "dizzy",
     "psychotic",
+    // Retail campaign scripts request this preset independently of cavearena.
+    "arena",
     NULL
 };
 
@@ -1028,7 +1031,10 @@ void __cdecl BG_RegisterDvars()
         "In seconds, how soon from the end of the effect to start blending out the screengrab layer.");
 #endif
     minci.value.max = 1000.0f;
-    minci.value.min = 0.001f;
+    // CoD4's authored shock files use zero to disable view kick. The
+    // parameter conversion below clamps this to 1 ms before taking its
+    // reciprocal, so accepting the authored value cannot divide by zero.
+    minci.value.min = 0.0f;
     bg_shock_viewKickPeriod = Dvar_RegisterFloat(
         "bg_shock_viewKickPeriod",
         0.75f,
@@ -1044,7 +1050,8 @@ void __cdecl BG_RegisterDvars()
         DVAR_CHEAT,
         "Shell shock kick radius");
     minck.value.max = 1000.0f;
-    minck.value.min = 0.001f;
+    // Retail campaign shellshock definitions use zero for an immediate view-kick fade.
+    minck.value.min = 0.0f;
     bg_shock_viewKickFadeTime = Dvar_RegisterFloat(
         "bg_shock_viewKickFadeTime",
         3.0f,
@@ -1074,7 +1081,9 @@ void __cdecl BG_RegisterDvars()
         0x80u,
         "Shell shock sound fade out time in seconds");
     mincn.value.max = 1000.0f;
-    mincn.value.min = 0.001f;
+    // Zero is authored for no loop cross-fade; the cgame consumer guards
+    // the division with a nonzero loopFadeTime check.
+    mincn.value.min = 0.0f;
     bg_shock_soundLoopFadeTime = Dvar_RegisterFloat(
         "bg_shock_soundLoopFadeTime",
         1.5f,
@@ -1777,6 +1786,9 @@ void __cdecl BG_PlayerToEntitySetMisc(playerState_s *ps, entityState_s *s)
     s->legsAnim = ps->legsAnim;
     s->torsoAnim = ps->torsoAnim;
     s->lerp.u.player.leanf = ps->leanf;
+#ifdef KISAK_UNIFIED_RUNTIME
+    s->lerp.u.player.jsgCharacter = ps->jsgCharacter;
+#endif
     s->clientNum = ps->clientNum;
     if ((ps->eFlags & 0x300) != 0)
         s->otherEntityNum = ps->viewlocked_entNum;
@@ -2195,7 +2207,14 @@ int __cdecl BG_LoadShellShockDvars(const char *name)
     int i; // [esp+1C0h] [ebp-4h]
 
     Com_sprintf(fullpath, 0x40u, "shock/%s.shock", name);
-    filebuf = Com_LoadRawTextFile(fullpath);
+    std::string t4Contents;
+    std::string t4Source;
+#ifdef KISAK_MP
+    const bool fromT4 = DB_IsT4WorldSession() && DB_T4OatReadRawFile(fullpath, t4Contents, t4Source);
+#else
+    constexpr bool fromT4 = false;
+#endif
+    filebuf = fromT4 ? t4Contents.data() : Com_LoadRawTextFile(fullpath);
     if (filebuf
         || (Com_PrintError(CON_CHANNEL_PLAYERWEAP, "couldn't open '%s'.\n", fullpath),
             (filebuf = Com_LoadRawTextFile("shock/default.shock")) != 0))
@@ -2205,8 +2224,9 @@ int __cdecl BG_LoadShellShockDvars(const char *name)
         for (i = 0; i < SND_GetEntChannelCount(); ++i)
             bg_shock_dvar_names[i + 27] = bgShockChannelNames[i];
         EntChannelCount = SND_GetEntChannelCount();
-        success = Com_LoadDvarsFromBuffer(bg_shock_dvar_names, EntChannelCount + 27, filebuf, fullpath);
-        Com_UnloadRawTextFile(filebuf);
+        success = Com_LoadDvarsFromBuffer(bg_shock_dvar_names, EntChannelCount + 27, filebuf, fullpath, fromT4 ? EntChannelCount : 0);
+        if (!fromT4)
+            Com_UnloadRawTextFile(filebuf);
         return success;
     }
     else
@@ -2280,9 +2300,9 @@ void __cdecl BG_SetShellShockParmsFromDvars(shellshock_parms_t *parms)
         iassert(parms->sound.channelvolume[i] >= 0 && parms->sound.channelvolume[i] <= 1);
     }
 
-    iassert(parms->sound.fadeInTime > 0);
-    iassert(parms->sound.fadeOutTime > 0);
-    iassert(parms->sound.loopFadeTime > 0);
+    iassert(parms->sound.fadeInTime >= 0);
+    iassert(parms->sound.fadeOutTime >= 0);
+    iassert(parms->sound.loopFadeTime >= 0);
     iassert(parms->sound.drylevel >= 0 && parms->sound.drylevel <= 1);
     iassert(parms->sound.wetlevel >= 0 && parms->sound.wetlevel <= 1);
 

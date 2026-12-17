@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstddef>
+
 #include <bgame/bg_local.h> // team_t
 
 #include <gfx_d3d/r_font.h>
@@ -104,7 +106,9 @@ enum operationEnum : __int32
     OP_MAXPLAYERS = 0x4E,
     OP_ACCEPTINGINVITE = 0x4F,
     OP_ISINTERMISSION = 0x50,
-    NUM_OPERATORS = 0x51,
+    OP_T4_ISSPLITSCREEN = 0x51,
+    OP_T4_ISSPLITSCREENHOST = 0x52,
+    NUM_OPERATORS = 0x53,
 };
 // Radiant (cod4 tools build) shares SP's operator set: no OP_ISINTERMISSION,
 // NUM_OPERATORS = 0x50. The UI expression evaluator (ui_shared.cpp) is not
@@ -362,6 +366,30 @@ struct rectDef_s // sizeof=0x18 // (SP/MP Same)
     int horzAlign;                      // ...
     int vertAlign;                      // ...
 };
+int &UI_SecondaryMenuField(const int *primary);
+rectDef_s &UI_SecondaryMenuField(const rectDef_s *primary);
+void UI_ClearSecondaryMenuFields();
+
+// Fastfile menus have a single embedded client slot. Additional local clients
+// keep their transient values beside the asset so its binary layout is stable.
+template <typename T>
+struct UiMenuClientField
+{
+    T primary;
+
+    T &operator[](int localClientNum)
+    {
+        iassert(localClientNum >= 0 && localClientNum < 2);
+        return localClientNum == 1 ? UI_SecondaryMenuField(&primary) : primary;
+    }
+
+    const T &operator[](int localClientNum) const
+    {
+        iassert(localClientNum >= 0 && localClientNum < 2);
+        return localClientNum == 1 ? UI_SecondaryMenuField(&primary) : primary;
+    }
+};
+
 struct windowDef_t // sizeof=0x9C
 {                                       // ...
     const char *name;
@@ -374,7 +402,7 @@ struct windowDef_t // sizeof=0x9C
     int ownerDrawFlags;
     float borderSize;
     int staticFlags;
-    int dynamicFlags[1];
+    UiMenuClientField<int> dynamicFlags;
     int nextTime;
     float foreColor[4];
     float backColor[4];
@@ -390,7 +418,7 @@ struct ItemKeyHandler // sizeof=0xC
     ItemKeyHandler *next;
 };
 
-union operandInternalDataUnion // sizeof=0x4
+union operandInternalDataUnion // Win32 sizeof=0x4
 {                                       // ...
     operandInternalDataUnion()
     {
@@ -427,21 +455,40 @@ enum expDataType : __int32
     VAL_FLOAT = 0x1,
     VAL_STRING = 0x2,
 };
-struct Operand // sizeof=0x8
+struct Operand // Win32 sizeof=0x8
 {                                       // ...
     expDataType dataType;               // ...
     operandInternalDataUnion internals; // ...
 };
-union entryInternalData // sizeof=0x8
+union entryInternalData // Win32 sizeof=0x8
 {                                       // ...
     operationEnum op;
     Operand operand;
 };
-struct expressionEntry // sizeof=0xC
+struct expressionEntry // Win32 sizeof=0xC
 {
     int type;
     entryInternalData data;
 };
+
+static_assert(offsetof(operandInternalDataUnion, string) == 0);
+static_assert(offsetof(Operand, dataType) == 0);
+static_assert(offsetof(expressionEntry, type) == 0);
+#if defined(_M_X64)
+static_assert(sizeof(operandInternalDataUnion) == 8);
+static_assert(offsetof(Operand, internals) == 8);
+static_assert(sizeof(Operand) == 16);
+static_assert(sizeof(entryInternalData) == 16);
+static_assert(offsetof(expressionEntry, data) == 8);
+static_assert(sizeof(expressionEntry) == 24);
+#else
+static_assert(sizeof(operandInternalDataUnion) == 4);
+static_assert(offsetof(Operand, internals) == 4);
+static_assert(sizeof(Operand) == 8);
+static_assert(sizeof(entryInternalData) == 8);
+static_assert(offsetof(expressionEntry, data) == 4);
+static_assert(sizeof(expressionEntry) == 12);
+#endif
 struct statement_s // sizeof=0x8
 {                                       // ...
     int numEntries;
@@ -461,7 +508,7 @@ struct itemDef_s // sizeof=0x174
 {                                       // ...
     windowDef_t window;
 //#ifdef KISAK_MP
-    rectDef_s textRect[1];
+    UiMenuClientField<rectDef_s> textRect;
 //#elif KISAK_SP
 //    rectDef_s textRect[4];
 //#endif
@@ -495,7 +542,7 @@ struct itemDef_s // sizeof=0x174
     snd_alias_list_t *focusSound;
     float special;
 //#ifdef KISAK_MP
-    int cursorPos[1];
+    UiMenuClientField<int> cursorPos;
 //#elif KISAK_SP
 //    int cursorPos[4];
 //#endif
@@ -519,7 +566,7 @@ struct menuDef_t // sizeof=0x11C
     int itemCount;
     int fontIndex;
 //#ifdef KISAK_MP
-    int cursorItem[1];
+    UiMenuClientField<int> cursorItem;
 //#elif KISAK_SP
 //    int cursorItem[4];
 //#endif
@@ -565,12 +612,25 @@ union UILocalVar_u // sizeof=0x4
     float value;
     const char *string;
 };
-struct UILocalVar // sizeof=0xC
+struct UILocalVar // Win32 sizeof=0xC
 {                                       // ...
     UILocalVarType type;
     const char *name;
     UILocalVar_u u;
 };
+
+static_assert(offsetof(UILocalVar, type) == 0);
+#if defined(_M_X64)
+static_assert(sizeof(UILocalVar_u) == 8);
+static_assert(offsetof(UILocalVar, name) == 8);
+static_assert(offsetof(UILocalVar, u) == 16);
+static_assert(sizeof(UILocalVar) == 24);
+#else
+static_assert(sizeof(UILocalVar_u) == 4);
+static_assert(offsetof(UILocalVar, name) == 4);
+static_assert(offsetof(UILocalVar, u) == 8);
+static_assert(sizeof(UILocalVar) == 12);
+#endif
 struct UILocalVarContext
 {
     UILocalVar table[256];
@@ -807,8 +867,8 @@ struct columnInfo_s // sizeof=0x10
 struct listBoxDef_s // sizeof=0x154
 {
     int mousePos;
-    int startPos[1];
-    int endPos[1];
+    UiMenuClientField<int> startPos;
+    UiMenuClientField<int> endPos;
     int drawPadding;
     float elementWidth;
     float elementHeight;
@@ -1168,16 +1228,28 @@ int __cdecl Float_Parse(const char **p, float *f);
 
 
 // ui_expressions
-struct OperandList // sizeof=0x54
+struct OperandList // Win32 sizeof=0x54
 {                                       // ...
     Operand operands[10];
     int operandCount;
 };
-struct OperandStack // sizeof=0x13B4
+struct OperandStack // Win32 sizeof=0x13B4
 {
     OperandList stack[60];
     int numOperandLists;
 };
+
+#if defined(_M_X64)
+static_assert(sizeof(OperandList) == 168);
+static_assert(offsetof(OperandList, operandCount) == 160);
+static_assert(sizeof(OperandStack) == 10088);
+static_assert(offsetof(OperandStack, numOperandLists) == 10080);
+#else
+static_assert(sizeof(OperandList) == 84);
+static_assert(offsetof(OperandList, operandCount) == 80);
+static_assert(sizeof(OperandStack) == 5044);
+static_assert(offsetof(OperandStack, numOperandLists) == 5040);
+#endif
 struct OperatorStack // sizeof=0xF4
 {                                       // ...
     operationEnum stack[60];            // ...
@@ -1323,7 +1395,7 @@ void __cdecl UI_FillRect(
 // ui_expressions_logicfunctions
 int __cdecl compare_impact_files(const char **pe0, const char **pe1);
 int __cdecl compare_hudelems(const void *pe0, const void *pe1);
-int __cdecl compare_use(float *pe1, float *pe2);
+int __cdecl compare_use(const void *pe1, const void *pe2);
 void __cdecl compare_doesStringEqualString(Operand *leftSide, Operand *rightSide, Operand *result);
 void __cdecl compare_doesStringNotEqualString(Operand *leftSide, Operand *rightSide, Operand *result);
 void __cdecl compare_doesIntEqualInt(Operand *leftSide, Operand *rightSide, Operand *result);
@@ -1842,12 +1914,14 @@ struct Scr_ScriptWatch : UI_LinesComponent // sizeof=0x34
     void UpdateBreakpoint(bool add);
 };
 
+//SCRIPT_DEBUGGER_SOURCE_POS_TYPE_BEGIN
 struct Scr_SourcePos2_t // sizeof=0x8
 {                                       // ...
     uint32_t bufferIndex;           // ...
     uint32_t sourcePos;             // ...
 };
 
+//SCRIPT_DEBUGGER_SOURCE_POS_TYPE_END
 struct Scr_ScriptCallStack : UI_LinesComponent // sizeof=0x12C
 {                                       // ...
     virtual void Init();
@@ -2043,7 +2117,7 @@ struct Font_s *__cdecl UI_GetFontHandle(const struct ScreenPlacement *scrPlace, 
 
 UILocalVarContext *__cdecl UI_GetLocalVarsContext(int localClientNum);
 
-extern const char *g_expOperatorNames[81];
+extern const char *g_expOperatorNames[83];
 
 extern const dvar_t *ui_showList;
 extern const dvar_t *ui_smallFont;

@@ -1,12 +1,18 @@
 #include "scr_checkpoint.h"
 
 #include "scr_main.h"
+#include "scr_readwrite.h"
+#include "scr_vm.h"
+#include <universal/memfile.h>
+
+#include "scr_main.h"
 #include "scr_memorytree.h"
 #include "scr_stringlist.h"
 #include "scr_vm.h"
 #include "scr_variable.h"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <limits>
@@ -247,7 +253,8 @@ namespace
                 return out.SetError("VM stack is missing or nested too deeply");
             const size_t capacity = MT_GetAllocationCapacity(stack, MT_TYPE_THREAD);
             const size_t headerBytes = offsetof(VariableStackBuffer, buf);
-            const size_t neededBytes = headerBytes + size_t(stack->size) * 5;
+            const size_t neededBytes = headerBytes
+                + size_t(stack->size) * SCR_VARIABLE_STACK_RECORD_SIZE;
             if (capacity < headerBytes || stack->bufLen < neededBytes || neededBytes > capacity)
                 return out.SetError("VM stack size exceeds its live allocation");
             uint32_t localId;
@@ -256,12 +263,12 @@ namespace
             if (!WriteCodePos(stack->pos, out) || !out.WriteU32(localId)
                 || !out.WriteU8(stack->time) || !out.WriteU16(stack->size))
                 return false;
-            const auto *buffer = reinterpret_cast<const uint8_t *>(stack->buf);
             for (uint16_t i = 0; i < stack->size; ++i)
             {
+                Vartype_t type;
                 VariableUnion value;
-                std::memcpy(&value, buffer + size_t(i) * 5 + 1, sizeof(value));
-                if (!WriteValue(static_cast<Vartype_t>(buffer[size_t(i) * 5]), value, out, depth))
+                Scr_ReadVariableStackRecord(stack, i, type, value);
+                if (!WriteValue(type, value, out, depth))
                     return false;
             }
             return true;
@@ -401,6 +408,20 @@ namespace
 
 namespace scrcheckpoint
 {
+    namespace
+    {
+        constexpr std::array<uint8_t, 4> GameSystemMagic = {'S', 'V', 'M', '2'};
+        constexpr uint16_t GameSystemVersion = 1;
+        constexpr size_t GameSystemHeaderSize = 8;
+        constexpr size_t GameSystemBufferSize = 32u * 1024u * 1024u;
+
+        void WriteU16(std::vector<uint8_t> &out, uint16_t value)
+        {
+            out.push_back(static_cast<uint8_t>(value));
+            out.push_back(static_cast<uint8_t>(value >> 8));
+        }
+    }
+
     bool Capture(const std::vector<uint32_t> &nativeRoots,
                  std::vector<uint8_t> &section,
                  CaptureStats &stats,
@@ -416,6 +437,123 @@ namespace scrcheckpoint
         }
         section.swap(encoder.data);
         stats = captured;
+        error.clear();
+        return true;
+    }
+
+    bool CaptureGameSystem(std::vector<uint8_t> &section, std::string &error,
+        const std::function<bool(std::string &)> &captureNativeState)
+    {
+        if (!Scr_IsCheckpointQuiescent())
+        {
+            error = "script VM is not quiescent at a save boundary";
+            return false;
+        }
+
+        std::vector<uint8_t> buffer(GameSystemBufferSize);
+        MemoryFile memFile{};
+        MemFile_InitForWriting(&memFile, static_cast<int>(buffer.size()), buffer.data(), false, false);
+
+        bool savePreActive = false;
+        Scr_SaveSource(&memFile);
+        Scr_SavePre(1);
+        savePreActive = true;
+        if (captureNativeState && !captureNativeState(error))
+        {
+            Scr_SaveShutdown(false);
+            MemFile_Shutdown(&memFile);
+            if (error.empty()) error = "native campaign save augmentation failed";
+            return false;
+        }
+        Scr_SavePost(&memFile);
+        Scr_SaveShutdown(true);
+        savePreActive = false;
+
+        const int used = MemFile_GetUsedSize(&memFile);
+        const bool overflow = memFile.memoryOverflow || used <= 0
+            || static_cast<size_t>(used) > buffer.size();
+        MemFile_Shutdown(&memFile);
+        if (savePreActive)
+            Scr_SaveShutdown(false);
+        if (overflow)
+        {
+            error = "script VM save exceeded the 32 MiB checkpoint section limit";
+            return false;
+        }
+
+        std::vector<uint8_t> encoded;
+        encoded.reserve(GameSystemHeaderSize + static_cast<size_t>(used));
+        encoded.insert(encoded.end(), GameSystemMagic.begin(), GameSystemMagic.end());
+        WriteU16(encoded, GameSystemVersion);
+        WriteU16(encoded, static_cast<uint16_t>(sizeof(void *) * 8));
+        encoded.insert(encoded.end(), buffer.begin(), buffer.begin() + used);
+        section.swap(encoded);
+        error.clear();
+        return true;
+    }
+
+    bool RestoreGameSystem(std::span<const uint8_t> section, std::string &error,
+        const std::function<bool(std::string &)> &prepareNativeRestore,
+        const std::function<bool(std::string &)> &restoreNativeFixups)
+    {
+        if (section.size() <= GameSystemHeaderSize || section.size() > GameSystemBufferSize + GameSystemHeaderSize
+            || !std::equal(GameSystemMagic.begin(), GameSystemMagic.end(), section.begin()))
+        {
+            error = "script VM checkpoint section has an invalid header or size";
+            return false;
+        }
+
+        const uint16_t version = static_cast<uint16_t>(section[4] | (uint16_t(section[5]) << 8));
+        const uint16_t pointerBits = static_cast<uint16_t>(section[6] | (uint16_t(section[7]) << 8));
+        if (version != GameSystemVersion || pointerBits != sizeof(void *) * 8)
+        {
+            error = "script VM checkpoint format does not match this runtime";
+            return false;
+        }
+
+        const size_t payloadSize = section.size() - GameSystemHeaderSize;
+        auto *payload = const_cast<uint8_t *>(section.data() + GameSystemHeaderSize);
+        MemoryFile memFile{};
+        MemFile_InitForReading(&memFile, static_cast<int>(payloadSize), payload, false);
+
+        // The SP loader tears down native entity fields while the old string
+        // table is still live, then shuts down the old VM before rebuilding it.
+        if (prepareNativeRestore && !prepareNativeRestore(error))
+        {
+            error = error.empty() ? "native campaign pre-restore failed" : error;
+            return false;
+        }
+        // This follows G_LoadMainState: discard the old game VM, then rebuild
+        // its object IDs, code positions and suspended stacks from the image.
+        Scr_ShutdownSystem(1, 1);
+        uint8_t developer = 0;
+        uint8_t developerScript = 0;
+        MemFile_ReadData(&memFile, 1, &developer);
+        MemFile_ReadData(&memFile, 1, &developerScript);
+        if (memFile.memoryOverflow || developer > 1 || developerScript > 1)
+        {
+            MemFile_Shutdown(&memFile);
+            error = "script VM checkpoint flags are invalid";
+            return false;
+        }
+
+        scrVarPub.developer = developer;
+        scrVarPub.developer_script = developerScript;
+        Scr_LoadPre(1, &memFile);
+        if (!memFile.memoryOverflow && restoreNativeFixups && !restoreNativeFixups(error))
+        {
+            MemFile_Shutdown(&memFile);
+            if (error.empty()) error = "native campaign load fixups failed";
+            return false;
+        }
+        if (memFile.memoryOverflow || MemFile_GetUsedSize(&memFile) != static_cast<int>(payloadSize))
+        {
+            MemFile_Shutdown(&memFile);
+            error = "script VM checkpoint payload was truncated or not fully consumed";
+            return false;
+        }
+        Scr_LoadShutdown();
+        MemFile_Shutdown(&memFile);
         error.clear();
         return true;
     }

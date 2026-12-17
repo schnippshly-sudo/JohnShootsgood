@@ -1,11 +1,13 @@
 #include <universal/q_shared.h>
 #include "fx_system.h"
+#include "fx_missing_effect_alias.h"
 #include <universal/com_files.h>
 #include <universal/q_parse.h>
 #include <gfx_d3d/r_model.h>
 #include <universal/com_memory.h>
 #include <physics/phys_local.h>
 #include <database/database.h>
+#include <cstddef>
 #ifdef KISAK_MP
 #include <database/db_t4_oat_adapter.h>
 #include <gfx_d3d/r_t4_preview.h>
@@ -19,6 +21,21 @@ struct $5E78DEAD8FFD2AA25C77996D083B001E // sizeof=0x808
 };
 
 $5E78DEAD8FFD2AA25C77996D083B001E fx_load;
+
+namespace
+{
+bool FX_LoadObjEffectNameIsValid(const char *name) noexcept
+{
+    if (!name || !name[0])
+        return false;
+    for (std::size_t length = 1; length < FX_MISSING_EFFECT_ALIAS_NAME_CAPACITY; ++length)
+    {
+        if (name[length] == '\0')
+            return true;
+    }
+    return false;
+}
+}
 
 const FxFlagDef s_allFlagDefs[42] =
 {
@@ -1082,7 +1099,7 @@ bool __cdecl FX_LoadEditorEffect(const char *name, FxEditorEffectDef *edEffectDe
 
 void* FX_AllocMem(uint32_t size)
 {
-    return Hunk_AllocAlign(size, 4, "FX_Alloc", 8);
+    return Hunk_AllocAlign(size, static_cast<int>(alignof(FxEffectDef)), "FX_Alloc", 8);
 }
 
 PhysPreset *__cdecl FX_RegisterPhysPreset(const char *name)
@@ -1094,56 +1111,45 @@ PhysPreset *__cdecl FX_RegisterPhysPreset(const char *name)
 
 const FxEffectDef *__cdecl FX_LoadFailed(const char *name)
 {
-    char v2; // [esp+3h] [ebp-55h]
-    _BYTE *v3; // [esp+8h] [ebp-50h]
-    const char *v4; // [esp+Ch] [ebp-4Ch]
-    const char *v5; // [esp+2Ch] [ebp-2Ch]
-    _DWORD *v6; // [esp+30h] [ebp-28h]
-    _DWORD *v7; // [esp+34h] [ebp-24h]
-    uint32_t baseBytesNeeded; // [esp+40h] [ebp-18h]
-    byte *effectDef; // [esp+48h] [ebp-10h]
-    int relocationDistance; // [esp+4Ch] [ebp-Ch]
-    int elemIndex; // [esp+54h] [ebp-4h]
-
+    if (!FX_LoadObjEffectNameIsValid(name))
+    {
+        Com_Error(ERR_DROP, "Invalid missing FX alias name");
+        return fx_load.defaultEffect;
+    }
     if (!fx_load.defaultEffect)
     {
         if (!I_stricmp(name, "misc/missing_fx"))
             Com_Error(ERR_FATAL, "Couldn't load default effect");
         FX_RegisterDefaultEffect();
-        if (!fx_load.defaultEffect)
-            MyAssertHandler(".\\EffectsCore\\fx_load_obj.cpp", 1220, 1, "%s", "fx_load.defaultEffect");
-        if (!fx_load.defaultEffect->name)
-            MyAssertHandler(".\\EffectsCore\\fx_load_obj.cpp", 1221, 1, "%s", "fx_load.defaultEffect->name");
-        if (I_strcmp(fx_load.defaultEffect->name, "misc/missing_fx"))
-            MyAssertHandler(
-                ".\\EffectsCore\\fx_load_obj.cpp",
-                1222,
-                1,
-                "%s",
-                "!I_strcmp( fx_load.defaultEffect->name, FX_DEFAULT_EFFECT_NAME )");
     }
-    v5 = &fx_load.defaultEffect->name[strlen(fx_load.defaultEffect->name) + 1];
-    baseBytesNeeded = fx_load.defaultEffect->totalSize - (v5 - fx_load.defaultEffect->name);
-    effectDef = (byte *)FX_AllocMem(fx_load.defaultEffect->totalSize - (v5 - (fx_load.defaultEffect->name + 1)) + strlen(name));
-    memcpy(effectDef, (uint8_t *)fx_load.defaultEffect, baseBytesNeeded);
-    *(_DWORD *)effectDef = (_DWORD)&effectDef[baseBytesNeeded];
-    v4 = name;
-    v3 = *(_BYTE **)effectDef;
-    do
+    if (!fx_load.defaultEffect || !fx_load.defaultEffect->name
+        || I_strcmp(fx_load.defaultEffect->name, "misc/missing_fx"))
     {
-        v2 = *v4;
-        *v3++ = *v4++;
-    } while (v2);
-    relocationDistance = effectDef - (uint8_t *)fx_load.defaultEffect;
-    *((_DWORD *)effectDef + 7) += effectDef - (uint8_t *)fx_load.defaultEffect;
-    for (elemIndex = 0; elemIndex < *((_DWORD *)effectDef + 5) + *((_DWORD *)effectDef + 4); ++elemIndex)
-    {
-        v7 = (_DWORD *)(*((_DWORD *)effectDef + 7) + 252 * elemIndex + 180);
-        *v7 += relocationDistance;
-        v6 = (_DWORD *)(*((_DWORD *)effectDef + 7) + 252 * elemIndex + 184);
-        *v6 += relocationDistance;
+        Com_Error(ERR_FATAL, "Couldn't load a valid default effect");
+        return nullptr;
     }
-    return (const FxEffectDef *)effectDef;
+
+    FxMissingEffectAliasPlan plan{};
+    if (!FX_TryPlanMissingEffectAlias(fx_load.defaultEffect, name, &plan))
+    {
+        Com_Error(ERR_DROP, "Invalid default FX graph for alias '%s'", name);
+        return fx_load.defaultEffect;
+    }
+
+    void *const storage = FX_AllocMem(plan.totalSize);
+    FxEffectDef *alias = nullptr;
+    if (!storage
+        || !FX_TryBuildMissingEffectAlias(
+            fx_load.defaultEffect,
+            name,
+            storage,
+            plan.totalSize,
+            &alias))
+    {
+        Com_Error(ERR_DROP, "Couldn't build missing FX alias '%s'", name);
+        return fx_load.defaultEffect;
+    }
+    return alias;
 }
 
 const FxEffectDef *__cdecl FX_Load(const char *name)
@@ -1151,7 +1157,12 @@ const FxEffectDef *__cdecl FX_Load(const char *name)
     const FxEffectDef *v5; // [esp+10h] [ebp-10B54h]
     FxEditorEffectDef edEffectDef; // [esp+14h] [ebp-10B50h] BYREF
 
-    strcpy_s(edEffectDef.name, name);
+    if (!FX_LoadObjEffectNameIsValid(name))
+    {
+        Com_Error(ERR_DROP, "Invalid FX effect name");
+        return fx_load.defaultEffect;
+    }
+    I_strncpyz(edEffectDef.name, name, sizeof(edEffectDef.name));
     if (FX_LoadEditorEffect(name, &edEffectDef)
         && (v5 = FX_Convert(&edEffectDef, &FX_AllocMem)) != 0)
     {

@@ -6,6 +6,7 @@
 #include "scr_memorytree.h"
 #include "scr_vm.h"
 #include "scr_compiler.h"
+#include "scr_evaluate.h"
 
 #include <qcommon/qcommon.h>
 #include <Windows.h>
@@ -17,6 +18,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cctype>
+#include <string>
 
 #undef GetObject
 #undef FindObject
@@ -25,6 +27,14 @@ scrVarPub_t scrVarPub;
 scrVarDebugPub_t* scrVarDebugPub;
 scrVarDebugPub_t scrVarDebugPubBuf;
 scrVarGlob_t scrVarGlob;
+
+static uint32_t s_vehicleKillPlayerFieldName = 0;
+static bool Scr_IsVehicleKillPlayerFieldName(uint32_t name)
+{
+	if (!s_vehicleKillPlayerFieldName)
+		s_vehicleKillPlayerFieldName = SL_GetString("bKillplayer", 0);
+	return name == s_vehicleKillPlayerFieldName || name == s_vehicleKillPlayerFieldName + SL_MAX_STRING_INDEX;
+}
 
 scr_classStruct_t g_classMap[CLASS_NUM_COUNT] =
 {
@@ -41,26 +51,23 @@ scr_classStruct_t g_classMap[CLASS_NUM_COUNT] =
 #define FACTOR101 1
 #endif
 
-int  VariableInfoFunctionCompare(void *p_info1, void *p_info2)
+int VariableInfoFunctionCompare(const void *p_info1, const void *p_info2)
 {
-	const char *functionName2; // [esp+0h] [ebp-Ch]
-	const char *functionName1; // [esp+4h] [ebp-8h]
-	int fileNameCompare; // [esp+8h] [ebp-4h]
-
-	_DWORD *info1 = (_DWORD *)p_info1;
-	_DWORD *info2 = (_DWORD *)p_info2;
-
-	fileNameCompare = VariableInfoFileNameCompare(info1, info2);
+	const auto *info1 = static_cast<const VariableDebugInfo *>(p_info1);
+	const auto *info2 = static_cast<const VariableDebugInfo *>(p_info2);
+	const int fileNameCompare = VariableInfoFileNameCompare(info1, info2);
 	if (fileNameCompare)
 		return fileNameCompare;
-	functionName1 = (const char *)info1[2];
-	functionName2 = (const char *)info2[2];
+	const char *functionName1 = info1->functionName;
+	const char *functionName2 = info2->functionName;
 	if (!functionName1)
 		return 1;
 	if (functionName2)
 		return I_stricmp(functionName1, functionName2);
 	return -1;
 }
+
+static int VariableInfoPositionCompare(const void *left, const void *right);
 
 int __cdecl CompareThreadIndices(uint32_t *arg1, uint32_t *arg2)
 {
@@ -496,7 +503,7 @@ void  AddRefToVector(float const* vectorValue)
 		if (scrStringDebugGlob)
 		{
 			iassert(scrStringDebugGlob->refCount[((char*)vectorValue - 4 - scrMemTreePub.mt_buffer) / MT_NODE_SIZE] >= 0);
-			InterlockedIncrement(&scrStringDebugGlob->refCount[((char*)(vectorValue - 1) - scrMemTreePub.mt_buffer) / 12]);
+			InterlockedIncrement(&scrStringDebugGlob->refCount[((char*)(vectorValue - 1) - scrMemTreePub.mt_buffer) / MT_NODE_SIZE]);
 		}
 		((unsigned short*)vectorValue)[-2]++;
 		iassert(((unsigned short*)vectorValue)[-2]);
@@ -511,7 +518,7 @@ void  RemoveRefToVector(float const* vectorValue)
 		if (scrStringDebugGlob)
 		{
 			iassert(scrStringDebugGlob->refCount[((char*)vectorValue - 4 - scrMemTreePub.mt_buffer) / MT_NODE_SIZE] >= 0);
-			InterlockedDecrement(&scrStringDebugGlob->refCount[((char*)(vectorValue - 1) - scrMemTreePub.mt_buffer) / 12]);
+			InterlockedDecrement(&scrStringDebugGlob->refCount[((char*)(vectorValue - 1) - scrMemTreePub.mt_buffer) / MT_NODE_SIZE]);
 		}
 		if (*((_WORD*)vectorValue - 2))
 			--*((_WORD*)vectorValue - 2);
@@ -633,6 +640,12 @@ void  SetVariableValue(uint32_t id, struct VariableValue* value)
 	iassert(!IsObject(value));
 	iassert(value->type >= 0 && value->type < VAR_COUNT);
 	iassert(value->type != VAR_STACK);
+	if (Scr_IsVehicleKillPlayerFieldName(GetVariableName(id)))
+	{
+		Com_Printf(CON_CHANNEL_SCRIPT,
+			"JSG vehicle radius field store: parent=%u id=%u type=%u int=%d\n",
+			GetVariableKeyObject(id), id, static_cast<unsigned int>(value->type), value->u.intValue);
+	}
 
 	entryValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
 	iassert((entryValue->w.status & VAR_STAT_MASK) != VAR_STAT_FREE);
@@ -907,6 +920,72 @@ void  Scr_SetClassMap(uint32_t classnum)
 		++scrVarDebugPub->extRefCount[g_classMap[classnum].id];
 }
 
+uint32_t Scr_FindCanonicalStringId(const char *name)
+{
+	if (!name || !*name)
+		return 0;
+
+	// The active compiler map is authoritative while scripts are being loaded.
+	// Map entity fields can also be added after GScr_LoadScripts; reuse the
+	// canonical ID already embedded in bytecode instead of asking
+	// SL_GetCanonicalString to allocate a duplicate runtime ID.
+	const uint32_t stringValue = SL_FindString(name);
+	if (stringValue && stringValue < ARRAY_COUNT(scrCompilePub.canonicalStrings)
+		&& scrCompilePub.canonicalStrings[stringValue])
+		return static_cast<uint16_t>(scrCompilePub.canonicalStrings[stringValue]);
+
+	// scrCompilePub.canonicalStrings remains the active program's authoritative
+	// mapping after load. The optional debugger archive can be smaller than
+	// canonicalStrCount after runtime-only field names are added, so do not scan
+	// it here.
+	return SL_GetCanonicalString(name);
+}
+
+uint32_t Scr_FindClassFieldVariable(uint32_t classnum, uint32_t canonicalFieldName)
+{
+	if (classnum >= CLASS_NUM_COUNT || !canonicalFieldName)
+		return 0;
+
+	const uint32_t classMapId = g_classMap[classnum].id;
+	if (!classMapId)
+		return 0;
+
+	// Class maps keep both a canonical-index key and a script-string key for
+	// every native field. Canonical indices are rebuilt when a script program
+	// loads, while MapEnts fields can be registered before that load starts.
+	// Resolve the textual alias first so those pre-load fields remain usable
+	// after the compiler assigns a different numeric index to the same name.
+	const char *fieldName = Scr_GetCanonicalString(canonicalFieldName);
+	const uint32_t stringName = fieldName ? SL_FindString(fieldName) : 0;
+	const uint32_t stringField = stringName ? FindVariable(classMapId, stringName) : 0;
+	const uint32_t arrayField = FindArrayVariable(classMapId, canonicalFieldName);
+
+	if (stringField)
+	{
+		if ((scrVarGlob.variableList[stringField + VARIABLELIST_CHILD_BEGIN].w.status & VAR_MASK) == VAR_INTEGER)
+		{
+			if (arrayField
+				&& scrVarGlob.variableList[arrayField + VARIABLELIST_CHILD_BEGIN].u.u.intValue
+					!= scrVarGlob.variableList[stringField + VARIABLELIST_CHILD_BEGIN].u.u.intValue
+				&& Dvar_GetInt("developer") != 0)
+			{
+				static uint32_t mismatchTraceCount = 0;
+				if (mismatchTraceCount < 32)
+				{
+					++mismatchTraceCount;
+					Com_PrintWarning(CON_CHANNEL_PARSERSCRIPT,
+						"Script class field canonical-key mismatch: class=%u field=%s canonical_offset=%u string_offset=%u; using string key.\n",
+						classnum, fieldName, scrVarGlob.variableList[arrayField + VARIABLELIST_CHILD_BEGIN].u.u.intValue,
+						scrVarGlob.variableList[stringField + VARIABLELIST_CHILD_BEGIN].u.u.intValue);
+				}
+			}
+			return stringField;
+		}
+	}
+
+	return arrayField;
+}
+
 int Scr_GetOffset(uint32_t classnum, const char* name)
 {
 	uint32_t fieldId;
@@ -1111,7 +1190,7 @@ uint32_t  Scr_FindAllThreads(uint32_t selfId, uint32_t* threads, uint32_t localI
 		entryValue = &scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN];
 		if ((entryValue->w.status & VAR_STAT_MASK) != 0 && (entryValue->w.status & VAR_MASK) == VAR_STACK)
 		{
-			for (threadId = *(uint32_t*)(entryValue->u.u.intValue + 8);
+            for (threadId = entryValue->u.u.stackValue->localId;
 				threadId;
 				threadId = GetSafeParentLocalId(threadId))
 			{
@@ -1139,7 +1218,7 @@ uint32_t  Scr_FindAllThreads(uint32_t selfId, uint32_t* threads, uint32_t localI
 			{
 				if (GetValueType(stackId) == VAR_STACK)
 				{
-					for (threadId = *(uint32_t*)(GetVariableValueAddress(stackId)->u.intValue + 8);
+                    for (threadId = GetVariableValueAddress(stackId)->u.stackValue->localId;
 						threadId;
 						threadId = GetSafeParentLocalId(threadId))
 					{
@@ -1259,18 +1338,18 @@ void  Scr_DumpScriptVariables(bool spreadsheet,
 			{
 				if (summary)
 				{
-					VariableInfoCompareCallBack = (int(*)(const void *, const void *))VariableInfoFileNameCompare;
-					qsort(infoArray, num, 0x10u, (int(*)(const void *, const void *))VariableInfoFileNameCompare);
+					VariableInfoCompareCallBack = VariableInfoFileNameCompare;
+					qsort(infoArray, num, sizeof(*infoArray), VariableInfoFileNameCompare);
 				}
 				else if (functionSummary)
 				{
-					VariableInfoCompareCallBack = (int(*)(const void *, const void *))VariableInfoFunctionCompare;
-					qsort(infoArray, num, 0x10u, (int(*)(const void *, const void *))VariableInfoFunctionCompare);
+					VariableInfoCompareCallBack = VariableInfoFunctionCompare;
+					qsort(infoArray, num, sizeof(*infoArray), VariableInfoFunctionCompare);
 				}
 				else
 				{
-					VariableInfoCompareCallBack = (int(*)(const void *, const void *))CompareThreadIndices;
-					qsort(infoArray, num, 0x10u, (int(*)(const void *, const void *))CompareThreadIndices);
+					VariableInfoCompareCallBack = VariableInfoPositionCompare;
+					qsort(infoArray, num, sizeof(*infoArray), VariableInfoPositionCompare);
 				}
 				i = 0;
 				while (i < num)
@@ -1283,9 +1362,9 @@ void  Scr_DumpScriptVariables(bool spreadsheet,
 					} while (i < num && !VariableInfoCompareCallBack(pInfoa, &infoArray[i]));
 				}
 				if (lineSort)
-					qsort(infoArray, num, 0x10u, (int(*)(const void *, const void *))VariableInfoFileLineCompare);
+					qsort(infoArray, num, sizeof(*infoArray), VariableInfoFileLineCompare);
 				else
-					qsort(infoArray, num, 0x10u, (int(*)(const void *, const void *))VariableInfoCountCompare);
+					qsort(infoArray, num, sizeof(*infoArray), VariableInfoCountCompare);
 				Com_Printf(CON_CHANNEL_PARSERSCRIPT, "********************************\n");
 				if (spreadsheet)
 				{
@@ -1454,7 +1533,14 @@ uint32_t  Scr_GetVariableFieldIndex(uint32_t parentId, uint32_t name)
 	type = scrVarGlob.variableList[parentId + 1].w.type & VAR_MASK;
 
 	if (type <= VAR_OBJECT)
-		return GetVariableIndexInternal(parentId, name);
+	{
+		index = GetVariableIndexInternal(parentId, name);
+		if (Scr_IsVehicleKillPlayerFieldName(name))
+			Com_Printf(CON_CHANNEL_SCRIPT,
+				"JSG vehicle radius field ref: parent=%u objectType=%u index=%u id=%u\n",
+				parentId, type, index, Scr_GetVarId(index));
+		return index;
+	}
 
 	if (type == VAR_ENTITY)
 	{
@@ -1648,11 +1734,17 @@ void  RemoveVariableValue(uint32_t parentId, uint32_t index)
 	iassert(index);
 	id = scrVarGlob.variableList[index + VARIABLELIST_CHILD_BEGIN].hash.id;
 	iassert(id);
+	if (Scr_IsVehicleKillPlayerFieldName(GetVariableName(id)))
+	{
+		Com_Printf(CON_CHANNEL_SCRIPT,
+			"JSG vehicle radius field removal: parent=%u id=%u index=%u\n", parentId, id, index);
+	}
 
 	MakeVariableExternal(index, &scrVarGlob.variableList[parentId + 1]);
 	FreeChildValue(parentId, id);
 }
 
+//SCRIPT_DEBUGGER_ENTITY_FIELD_BEGIN
 void  SetVariableEntityFieldValue(uint32_t entId, uint32_t fieldName, VariableValue* value)
 {
 	VariableValueInternal* entValue; // [esp+0h] [ebp-Ch]
@@ -1666,7 +1758,7 @@ void  SetVariableEntityFieldValue(uint32_t entId, uint32_t fieldName, VariableVa
 
 	iassert((entValue->w.type & VAR_MASK) == VAR_ENTITY);
 	iassert((entValue->w.classnum >> VAR_NAME_BITS) < CLASS_NUM_COUNT);
-	fieldId = FindArrayVariable(g_classMap[entValue->w.status >> 8].id, fieldName);
+	fieldId = Scr_FindClassFieldVariable(entValue->w.status >> 8, fieldName);
 	if (!fieldId
 		|| !SetEntityFieldValue(
 			entValue->w.status >> 8,
@@ -1678,10 +1770,11 @@ void  SetVariableEntityFieldValue(uint32_t entId, uint32_t fieldName, VariableVa
 		iassert(!(entryValue->w.type & VAR_MASK));
 
 		entryValue->w.status |= value->type;
-		entryValue->u.u.intValue = value->u.intValue;
+		entryValue->u.u = value->u;
 	}
 }
 
+//SCRIPT_DEBUGGER_ENTITY_FIELD_END
 void  SetVariableFieldValue(uint32_t id, VariableValue* value)
 {
 	if (id)
@@ -1734,11 +1827,20 @@ void  Scr_CastBool(VariableValue* value)
 		value->type = VAR_INTEGER;
 		value->u.intValue = value->u.floatValue != 0.0;
 	}
+	else if (value->type == VAR_UNDEFINED && DB_IsIW4CampaignSession())
+	{
+		// IW4 campaign animscripts test optional boolean entity fields directly
+		// (for example self.dieQuietly and self.damageShield). Treat an absent
+		// value as false for this provider while preserving CoD4's strict cast.
+		value->type = VAR_INTEGER;
+		value->u.intValue = 0;
+	}
 	else
 	{
+		const Vartype_t unsupportedType = value->type;
 		RemoveRefToValue(value->type, value->u);
 		value->type = VAR_UNDEFINED;
-		Scr_Error(va("cannot cast %s to bool", var_typename[value->type]));
+		Scr_Error(va("cannot cast %s to bool", var_typename[unsupportedType]));
 	}
 }
 
@@ -1801,7 +1903,7 @@ void  Scr_CastDebugString(VariableValue* value)
 		value->type = VAR_STRING;
 		return;
 	case VAR_ANIMATION:
-		intValue = value->u.intValue;
+		intValue = LOWORD(value->u.intValue);
 		Anims = Scr_GetAnims(HIWORD(value->u.intValue));
 		s = XAnimGetAnimDebugName(Anims, intValue);
 		v2 = SL_GetString_(s, 0, MT_TYPE_SCRIPT_STRING);
@@ -2078,14 +2180,18 @@ void  Scr_EvalPlus(VariableValue* value1, VariableValue* value2)
 		}
 		break;
 	case VAR_VECTOR:
+	{
+		const float* va = value1->u.vectorValue;
+		const float* vb = value2->u.vectorValue;
 		v11 = Scr_AllocVector();
-		*v11 = *(float*)value1->u.intValue + *(float*)value2->u.intValue;
-		v11[1] = *(float*)(value1->u.intValue + 4) + *(float*)(value2->u.intValue + 4);
-		v11[2] = *(float*)(value1->u.intValue + 8) + *(float*)(value2->u.intValue + 8);
+		v11[0] = va[0] + vb[0];
+		v11[1] = va[1] + vb[1];
+		v11[2] = va[2] + vb[2];
 		RemoveRefToVector(value1->u.vectorValue);
 		RemoveRefToVector(value2->u.vectorValue);
-		value1->u.intValue = (int)v11;
+		value1->u.vectorValue = v11;
 		break;
+	}
 	case VAR_FLOAT:
 		value1->u.floatValue = value1->u.floatValue + value2->u.floatValue;
 		break;
@@ -2110,14 +2216,18 @@ void  Scr_EvalMinus(VariableValue* value1, VariableValue* value2)
 	switch (type)
 	{
 	case VAR_VECTOR:
+	{
+		const float* va = value1->u.vectorValue;
+		const float* vb = value2->u.vectorValue;
 		tempVector = Scr_AllocVector();
-		*tempVector = *(float*)value1->u.intValue - *(float*)value2->u.intValue;
-		tempVector[1] = *(float*)(value1->u.intValue + 4) - *(float*)(value2->u.intValue + 4);
-		tempVector[2] = *(float*)(value1->u.intValue + 8) - *(float*)(value2->u.intValue + 8);
+		tempVector[0] = va[0] - vb[0];
+		tempVector[1] = va[1] - vb[1];
+		tempVector[2] = va[2] - vb[2];
 		RemoveRefToVector(value1->u.vectorValue);
 		RemoveRefToVector(value2->u.vectorValue);
-		value1->u.intValue = (int)tempVector;
+		value1->u.vectorValue = tempVector;
 		break;
+	}
 	case VAR_FLOAT:
 		value1->u.floatValue = value1->u.floatValue - value2->u.floatValue;
 		break;
@@ -2140,14 +2250,18 @@ void  Scr_EvalMultiply(VariableValue* value1, VariableValue* value2)
 	switch (type)
 	{
 	case VAR_VECTOR:
+	{
+		const float* va = value1->u.vectorValue;
+		const float* vb = value2->u.vectorValue;
 		tempVector = Scr_AllocVector();
-		*tempVector = *(float*)value1->u.intValue * *(float*)value2->u.intValue;
-		tempVector[1] = *(float*)(value1->u.intValue + 4) * *(float*)(value2->u.intValue + 4);
-		tempVector[2] = *(float*)(value1->u.intValue + 8) * *(float*)(value2->u.intValue + 8);
+		tempVector[0] = va[0] * vb[0];
+		tempVector[1] = va[1] * vb[1];
+		tempVector[2] = va[2] * vb[2];
 		RemoveRefToVector(value1->u.vectorValue);
 		RemoveRefToVector(value2->u.vectorValue);
-		value1->u.intValue = (int)tempVector;
+		value1->u.vectorValue = tempVector;
 		break;
+	}
 	case VAR_FLOAT:
 		value1->u.floatValue = value1->u.floatValue * value2->u.floatValue;
 		break;
@@ -2172,29 +2286,31 @@ void  Scr_EvalDivide(VariableValue* value1, VariableValue* value2)
 	switch (type)
 	{
 	case VAR_VECTOR:
+	{
+		const float* va = value1->u.vectorValue;
+		const float* vb = value2->u.vectorValue;
 		tempVector = Scr_AllocVector();
-		if (*(float*)value2->u.intValue == 0.0
-			|| *(float*)(value2->u.intValue + 4) == 0.0
-			|| *(float*)(value2->u.intValue + 8) == 0.0)
+		if (vb[0] == 0.0 || vb[1] == 0.0 || vb[2] == 0.0)
 		{
 			*tempVector = 0.0;
 			tempVector[1] = 0.0;
 			tempVector[2] = 0.0;
 			RemoveRefToVector(value1->u.vectorValue);
 			RemoveRefToVector(value2->u.vectorValue);
-			value1->u.intValue = (int)tempVector;
+			value1->u.vectorValue = tempVector;
 			Scr_Error("divide by 0");
 		}
 		else
 		{
-			*tempVector = *(float*)value1->u.intValue / *(float*)value2->u.intValue;
-			tempVector[1] = *(float*)(value1->u.intValue + 4) / *(float*)(value2->u.intValue + 4);
-			tempVector[2] = *(float*)(value1->u.intValue + 8) / *(float*)(value2->u.intValue + 8);
+			tempVector[0] = va[0] / vb[0];
+			tempVector[1] = va[1] / vb[1];
+			tempVector[2] = va[2] / vb[2];
 			RemoveRefToVector(value1->u.vectorValue);
 			RemoveRefToVector(value2->u.vectorValue);
-			value1->u.intValue = (int)tempVector;
+			value1->u.vectorValue = tempVector;
 		}
 		break;
+	}
 	case VAR_FLOAT:
 		if (value2->u.floatValue == 0.0)
 		{
@@ -2297,17 +2413,23 @@ void  Scr_AddClassField(uint32_t classnum, char* name, uint32_t offset)
 	VariableValueInternal* entryValue; // [esp+8h] [ebp-Ch]
 	uint32_t fieldId; // [esp+Ch] [ebp-8h]
 	const char* namePos; // [esp+10h] [ebp-4h]
+	std::string canonicalName = name ? name : "";
 
 	iassert(offset < (1 << 16));
+	// The GSC parser lowercases identifiers before assigning canonical string
+	// IDs. Native field registrations must use the same key even when a
+	// provider names a field in camel case (for example, MW2's stairsState).
+	for (char& character : canonicalName)
+		character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
 
-	for (namePos = name; *namePos; ++namePos)
+	for (namePos = canonicalName.c_str(); *namePos; ++namePos)
 	{
 		iassert((*namePos < 'A' || *namePos > 'Z'));
 	}
 	classId = g_classMap[classnum].id;
-	str = SL_GetCanonicalString(name);
+	str = Scr_FindCanonicalStringId(canonicalName.c_str());
 	const uint32_t existingArrayField = FindArrayVariable(classId, str);
-	const uint32_t classString = SL_GetString_(name, 0, MT_TYPE_CLASS);
+	const uint32_t classString = SL_GetString_(canonicalName.c_str(), 0, MT_TYPE_CLASS);
 	const uint32_t existingStringField = FindVariable(classId, classString);
 	if (existingArrayField || existingStringField)
 	{
@@ -2321,7 +2443,7 @@ void  Scr_AddClassField(uint32_t classnum, char* name, uint32_t offset)
 			SL_RemoveRefToString(classString);
 			Com_Error(ERR_FATAL,
 				"Script class field '%s' has an incomplete class-map entry (array=%u string=%u).",
-				name, existingArrayField, existingStringField);
+				canonicalName.c_str(), existingArrayField, existingStringField);
 			return;
 		}
 
@@ -2335,7 +2457,7 @@ void  Scr_AddClassField(uint32_t classnum, char* name, uint32_t offset)
 		if (previousOffset != offset && Dvar_GetInt("developer"))
 			Com_Printf(CON_CHANNEL_PARSERSCRIPT,
 				"Script class field override: class=%u name=%s offset=%u -> %u.\n",
-				classnum, name, previousOffset, offset);
+				classnum, canonicalName.c_str(), previousOffset, offset);
 		arrayEntry->u.u.intValue = offset;
 		stringEntry->u.u.intValue = offset;
 		SL_RemoveRefToString(classString);
@@ -2413,12 +2535,11 @@ void Scr_DumpScriptThreads(void)
 	uint32_t classnum; // [esp+4h] [ebp-D8h]
 	const char* pos; // [esp+8h] [ebp-D4h]
 	ThreadDebugInfo info; // [esp+Ch] [ebp-D0h]
-	const char* buf; // [esp+A0h] [ebp-3Ch]
 	int size; // [esp+A4h] [ebp-38h]
 	VariableValueInternal* entryValue; // [esp+A8h] [ebp-34h]
 	ThreadDebugInfo* pInfo; // [esp+ACh] [ebp-30h]
 	int num; // [esp+B0h] [ebp-2Ch]
-	uint8_t type; // [esp+B7h] [ebp-25h]
+	Vartype_t type; // [esp+B7h] [ebp-25h]
 	VariableUnion u; // [esp+B8h] [ebp-24h]
 	int i; // [esp+BCh] [ebp-20h]
 	const VariableStackBuffer* stackBuf; // [esp+C0h] [ebp-1Ch]
@@ -2438,7 +2559,7 @@ void Scr_DumpScriptThreads(void)
 	}
 	if (num)
 	{
-		infoArray = (ThreadDebugInfo*)Z_TryVirtualAlloc(140 * num, "Scr_DumpScriptThreads", 0);
+		infoArray = (ThreadDebugInfo*)Z_TryVirtualAlloc(sizeof(ThreadDebugInfo) * num, "Scr_DumpScriptThreads", 0);
 		if (infoArray)
 		{
 			num = 0;
@@ -2452,13 +2573,11 @@ void Scr_DumpScriptThreads(void)
 					stackBuf = entryValue->u.u.stackValue;
 					size = stackBuf->size;
 					pos = stackBuf->pos;
-					buf = stackBuf->buf;
+					int recordIndex = 0;
 					while (size)
 					{
 						--size;
-						type = *buf++;
-						u.intValue = *(int*)buf;
-						buf += 4;
+						Scr_ReadVariableStackRecord(stackBuf, recordIndex++, type, u);
 						if (type == VAR_CODEPOS)
 							info.pos[info.posSize++] = u.codePosValue;
 					}
@@ -2470,7 +2589,7 @@ void Scr_DumpScriptThreads(void)
 						pInfo->pos[j] = info.pos[info.posSize - j];
 				}
 			}
-			qsort(infoArray, num, 0x8Cu, (int(*)(const void*, const void*))ThreadInfoCompare);
+			qsort(infoArray, num, sizeof(ThreadDebugInfo), ThreadInfoCompare);
 			Com_Printf(CON_CHANNEL_PARSERSCRIPT, "********************************\n");
 			varUsage = 0.0;
 			endonUsage = 0.0;
@@ -2486,7 +2605,7 @@ void Scr_DumpScriptThreads(void)
 					++count;
 					info.varUsage = info.varUsage + infoArray[i].varUsage;
 					info.endonUsage = info.endonUsage + infoArray[i++].endonUsage;
-				} while (i < num && !ThreadInfoCompare((uint32*)pInfo, (uint32*)&infoArray[i]));
+				} while (i < num && !ThreadInfoCompare(pInfo, &infoArray[i]));
 				varUsage = varUsage + info.varUsage;
 				endonUsage = endonUsage + info.endonUsage;
 				Com_Printf(CON_CHANNEL_PARSERSCRIPT, "count: %d, var usage: %d, endon usage: %d\n", count, (int)info.varUsage, (int)info.endonUsage);
@@ -2611,7 +2730,7 @@ void  ClearVariableField(uint32_t parentId, uint32_t name, VariableValue* value)
 		{
 			iassert((parentValue->w.classnum >> VAR_NAME_BITS) < CLASS_NUM_COUNT);
 			classnum = parentValue->w.status >> 8;
-			fieldId = FindArrayVariable(g_classMap[classnum].id, name);
+			fieldId = Scr_FindClassFieldVariable(classnum, name);
 			if (fieldId)
 			{
 				valuea = value + 1;
@@ -2680,6 +2799,7 @@ void  Scr_EvalBoolNot(VariableValue* value)
 		value->u.intValue = value->u.intValue == 0;
 }
 
+//SCRIPT_DEBUGGER_EQUALITY_BEGIN
 void  Scr_EvalEquality(VariableValue* value1, VariableValue* value2)
 {
 	BOOL v2; // [esp+0h] [ebp-18h]
@@ -2719,9 +2839,9 @@ void  Scr_EvalEquality(VariableValue* value1, VariableValue* value2)
 		break;
 	case VAR_VECTOR:
 		value1->type = VAR_INTEGER;
-		v2 = *(float*)value2->u.intValue == *(float*)value1->u.intValue
-			&& *(float*)(value2->u.intValue + 4) == *(float*)(value1->u.intValue + 4)
-			&& *(float*)(value2->u.intValue + 8) == *(float*)(value1->u.intValue + 8);
+		v2 = value2->u.vectorValue[0] == value1->u.vectorValue[0]
+			&& value2->u.vectorValue[1] == value1->u.vectorValue[1]
+			&& value2->u.vectorValue[2] == value1->u.vectorValue[2];
 		RemoveRefToVector(value1->u.vectorValue);
 		RemoveRefToVector(value2->u.vectorValue);
 		value1->u.intValue = v2;
@@ -2750,6 +2870,7 @@ void  Scr_EvalEquality(VariableValue* value1, VariableValue* value2)
 	}
 }
 
+//SCRIPT_DEBUGGER_EQUALITY_END
 void  Scr_EvalInequality(VariableValue* value1, VariableValue* value2)
 {
 	Scr_EvalEquality(value1, value2);
@@ -2955,7 +3076,7 @@ uint32_t Scr_EvalArrayRef(uint32_t parentId)
 		varValue.type = (Vartype_t)(parentValue->w.type & VAR_MASK);
 		if (varValue.type)
 		{
-			varValue.u.intValue = parentValue->u.u.intValue;
+            varValue.u = parentValue->u.u;
 		add_array:
 			if (varValue.type == VAR_POINTER)
 			{
@@ -3012,7 +3133,7 @@ uint32_t Scr_EvalArrayRef(uint32_t parentId)
 		entValue = &scrVarGlob.variableList[scrVarPub.entId + 1];
 		iassert((entValue->w.type & VAR_MASK) == VAR_ENTITY);
 		iassert((entValue->w.classnum >> VAR_NAME_BITS) < CLASS_NUM_COUNT);
-		fieldId = FindArrayVariable(g_classMap[entValue->w.status >> 8].id, scrVarPub.entFieldName);
+		fieldId = Scr_FindClassFieldVariable(entValue->w.status >> 8, scrVarPub.entFieldName);
 		if (fieldId)
 		{
 			varValue = GetEntityFieldValue(entValue->w.classnum >> VAR_NAME_BITS, entValue->u.o.u.entnum, scrVarGlob.variableList[fieldId + VARIABLELIST_CHILD_BEGIN].u.u.entityOffset);
@@ -3055,14 +3176,14 @@ void  ClearArray(uint32_t parentId, VariableValue* value)
 		parentValue = &scrVarGlob.variableList[parentId + VARIABLELIST_CHILD_BEGIN];
 		iassert((parentValue->w.status & VAR_STAT_MASK) != VAR_STAT_FREE);
 		varValue.type = (Vartype_t)(parentValue->w.status & 0x1F);
-		varValue.u.intValue = parentValue->u.u.intValue;
+        varValue.u = parentValue->u.u;
 	}
 	else
 	{
 		entValue = &scrVarGlob.variableList[scrVarPub.entId + 1];
 		iassert((entValue->w.type & VAR_MASK) == VAR_ENTITY);
 		iassert((entValue->w.classnum >> VAR_NAME_BITS) < CLASS_NUM_COUNT);
-		fieldId = FindArrayVariable(g_classMap[entValue->w.status >> 8].id, scrVarPub.entFieldName);
+		fieldId = Scr_FindClassFieldVariable(entValue->w.status >> 8, scrVarPub.entFieldName);
 		if (!fieldId
 			|| (varValue = GetEntityFieldValue(
 				entValue->w.status >> 8,
@@ -3165,6 +3286,8 @@ void  Scr_KillEndonThread(uint32_t threadId)
 VariableValue Scr_FindVariableField(uint32_t parentId, uint32_t name)
 {
 	uint32_t id; // [esp+1Ch] [ebp-4h]
+	static unsigned int iw4VisionFieldTraceCount = 0;
+	static unsigned int iw4DestructibleAliasTraceCount = 0;
 	iassert(parentId);
 	iassert(IsObject(&scrVarGlob.variableList[VARIABLELIST_PARENT_BEGIN + parentId]));
 	iassert(((scrVarGlob.variableList[VARIABLELIST_PARENT_BEGIN + parentId].w.type & VAR_MASK) >= FIRST_OBJECT 
@@ -3172,6 +3295,65 @@ VariableValue Scr_FindVariableField(uint32_t parentId, uint32_t name)
 		|| ((scrVarGlob.variableList[VARIABLELIST_PARENT_BEGIN + parentId].w.type & VAR_MASK) >= FIRST_DEAD_OBJECT));
 
 	id = FindVariable(parentId, name);
+	VariableValueInternal &parent = scrVarGlob.variableList[parentId + VARIABLELIST_PARENT_BEGIN];
+	const unsigned int parentType = parent.w.type & VAR_MASK;
+	if (parentType == VAR_ENTITY && DB_IsIW4CampaignSession())
+	{
+		const char *fieldName = Scr_GetCanonicalString(name);
+		if (fieldName && !I_stricmp(fieldName, "destuctableinfo"))
+		{
+			const uint32_t correctName = Scr_FindCanonicalStringId("destructibleinfo");
+			const uint32_t correctField = correctName ? FindVariable(parentId, correctName) : 0;
+			const Vartype_t misspelledType = id ? GetValueType(id) : VAR_UNDEFINED;
+			const Vartype_t correctType = correctField ? GetValueType(correctField) : VAR_UNDEFINED;
+			if (Dvar_GetInt("developer") != 0 && iw4DestructibleAliasTraceCount < 16)
+			{
+				++iw4DestructibleAliasTraceCount;
+				Com_Printf(CON_CHANNEL_SERVER,
+					"IW4 destructible field lookup: entnum=%u name=%s typo_id=%u typo_type=%u correct_id=%u correct_type=%u.\n",
+					parent.u.o.u.entnum, fieldName, id, static_cast<unsigned int>(misspelledType),
+					correctField, static_cast<unsigned int>(correctType));
+			}
+			if (correctField && GetValueType(correctField) != VAR_UNDEFINED)
+			{
+				if (!id || misspelledType == VAR_UNDEFINED)
+					id = correctField;
+			}
+		}
+	}
+	if (parentType == VAR_ENTITY && DB_IsIW4CampaignSession())
+	{
+		const char *fieldName = Scr_GetCanonicalString(name);
+		if (fieldName && I_stricmp(fieldName, "destuctableinfo")
+			&& (!I_strnicmp(fieldName, "destuct", 7) || !I_strnicmp(fieldName, "destruct", 8)))
+		{
+			static unsigned int iw4DestructibleNameTraceCount = 0;
+			if (Dvar_GetInt("developer") != 0 && iw4DestructibleNameTraceCount < 32)
+			{
+				++iw4DestructibleNameTraceCount;
+				Com_Printf(CON_CHANNEL_SERVER,
+					"IW4 destructible entity field probe: entnum=%u name=%s dynamic_id=%u dynamic_type=%u.\n",
+					parent.u.o.u.entnum, fieldName, id,
+					id ? static_cast<unsigned int>(GetValueType(id)) : static_cast<unsigned int>(VAR_UNDEFINED));
+			}
+		}
+	}
+	const bool traceIw4VisionField = Dvar_GetInt("developer") != 0
+		&& !strcmp(Scr_GetCanonicalString(name), "script_visionset")
+		&& iw4VisionFieldTraceCount < 64;
+	if (traceIw4VisionField)
+	{
+		++iw4VisionFieldTraceCount;
+		Com_Printf(CON_CHANNEL_SERVER,
+			"IW4 field VM lookup: name=%s parent=%u type=%u entnum=%u dynamic_id=%u dynamic_type=%u.\n",
+			Scr_GetCanonicalString(name), parentId, parentType,
+			parentType == VAR_ENTITY ? parent.u.o.u.entnum : 0,
+			id, id ? static_cast<unsigned int>(scrVarGlob.variableList[id + VARIABLELIST_CHILD_BEGIN].w.status & VAR_MASK)
+				: static_cast<unsigned int>(VAR_UNDEFINED));
+	}
+	if (Scr_IsVehicleKillPlayerFieldName(name))
+		Com_Printf(CON_CHANNEL_SCRIPT, "JSG vehicle radius field read: parent=%u id=%u type=%u\n",
+			parentId, id, id ? static_cast<unsigned int>(GetValueType(id)) : static_cast<unsigned int>(VAR_UNDEFINED));
 	if (id)
 	{
 		return Scr_EvalVariable(id);
@@ -3304,31 +3486,33 @@ void  Scr_CheckLeaks(void)
 	}
 }
 
-int  ThreadInfoCompare(_DWORD* info1, _DWORD* info2)
+int ThreadInfoCompare(const void *left, const void *right)
 {
-	const char* pos1; // [esp+0h] [ebp-Ch]
-	int i; // [esp+4h] [ebp-8h]
-	const char* pos2; // [esp+8h] [ebp-4h]
+	const auto *info1 = static_cast<const ThreadDebugInfo *>(left);
+	const auto *info2 = static_cast<const ThreadDebugInfo *>(right);
+	int i;
 
 	for (i = 0; ; ++i)
 	{
-		if (i >= info1[32] || i >= info2[32])
-			return info1[32] - info2[32];
-		pos1 = (const char*)info1[i];
-		pos2 = (const char*)info2[i];
+		if (i >= info1->posSize || i >= info2->posSize)
+			return info1->posSize - info2->posSize;
+		const char *pos1 = info1->pos[i];
+		const char *pos2 = info2->pos[i];
 		if (pos1 != pos2)
-			break;
+		{
+			const uintptr_t address1 = reinterpret_cast<uintptr_t>(pos1);
+			const uintptr_t address2 = reinterpret_cast<uintptr_t>(pos2);
+			return address1 < address2 ? -1 : 1;
+		}
 	}
-	return pos1 - pos2;
 }
 
-int VariableInfoFileNameCompare(_DWORD* info1, _DWORD* info2)
+int VariableInfoFileNameCompare(const void *left, const void *right)
 {
-	const char* fileName1; // [esp+0h] [ebp-8h]
-	const char* fileName2; // [esp+4h] [ebp-4h]
-
-	fileName1 = (const char*)info1[1];
-	fileName2 = (const char*)info2[1];
+	const auto *info1 = static_cast<const VariableDebugInfo *>(left);
+	const auto *info2 = static_cast<const VariableDebugInfo *>(right);
+	const char *fileName1 = info1->fileName;
+	const char *fileName2 = info2->fileName;
 	if (!fileName1)
 		return 1;
 	if (fileName2)
@@ -3336,20 +3520,28 @@ int VariableInfoFileNameCompare(_DWORD* info1, _DWORD* info2)
 	return -1;
 }
 
-int VariableInfoCountCompare(_DWORD* info1, _DWORD* info2)
+int VariableInfoCountCompare(const void *left, const void *right)
 {
-	return info1[3] - info2[3];
+	const auto *info1 = static_cast<const VariableDebugInfo *>(left);
+	const auto *info2 = static_cast<const VariableDebugInfo *>(right);
+	return info1->varUsage - info2->varUsage;
 }
 
-int __cdecl VariableInfoFileLineCompare(_DWORD* info1, _DWORD* info2)
+static int VariableInfoPositionCompare(const void *left, const void *right)
 {
-	int fileCompare; // [esp+0h] [ebp-4h]
+	const auto *info1 = static_cast<const VariableDebugInfo *>(left);
+	const auto *info2 = static_cast<const VariableDebugInfo *>(right);
+	const uintptr_t pos1 = reinterpret_cast<uintptr_t>(info1->pos);
+	const uintptr_t pos2 = reinterpret_cast<uintptr_t>(info2->pos);
+	return pos1 < pos2 ? -1 : pos1 > pos2 ? 1 : 0;
+}
 
-	fileCompare = VariableInfoFileNameCompare(info1, info2);
+int __cdecl VariableInfoFileLineCompare(const void *left, const void *right)
+{
+	const int fileCompare = VariableInfoFileNameCompare(left, right);
 	if (fileCompare)
 		return fileCompare;
-	else
-		return CompareThreadIndices((uint32_t*)info1, (uint32_t*)info2);
+	return VariableInfoPositionCompare(left, right);
 }
 
 uint32_t  FindVariableIndexInternal2(uint32_t name, uint32_t index)
@@ -3549,7 +3741,7 @@ float* Scr_AllocVector(void)
 
 	InterlockedIncrement(&scrVarPub.totalVectorRefCount);
 	if (scrStringDebugGlob)
-		InterlockedIncrement(&scrStringDebugGlob->refCount[((char*)(result - 1) - scrMemTreePub.mt_buffer) / 12]);
+		InterlockedIncrement(&scrStringDebugGlob->refCount[((char*)(result - 1) - scrMemTreePub.mt_buffer) / MT_NODE_SIZE]);
 
 	return result;
 }
@@ -3687,6 +3879,14 @@ char *__cdecl Scr_GetSourceFile_LoadObj(const char *filename)
 	return sourceBuffer;
 }
 
+static char *Scr_GetFieldsEnd()
+{
+	char *pos = scrVarPub.fieldBuffer;
+	while (*pos)
+		pos += strlen(pos) + 1 + 3; // name terminator, 16-bit name id, and type
+	return pos;
+}
+
 static void Scr_AddFieldsFromSourceInternal(const char *filename, const char *source)
 {
 	const char* v2; // eax
@@ -3705,10 +3905,14 @@ static void Scr_AddFieldsFromSourceInternal(const char *filename, const char *so
 	char* token; // [esp+98h] [ebp-8h]
 	int i; // [esp+9Ch] [ebp-4h]
 
-	tempType[1] = (int)source;
 	sourcePos = source;
 	Com_BeginParseSession("Scr_AddFields");
-	for (targetPos = TempMalloc(0); ; *targetPos = 0)
+	// The field buffer is a packed record sequence, not one C string: each
+	// record is a null-terminated name followed by a 16-bit name id and type.
+	// Walk records to find its actual terminator even when unrelated temp
+	// allocations have advanced the shared allocator.
+	targetPos = Scr_GetFieldsEnd();
+	for (; ; *targetPos = 0)
 	{
 		token = (char*)Com_Parse(&sourcePos);
 		if (!sourcePos)
@@ -4447,15 +4651,18 @@ void  Scr_CastWeakerPair(VariableValue* value1, VariableValue* value2)
 	type2 = value2->type;
 
 #if defined(KISAK_UNIFIED_RUNTIME)
-	// CoD4 SP GSC numeric literals can reach the VM as strings. Its arithmetic
-	// accepts numeric strings alongside integer/float fields; the MP VM's
-	// weaker-pair coercion previously rejected them (for example maxHealth * 0.35).
-	if (DB_IsIW3CampaignSession() && type1 == VAR_STRING && (type2 == VAR_FLOAT || type2 == VAR_INTEGER))
+	// The unified campaign providers retain the SP script numeric-string
+	// coercion contract. IW4 animscripts also compare numeric script fields to
+	// string-backed spawn data (for example combatTime against 0); MP's default
+	// weaker-pair coercion otherwise rejects those valid campaign comparisons.
+	if ((DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+		&& type1 == VAR_STRING && (type2 == VAR_FLOAT || type2 == VAR_INTEGER))
 	{
 		if (Scr_TryCastScriptNumericString(value1))
 			type1 = value1->type;
 	}
-	if (DB_IsIW3CampaignSession() && type2 == VAR_STRING && (type1 == VAR_FLOAT || type1 == VAR_INTEGER))
+	if ((DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+		&& type2 == VAR_STRING && (type1 == VAR_FLOAT || type1 == VAR_INTEGER))
 	{
 		if (Scr_TryCastScriptNumericString(value2))
 			type2 = value2->type;
@@ -4548,7 +4755,7 @@ void  Scr_CastWeakerStringPair(VariableValue* value1, VariableValue* value2)
 				{
 				case VAR_VECTOR:
 					value2->type = VAR_STRING;
-					constTempVector = (const float*)value2->u.intValue;
+					constTempVector = value2->u.vectorValue;
 					value2->u.stringValue = SL_GetStringForVector(value2->u.vectorValue);
 					RemoveRefToVector(constTempVector);
 					return;
@@ -4582,7 +4789,7 @@ void  Scr_CastWeakerStringPair(VariableValue* value1, VariableValue* value2)
 			{
 			case VAR_VECTOR:
 				value1->type = VAR_STRING;
-				constTempVectora = (const float*)value1->u.intValue;
+				constTempVectora = value1->u.vectorValue;
 				value1->u.stringValue = SL_GetStringForVector(value1->u.vectorValue);
 				RemoveRefToVector(constTempVectora);
 				return;
@@ -4628,25 +4835,21 @@ float  Scr_GetEndonUsage(uint32_t parentId)
 
 float  Scr_GetThreadUsage(const VariableStackBuffer* stackBuf, float* endonUsage)
 {
-	const char* buf; // [esp+0h] [ebp-18h]
-	const char* bufa; // [esp+0h] [ebp-18h]
 	uint32_t localId; // [esp+4h] [ebp-14h]
 	int size; // [esp+8h] [ebp-10h]
 	float usage; // [esp+Ch] [ebp-Ch]
 	VariableUnion u; // [esp+10h] [ebp-8h]
+	Vartype_t type;
 
 	size = stackBuf->size;
-	buf = &stackBuf->buf[5 * size];
 	usage = Scr_GetObjectUsage(stackBuf->localId);
 	*endonUsage = Scr_GetEndonUsage(stackBuf->localId);
 	localId = stackBuf->localId;
 	while (size)
 	{
-		bufa = buf - 4;
-		u.intValue = *(int*)bufa;
-		buf = bufa - 1;
 		--size;
-		if (*buf == 7)
+		Scr_ReadVariableStackRecord(stackBuf, size, type, u);
+		if (type == VAR_CODEPOS)
 		{
 			localId = GetParentLocalId(localId);
 			usage = Scr_GetObjectUsage(localId) + usage;
@@ -4654,7 +4857,7 @@ float  Scr_GetThreadUsage(const VariableStackBuffer* stackBuf, float* endonUsage
 		}
 		else
 		{
-			usage = Scr_GetEntryUsage(*buf, u) + usage;
+			usage = Scr_GetEntryUsage(type, u) + usage;
 		}
 	}
 	return usage;
@@ -4737,6 +4940,7 @@ VariableValue  Scr_EvalVariableEntityField(uint32_t entId, uint32_t fieldName)
 	uint32_t fieldId; // [esp+10h] [ebp-10h]
 	VariableValue valuea; // [esp+14h] [ebp-Ch]
 	VariableUnion id; // [esp+1Ch] [ebp-4h]
+	static unsigned int iw4VisionEntityFieldTraceCount = 0;
 
 	entValue = &scrVarGlob.variableList[entId + VARIABLELIST_PARENT_BEGIN];
 
@@ -4744,7 +4948,17 @@ VariableValue  Scr_EvalVariableEntityField(uint32_t entId, uint32_t fieldName)
 	iassert((entValue->w.classnum >> VAR_NAME_BITS) < CLASS_NUM_COUNT);
 
 	uint32_t classnum = entValue->w.classnum >> VAR_NAME_BITS;
-	fieldId = FindArrayVariable(g_classMap[classnum].id, fieldName);
+	fieldId = Scr_FindClassFieldVariable(classnum, fieldName);
+	const char *fieldText = Scr_GetCanonicalString(fieldName);
+	if (Dvar_GetInt("developer") != 0 && fieldText
+		&& !strcmp(fieldText, "script_visionset") && iw4VisionEntityFieldTraceCount < 64)
+	{
+		++iw4VisionEntityFieldTraceCount;
+		Com_Printf(CON_CHANNEL_SERVER,
+			"Entity field VM dispatch: name=%s class=%u entnum=%u class_field_id=%u offset=%d.\n",
+			fieldText, classnum, entValue->u.o.u.entnum, fieldId,
+			fieldId ? static_cast<int>(scrVarGlob.variableList[fieldId + VARIABLELIST_CHILD_BEGIN].u.u.entityOffset) : -1);
+	}
 	if (fieldId)
 	{
 		valuea = GetEntityFieldValue(classnum, entValue->u.o.u.entnum, scrVarGlob.variableList[fieldId + VARIABLELIST_CHILD_BEGIN].u.u.entityOffset);

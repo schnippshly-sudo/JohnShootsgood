@@ -5,13 +5,11 @@ include(FetchContent)
 # (no OpenAL32.dll to stage via post_build.cmake).
 set(LIBTYPE "STATIC")
 
-# Match the rest of the project's /MTd (static debug CRT). Setting this as a directory-scoped
-# default (rather than only via set_property on the OpenAL target below) is required: OpenAL-
-# Soft creates several internal sub-targets (alsoft.fmt, alsoft.common, alsoft.build_version,
-# etc.) that link into OpenAL32.lib, and those don't inherit a property set on OpenAL alone -
-# they'd stay on MSVC's default /MDd, causing CRT-mismatch link errors (LNK2005/LNK2038/
-# LNK2019) against the rest of the project.
-set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+# Match the unified engine and OAT Release archives, which use the dynamic CRT (/MD, /MDd).
+# Set this as a directory-scoped default because OpenAL Soft creates internal sub-targets
+# (alsoft.fmt, alsoft.common, alsoft.build_version, etc.) that are linked into OpenAL32.lib.
+# Setting only the OpenAL target would leave those objects on a different CRT.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
 # The VS-generator + FetchContent combination doesn't reliably wire up module dependency
 # scanning across separate vcxprojs; force plain headers instead of C++20 module partitions.
@@ -43,7 +41,16 @@ FetchContent_Declare (
 )
 FetchContent_MakeAvailable ( openal )
 
-set_property(TARGET OpenAL PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+if (DEFINED KISAK_OPENAL_TARGET)
+    set(_kisak_openal_consumer "${KISAK_OPENAL_TARGET}")
+else()
+    set(_kisak_openal_consumer "${PROJECT_NAME}")
+endif()
+if (NOT TARGET "${_kisak_openal_consumer}")
+    message(FATAL_ERROR "KISAK_OPENAL_TARGET is not a CMake target: ${_kisak_openal_consumer}")
+endif()
+
+set_property(TARGET OpenAL PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>DLL")
 
 # OpenAL-Soft's core/cpu_caps.cpp falls back to a #warning directive when it can't detect
 # CPUID intrinsics at configure time. MSVC's legacy preprocessor (the default here, since
@@ -54,6 +61,6 @@ if (MSVC)
     target_compile_options(OpenAL PRIVATE /Zc:preprocessor)
 endif()
 
-target_include_directories(${PROJECT_NAME} PUBLIC ${openal_SOURCE_DIR}/include)
-target_link_libraries(${PROJECT_NAME} PUBLIC OpenAL::OpenAL)
+target_include_directories(${_kisak_openal_consumer} PUBLIC ${openal_SOURCE_DIR}/include)
+target_link_libraries(${_kisak_openal_consumer} PUBLIC OpenAL::OpenAL)
 #################

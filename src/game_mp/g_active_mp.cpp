@@ -3,6 +3,8 @@
 #endif
 
 #include <universal/q_shared.h>
+#include <qcommon/t5_gameplay_profile.h>
+#include <qcommon/t5_prediction_probe.h>
 #include "g_public_mp.h"
 
 #include <game_mp/g_utils_mp.h>
@@ -130,7 +132,7 @@ void __cdecl P_DamageFeedback(gentity_s *player)
                 client->ps.damagePitch = (int)(angles[0] / 360.0 * 256.0);
                 client->ps.damageYaw = (int)(angles[1] / 360.0 * 256.0);
             }
-            ++client->ps.damageEvent;
+            client->ps.damageEvent = (client->ps.damageEvent + 1) & 0xff;
             client->damageTime = level.time - 20;
             client->ps.damageCount = damagea;
             client->damage_blood = 0;
@@ -182,7 +184,6 @@ void __cdecl G_TouchTriggers(gentity_s *ent)
     int32_t entityList[1025]; // [esp+30h] [ebp-1030h] BYREF
     float diff[3]; // [esp+1034h] [ebp-2Ch] BYREF
     void(__cdecl * touch)(gentity_s *, gentity_s *, int); // [esp+1040h] [ebp-20h]
-    entityState_s *item; // [esp+1044h] [ebp-1Ch]
     float sum[3]; // [esp+1048h] [ebp-18h] BYREF
     void(__cdecl * v6)(gentity_s *, gentity_s *, int); // [esp+1054h] [ebp-Ch]
     int32_t v7; // [esp+1058h] [ebp-8h]
@@ -204,32 +205,32 @@ void __cdecl G_TouchTriggers(gentity_s *ent)
     touch = entityHandlers[ent->handler].touch;
     for (i = 0; i < v7; ++i)
     {
-        item = &g_entities[entityList[i]].s;
-        if ((LODWORD(item[1].lerp.pos.trDelta[2]) & 0x405C0008) == 0)
+        gentity_s *hit = &g_entities[entityList[i]];
+        if ((hit->r.contents & 0x405C0008) == 0)
             MyAssertHandler(".\\game_mp\\g_active_mp.cpp", 215, 0, "%s", "hit->r.contents & MASK_TRIGGER");
-        if (item->eType == ET_MISSILE)
+        if (hit->s.eType == ET_MISSILE)
             MyAssertHandler(".\\game_mp\\g_active_mp.cpp", 216, 0, "%s", "hit->s.eType != ET_MISSILE");
-        v6 = entityHandlers[BYTE2(item[1].attackerEntityNum)].touch;
+        v6 = entityHandlers[hit->handler].touch;
         if (v6 || touch)
         {
-            if (item->eType == ET_ITEM)
+            if (hit->s.eType == ET_ITEM)
             {
-                if (!BG_PlayerTouchesItem(&ent->client->ps, item, level.time))
+                if (!BG_PlayerTouchesItem(&ent->client->ps, &hit->s, level.time))
                     continue;
             }
-            else if (!SV_EntityContact(diff, sum, (const gentity_s *)item))
+            else if (!SV_EntityContact(diff, sum, hit))
             {
                 continue;
             }
             if (Scr_IsSystemActive())
             {
                 Scr_AddEntity(ent);
-                Scr_Notify((gentity_s *)item, scr_const.touch, 1u);
-                Scr_AddEntity((gentity_s *)item);
+                Scr_Notify(hit, scr_const.touch, 1u);
+                Scr_AddEntity(hit);
                 Scr_Notify(ent, scr_const.touch, 1u);
             }
             if (v6)
-                v6((gentity_s *)item, ent, 1);
+                v6(hit, ent, 1);
         }
     }
 }
@@ -539,6 +540,7 @@ void __cdecl G_SetClientContents(gentity_s *pEnt)
 
 void __cdecl ClientThink_real(gentity_s *ent, usercmd_s *ucmd)
 {
+    T5GameplayProfileScope<1> t5ProfileScope;
     float *v2; // [esp+50h] [ebp-2FCh]
     float *vGunSpeed; // [esp+B4h] [ebp-298h]
     float *vGunOffset; // [esp+B8h] [ebp-294h]
@@ -567,6 +569,24 @@ void __cdecl ClientThink_real(gentity_s *ent, usercmd_s *ucmd)
     float ssSwayScale; // [esp+348h] [ebp-4h]
 
     client = ent->client;
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (DB_IsIW4CampaignSession() && ent->s.number == 0 && (ucmd->forwardmove || ucmd->rightmove))
+    {
+        const dvar_s *diagnostics = Dvar_FindVar("iw4_campaignPlayerDiagnostics");
+        static unsigned int inputSamples = 0;
+        if (diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled && inputSamples < 12)
+        {
+            ++inputSamples;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 campaign input sample %u: connected=%d session=%d cmdTime=%d commandTime=%d levelTime=%d "
+                "move=[%d %d] pmType=%d flags=0x%x eFlags=0x%x speed=%d scale=%.3f origin=[%.2f %.2f %.2f].\n",
+                inputSamples, client->sess.connected, client->sess.sessionState, ucmd->serverTime,
+                client->ps.commandTime, level.time, ucmd->forwardmove, ucmd->rightmove,
+                client->ps.pm_type, client->ps.pm_flags, client->ps.eFlags, client->ps.speed, client->ps.moveSpeedScaleMultiplier,
+                client->ps.origin[0], client->ps.origin[1], client->ps.origin[2]);
+        }
+    }
+#endif
     if (client->sess.connected == CON_CONNECTED)
     {
         if (ucmd->serverTime > level.time + 200)
@@ -594,10 +614,18 @@ void __cdecl ClientThink_real(gentity_s *ent, usercmd_s *ucmd)
                 if (!client->useButtonDone)
                     client->oldbuttons &= ~(BUTTON_USE | BUTTON_USE_RELOAD);
                 client->buttons = client->sess.cmd.buttons;
+#ifdef KISAK_UNIFIED_RUNTIME
+                if ((client->ps.pm_flags & PMF_SCRIPT_NO_USABILITY) != 0)
+                    client->buttons &= ~(BUTTON_USE | BUTTON_USE_RELOAD);
+#endif
                 if ((client->buttons & (BUTTON_USE | BUTTON_USE_RELOAD)) == 0)
                     client->useButtonDone = 0;
                 client->latched_buttons = client->buttons & ~client->oldbuttons;
                 client->buttonsSinceLastFrame |= client->latched_buttons;
+#ifdef KISAK_UNIFIED_RUNTIME
+                if ((client->ps.pm_flags & PMF_SCRIPT_NO_USABILITY) != 0)
+                    client->buttonsSinceLastFrame &= ~(BUTTON_USE | BUTTON_USE_RELOAD);
+#endif
                 if (client->ps.locationSelectionInfo)
                 {
                     if ((client->buttonsSinceLastFrame & BUTTON_LOC_CONFIRM) != 0)
@@ -625,6 +653,13 @@ void __cdecl ClientThink_real(gentity_s *ent, usercmd_s *ucmd)
                 pm.ps = &client->ps;
                 memcpy(&pm.cmd, ucmd, sizeof(pm.cmd));
                 memcpy(&pm.oldcmd, &client->sess.oldcmd, sizeof(pm.oldcmd));
+#ifdef KISAK_UNIFIED_RUNTIME
+                if ((client->ps.pm_flags & PMF_SCRIPT_NO_USABILITY) != 0)
+                {
+                    pm.cmd.buttons &= ~(BUTTON_USE | BUTTON_USE_RELOAD);
+                    pm.oldcmd.buttons &= ~(BUTTON_USE | BUTTON_USE_RELOAD);
+                }
+#endif
                 if (client->ps.pm_type < PM_DEAD)
                 {
                     pm.tracemask = MASK_PLAYERSOLID;
@@ -737,8 +772,61 @@ void __cdecl ClientThink_real(gentity_s *ent, usercmd_s *ucmd)
                     MyAssertHandler(".\\game_mp\\g_active_mp.cpp", 899, 0, "%s", "!pm.mantleStarted");
                 {
                     PROF_SCOPED("G_Pmove");
+                    T5PredictionProbe::Scope probe(true,pm.cmd.serverTime);
+                    probe.Begin(pm);
                     Pmove(&pm);
+                    probe.Finish(*pm.ps,pm.cmd);
                 }
+#ifdef KISAK_UNIFIED_RUNTIME
+                if (DB_IsIW4CampaignSession() && ent->s.number == 0 && (ucmd->forwardmove || ucmd->rightmove))
+                {
+                    const dvar_s *diagnostics = Dvar_FindVar("iw4_campaignPlayerDiagnostics");
+                    static unsigned int moveSamples = 0;
+                    if (diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled && moveSamples < 12)
+                    {
+                        ++moveSamples;
+                        Com_Printf(CON_CHANNEL_SERVER,
+                            "IW4 campaign pmove sample %u: cmdTime=%d commandTime=%d speed=%d gravity=%d move=[%d %d] "
+                            "origin=[%.2f %.2f %.2f] velocity=[%.2f %.2f %.2f] ground=%u.\n",
+                            moveSamples, ucmd->serverTime, client->ps.commandTime, client->ps.speed, client->ps.gravity,
+                            pm.cmd.forwardmove, pm.cmd.rightmove,
+                            client->ps.origin[0], client->ps.origin[1], client->ps.origin[2],
+                            client->ps.velocity[0], client->ps.velocity[1], client->ps.velocity[2], client->ps.groundEntityNum);
+                    }
+                }
+#endif
+#ifdef KISAK_UNIFIED_RUNTIME
+                // Keep a short, developer-gated sample of the real command path
+                // for T4 gas weapons. This distinguishes a missing attack bit in
+                // usercmd delivery from a failure to create the fire event.
+                if (DB_IsT4CoopSession() && Dvar_GetInt("developer") != 0)
+                {
+                    static unsigned int t4GasCommandDiagnostics = 0;
+                    static int nextT4GasIdleDiagnosticTime = 0;
+                    const WeaponDef *gasWeapon = BG_GetWeaponDef(client->ps.weapon);
+                    const bool attackCommand = ((ucmd->buttons | client->sess.cmd.buttons)
+                        & BUTTON_ATTACK) != 0;
+                    const bool fireEvent = client->ps.eventSequence != oldEventSequence;
+                    const bool idleSample = level.time >= nextT4GasIdleDiagnosticTime;
+                    if (gasWeapon && gasWeapon->weapType == WEAPTYPE_GAS
+                        && t4GasCommandDiagnostics < 64
+                        && (attackCommand || fireEvent || idleSample))
+                    {
+                        ++t4GasCommandDiagnostics;
+                        if (idleSample)
+                            nextT4GasIdleDiagnosticTime = level.time + 1000;
+                        const int clipIndex = BG_ClipForWeapon(client->ps.weapon);
+                        Com_Printf(CON_CHANNEL_SERVER,
+                            "T4 gas command: client=%d cmdButtons=0x%08x sessionButtons=0x%08x buttons=0x%08x oldButtons=0x%08x weapon=%u state=%d clip=%d eventSeq=%d->%d pmType=%d eFlags=0x%08x\n",
+                            ent->s.number, ucmd->buttons, client->sess.cmd.buttons,
+                            client->buttons, client->oldbuttons, client->ps.weapon,
+                            client->ps.weaponstate,
+                            clipIndex >= 0 ? client->ps.ammoclip[clipIndex] : -1,
+                            oldEventSequence, client->ps.eventSequence,
+                            client->ps.pm_type, client->ps.eFlags);
+                    }
+                }
+#endif
 #ifdef KISAK_UNIFIED_RUNTIME
                 if (ent->s.number >= 0 && ent->s.number < MAX_CLIENTS
                     && svs.clients[ent->s.number].bIsTestClient
@@ -752,8 +840,8 @@ void __cdecl ClientThink_real(gentity_s *ent, usercmd_s *ucmd)
                         nextCampaignBotPmoveDiagnosticTime[ent->s.number] = level.time + 1000;
                         const int clipIndex = BG_ClipForWeapon(client->ps.weapon);
                         Com_Printf(CON_CHANNEL_SERVER,
-                            "IW3 campaign bot pmove: client=%d cmdButtons=0x%08x adsButton=%d attackButton=%d aiming=%d adsFrac=%.3f weapon=%u state=%d clip=%d\n",
-                            ent->s.number, ucmd->buttons, (ucmd->buttons & BUTTON_ADS) != 0,
+                            "IW3 campaign bot pmove: client=%d fwd=%d side=%d cmdButtons=0x%08x adsButton=%d attackButton=%d aiming=%d adsFrac=%.3f weapon=%u state=%d clip=%d\n",
+                            ent->s.number, ucmd->forwardmove, ucmd->rightmove, ucmd->buttons, (ucmd->buttons & BUTTON_ADS) != 0,
                             (ucmd->buttons & BUTTON_ATTACK) != 0,
                             (client->ps.pm_flags & PMF_SIGHT_AIMING) != 0, client->ps.fWeaponPosFrac,
                             client->ps.weapon, client->ps.weaponstate,
@@ -871,6 +959,8 @@ namespace
 
     void LogBotMovementSample(int clientNum)
     {
+        if (!Dvar_GetBool("iw3_campaign_bot_warfare_debug"))
+            return;
         if (clientNum < 0 || clientNum >= 64 || !svs.clients || !svs.clients[clientNum].bIsTestClient)
             return;
 
@@ -927,7 +1017,18 @@ void __cdecl ClientThink(int32_t clientNum)
     ent->client->lastCmdTime = level.time;
     if (!g_synchronousClients->current.enabled)
     {
-        ClientThink_real(ent, &ent->client->sess.cmd);
+        const dvar_s *inputDiagnostics = Dvar_FindVar("iw3_inputDiagnostics");
+        if (inputDiagnostics && inputDiagnostics->type == DVAR_TYPE_BOOL && inputDiagnostics->current.enabled
+            && clientNum == 0)
+        {
+            ClientThink_real(ent, &ent->client->sess.cmd);
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 inputdiag server simulate: serverClient=0 fwd=%d side=%d buttons=0x%08x pmType=%d\n",
+                ent->client->sess.cmd.forwardmove, ent->client->sess.cmd.rightmove,
+                ent->client->sess.cmd.buttons, ent->client->ps.pm_type);
+        }
+        else
+            ClientThink_real(ent, &ent->client->sess.cmd);
         LogBotMovementSample(clientNum);
     }
     if (bgs != &level_bgs)
@@ -938,6 +1039,8 @@ void __cdecl ClientThink(int32_t clientNum)
 void __cdecl G_RunClient(gentity_s *ent)
 {
     float *origin; // [esp+0h] [ebp-10h]
+    static int nextIW4CampaignPlayerDiagnosticTime = 0;
+    static unsigned int iw4CampaignPlayerDiagnosticSamples = 0;
     
     iassert(ent->client);
     iassert(ent->client->sess.connected != CON_DISCONNECTED);
@@ -954,6 +1057,8 @@ void __cdecl G_RunClient(gentity_s *ent)
         {
             ent->client->ps.pm_type = (ent->client->sess.sessionState != SESS_STATE_DEAD) ? PM_NORMAL_LINKED : PM_DEAD_LINKED;
             G_SetFixedLink(ent, 2);
+            if (DB_IsIW4CampaignSession())
+                Vec3Copy(ent->client->campaignLinkAngles, ent->client->ps.campaignLinkAngles);
             G_SetOrigin(ent, ent->r.currentOrigin);
             G_SetAngle(ent, ent->r.currentAngles);
             ent->s.lerp.pos.trType = TR_INTERPOLATE;
@@ -973,6 +1078,45 @@ void __cdecl G_RunClient(gentity_s *ent)
             origin[0] = ent->r.currentOrigin[0];
             origin[1] = ent->r.currentOrigin[1];
             origin[2] = ent->r.currentOrigin[2];
+            // Compare the authoritative linked pose with the tag and eye offset
+            // in the same server frame. This path intentionally performs no
+            // collision sweep when rotationMovesEyePos is enabled, as in SP.
+            if (DB_IsIW4CampaignSession() && ent->s.number == 0
+                && ent->client->campaignLinkRotationMovesEyePos
+                && Dvar_GetBool("iw4_campaignPlayerDiagnostics"))
+            {
+                static int nextSampleTime = 0;
+                static unsigned samples = 0;
+                if (level.time < nextSampleTime - 1000)
+                {
+                    nextSampleTime = 0;
+                    samples = 0;
+                }
+                if (samples < 48 && level.time >= nextSampleTime)
+                {
+                    ++samples;
+                    nextSampleTime = level.time + 250;
+                    float tag[4][3], desired[3];
+                    G_CalcTagParentAxis(ent, tag);
+                    const float eyeOffset[3] = { 0.0f, 0.0f, ent->client->ps.viewHeightCurrent };
+                    MatrixTransformVector43(eyeOffset, tag, desired);
+                    desired[2] -= ent->client->ps.viewHeightCurrent;
+                    const auto *link = ent->tagInfo;
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "IW4 linked pose %u: time=%d parent=[%.2f %.2f %.2f] tag=[%.2f %.2f %.2f] "
+                        "up=[%.4f %.4f %.4f] offset=[%.2f %.2f %.2f] desired=[%.2f %.2f %.2f] "
+                        "entity=[%.2f %.2f %.2f] ps=[%.2f %.2f %.2f] linkAngles=[%.2f %.2f %.2f] "
+                        "collision=rotation-eye-offset\n",
+                        samples, level.time,
+                        link->parent->r.currentOrigin[0], link->parent->r.currentOrigin[1], link->parent->r.currentOrigin[2],
+                        tag[3][0], tag[3][1], tag[3][2], tag[2][0], tag[2][1], tag[2][2],
+                        link->axis[3][0], link->axis[3][1], link->axis[3][2],
+                        desired[0], desired[1], desired[2],
+                        ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+                        origin[0], origin[1], origin[2], ent->client->campaignLinkAngles[0],
+                        ent->client->campaignLinkAngles[1], ent->client->campaignLinkAngles[2]);
+                }
+            }
         }
         else
         {
@@ -984,6 +1128,47 @@ void __cdecl G_RunClient(gentity_s *ent)
             {
                 ent->client->ps.pm_type = PM_DEAD;
             }
+        }
+    }
+    if (DB_IsIW4CampaignSession() && ent->s.number == 0
+        && iw4CampaignPlayerDiagnosticSamples < 120
+        && level.time >= nextIW4CampaignPlayerDiagnosticTime)
+    {
+        const dvar_s *diagnostics = Dvar_FindVar("iw4_campaignPlayerDiagnostics");
+        if (diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled)
+        {
+            ++iw4CampaignPlayerDiagnosticSamples;
+            nextIW4CampaignPlayerDiagnosticTime = level.time + 500;
+            const playerState_s &ps = ent->client->ps;
+            gentity_s *linkParent = ent->tagInfo ? ent->tagInfo->parent : nullptr;
+            float linkTagAxis[4][3]{};
+            if (ent->tagInfo)
+                G_CalcTagParentAxis(ent, linkTagAxis);
+            const uint32_t linkParentModelString = linkParent && linkParent->model
+                ? G_ModelName(linkParent->model) : 0;
+            const char *linkParentClass = linkParent && linkParent->classname
+                ? SL_ConvertToString(linkParent->classname) : "<none>";
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 campaign server player sample %u: levelTime=%d frame=%d entity=%d inuse=%d linked=%d parentLink=%d entityOrigin=[%.2f %.2f %.2f] psOrigin=[%.2f %.2f %.2f] angles=[%.2f %.2f %.2f] velocity=[%.2f %.2f %.2f] pmType=%d pmFlags=0x%x ground=%u groundEntity=%u health=%d sessionMaxHealth=%d psHealth=%d psMaxHealth=%d clipmask=0x%x contents=0x%x bounds=[%.1f %.1f %.1f]..[%.1f %.1f %.1f] linkParent=%d parentClass='%s' parentModel='%s' parentOrigin=[%.2f %.2f %.2f] linkTag='%s' tagIndex=%d tagWorldOrigin=[%.2f %.2f %.2f].\n",
+                iw4CampaignPlayerDiagnosticSamples, level.time, level.framenum, ent->s.number,
+                ent->r.inuse, ent->r.linked, ent->tagInfo ? 1 : 0,
+                ent->r.currentOrigin[0], ent->r.currentOrigin[1], ent->r.currentOrigin[2],
+                ps.origin[0], ps.origin[1], ps.origin[2],
+                ps.viewangles[0], ps.viewangles[1], ps.viewangles[2],
+                ps.velocity[0], ps.velocity[1], ps.velocity[2], ps.pm_type, ps.pm_flags,
+                ps.groundEntityNum, ent->s.groundEntityNum, ent->health,
+                ent->client->sess.maxHealth, ps.stats[STAT_HEALTH], ps.stats[STAT_MAX_HEALTH],
+                ent->clipmask, ent->r.contents,
+                ent->r.mins[0], ent->r.mins[1], ent->r.mins[2],
+                ent->r.maxs[0], ent->r.maxs[1], ent->r.maxs[2],
+                linkParent ? linkParent->s.number : ENTITYNUM_NONE, linkParentClass,
+                linkParentModelString ? SL_ConvertToString(linkParentModelString) : "<none>",
+                linkParent ? linkParent->r.currentOrigin[0] : 0.0f,
+                linkParent ? linkParent->r.currentOrigin[1] : 0.0f,
+                linkParent ? linkParent->r.currentOrigin[2] : 0.0f,
+                ent->tagInfo && ent->tagInfo->name ? SL_ConvertToString(ent->tagInfo->name) : "<none>",
+                ent->tagInfo ? ent->tagInfo->index : -1,
+                linkTagAxis[3][0], linkTagAxis[3][1], linkTagAxis[3][2]);
         }
     }
 }
@@ -1249,7 +1434,7 @@ void __cdecl ClientEndFrame(gentity_s *ent)
     float *playerAngles; // [esp+70h] [ebp-F8h]
     float *viewangles; // [esp+74h] [ebp-F4h]
     float v10; // [esp+DCh] [ebp-8Ch]
-    int32_t partBits[4]; // [esp+120h] [ebp-48h] BYREF
+    int32_t partBits[DOBJ_MAX_PART_BITS];
     int32_t bChanged; // [esp+130h] [ebp-38h]
     gclient_s *client; // [esp+134h] [ebp-34h]
     DObj_s *obj; // [esp+138h] [ebp-30h]
@@ -1281,7 +1466,8 @@ void __cdecl ClientEndFrame(gentity_s *ent)
         }
     }
     if (client->bFrozen || T4Coop_IsBeingRevived(ent->s.number)
-        || (DB_IsIW3CampaignSession() && client->campaignLinkAnglesLocked))
+        || ((DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession() || DB_IsT4CoopSession())
+            && client->campaignLinkAnglesLocked))
         client->ps.pm_flags |= PMF_FROZEN;
     else
         client->ps.pm_flags &= ~PMF_FROZEN;

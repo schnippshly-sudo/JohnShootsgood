@@ -15,6 +15,7 @@
 CgEntCollWorld cgEntCollWorld[CG_COLL_WORLD_LOCAL_CLIENT_COUNT];
 CgEntCollNode cgEntCollNodes[CG_COLL_WORLD_LOCAL_CLIENT_COUNT][MAX_GENTITIES];
 int32_t cgCollWorldLocalClientNum;
+static bool s_collSectorRecoveryLogged[CG_COLL_WORLD_LOCAL_CLIENT_COUNT]{};
 
 enum
 {
@@ -92,44 +93,103 @@ CgEntCollNode *__cdecl CG_GetCollNode(int32_t localClientNum, uint32_t entIndex)
 
 void __cdecl CG_UnlinkEntityColl(int32_t localClientNum, uint32_t entIndex)
 {
-    CgEntCollNode *node; // [esp+0h] [ebp-1Ch]
-    CgEntCollSector *sector; // [esp+4h] [ebp-18h]
-    CgEntCollNode *scan; // [esp+8h] [ebp-14h]
-    uint16_t parentSectorIndex; // [esp+Ch] [ebp-10h]
-    uint16_t parentSectorIndexa; // [esp+Ch] [ebp-10h]
-    CgEntCollNode *next; // [esp+10h] [ebp-Ch]
-    uint16_t sectorIndex; // [esp+14h] [ebp-8h]
-    CgEntCollWorld *world; // [esp+18h] [ebp-4h]
+    CgEntCollNode *node;
+    CgEntCollNode *scan;
+    CgEntCollNode *previous;
+    CgEntCollSector *sector;
+    uint16_t parentSectorIndex;
+    uint16_t parentSectorIndexa;
+    uint16_t sectorIndex;
+    uint16_t listIndex;
+    uint32_t traversed;
+    bool removedFromList;
+    CgEntCollWorld *world;
 
-    //bcassert(localClientNum, STATIC_MAX_LOCAL_CLIENTS);
-    bcassert(entIndex, MAX_GENTITIES);
+    if (localClientNum < 0 || localClientNum >= CG_COLL_WORLD_LOCAL_CLIENT_COUNT || entIndex >= MAX_GENTITIES)
+        return;
 
     world = &cgEntCollWorld[localClientNum];
     node = CG_GetCollNode(localClientNum, entIndex);
     sectorIndex = node->sector;
     if (node->sector)
     {
-        sector = &world->sectors[sectorIndex];
-        node->sector = 0;
-
-        iassert(sector->entListHead);
-
-        if (world->sectors[sectorIndex].entListHead - 1 == entIndex)
+        if (sectorIndex >= 1024)
         {
-            world->sectors[sectorIndex].entListHead = node->nextEntInSector;
-        }
-        else
-        {
-            for (scan = CG_GetCollNode(localClientNum, world->sectors[sectorIndex].entListHead - 1); ; scan = next)
+            if (!s_collSectorRecoveryLogged[localClientNum])
             {
-                next = CG_GetCollNode(localClientNum, scan->nextEntInSector - 1);
-                if (next == node)
-                    break;
-                
-                iassert(scan->nextEntInSector);
+                s_collSectorRecoveryLogged[localClientNum] = true;
+                Com_PrintWarning(CON_CHANNEL_CLIENT,
+                    "WARNING: invalid client collision sector; clearing node localClient=%d entity=%u sector=%u.\n",
+                    localClientNum, entIndex, sectorIndex);
             }
-            scan->nextEntInSector = node->nextEntInSector;
+            node->sector = 0;
+            node->nextEntInSector = 0;
+            return;
         }
+
+        sector = &world->sectors[sectorIndex];
+        removedFromList = false;
+        previous = 0;
+        listIndex = sector->entListHead;
+        for (traversed = 0; listIndex && traversed < MAX_GENTITIES; ++traversed)
+        {
+            const uint32_t scanIndex = (uint32_t)listIndex - 1;
+            if (scanIndex >= MAX_GENTITIES)
+                break;
+
+            scan = CG_GetCollNode(localClientNum, scanIndex);
+            if (scan == node)
+            {
+                if (previous)
+                    previous->nextEntInSector = node->nextEntInSector;
+                else
+                    sector->entListHead = node->nextEntInSector;
+                removedFromList = true;
+                break;
+            }
+
+            if (scan->sector != sectorIndex)
+                break;
+
+            previous = scan;
+            listIndex = scan->nextEntInSector;
+        }
+
+        node->sector = 0;
+        node->nextEntInSector = 0;
+
+        if (!removedFromList)
+        {
+            // A stale sector field or damaged list used to underflow the
+            // zero list sentinel into CG_GetCollNode and spin forever. Rebuild
+            // this one sector from node ownership, excluding the node being
+            // unlinked, so the following CG_LinkEntityColl can insert it in
+            // its current sector.
+            sector->entListHead = 0;
+            previous = 0;
+            for (uint32_t rebuildIndex = 0; rebuildIndex < MAX_GENTITIES; ++rebuildIndex)
+            {
+                CgEntCollNode *candidate = CG_GetCollNode(localClientNum, rebuildIndex);
+                if (rebuildIndex == entIndex || candidate->sector != sectorIndex)
+                    continue;
+
+                candidate->nextEntInSector = 0;
+                if (previous)
+                    previous->nextEntInSector = (uint16_t)(rebuildIndex + 1);
+                else
+                    sector->entListHead = (uint16_t)(rebuildIndex + 1);
+                previous = candidate;
+            }
+
+            if (!s_collSectorRecoveryLogged[localClientNum])
+            {
+                s_collSectorRecoveryLogged[localClientNum] = true;
+                Com_PrintWarning(CON_CHANNEL_CLIENT,
+                    "WARNING: rebuilt damaged client collision sector list localClient=%d entity=%u sector=%u.\n",
+                    localClientNum, entIndex, sectorIndex);
+            }
+        }
+
         while (!sector->entListHead && !sector->tree.child[0] && !sector->tree.child[1])
         {
             if (!sector->tree.u.parent)

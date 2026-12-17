@@ -31,6 +31,9 @@ void __cdecl ActorCmd_FlagEnemyUnattackable(scr_entref_t entref);
 void __cdecl ActorCmd_ClearPitchOrient(scr_entref_t entref);
 void __cdecl ActorCmd_SetLookAtAnimNodes(scr_entref_t entref);
 void __cdecl ActorCmd_SetLookAt(scr_entref_t entref);
+void __cdecl ActorCmd_SetLookAtEntity(scr_entref_t entref);
+void __cdecl ActorCmd_IsInScriptedState(scr_entref_t entref);
+void __cdecl ActorCmd_LastKnownPos(scr_entref_t entref);
 void __cdecl ActorCmd_SetLookAtYawLimits(scr_entref_t entref);
 void __cdecl ActorCmd_StopLookAt(scr_entref_t entref);
 void __cdecl ActorCmd_CanSee(scr_entref_t entref);
@@ -40,7 +43,7 @@ void __cdecl DEBUGMAYMOVE(
                 const float *vec2,
                 const float *color,
                 DEBUGMAYMOVE_LIFT_ENUM liftBehavior);
-int __cdecl MayMove_TraceCheck(actor_s *self, float *vStart, float *vEnd, int allowStartSolid, int checkDrop);
+int __cdecl MayMove_TraceCheck(actor_s *self, float *vStart, float *vEnd, int allowStartSolid, int checkDrop, int ignoreActors);
 void __cdecl ActorCmd_MayMoveFromPointToPoint(scr_entref_t entref);
 void __cdecl ActorCmd_Teleport(scr_entref_t entref);
 void __cdecl ActorCmd_ForceTeleport(scr_entref_t entref);
@@ -78,6 +81,7 @@ void __cdecl ActorCmd_SetGoalPos(scr_entref_t entref);
 void __cdecl ActorCmd_SetGoalEntity(scr_entref_t entref);
 void __fastcall Actor_SetScriptGoalEntity(actor_s *self, gentity_s *pGoalEnt);
 void __cdecl ActorCmd_SetGoalVolume(scr_entref_t entref);
+void __cdecl ActorCmd_SetGoalVolumeAuto(scr_entref_t entref);
 void __fastcall Actor_SetScriptGoalVolume(actor_s *self, gentity_s *volume);
 void __cdecl ActorCmd_GetGoalVolume(scr_entref_t entref);
 void __cdecl ActorCmd_ClearGoalVolume(scr_entref_t entref);
@@ -105,6 +109,8 @@ void __cdecl ActorCmd_SetTalkToSpecies(scr_entref_t entref);
 void __cdecl ActorCmd_GetDeltaTurnYaw(scr_entref_t entref);
 void __cdecl ActorCmd_SetAnimState(scr_entref_t entref);
 void __cdecl ActorCmd_SetAimAnimWeights(scr_entref_t entref);
+void __cdecl T4ActorCmd_SetAimAnims(scr_entref_t entref);
+void __cdecl T4ActorCmd_AimAtPos(scr_entref_t entref);
 void __cdecl ActorCmd_SetTurretAnim(scr_entref_t entref);
 void __cdecl ActorCmd_finishActorDamage(scr_entref_t entref);
 //void (__cdecl *__cdecl Actor_GetMethod(const char **pName))(scr_entref_t);

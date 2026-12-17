@@ -41,8 +41,9 @@ unsigned __int16 *g_AIEV_scrConst_table[28] =
 
 
 int g_listenerCount;
-AIEventListener g_AIEVlisteners[32];
-unsigned int array[63];
+static constexpr int MAX_AI_EV_LISTENERS = 128;
+AIEventListener g_AIEVlisteners[MAX_AI_EV_LISTENERS];
+unsigned int array[2 * MAX_AI_EV_LISTENERS];
 
 int __cdecl Actor_FindEventFromString(unsigned __int16 eventString)
 {
@@ -102,14 +103,14 @@ void __cdecl RemoveSwapWithLast(unsigned int listenerIndex)
 {
     int removeIndex; // [esp+0h] [ebp-4h]
 
-    if ( listenerIndex >= 0x20
+    if ( listenerIndex >= MAX_AI_EV_LISTENERS
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_event_listeners.cpp",
                     176,
                     0,
                     "listenerIndex doesn't index MAX_AI_EV_LISTENERS\n\t%i not in [0, %i)",
                     listenerIndex,
-                    32) )
+                    MAX_AI_EV_LISTENERS) )
     {
         __debugbreak();
     }
@@ -162,14 +163,14 @@ int __cdecl Actor_EventListener_Next(int index, ai_event_t event, int teamFlags)
 
 gentity_s *__cdecl Actor_EventListener_GetEntity(unsigned int index)
 {
-    if ( index >= 0x20
+    if ( index >= MAX_AI_EV_LISTENERS
         && !Assert_MyHandler(
                     "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_event_listeners.cpp",
                     287,
                     0,
                     "index doesn't index MAX_AI_EV_LISTENERS\n\t%i not in [0, %i)",
                     index,
-                    32) )
+                    MAX_AI_EV_LISTENERS) )
     {
         __debugbreak();
     }

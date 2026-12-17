@@ -1,7 +1,9 @@
+bool R_IW3ShadowTraceActive();
 #include <universal/q_shared.h>
 #include "r_sunshadow.h"
 #include "r_dvars.h"
 #include "r_init.h"
+#include "rb_backend.h"
 #include "r_dpvs.h"
 #include "r_pretess.h"
 #include <universal/com_convexhull.h>
@@ -73,10 +75,12 @@ void __cdecl R_SunShadowMapBoundingPoly(
     float viewOrgOffset[2]; // [esp+10h] [ebp-Ch]
     int pointIndex; // [esp+18h] [ebp-4h]
 
-    // (2 / (sampleSize * 1024)) converts from texel offset to clip space [-1..1]
+    const float tileResolution = static_cast<float>(gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width);
+
+    // (2 / (sampleSize * tileResolution)) converts texel offset to clip space [-1..1]
     // boundingPoly->snapDelta stores how much the sun projection was shifted
-    viewOrgOffset[0] = 2.0f / (sampleSize * 1024.0f) * boundingPoly->snapDelta[0];
-    viewOrgOffset[1] = 2.0f / (sampleSize * 1024.0f) * boundingPoly->snapDelta[1];
+    viewOrgOffset[0] = 2.0f / (sampleSize * tileResolution) * boundingPoly->snapDelta[0];
+    viewOrgOffset[1] = 2.0f / (sampleSize * tileResolution) * boundingPoly->snapDelta[1];
 
     // Convert all boundingpoly points into clipspace
     for (pointIndex = 0; pointIndex < boundingPoly->pointCount; ++pointIndex)
@@ -282,7 +286,7 @@ void __cdecl R_SunShadowMapProjectionMatrix(
     iassert(shadowSampleSize);
 
     memset(&shadowViewParms->projectionMatrix, 0, sizeof(shadowViewParms->projectionMatrix));
-    shadowSampleExtents = shadowSampleSize * 1024.0f;
+    shadowSampleExtents = shadowSampleSize * gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width;
     shadowViewParms->projectionMatrix.m[0][0] = 2.0f / shadowSampleExtents;
     shadowViewParms->projectionMatrix.m[3][0] = *snappedViewOrgInClipSpace;
     shadowViewParms->projectionMatrix.m[1][1] = shadowViewParms->projectionMatrix.m[0][0];
@@ -331,6 +335,7 @@ void __cdecl R_SetupSunShadowMapProjection(
     uint32_t farShadowMiddle; // [esp+278h] [ebp-3Ch]
     GfxSunShadowPartition *partitionFar; // [esp+27Ch] [ebp-38h]
     float sampleSizeNear; // [esp+280h] [ebp-34h]
+    const uint32_t tileResolution = gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width;
     float scale; // [esp+284h] [ebp-30h]
     float maxSizeInSunProj; // [esp+288h] [ebp-2Ch]
     float shadowOrgInSunProj[2]; // [esp+28Ch] [ebp-28h]
@@ -353,7 +358,15 @@ void __cdecl R_SetupSunShadowMapProjection(
     maxsInSunProj[0][1] = -FLT_MAX;
 
     // Get the 4 Corners of the ZNear Frustum in 3D Space
-    R_GetFrustumNearClipPoints(&viewParms->inverseViewProjectionMatrix, &nearFrustumPoints);
+    // Keep the camera translation out of the frustum fit. Subtracting two
+    // rounded world positions makes the fit change during pure translation.
+    GfxMatrix rotationOnly = viewParms->viewMatrix;
+    rotationOnly.m[3][0] = rotationOnly.m[3][1] = rotationOnly.m[3][2] = 0.0f;
+    GfxMatrix relativeViewProjection, inverseRelativeViewProjection;
+    MatrixMultiply44(rotationOnly.m, viewParms->projectionMatrix.m, relativeViewProjection.m);
+    MatrixInverse44(relativeViewProjection.m, inverseRelativeViewProjection.m);
+    R_GetFrustumNearClipPoints(&inverseRelativeViewProjection, &nearFrustumPoints);
+    const float relativeOrigin[2]{};
 
     // Iterate the 4 points of the zNear
     for (pointIndex = 0; pointIndex < 4; ++pointIndex)
@@ -374,8 +387,8 @@ void __cdecl R_SetupSunShadowMapProjection(
     }
 
     // set frustumPointsInSunProj[0][4] to the Player Origin (The zNear Frustum starts about 4 units away)
-    frustumPointsInSunProj[0][4][0] = viewOrgInSunProj[0];
-    frustumPointsInSunProj[0][4][1] = viewOrgInSunProj[1];
+    frustumPointsInSunProj[0][4][0] = relativeOrigin[0];
+    frustumPointsInSunProj[0][4][1] = relativeOrigin[1];
 
     // Copy the first 5 points from frustumPointsInSunProj[0] into frustumPointsInSunProj[1]
     // (The Near Bounding poly has only 5 points, while the Far one has 8)
@@ -403,22 +416,22 @@ void __cdecl R_SetupSunShadowMapProjection(
     for (pointIndex = 0; pointIndex < 4; ++pointIndex)
     {
         // Get offset from Origin to each point
-        offset[0] = frustumPointsInSunProj[1][pointIndex][0] - viewOrgInSunProj[0];
-        offset[1] = frustumPointsInSunProj[1][pointIndex][1] - viewOrgInSunProj[1];
+        offset[0] = frustumPointsInSunProj[1][pointIndex][0] - relativeOrigin[0];
+        offset[1] = frustumPointsInSunProj[1][pointIndex][1] - relativeOrigin[1];
 
         // Start writing at [4]
         float *pt = frustumPointsInSunProj[1][4 + pointIndex];
 
         // Multiply the PartitionRatio with the Offset to Extrapolate the far cascade
-        pt[0] = ((0.75f / rg.sunShadowPartitionRatio) * offset[0]) + viewOrgInSunProj[0];
-        pt[1] = ((0.75f / rg.sunShadowPartitionRatio) * offset[1]) + viewOrgInSunProj[1];
+        pt[0] = ((0.75f / rg.sunShadowPartitionRatio) * offset[0]) + relativeOrigin[0];
+        pt[1] = ((0.75f / rg.sunShadowPartitionRatio) * offset[1]) + relativeOrigin[1];
 
         // Update the minsInSunProj[1] / maxsInSunProj[1] if needed 
         AddPointToBounds2D(pt, minsInSunProj[1], maxsInSunProj[1]);
     }
 
     // Check if the Origin(In Sun Proj) is smaller or bigger than the mins/maxs in [0] (near partition). Update min/max in [0] if so.
-    AddPointToBounds2D(viewOrgInSunProj, minsInSunProj[0], maxsInSunProj[0]);
+    AddPointToBounds2D(relativeOrigin, minsInSunProj[0], maxsInSunProj[0]);
 
     // Calculate sizeInSunProj = (Max - Min) -- (For the Near Partition)
     sizeInSunProj[0] = maxsInSunProj[0][0] - minsInSunProj[0][0];
@@ -434,11 +447,11 @@ void __cdecl R_SetupSunShadowMapProjection(
     snappedViewOrgInTicks[1] = (int)floor(viewOrgInSunProj[1] / scale);
     snappedViewOrgInSunProj[0] = (float)snappedViewOrgInTicks[0] * scale;
     snappedViewOrgInSunProj[1] = (float)snappedViewOrgInTicks[1] * scale;
-    scaleToFitUsable = 1023.0f / maxSizeInSunProj;
-    farShadowBegin = (1024 - rg.sunShadowSize) / 2;
-    farShadowEnd = 1024 - farShadowBegin;
-    farShadowMiddle = 512;
-    farShadowSizeRatio = (float)rg.sunShadowSize / 1024.0f;
+    scaleToFitUsable = static_cast<float>(tileResolution - 1) / maxSizeInSunProj;
+    farShadowBegin = (tileResolution - rg.sunShadowSize) / 2;
+    farShadowEnd = tileResolution - farShadowBegin;
+    farShadowMiddle = tileResolution / 2;
+    farShadowSizeRatio = static_cast<float>(rg.sunShadowSize) / tileResolution;
 
 
     // use shadow Offset if `sm_sunShadowCenter` is set (Not usually!)
@@ -460,13 +473,13 @@ void __cdecl R_SetupSunShadowMapProjection(
     partitionFar = &sunShadow->partition[1];
     
     // Setup the Near Viewport, this is used for D3D ScissorRect
-    partitionNear->viewport.width = (int)ceilf(1024.0f / maxSizeInSunProj * sizeInSunProj[0] - EQUAL_EPSILON);
-    partitionNear->viewport.height = (int)ceilf(1024.0f / maxSizeInSunProj * sizeInSunProj[1] - EQUAL_EPSILON);
+    partitionNear->viewport.width = (int)ceilf(tileResolution / maxSizeInSunProj * sizeInSunProj[0] - EQUAL_EPSILON);
+    partitionNear->viewport.height = (int)ceilf(tileResolution / maxSizeInSunProj * sizeInSunProj[1] - EQUAL_EPSILON);
 
-    // Align the viewports depending on whether the viewOrgInSunProj(origin in Sun 2D space) is on the left/right and top/bottom
-    if (viewOrgInSunProj[0] < (minsInSunProj[0][0] + maxsInSunProj[0][0]) * 0.5f)
+    // Align the viewports depending on whether the relativeOrigin(origin in Sun 2D space) is on the left/right and top/bottom
+    if (relativeOrigin[0] < (minsInSunProj[0][0] + maxsInSunProj[0][0]) * 0.5f)
     {
-        viewOrgInPixels[0][0] = (viewOrgInSunProj[0] - minsInSunProj[0][0]) * scaleToFitUsable + 1.0f;
+        viewOrgInPixels[0][0] = (relativeOrigin[0] - minsInSunProj[0][0]) * scaleToFitUsable + 1.0f;
         if (useShadowOffset)
         {
             viewOrgInPixels[1][0] = (double)farShadowMiddle + (viewOrgInSunProj[0] - shadowOrgInSunProj[0]) / sampleSizeFar;
@@ -474,7 +487,7 @@ void __cdecl R_SetupSunShadowMapProjection(
         }
         else
         {
-            viewOrgInPixels[1][0] = (float)(farShadowBegin + 1) + (viewOrgInSunProj[0] - minsInSunProj[0][0]) * scaleToFitUsable * farShadowSizeRatio;
+            viewOrgInPixels[1][0] = (float)(farShadowBegin + 1) + (relativeOrigin[0] - minsInSunProj[0][0]) * scaleToFitUsable * farShadowSizeRatio;
             float v12 = floor(scaleToFitUsable * (minsInSunProj[1][0] - minsInSunProj[0][0]) + (float)farShadowBegin);
 
             if ((int)farShadowBegin < (int)v12)
@@ -487,7 +500,7 @@ void __cdecl R_SetupSunShadowMapProjection(
     }
     else
     {
-        viewOrgInPixels[0][0] = 1023.0 - (maxsInSunProj[0][0] - viewOrgInSunProj[0]) * scaleToFitUsable;
+        viewOrgInPixels[0][0] = static_cast<float>(tileResolution - 1) - (maxsInSunProj[0][0] - relativeOrigin[0]) * scaleToFitUsable;
         if (useShadowOffset)
         {
             viewOrgInPixels[1][0] = (double)farShadowMiddle - (viewOrgInSunProj[0] - shadowOrgInSunProj[0]) / sampleSizeFar;
@@ -496,7 +509,7 @@ void __cdecl R_SetupSunShadowMapProjection(
         else
         {
             viewOrgInPixels[1][0] = (double)(farShadowEnd - 1)
-                - (maxsInSunProj[0][0] - viewOrgInSunProj[0]) * scaleToFitUsable * farShadowSizeRatio;
+                - (maxsInSunProj[0][0] - relativeOrigin[0]) * scaleToFitUsable * farShadowSizeRatio;
 
             float v14 = ceil((float)farShadowEnd - scaleToFitUsable * (maxsInSunProj[0][0] - maxsInSunProj[1][0]));
 
@@ -506,14 +519,14 @@ void __cdecl R_SetupSunShadowMapProjection(
                 sunShadowSize = rg.sunShadowSize;
             partitionFar->viewport.width = sunShadowSize;
         }
-        partitionNear->viewport.x = 1024 - partitionNear->viewport.width;
+        partitionNear->viewport.x = tileResolution - partitionNear->viewport.width;
         partitionFar->viewport.x = farShadowBegin;
     }
 
     // (Do it for the far cascade too)
-    if (viewOrgInSunProj[1] > (minsInSunProj[0][1] + maxsInSunProj[0][1]) * 0.5)
+    if (relativeOrigin[1] > (minsInSunProj[0][1] + maxsInSunProj[0][1]) * 0.5)
     {
-        viewOrgInPixels[0][1] = (maxsInSunProj[0][1] - viewOrgInSunProj[1]) * scaleToFitUsable + 1.0;
+        viewOrgInPixels[0][1] = (maxsInSunProj[0][1] - relativeOrigin[1]) * scaleToFitUsable + 1.0;
         if (useShadowOffset)
         {
             viewOrgInPixels[1][1] = (float)farShadowMiddle + (viewOrgInSunProj[1] - shadowOrgInSunProj[1]) / sampleSizeFar;
@@ -522,7 +535,7 @@ void __cdecl R_SetupSunShadowMapProjection(
         else
         {
             viewOrgInPixels[1][1] = (float)(farShadowBegin + 1)
-                + (maxsInSunProj[0][1] - viewOrgInSunProj[1]) * scaleToFitUsable * farShadowSizeRatio;
+                + (maxsInSunProj[0][1] - relativeOrigin[1]) * scaleToFitUsable * farShadowSizeRatio;
             float v8 = floor(scaleToFitUsable * (maxsInSunProj[0][1] - maxsInSunProj[1][1]) + (float)farShadowBegin);
             if ((int)farShadowBegin < (int)v8)
                 partitionFar->viewport.y = (int)v8;
@@ -534,7 +547,7 @@ void __cdecl R_SetupSunShadowMapProjection(
     }
     else
     {
-        viewOrgInPixels[0][1] = 1023.0f - (viewOrgInSunProj[1] - minsInSunProj[0][1]) * scaleToFitUsable;
+        viewOrgInPixels[0][1] = static_cast<float>(tileResolution - 1) - (relativeOrigin[1] - minsInSunProj[0][1]) * scaleToFitUsable;
         if (useShadowOffset)
         {
             viewOrgInPixels[1][1] = (double)farShadowMiddle - (viewOrgInSunProj[1] - shadowOrgInSunProj[1]) / sampleSizeFar;
@@ -543,31 +556,35 @@ void __cdecl R_SetupSunShadowMapProjection(
         else
         {
             viewOrgInPixels[1][1] = (double)(farShadowEnd - 1)
-                - (viewOrgInSunProj[1] - minsInSunProj[0][1]) * scaleToFitUsable * farShadowSizeRatio;
+                - (relativeOrigin[1] - minsInSunProj[0][1]) * scaleToFitUsable * farShadowSizeRatio;
             float v10 = ceil((float)farShadowEnd - scaleToFitUsable * (minsInSunProj[1][1] - minsInSunProj[0][1]));
             if ((int)((int)v10 - farShadowBegin) < (int)rg.sunShadowSize)
                 partitionFar->viewport.height = (int)v10 - farShadowBegin;
             else
                 partitionFar->viewport.height = rg.sunShadowSize;
         }
-        partitionNear->viewport.y = 1024 - partitionNear->viewport.height;
+        partitionNear->viewport.y = tileResolution - partitionNear->viewport.height;
         partitionFar->viewport.y = farShadowBegin;
     }
 
     if (!rg.sunShadowFull)
         partitionFar->viewport = partitionNear->viewport;
 
+    const float relativeSnappedOrigin[2]{
+        snappedViewOrgInSunProj[0] - viewOrgInSunProj[0],
+        snappedViewOrgInSunProj[1] - viewOrgInSunProj[1]
+    };
     R_GetSunShadowMapPartitionViewOrgInTextureSpace(
         viewOrgInPixels[0],
-        viewOrgInSunProj,
-        snappedViewOrgInSunProj,
+        relativeOrigin,
+        relativeSnappedOrigin,
         sampleSizeNear,
         viewOrgInTexSpace[0]);
 
     R_GetSunShadowMapPartitionViewOrgInTextureSpace(
         viewOrgInPixels[1],
-        viewOrgInSunProj,
-        snappedViewOrgInSunProj,
+        relativeOrigin,
+        relativeSnappedOrigin,
         sampleSizeFar,
         viewOrgInTexSpace[1]);
 
@@ -623,8 +640,8 @@ void __cdecl R_SetupSunShadowMapProjection(
     //  Origin, (4x) zNear Frustum Corners
     R_SetupSunShadowBoundingPoly(
         frustumPointsInSunProj[0],
-        viewOrgInSunProj,
-        snappedViewOrgInSunProj,
+        relativeOrigin,
+        relativeSnappedOrigin,
         maxSizeInSunProj,
         (*snappedViewOrgInClipSpace)[0],
         &partitionNear->boundingPoly,
@@ -645,8 +662,8 @@ void __cdecl R_SetupSunShadowMapProjection(
     // (4x) zNear Frustum Corners, (4x) zFar Frustum Corners
     R_SetupSunShadowBoundingPoly(
         frustumPointsInSunProj[1],
-        viewOrgInSunProj,
-        snappedViewOrgInSunProj,
+        relativeOrigin,
+        relativeSnappedOrigin,
         maxSizeInSunProj,
         (*snappedViewOrgInClipSpace)[1],
         &partitionFar->boundingPoly,
@@ -654,6 +671,45 @@ void __cdecl R_SetupSunShadowMapProjection(
 
     R_SetupSunShadowMapPartitionFraction(viewParms, scaleToFitUsable, sunProj, partitionFraction);
     R_SetupNearRegionPlane(partitionFraction);
+
+    // Keep the split-screen shadow probe focused on the view projection, the
+    // active map path, and the actual runtime quality settings.
+    const uint32_t activeViewIndex = frontEndDataOut ? frontEndDataOut->viewInfoIndex : 0;
+    const GfxViewInfo *activeView = frontEndDataOut && activeViewIndex < GFX_MAX_CLIENT_VIEWS
+        ? &frontEndDataOut->viewInfo[activeViewIndex] : nullptr;
+    const int localClientNum = activeView ? static_cast<int>(activeView->localClientNum) : -1;
+    static int nextProjectionTraceTime[GFX_MAX_CLIENT_VIEWS] = {};
+    const int now = Sys_Milliseconds();
+    if (Dvar_GetBool("iw3_shadowDiagnostics")
+        && localClientNum >= 0 && localClientNum < ARRAY_COUNT(nextProjectionTraceTime)
+        && now >= nextProjectionTraceTime[localClientNum])
+    {
+        nextProjectionTraceTime[localClientNum] = now + 1000;
+        const GfxRenderTarget &target = gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN];
+        const GfxViewport &view = activeView->sceneViewport;
+        Com_Printf(CON_CHANNEL_GFX,
+            "Sun shadow projection: client=%d rendererFrame=%u view=%dx%d aspect=%.3f projScale=[%.4f %.4f] "
+            "nearExtent=[%.2f %.2f] maxExtent=%.2f texelsPerWorldUnit=%.4f target=%ux%u "
+            "path=%s sampler=%s samplerState=0x%02X format=%u settings=[%u %u %u %u %u] sampleNear=%.2f "
+            "cascadeViewport=[%dx%d,%dx%d].\n",
+            localClientNum, rg.frontEndFrameCount, view.width, view.height,
+            view.height ? static_cast<float>(view.width) / view.height : 0.0f,
+            viewParms->projectionMatrix.m[0][0], viewParms->projectionMatrix.m[1][1],
+            sizeInSunProj[0], sizeInSunProj[1], maxSizeInSunProj,
+            static_cast<float>(tileResolution - 1) / maxSizeInSunProj, target.width, target.height,
+            gfxMetrics.hasHardwareShadowmap ? "hardware-depth" : "color-depth",
+            gfxMetrics.hasHardwareShadowmap ? "linear" : "nearest",
+            static_cast<unsigned>(gfxMetrics.shadowmapSamplerState),
+            static_cast<unsigned>(gfxMetrics.shadowmapFormatPrimary),
+            sm_enable->current.enabled ? 1u : 0u,
+            sm_sunEnable->current.enabled ? 1u : 0u,
+            sm_fastSunShadow->current.enabled ? 1u : 0u,
+            sm_spotEnable->current.enabled ? 1u : 0u,
+            sm_qualitySpotShadow->current.enabled ? 1u : 0u,
+            sm_sunSampleSizeNear->current.value,
+            partitionNear->viewport.width, partitionNear->viewport.height,
+            partitionFar->viewport.width, partitionFar->viewport.height);
+    }
 }
 
 void __cdecl R_ClipSpaceToWorldSpace(
@@ -713,8 +769,8 @@ void __cdecl R_SetupSunShadowBoundingPoly(
 
         for (nearPointIndex = 4; nearPointIndex < pointCount; ++nearPointIndex)
         {
-            if ((*frustumPointsInSunProj)[2 * nearPointIndex] == frustumBoundingPolyInSunProj[pointIndex][0]
-                && (*frustumPointsInSunProj)[2 * nearPointIndex + 1] == frustumBoundingPolyInSunProj[pointIndex][1])
+            if (frustumPointsInSunProj[nearPointIndex][0] == frustumBoundingPolyInSunProj[pointIndex][0]
+                && frustumPointsInSunProj[nearPointIndex][1] == frustumBoundingPolyInSunProj[pointIndex][1])
             {
                 boundingPoly->pointIsNear[pointIndex] = 1;
                 break;
@@ -781,8 +837,9 @@ void __cdecl R_GetSunShadowMapPartitionViewOrgInTextureSpace(
     snappedViewOrgInPixels[0] = (snappedViewOrgInSunProj[0] - viewOrgInSunProj[0]) / sampleSize + viewOrgInPixels[0];
     snappedViewOrgInPixels[1] = viewOrgInPixels[1] - (snappedViewOrgInSunProj[1] - viewOrgInSunProj[1]) / sampleSize;
 
-    viewOrgInTexSpace[0] = floor(snappedViewOrgInPixels[0]) * (1.0f / 1024.0f);
-    viewOrgInTexSpace[1] = floor(snappedViewOrgInPixels[1]) * (1.0f / 1024.0f);
+    const float inverseTileResolution = 1.0f / gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width;
+    viewOrgInTexSpace[0] = floor(snappedViewOrgInPixels[0]) * inverseTileResolution;
+    viewOrgInTexSpace[1] = floor(snappedViewOrgInPixels[1]) * inverseTileResolution;
 }
 
 void __cdecl R_SetupNearRegionPlane(const float *partitionFraction)
@@ -847,10 +904,11 @@ void __cdecl R_GetSunShadowLookupMatrix(
     float y0; // [esp+18h] [ebp-8h]
     float yScale; // [esp+1Ch] [ebp-4h]
 
-    x0 = (float)0.0 + 0.00048828125;
-    x1 = (float)1.0 + 0.00048828125;
-    y0 = (float)0.5 + 0.000244140625;
-    y1 = (float)0.0 + 0.000244140625;
+    const GfxRenderTarget &target = gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN];
+    x0 = 0.5f / target.width;
+    x1 = 1.0f + x0;
+    y0 = 0.5f + (0.5f / target.height);
+    y1 = 0.5f / target.height;
     xScale = (x1 - x0) * 0.5;
     xShift = (x1 + x0) * 0.5;
     yScale = (y1 - y0) * 0.5;
@@ -934,11 +992,35 @@ void __cdecl R_MergeAndEmitSunShadowMapsSurfs(GfxViewInfo *viewInfo)
         firstDrawSurf = frontEndDataOut->drawSurfCount;
         DrawSurfType bspSunShadowDrawType = (DrawSurfType)((int)DRAW_SURF_BSP_SUNSHADOW_0 + (3 * partitionIndex));
         DrawSurfType smodelSunShadowDrawType = (DrawSurfType)((int)DRAW_SURF_SMODEL_SUNSHADOW_0 + (3 * partitionIndex));
+        static int nextStageTraceTime[GFX_MAX_CLIENT_VIEWS] = {};
+        const int localClientNum = static_cast<int>(viewInfo->localClientNum);
+        const int now = Sys_Milliseconds();
+        const bool traceStageCounts = R_IW3ShadowTraceActive() || (Dvar_GetBool("iw3_shadowDiagnostics")
+            && localClientNum >= 0 && localClientNum < ARRAY_COUNT(nextStageTraceTime)
+            && now >= nextStageTraceTime[localClientNum]);
+        if (traceStageCounts)
+        {
+            if (localClientNum >= 0 && localClientNum < ARRAY_COUNT(nextStageTraceTime))
+                nextStageTraceTime[localClientNum] = now + 1000;
+            Com_Printf(CON_CHANNEL_GFX,
+                "Sun shadow stages: frame=%u client=%d cascade=%u BSP=%u staticModel=%u entity=%u.\n",
+                rg.frontEndFrameCount, localClientNum, partitionIndex,
+                scene.drawSurfCount[bspSunShadowDrawType],
+                scene.drawSurfCount[smodelSunShadowDrawType],
+                scene.drawSurfCount[smodelSunShadowDrawType + 1]);
+        }
         R_MergeAndEmitDrawSurfLists(bspSunShadowDrawType, 1);
         R_MergeAndEmitDrawSurfLists(smodelSunShadowDrawType, 2);
         sunShadow->partition[partitionIndex].info.drawSurfs = &frontEndDataOut->drawSurfs[firstDrawSurf];
         sunShadow->partition[partitionIndex].info.drawSurfCount = frontEndDataOut->drawSurfCount - firstDrawSurf;
         sunShadow->partition[partitionIndex].partitionIndex = partitionIndex;
+        if (traceStageCounts)
+        {
+            Com_Printf(CON_CHANNEL_GFX,
+                "Sun shadow merged list: frame=%u client=%d cascade=%u drawSurfs=%u.\n",
+                rg.frontEndFrameCount, localClientNum, partitionIndex,
+                sunShadow->partition[partitionIndex].info.drawSurfCount);
+        }
     }
 }
 

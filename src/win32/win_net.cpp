@@ -606,10 +606,14 @@ void __cdecl NET_OpenSocks(u_short port)
 	const char *v4; // eax
 	const char *v5; // eax
 	const char *v6; // eax
-	uint32_t v7; // [esp+0h] [ebp-8Ch]
-	uint32_t v8; // [esp+10h] [ebp-7Ch]
+	const char *username;
+	const char *password;
+	size_t usernameLength;
+	size_t passwordLength;
 	sockaddr address; // [esp+2Ch] [ebp-60h] BYREF
 	unsigned __int8 buf[64]; // [esp+3Ch] [ebp-50h] BYREF
+	unsigned __int8 authBuffer[513];
+	int authLength;
 	int len; // [esp+80h] [ebp-Ch]
 	hostent *h; // [esp+84h] [ebp-8h]
 	int rfc1929; // [esp+88h] [ebp-4h]
@@ -647,7 +651,9 @@ void __cdecl NET_OpenSocks(u_short port)
 		Com_PrintError(CON_CHANNEL_SYSTEM, "NET_OpenSocks: connect: %s\n", v3);
 		return;
 	}
-	rfc1929 = net_socksUsername->current.integer || net_socksPassword->current.integer;
+	username = net_socksUsername->current.string;
+	password = net_socksPassword->current.string;
+	rfc1929 = username[0] || password[0];
 	buf[0] = 5;
 	if (rfc1929)
 	{
@@ -676,16 +682,23 @@ void __cdecl NET_OpenSocks(u_short port)
 	}
 	if (buf[1] == 2)
 	{
-		v8 = strlen(net_socksUsername->current.string);
-		v7 = strlen(net_socksPassword->current.string);
-		buf[0] = 1;
-		buf[1] = v8;
-		if (v8)
-			memcpy(&buf[2], (const void*)net_socksUsername->current.integer, v8);
-		buf[v8 + 2] = v7;
-		if (v7)
-			memcpy(&buf[v8 + 3], (const void*)net_socksPassword->current.integer, v7);
-		if (send(socks_socket, (const char*)buf, v8 + v7 + 3, 0) == -1)
+		usernameLength = strlen(username);
+		passwordLength = strlen(password);
+		if (usernameLength > 255 || passwordLength > 255)
+		{
+			Com_PrintWarning(CON_CHANNEL_SYSTEM, "NET_OpenSocks: username or password exceeds RFC 1929 limit.\n");
+			closesocket(socks_socket);
+			return;
+		}
+		authBuffer[0] = 1;
+		authBuffer[1] = (uint8_t)usernameLength;
+		if (usernameLength)
+			memcpy(&authBuffer[2], username, usernameLength);
+		authBuffer[usernameLength + 2] = (uint8_t)passwordLength;
+		if (passwordLength)
+			memcpy(&authBuffer[usernameLength + 3], password, passwordLength);
+		authLength = (int)(usernameLength + passwordLength + 3);
+		if (send(socks_socket, (const char*)authBuffer, authLength, 0) == -1)
 		{
 		LABEL_19:
 			WSAGetLastError();

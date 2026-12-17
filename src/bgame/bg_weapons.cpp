@@ -9,6 +9,7 @@
 #include <xanim/xanim.h>
 #include <universal/com_files.h>
 #include <database/db_t4_oat_adapter.h>
+#include <database/db_iw4_render_view.h>
 
 #ifdef KISAK_MP
 #include <game_mp/g_main_mp.h>
@@ -17,6 +18,8 @@
 #elif KISAK_SP
 #include <game/g_local.h>
 #endif
+
+void __cdecl InitWeaponDef(WeaponDef *weapDef);
 
 //struct WeaponDef **bg_weaponDefs 82800908     bg_weapons.obj
 //float (*)[29] penetrationDepthTable 82800f10     bg_weapons.obj
@@ -43,6 +46,285 @@ namespace
 {
     bool bg_weaponDefStringRefsOwnedByFileLoader[ARRAY_COUNT(bg_weaponDefs)] = {};
     bool s_lastWeaponDefLoadOwnsFileStrings = false;
+
+#ifdef KISAK_MP
+    const char *BG_CopyIW4WeaponString(const std::string &value, const char *fallback, const char *allocationName)
+    {
+        const char *source = value.empty() ? fallback : value.c_str();
+        const size_t length = std::strlen(source);
+        char *copy = reinterpret_cast<char *>(Hunk_AllocLow(
+            static_cast<uint32_t>(length + 1), allocationName, 9));
+        Com_Memcpy(copy, source, length + 1);
+        return copy;
+    }
+
+    WeaponDef *BG_BuildIW4CampaignWeaponDef(const IW4OatWeaponGameplayData &source)
+    {
+        weapType_t weaponType;
+        switch (source.weaponType)
+        {
+        case 0: weaponType = WEAPTYPE_BULLET; break;
+        case 1: weaponType = WEAPTYPE_GRENADE; break;
+        case 2: weaponType = WEAPTYPE_PROJECTILE; break;
+        default:
+            Com_PrintError(CON_CHANNEL_PLAYERWEAP,
+                "IW4 weapon '%s' uses weapon type %d, which has no IW3 runtime equivalent.\n",
+                source.internalName.c_str(), source.weaponType);
+            return nullptr;
+        }
+
+        weapClass_t weaponClass;
+        switch (source.weaponClass)
+        {
+        case 0: weaponClass = WEAPCLASS_RIFLE; break;
+        // IW3 has no sniper class. The IW4 sniper still carries its original
+        // player animation type and animation clips below, so use the nearest
+        // rifle class for shared IW3 dispatch without discarding its assets.
+        case 1: weaponClass = WEAPCLASS_RIFLE; break;
+        case 2: weaponClass = WEAPCLASS_MG; break;
+        case 3: weaponClass = WEAPCLASS_SMG; break;
+        case 4: weaponClass = WEAPCLASS_SPREAD; break;
+        case 5: weaponClass = WEAPCLASS_PISTOL; break;
+        case 6: weaponClass = WEAPCLASS_GRENADE; break;
+        case 7: weaponClass = WEAPCLASS_ROCKETLAUNCHER; break;
+        case 8: weaponClass = WEAPCLASS_TURRET; break;
+        case 10: weaponClass = WEAPCLASS_NON_PLAYER; break;
+        case 11: weaponClass = WEAPCLASS_ITEM; break;
+        default:
+            Com_PrintError(CON_CHANNEL_PLAYERWEAP,
+                "IW4 weapon '%s' uses weapon class %d, which has no IW3 runtime equivalent.\n",
+                source.internalName.c_str(), source.weaponClass);
+            return nullptr;
+        }
+
+        ImpactType impactType;
+        switch (source.impactType)
+        {
+        case 0: impactType = IMPACT_TYPE_NONE; break;
+        case 1: impactType = IMPACT_TYPE_BULLET_SMALL; break;
+        case 2: impactType = IMPACT_TYPE_BULLET_LARGE; break;
+        case 3: impactType = IMPACT_TYPE_BULLET_AP; break;
+        case 5: impactType = IMPACT_TYPE_SHOTGUN; break;
+        case 7: impactType = IMPACT_TYPE_GRENADE_BOUNCE; break;
+        case 8: impactType = IMPACT_TYPE_GRENADE_EXPLODE; break;
+        case 9: impactType = IMPACT_TYPE_ROCKET_EXPLODE; break;
+        case 10: impactType = IMPACT_TYPE_PROJECTILE_DUD; break;
+        default:
+            Com_PrintError(CON_CHANNEL_PLAYERWEAP,
+                "IW4 weapon '%s' uses impact type %d, which has no faithful IW3 mapping.\n",
+                source.internalName.c_str(), source.impactType);
+            return nullptr;
+        }
+
+        if (source.penetrateType < PENETRATE_TYPE_NONE || source.penetrateType >= PENETRATE_TYPE_COUNT
+            || source.inventoryType < WEAPINVENTORY_PRIMARY || source.inventoryType >= WEAPINVENTORYCOUNT
+            || source.fireType < WEAPON_FIRETYPE_FULLAUTO || source.fireType >= WEAPON_FIRETYPECOUNT
+            || source.offhandClass < OFFHAND_CLASS_NONE || source.offhandClass >= OFFHAND_CLASS_COUNT
+            || source.stance < WEAPSTANCE_STAND || source.stance >= WEAPSTANCE_NUM
+            || source.ammoCounterClip < AMMO_COUNTER_CLIP_NONE
+            || source.ammoCounterClip >= AMMO_COUNTER_CLIP_COUNT
+            || source.internalName.empty() || source.locationDamageMultipliers.size() < 19)
+        {
+            Com_PrintError(CON_CHANNEL_PLAYERWEAP,
+                "IW4 weapon '%s' has an incompatible enum, name, or location-damage layout; refusing registration.\n",
+                source.internalName.empty() ? "<unnamed>" : source.internalName.c_str());
+            return nullptr;
+        }
+
+        WeaponDef *out = reinterpret_cast<WeaponDef *>(Hunk_AllocLow(sizeof(WeaponDef),
+            "BG_BuildIW4CampaignWeaponDef", 9));
+        std::memset(out, 0, sizeof(*out));
+        // Match the shared load-object initialization contract so every
+        // string field that later registration code probes is a valid empty
+        // string rather than a null pointer.
+        InitWeaponDef(out);
+        static const char empty[] = "";
+        out->szInternalName = BG_CopyIW4WeaponString(source.internalName, empty, "IW4 weapon name");
+        out->szDisplayName = BG_CopyIW4WeaponString(source.displayName,
+            source.internalName.c_str(), "IW4 weapon display name");
+        out->szOverlayName = empty;
+        out->szModeName = empty;
+        out->szAmmoName = BG_CopyIW4WeaponString(source.ammoName, empty, "IW4 weapon ammo name");
+        out->szClipName = BG_CopyIW4WeaponString(source.clipName, empty, "IW4 weapon clip name");
+        out->szSharedAmmoCapName = BG_CopyIW4WeaponString(
+            source.sharedAmmoCapName, empty, "IW4 weapon shared ammo cap name");
+        out->szAltWeaponName = BG_CopyIW4WeaponString(source.altWeaponName, empty, "IW4 weapon alternate name");
+
+        out->weapType = weaponType;
+        out->weapClass = weaponClass;
+        out->penetrateType = static_cast<PenetrateType>(source.penetrateType);
+        out->impactType = impactType;
+        out->inventoryType = static_cast<weapInventoryType_t>(source.inventoryType);
+        out->fireType = static_cast<weapFireType_t>(source.fireType);
+        out->offhandClass = static_cast<OffhandClass>(source.offhandClass);
+        out->stance = static_cast<weapStance_t>(source.stance);
+        out->ammoCounterClip = static_cast<ammoCounterClipType_t>(source.ammoCounterClip);
+        out->playerAnimType = source.playerAnimType;
+        out->iStartAmmo = source.startAmmo;
+        out->iMaxAmmo = source.maxAmmo;
+        out->iClipSize = source.clipSize;
+        out->shotCount = source.shotCount;
+        out->iSharedAmmoCap = source.sharedAmmoCap;
+        out->damage = source.damage;
+        out->playerDamage = source.playerDamage;
+        out->iMeleeDamage = source.meleeDamage;
+        out->iDamageType = source.damageType;
+        out->iFireDelay = source.fireDelay;
+        out->iMeleeDelay = source.meleeDelay;
+        out->meleeChargeDelay = source.meleeChargeDelay;
+        out->iDetonateDelay = source.detonateDelay;
+        out->iFireTime = source.fireTime;
+        out->iRechamberTime = source.rechamberTime;
+        out->iRechamberBoltTime = source.rechamberBoltTime;
+        out->iHoldFireTime = source.holdFireTime;
+        out->iDetonateTime = source.detonateTime;
+        out->iMeleeTime = source.meleeTime;
+        out->meleeChargeTime = source.meleeChargeTime;
+        out->iReloadTime = source.reloadTime;
+        out->iReloadEmptyTime = source.reloadEmptyTime;
+        out->iReloadAddTime = source.reloadAddTime;
+        out->iReloadStartTime = source.reloadStartTime;
+        out->iReloadStartAddTime = source.reloadStartAddTime;
+        out->iReloadEndTime = source.reloadEndTime;
+        out->iDropTime = source.dropTime;
+        out->iRaiseTime = source.raiseTime;
+        out->iAltDropTime = source.altDropTime;
+        out->iAltRaiseTime = source.altRaiseTime;
+        out->quickDropTime = source.quickDropTime;
+        out->quickRaiseTime = source.quickRaiseTime;
+        out->iFirstRaiseTime = source.firstRaiseTime;
+        out->iEmptyRaiseTime = source.emptyRaiseTime;
+        out->iEmptyDropTime = source.emptyDropTime;
+        out->iAdsTransInTime = source.adsTransInTime;
+        out->iAdsTransOutTime = source.adsTransOutTime;
+        out->minDamage = static_cast<int>(source.minDamage);
+        out->minPlayerDamage = static_cast<int>(source.minPlayerDamage);
+        out->fMinDamageRange = source.minDamageRange;
+        out->fMaxDamageRange = source.maxDamageRange;
+        out->autoAimRange = source.autoAimRange;
+        out->aimAssistRange = source.aimAssistRange;
+        out->aimAssistRangeAds = source.aimAssistRangeAds;
+        out->aimPadding = source.aimPadding;
+        out->enemyCrosshairRange = source.enemyCrosshairRange;
+        out->moveSpeedScale = source.moveSpeedScale;
+        out->adsMoveSpeedScale = source.adsMoveSpeedScale;
+        out->sprintDurationScale = source.sprintDurationScale;
+        out->fAdsZoomFov = source.adsZoomFov;
+        out->fAdsZoomInFrac = source.adsZoomInFrac;
+        out->fAdsZoomOutFrac = source.adsZoomOutFrac;
+        out->fHipSpreadStandMin = source.hipSpreadStandMin;
+        out->fHipSpreadDuckedMin = source.hipSpreadDuckedMin;
+        out->fHipSpreadProneMin = source.hipSpreadProneMin;
+        out->hipSpreadStandMax = source.hipSpreadStandMax;
+        out->hipSpreadDuckedMax = source.hipSpreadDuckedMax;
+        out->hipSpreadProneMax = source.hipSpreadProneMax;
+        out->fHipSpreadDecayRate = source.hipSpreadDecayRate;
+        out->fHipSpreadFireAdd = source.hipSpreadFireAdd;
+        out->fHipSpreadTurnAdd = source.hipSpreadTurnAdd;
+        out->fHipSpreadMoveAdd = source.hipSpreadMoveAdd;
+        out->fAdsSpread = source.adsSpread;
+        out->fAdsAimPitch = source.adsAimPitch;
+        out->fAdsCrosshairInFrac = source.adsCrosshairInFrac;
+        out->fAdsCrosshairOutFrac = source.adsCrosshairOutFrac;
+        out->bRifleBullet = source.rifleBullet;
+        out->armorPiercing = source.armorPiercing;
+        out->bBoltAction = source.boltAction;
+        out->aimDownSight = source.aimDownSight;
+        out->bRechamberWhileAds = source.rechamberWhileAds;
+        out->noAdsWhenMagEmpty = source.noAdsWhenMagEmpty;
+        out->avoidDropCleanup = source.avoidDropCleanup;
+        out->cancelAutoHolsterWhenEmpty = source.cancelAutoHolsterWhenEmpty;
+        out->suppressAmmoReserveDisplay = source.suppressAmmoReserveDisplay;
+        out->enhanced = source.enhanced;
+        out->bNoPartialReload = source.noPartialReload;
+        out->bSegmentedReload = source.segmentedReload;
+        out->blocksProne = source.blocksProne;
+        out->silenced = source.silenced;
+        std::copy_n(source.locationDamageMultipliers.begin(), ARRAY_COUNT(out->locationDamageMultipliers),
+            std::begin(out->locationDamageMultipliers));
+        out->fOOPosAnimLength[0] = 1.0f / static_cast<float>(out->iAdsTransInTime > 0 ? out->iAdsTransInTime : 300);
+        out->fOOPosAnimLength[1] = 1.0f / static_cast<float>(out->iAdsTransOutTime > 0 ? out->iAdsTransOutTime : 500);
+
+        std::fill(std::begin(out->szXAnims), std::end(out->szXAnims), empty);
+        // IW4 inserts breach_raise before drop and three stunned animations
+        // before detonate; these have no IW3 slots, so map by name position
+        // instead of copying the 37-entry array into the 33-entry runtime.
+        static constexpr int iw4ToIw3WeaponAnim[] = {
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+            -1, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+            -1, -1, -1, 25, 26, 27, 28, 29, 30, 31, 32
+        };
+        static_assert(ARRAY_COUNT(iw4ToIw3WeaponAnim) == 37);
+        for (size_t sourceAnim = 0; sourceAnim < source.animationNames.size()
+            && sourceAnim < ARRAY_COUNT(iw4ToIw3WeaponAnim); ++sourceAnim)
+        {
+            const int runtimeAnim = iw4ToIw3WeaponAnim[sourceAnim];
+            if (runtimeAnim < 0 || source.animationNames[sourceAnim].empty())
+                continue;
+            out->szXAnims[runtimeAnim] = BG_CopyIW4WeaponString(
+                source.animationNames[sourceAnim], empty, "IW4 weapon animation name");
+        }
+
+        for (size_t modelIndex = 0; modelIndex < source.viewModelNames.size()
+            && modelIndex < ARRAY_COUNT(out->gunXModel); ++modelIndex)
+        {
+            const std::string &modelName = source.viewModelNames[modelIndex];
+            if (modelName.empty())
+                continue;
+            std::string modelError;
+            out->gunXModel[modelIndex] = DB_IW4OatAcquireSkeletalXModel(modelName.c_str(), modelError);
+            if (!out->gunXModel[modelIndex])
+            {
+                Com_PrintError(CON_CHANNEL_PLAYERWEAP,
+                    "IW4 weapon '%s' viewmodel '%s' could not enter the DObj skeleton path: %s\n",
+                    out->szInternalName, modelName.c_str(), modelError.c_str());
+                return nullptr;
+            }
+        }
+        if (!source.handModelName.empty())
+        {
+            std::string modelError;
+            out->handXModel = DB_IW4OatAcquireSkeletalXModel(source.handModelName.c_str(), modelError);
+            if (!out->handXModel)
+            {
+                Com_PrintError(CON_CHANNEL_PLAYERWEAP,
+                    "IW4 weapon '%s' hands model '%s' could not enter the DObj skeleton path: %s\n",
+                    out->szInternalName, source.handModelName.c_str(), modelError.c_str());
+                return nullptr;
+            }
+        }
+        for (size_t modelIndex = 0; modelIndex < source.worldModelNames.size()
+            && modelIndex < ARRAY_COUNT(out->worldModel); ++modelIndex)
+        {
+            const std::string &modelName = source.worldModelNames[modelIndex];
+            if (modelName.empty())
+                continue;
+            std::string modelError;
+            out->worldModel[modelIndex] = DB_IW4OatAcquireSkeletalXModel(modelName.c_str(), modelError);
+            if (!out->worldModel[modelIndex])
+            {
+                Com_PrintError(CON_CHANNEL_PLAYERWEAP,
+                    "IW4 weapon '%s' world model '%s' could not enter the DObj skeleton path: %s\n",
+                    out->szInternalName, modelName.c_str(), modelError.c_str());
+                return nullptr;
+            }
+        }
+        return out;
+    }
+
+    WeaponDef *BG_LoadIW4CampaignWeaponDef(const char *name)
+    {
+        IW4OatWeaponGameplayData source;
+        std::string error;
+        if (!DB_IW4OatGetWeaponGameplayData(name, source, error))
+        {
+            Com_PrintError(CON_CHANNEL_PLAYERWEAP,
+                "IW4 campaign weapon '%s' could not be resolved: %s\n", name, error.c_str());
+            return nullptr;
+        }
+        return BG_BuildIW4CampaignWeaponDef(source);
+    }
+#endif
 
     WeaponDef *BG_BuildT4GameplayWeaponDef(const char *requestedName)
     {
@@ -144,6 +426,25 @@ namespace
         std::memset(out, 0, sizeof(*out));
         static const char empty[] = "";
         out->szInternalName = source.internalName;
+        for (size_t graph = 0; graph < std::size(source.accuracyGraphs); ++graph)
+        {
+            const auto &knots = source.accuracyGraphs[graph];
+            if (knots.empty())
+                continue;
+            const size_t bytes = knots.size() * sizeof(float[2]);
+            auto *storage = reinterpret_cast<float (*)[2]>(Hunk_AllocLow(
+                static_cast<uint32_t>(bytes * 2), "T4 weapon accuracy graphs", 9));
+            out->accuracyGraphName[graph] = source.accuracyGraphNames[graph];
+            out->accuracyGraphKnots[graph] = storage;
+            out->originalAccuracyGraphKnots[graph] = storage + knots.size();
+            out->accuracyGraphKnotCount[graph] = static_cast<int>(knots.size());
+            out->originalAccuracyGraphKnotCount[graph] = static_cast<int>(knots.size());
+            for (size_t i = 0; i < knots.size(); ++i)
+            {
+                storage[i][0] = storage[knots.size() + i][0] = knots[i][0];
+                storage[i][1] = storage[knots.size() + i][1] = knots[i][1];
+            }
+        }
         out->szDisplayName = source.displayName ? source.displayName : source.internalName;
         out->szOverlayName = empty;
         out->szModeName = empty;
@@ -483,7 +784,7 @@ void __cdecl BG_FreeWeaponDefStrings()
 
 void __cdecl BG_ShutdownWeaponDefFiles()
 {
-    if (*(_BYTE *)fs_gameDirVar->current.integer)
+    if (fs_gameDirVar->current.string[0])
     {
         BG_ClearSurfaceTypeSounds();
         BG_FreeWeaponDefStrings();
@@ -694,7 +995,11 @@ uint32_t __cdecl BG_GetWeaponIndexForName(const char *name, void(__cdecl *regWea
     if (weapDef)
     {
         const bool hasT4Weapon = DB_IsT4CoopSession() && DB_T4OatFindWeapon(name);
-        if (IsFastFileLoad() && !hasT4Weapon
+        // IW4 campaign weapon definitions are copied from OAT-owned zones
+        // into this runtime's WeaponDef shape, so the IW3 XAsset default check
+        // must not discard a successfully adapted IW4 definition.
+        const bool hasIW4CampaignWeapon = DB_IsIW4CampaignSession();
+        if (IsFastFileLoad() && !hasT4Weapon && !hasIW4CampaignWeapon
             && (DB_FindXAssetHeader(ASSET_TYPE_WEAPON, name), DB_IsXAssetDefault(ASSET_TYPE_WEAPON, name)))
         {
             return 0;
@@ -1097,6 +1402,10 @@ void __cdecl PM_UpdateAimDownSightFlag(pmove_t *pm, pml_t *pml)
     adsRequested = (pm->cmd.buttons & BUTTON_ADS) != 0;
 #ifdef KISAK_MP
     if ((pm->cmd.buttons & BUTTON_SPRINT) != 0
+#ifdef KISAK_UNIFIED_RUNTIME
+        && (!DB_IsIW3CampaignSession()
+            || (ps->pm_flags & PMF_THIRDPERSON_SHOULDER_SPRINT_CONSUMED) == 0)
+#endif
         && (weapDef->overlayReticle == WEAPOVERLAYRETICLE_NONE || (pm->cmd.buttons & BUTTON_BREATH) == 0))
     {
         PM_ExitAimDownSight(ps);
@@ -1316,10 +1625,23 @@ void __cdecl PM_UpdateAimDownSightLerp(pmove_t *pm, pml_t *pml)
         }
         if (adsRequested && ps->fWeaponPosFrac != 1.0 || !adsRequested && ps->fWeaponPosFrac != 0.0)
         {
+            float transitionScale = 1.0f;
+#ifdef KISAK_MP
+            if (DB_IsIW3CampaignSession())
+            {
+                const dvar_s *thirdPerson = Dvar_FindVar("iw3_campaign_thirdPerson");
+                const dvar_s *transitionDvar = Dvar_FindVar("camera_thirdPersonAdsTransScale");
+                if ((thirdPerson && thirdPerson->current.enabled)
+                    && transitionDvar)
+                {
+                    transitionScale = transitionDvar->current.value;
+                }
+            }
+#endif
             if (adsRequested)
-                v2 = (double)pml->msec * weapDef->fOOPosAnimLength[0] + ps->fWeaponPosFrac;
+                v2 = (double)pml->msec * weapDef->fOOPosAnimLength[0] * transitionScale + ps->fWeaponPosFrac;
             else
-                v2 = ps->fWeaponPosFrac - (double)pml->msec * weapDef->fOOPosAnimLength[1];
+                v2 = ps->fWeaponPosFrac - (double)pml->msec * weapDef->fOOPosAnimLength[1] * transitionScale;
             ps->fWeaponPosFrac = v2;
             fWeaponPosFrac = ps->fWeaponPosFrac;
             v5 = fWeaponPosFrac - 1.0;
@@ -2782,6 +3104,9 @@ void __cdecl PM_Weapon_CheckForChangeWeapon(pmove_t *pm)
         }
         else if (ps->weapon == pm->cmd.weapon
             || (ps->pm_flags & (PMF_RESPAWNED | PMF_FROZEN)) != 0 && ps->weapon
+#ifdef KISAK_UNIFIED_RUNTIME
+            || (ps->pm_flags & PMF_SCRIPT_NO_WEAPON_SWITCH) != 0 && ps->weapon != pm->cmd.weapon
+#endif
             || pm->cmd.weapon && !BG_IsWeaponValid(ps, pm->cmd.weapon))
         {
             if (ps->weapon == pm->cmd.weapon
@@ -3000,7 +3325,6 @@ int32_t __cdecl PM_Weapon_ShouldBeFiring(pmove_t *pm, int32_t delayedAction)
 
 void __cdecl PM_Weapon_FireWeapon(playerState_s *ps, int32_t delayedAction)
 {
-    int32_t LocalClientActiveCount; // eax
     WeaponDef *weapDef; // [esp+0h] [ebp-4h]
 
     weapDef = BG_GetWeaponDef(ps->weapon);
@@ -3011,12 +3335,7 @@ void __cdecl PM_Weapon_FireWeapon(playerState_s *ps, int32_t delayedAction)
         {
             if (PM_WeaponAmmoAvailable(ps) != -1 && (ps->eFlags & 0x300) == 0)
             {
-#ifndef DEDICATED
-                LocalClientActiveCount = CL_GetLocalClientActiveCount();
-                PM_WeaponUseAmmo(ps, ps->weapon, LocalClientActiveCount);
-#else
                 PM_WeaponUseAmmo(ps, ps->weapon, 1);
-#endif
             }
             if (weapDef->weapType == WEAPTYPE_GRENADE)
                 ps->weaponTime = weapDef->iFireTime;
@@ -3057,6 +3376,26 @@ void __cdecl PM_WeaponUseAmmo(playerState_s *ps, uint32_t wp, int32_t amount)
 {
     int32_t v3; // [esp+0h] [ebp-Ch]
     int32_t idx; // [esp+8h] [ebp-4h]
+
+    // Retail T4 WeaponDef.unlimitedAmmo is independent of the ordinary
+    // sustain-ammo cheat. Preserve it in both the T4 co-op route and the
+    // unified IW3 gameplay route when predicting/processing a shot.
+    if (DB_IsT4CoopSession() || DB_IsT4WorldWithIW3Gameplay())
+    {
+        const WeaponDef *weapDef = BG_GetWeaponDef(wp);
+        if (weapDef && DB_T4OatWeaponHasUnlimitedAmmo(weapDef->szInternalName))
+        {
+            static unsigned int unlimitedAmmoTraceCount = 0;
+            if (Dvar_GetInt("developer") != 0 && unlimitedAmmoTraceCount < 4)
+            {
+                ++unlimitedAmmoTraceCount;
+                Com_Printf(CON_CHANNEL_PLAYERWEAP,
+                    "T4 unlimited ammo preserved: weapon=%s clip=%d amount=%d.\n",
+                    weapDef->szInternalName, ps->ammoclip[BG_ClipForWeapon(wp)], amount);
+            }
+            return;
+        }
+    }
 
 #if KISAK_SP
     if (!player_sustainAmmo->current.enabled )// || !WeaponValidForSustainAmmoCheat(wp))
@@ -3141,18 +3480,12 @@ int __cdecl PM_Weapon_CheckFiringAmmo(playerState_s *ps)
 {
     int v1; // eax
     bool reloadingW; // [esp+4h] [ebp-10h]
-    int ammoNeeded; // [esp+8h] [ebp-Ch]
+    constexpr int ammoNeeded = 1;
     WeaponDef *weapDef; // [esp+Ch] [ebp-8h]
 
     iassert(ps->weapon != WP_NONE);
 
     weapDef = BG_GetWeaponDef(ps->weapon);
-
-#ifndef DEDICATED
-    ammoNeeded = CL_GetLocalClientActiveCount();
-#else
-    ammoNeeded = 1;
-#endif
 
     if (ammoNeeded <= PM_WeaponAmmoAvailable(ps))
         return 1;
@@ -4888,6 +5221,14 @@ WeaponDef *__cdecl BG_LoadWeaponDef(const char *name)
 {
     s_lastWeaponDefLoadOwnsFileStrings = false;
 
+#ifdef KISAK_MP
+    // MW2 campaign assets are owned by the IW4 OAT zones, not the IW3 XAsset
+    // database or the CoD4 load-object path. Translate their layout-neutral
+    // gameplay data before any fallback can substitute a default weapon.
+    if (DB_IsIW4CampaignSession())
+        return BG_LoadIW4CampaignWeaponDef(name);
+#endif
+
     // WaW co-op is hosted by the MP executable, whose ordinary load-object
     // path only searches CoD4 weapons/mp. Prefer the retained native T4 asset
     // and adapt its real gameplay values before either engine loader can
@@ -4904,7 +5245,7 @@ WeaponDef *__cdecl BG_LoadWeaponDef(const char *name)
 #endif
 
 #ifndef DEDICATED
-    if (*(_BYTE *)fs_gameDirVar->current.integer || !IsFastFileLoad())
+    if (fs_gameDirVar->current.string[0] || !IsFastFileLoad())
     {
         s_lastWeaponDefLoadOwnsFileStrings = true;
         return BG_LoadWeaponDef_LoadObj(name);
@@ -4920,6 +5261,10 @@ WeaponDef *__cdecl BG_LoadWeaponDef_FastFile(const char *name)
 {
     if (!*name)
         return 0;
+#ifdef KISAK_MP
+    if (DB_IsIW4CampaignSession())
+        return BG_LoadIW4CampaignWeaponDef(name);
+#endif
     if (DB_IsT4CoopSession() && DB_T4OatFindWeapon(name))
         return BG_BuildT4GameplayWeaponDef(name);
     return DB_FindXAssetHeader(ASSET_TYPE_WEAPON, name).weapon;

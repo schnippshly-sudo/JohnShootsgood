@@ -1,7 +1,28 @@
 #include <universal/q_shared.h>
 #include "fx_system.h"
+#include "fx_runtime_blob.h"
 #include <gfx_d3d/r_material.h>
 #include <universal/com_math.h>
+#include <xanim/xmodel.h>
+
+#include <limits>
+
+static_assert(alignof(FxEffectDef) >= alignof(FxElemDef));
+static_assert(alignof(FxEffectDef) >= alignof(FxElemVelStateSample));
+static_assert(alignof(FxEffectDef) >= alignof(FxElemVisStateSample));
+static_assert(alignof(FxEffectDef) >= alignof(FxElemMarkVisuals));
+static_assert(alignof(FxEffectDef) >= alignof(FxElemVisuals));
+static_assert(alignof(FxEffectDef) >= alignof(FxTrailDef));
+static_assert(sizeof(FxElemDef) == (sizeof(void *) == 8 ? 0x120 : 0xFC));
+static_assert(sizeof(FxTrailDef) == (sizeof(void *) == 8 ? 0x28 : 0x1C));
+static_assert(sizeof(FxElemMarkVisuals) == (sizeof(void *) == 8 ? 0x10 : 0x8));
+static_assert(sizeof(FxElemVisuals) == (sizeof(void *) == 8 ? 0x8 : 0x4));
+static_assert(sizeof(FxElemVelStateSample) == (sizeof(void *) == 8 ? 0x60 : 0x60));
+static_assert(sizeof(FxElemVisStateSample) == (sizeof(void *) == 8 ? 0x30 : 0x30));
+static_assert(sizeof(FxTrailVertex) == (sizeof(void *) == 8 ? 0x14 : 0x14));
+static_assert(alignof(FxElemVelStateSample) == 4);
+static_assert(alignof(FxElemVisStateSample) == 4);
+static_assert(alignof(FxTrailVertex) == 4);
 
 bool __cdecl FX_ElemUsesMaterial(const FxEditorElemDef *edElemDef)
 {
@@ -124,11 +145,32 @@ char __cdecl FX_ValidateVisuals(const FxEditorEffectDef *editorEffect, const FxE
     }
     if (edElemDef->elemType != 3)
         return 1;
-    if (!edElemDef->trailDef.indCount || !edElemDef->trailDef.vertCount)
+    if (edElemDef->trailDef.indCount <= 0 || edElemDef->trailDef.vertCount <= 0)
     {
         Com_PrintError(
             CON_CHANNEL_FX,
             "effect '%s' segment '%s'\nTrail cross-section cannot be empty.\n",
+            editorEffect->name,
+            edElemDef->name);
+        return 0;
+    }
+    if (edElemDef->trailDef.indCount
+            > static_cast<int32_t>(ARRAY_COUNT(edElemDef->trailDef.inds))
+        || edElemDef->trailDef.vertCount
+            > static_cast<int32_t>(ARRAY_COUNT(edElemDef->trailDef.verts)))
+    {
+        Com_PrintError(
+            CON_CHANNEL_FX,
+            "effect '%s' segment '%s'\nTrail cross-section exceeds editor storage capacity.\n",
+            editorEffect->name,
+            edElemDef->name);
+        return 0;
+    }
+    if ((edElemDef->trailDef.indCount & 1) != 0)
+    {
+        Com_PrintError(
+            CON_CHANNEL_FX,
+            "effect '%s' segment '%s'\nTrail cross-section must contain index pairs.\n",
             editorEffect->name,
             edElemDef->name);
         return 0;
@@ -540,32 +582,64 @@ int32_t __cdecl FX_DecideVisualSampleCount(
         return 0;
 }
 
-int32_t __cdecl FX_AdditionalBytesNeededForElemDef(
+bool FX_ReserveElemDefPayload(
+    FxRuntimeBlobCursor *cursor,
     uint8_t elemType,
     int32_t velStateSampleCount,
     int32_t visStateSampleCount,
-    int32_t visualCount)
+    int32_t visualCount,
+    FxElemVelStateSample **velSamples = nullptr,
+    FxElemVisStateSample **visSamples = nullptr,
+    void **visuals = nullptr)
 {
-    int32_t bytesNeeded; // [esp+0h] [ebp-4h]
+    if (!cursor || velStateSampleCount < 0 || visStateSampleCount < 0 || visualCount < 0
+        || !cursor->ReserveArray(
+            static_cast<uint32_t>(velStateSampleCount), velSamples))
+    {
+        return false;
+    }
+    if (visStateSampleCount != 0
+        && !cursor->ReserveArray(static_cast<uint32_t>(visStateSampleCount), visSamples))
+    {
+        return false;
+    }
+    if (visStateSampleCount == 0 && visSamples)
+        *visSamples = nullptr;
 
-    bytesNeeded = 96 * velStateSampleCount + 48 * visStateSampleCount;
     if (elemType == 9)
     {
-        bytesNeeded += 8 * visualCount;
+        FxElemMarkVisuals *markVisuals = nullptr;
+        if (!cursor->ReserveArray(static_cast<uint32_t>(visualCount), &markVisuals))
+            return false;
+        if (visuals)
+            *visuals = markVisuals;
     }
     else if (visualCount > 1)
     {
-        bytesNeeded += 4 * visualCount;
+        FxElemVisuals *visualArray = nullptr;
+        if (!cursor->ReserveArray(static_cast<uint32_t>(visualCount), &visualArray))
+            return false;
+        if (visuals)
+            *visuals = visualArray;
     }
-    return bytesNeeded;
+    else if (visuals)
+    {
+        *visuals = nullptr;
+    }
+    return true;
 }
 
-int32_t __cdecl FX_AdditionalBytesNeededForGeomTrail(const FxEditorElemDef *elemDef)
+bool FX_ReserveTrailPayload(
+    FxRuntimeBlobCursor *cursor,
+    int32_t indCount,
+    FxTrailDef **trailDef = nullptr,
+    FxTrailVertex **vertices = nullptr,
+    uint16_t **indices = nullptr)
 {
-    if (elemDef->elemType == 3)
-        return 22 * elemDef->trailDef.indCount + 28;
-    else
-        return 0;
+    return cursor && indCount >= 0
+        && cursor->ReserveArray(1, trailDef)
+        && cursor->ReserveArray(static_cast<uint32_t>(indCount), vertices)
+        && cursor->ReserveArray(static_cast<uint32_t>(indCount), indices);
 }
 
 int32_t __cdecl FX_FindEmission(const FxEffectDef *emission, const FxEditorEffectDef *editorEffect)
@@ -591,34 +665,6 @@ int32_t __cdecl FX_FindEmission(const FxEffectDef *emission, const FxEditorEffec
 void __cdecl FX_ConvertEffectDefRef(FxEffectDefRef *ref, const FxEffectDef *effectDef)
 {
     ref->handle = effectDef;
-}
-
-int32_t __cdecl FX_AdditionalBytesNeededForEmission(const FxEffectDef *emission)
-{
-    int32_t v2; // [esp+0h] [ebp-1Ch]
-    const FxElemDef *elemDef; // [esp+8h] [ebp-14h]
-    int32_t bytesNeeded; // [esp+Ch] [ebp-10h]
-    int32_t elemDefStop; // [esp+14h] [ebp-8h]
-    int32_t elemDefIndex; // [esp+18h] [ebp-4h]
-
-    if (!emission)
-        MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 1239, 0, "%s", "emission");
-    bytesNeeded = 252 * emission->elemDefCountOneShot;
-    elemDefStop = emission->elemDefCountOneShot + emission->elemDefCountLooping;
-    for (elemDefIndex = emission->elemDefCountLooping; elemDefIndex != elemDefStop; ++elemDefIndex)
-    {
-        elemDef = &emission->elemDefs[elemDefIndex];
-        if (elemDef->visStateIntervalCount)
-            v2 = elemDef->visStateIntervalCount + 1;
-        else
-            v2 = 0;
-        bytesNeeded += FX_AdditionalBytesNeededForElemDef(
-            elemDef->elemType,
-            elemDef->velIntervalCount + 1,
-            v2,
-            elemDef->visualCount);
-    }
-    return bytesNeeded;
 }
 
 void __cdecl FX_CopyCanonicalFloatRange(FxFloatRange *to, const FxFloatRange *from)
@@ -718,37 +764,39 @@ void __cdecl FX_ConvertAtlas(FxElemDef *elemDef, const FxEditorElemDef *edElemDe
     }
 }
 
-void __cdecl FX_ReserveElemDefMemory(FxElemDef *elemDef, uint8_t **memPool)
+bool __cdecl FX_ReserveElemDefMemory(FxElemDef *elemDef, FxRuntimeBlobCursor *cursor)
 {
     if (!elemDef)
+    {
         MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 703, 0, "%s", "elemDef");
-    if (!memPool)
-        MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 704, 0, "%s", "memPool");
-    if (!*memPool)
-        MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 705, 0, "%s", "*memPool");
+        return false;
+    }
+    if (!cursor)
+    {
+        MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 704, 0, "%s", "cursor");
+        return false;
+    }
     if (!elemDef->velIntervalCount)
         MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 707, 0, "%s", "elemDef->velIntervalCount");
-    elemDef->velSamples = (FxElemVelStateSample *)*memPool;
-    *memPool += 96 * elemDef->velIntervalCount + 96;
-    if (elemDef->visStateIntervalCount)
+
+    void *visuals = nullptr;
+    if (!FX_ReserveElemDefPayload(
+            cursor,
+            elemDef->elemType,
+            elemDef->velIntervalCount + 1,
+            elemDef->visStateIntervalCount ? elemDef->visStateIntervalCount + 1 : 0,
+            elemDef->visualCount,
+            &elemDef->velSamples,
+            &elemDef->visSamples,
+            &visuals))
     {
-        elemDef->visSamples = (FxElemVisStateSample *)*memPool;
-        *memPool += 48 * elemDef->visStateIntervalCount + 48;
-    }
-    else
-    {
-        elemDef->visSamples = 0;
+        return false;
     }
     if (elemDef->elemType == 9)
-    {
-        elemDef->visuals.markArray = (FxElemMarkVisuals *)*memPool;
-        *memPool += 8 * elemDef->visualCount;
-    }
+        elemDef->visuals.markArray = static_cast<FxElemMarkVisuals *>(visuals);
     else if (elemDef->visualCount > 1u)
-    {
-        elemDef->visuals.markArray = (FxElemMarkVisuals *)*memPool;
-        *memPool += 4 * elemDef->visualCount;
-    }
+        elemDef->visuals.array = static_cast<FxElemVisuals *>(visuals);
+    return true;
 }
 
 double __cdecl FX_SampleCurve1D(const FxCurve *curve, float scale, float time)
@@ -795,7 +843,7 @@ void __cdecl FX_SampleVelocityInFrame(
     if (useVelocity[0])
         velEpsilonSq = Vec3LengthSq((const float *)velScale) + velEpsilonSq;
     if (useVelocity[1])
-        velEpsilonSq = Vec3LengthSq(&(*velScale)[3]) + velEpsilonSq;
+        velEpsilonSq = Vec3LengthSq(velScale[1]) + velEpsilonSq;
     velEpsilonSqa = velEpsilonSq * 0.00000100000011116208;
     anyNonZero = 0;
     velStatePrev = 0;
@@ -819,9 +867,9 @@ void __cdecl FX_SampleVelocityInFrame(
         }
         if (useVelocity[1])
         {
-            velocitySample[0] = FX_SampleCurve1D(edElemDef->velShape[1][0][0], (*velScale)[3], sampleTime);
-            velocitySample[1] = FX_SampleCurve1D(edElemDef->velShape[1][1][0], (*velScale)[4], sampleTime);
-            velocitySample[2] = FX_SampleCurve1D(edElemDef->velShape[1][2][0], (*velScale)[5], sampleTime);
+            velocitySample[0] = FX_SampleCurve1D(edElemDef->velShape[1][0][0], velScale[1][0], sampleTime);
+            velocitySample[1] = FX_SampleCurve1D(edElemDef->velShape[1][1][0], velScale[1][1], sampleTime);
+            velocitySample[2] = FX_SampleCurve1D(edElemDef->velShape[1][2][0], velScale[1][2], sampleTime);
             Vec3Add(velState->velocity.base, velocitySample, velState->velocity.base);
             if (useVelocityRand[!brokenCompatibilityMode])
                 Vec3Sub(velState->velocity.amplitude, velocitySample, velState->velocity.amplitude);
@@ -850,11 +898,11 @@ void __cdecl FX_SampleVelocityInFrame(
         }
         if (useVelocityRand[1])
         {
-            velState->velocity.amplitude[0] = FX_SampleCurve1D(edElemDef->velShape[1][0][1], (*velScale)[3], sampleTime)
+            velState->velocity.amplitude[0] = FX_SampleCurve1D(edElemDef->velShape[1][0][1], velScale[1][0], sampleTime)
                 + velState->velocity.amplitude[0];
-            velState->velocity.amplitude[1] = FX_SampleCurve1D(edElemDef->velShape[1][1][1], (*velScale)[4], sampleTime)
+            velState->velocity.amplitude[1] = FX_SampleCurve1D(edElemDef->velShape[1][1][1], velScale[1][1], sampleTime)
                 + velState->velocity.amplitude[1];
-            velState->velocity.amplitude[2] = FX_SampleCurve1D(edElemDef->velShape[1][2][1], (*velScale)[5], sampleTime)
+            velState->velocity.amplitude[2] = FX_SampleCurve1D(edElemDef->velShape[1][2][1], velScale[1][2], sampleTime)
                 + velState->velocity.amplitude[2];
         }
         if (velStatePrev)
@@ -984,7 +1032,7 @@ void __cdecl FX_SampleVisualState(FxElemDef *elemDef, const FxEditorElemDef *edE
     FxSampleChannel routing[5]; // [esp+144h] [ebp-14h] BYREF
 
     FX_GetVisualSampleRouting(edElemDef, routing);
-    rotationScale = DEG2RAD( edElemDef->rotationScale ) / ((double)elemDef->visStateIntervalCount * 1000.0);
+    rotationScale = edElemDef->rotationScale * 0.01745329238474369 / ((double)elemDef->visStateIntervalCount * 1000.0);
     secondColorSrc = (edElemDef->editorFlags & 2) != 0;
     secondAlphaSrc = (edElemDef->editorFlags & 4) != 0;
     for (sampleIndex = 0; sampleIndex <= elemDef->visStateIntervalCount; ++sampleIndex)
@@ -1080,12 +1128,18 @@ void __cdecl FX_SampleVisualState(FxElemDef *elemDef, const FxEditorElemDef *edE
 
 void __cdecl FX_CopyMarkVisuals(const FxEditorElemDef *edElemDef, FxElemMarkVisuals *markVisualsArray)
 {
-    memcpy(markVisualsArray, &edElemDef->markVisuals, 8 * edElemDef->visualCount);
+    memcpy(
+        markVisualsArray,
+        &edElemDef->markVisuals,
+        sizeof(FxElemMarkVisuals) * edElemDef->visualCount);
 }
 
 void __cdecl FX_CopyVisuals(const FxEditorElemDef *edElemDef, FxElemVisuals *visualsArray)
 {
-    memcpy(visualsArray, &edElemDef->markVisuals, 4 * edElemDef->visualCount);
+    memcpy(
+        visualsArray,
+        &edElemDef->visuals,
+        sizeof(FxElemVisuals) * edElemDef->visualCount);
 }
 
 void __cdecl FX_ConvertTrail_CalcNormForSegment(const float *vert0, const float *vert1, float *outNormal)
@@ -1098,7 +1152,8 @@ void __cdecl FX_ConvertTrail_CalcNormForSegment(const float *vert0, const float 
 void __cdecl FX_ConvertTrail_CompileVertices(
     const FxEditorElemDef *edElemDef,
     FxTrailDef *outTrailDef,
-    uint8_t **mempool)
+    FxTrailVertex *outVertStorage,
+    uint16_t *outIndexStorage)
 {
     double v3; // st7
     double v4; // st7
@@ -1113,7 +1168,7 @@ void __cdecl FX_ConvertTrail_CompileVertices(
     FxTrailVertex *emittedVertPtrIter; // [esp+28h] [ebp-68h]
     float secondaryEdgeNorm[2]; // [esp+2Ch] [ebp-64h] BYREF
     float primaryEdgeNorm[2]; // [esp+34h] [ebp-5Ch] BYREF
-    __int64 accumNorm; // [esp+3Ch] [ebp-54h] BYREF
+    float accumNorm[2]; // [esp+3Ch] [ebp-54h] BYREF
     int32_t edgeIter; // [esp+44h] [ebp-4Ch]
     uint16_t *emittedIndPtrBegin; // [esp+48h] [ebp-48h]
     int32_t indCount; // [esp+4Ch] [ebp-44h]
@@ -1145,8 +1200,7 @@ void __cdecl FX_ConvertTrail_CompileVertices(
     if ((indCount & 1) != 0)
         MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 865, 0, "%s", "(indCount & 1) == 0");
     vertBytes = 20 * indCount;
-    outVertPtrBegin = (FxTrailVertex *)*mempool;
-    *mempool += 20 * indCount;
+    outVertPtrBegin = outVertStorage;
     outVertPtrEnd = &outVertPtrBegin[indCount];
     outVertPtrIter = outVertPtrBegin;
     indPtrEnd = &trailDef->inds[indCount];
@@ -1158,8 +1212,8 @@ void __cdecl FX_ConvertTrail_CompileVertices(
             primaryEdgeNorm);
         for (edgeIter = 0; edgeIter != 2; ++edgeIter)
         {
-            *(float *)&accumNorm = 0.0;
-            *((float *)&accumNorm + 1) = 0.0;
+            accumNorm[0] = 0.0f;
+            accumNorm[1] = 0.0f;
             for (secondaryEdgeIndPtr = trailDef->inds; secondaryEdgeIndPtr != indPtrEnd; secondaryEdgeIndPtr += 2)
             {
                 v3 = Vec2Distance(trailDef->verts[*secondaryEdgeIndPtr].pos, trailDef->verts[primaryEdgeIndPtr[edgeIter]].pos);
@@ -1178,17 +1232,18 @@ void __cdecl FX_ConvertTrail_CompileVertices(
                 v8 = secondaryEdgeNorm[1] * primaryEdgeNorm[1] + secondaryEdgeNorm[0] * primaryEdgeNorm[0];
                 if (SMOOTH_THRESHOLD < (double)v8)
                 {
-                    *(float *)&accumNorm = secondaryEdgeNorm[0] + *(float *)&accumNorm;
-                    *((float *)&accumNorm + 1) = secondaryEdgeNorm[1] + *((float *)&accumNorm + 1);
+                    accumNorm[0] = secondaryEdgeNorm[0] + accumNorm[0];
+                    accumNorm[1] = secondaryEdgeNorm[1] + accumNorm[1];
                 }
             }
-            Vec2Normalize((float *)&accumNorm);
+            Vec2Normalize(accumNorm);
             v11 = &outVertPtrIter[edgeIter];
             pos = (float*)trailDef->verts[primaryEdgeIndPtr[edgeIter]].pos;
             v11->pos[0] = *pos;
             v11->pos[1] = pos[1];
             normal = outVertPtrIter[edgeIter].normal;
-            *(_QWORD *)normal = accumNorm;
+            normal[0] = accumNorm[0]; // the 20-byte vertex stride leaves normal 4-byte aligned
+            normal[1] = accumNorm[1];
             outVertPtrIter[edgeIter].texCoord = trailDef->verts[primaryEdgeIndPtr[edgeIter]].texCoord;
         }
         outVertPtrIter += 2;
@@ -1198,8 +1253,7 @@ void __cdecl FX_ConvertTrail_CompileVertices(
     emittedVertPtrBegin = outVertPtrBegin;
     emittedVertPtrEnd = outVertPtrBegin;
     indBytes = 2 * indCount;
-    emittedIndPtrBegin = (uint16_t *)*mempool;
-    *mempool += 2 * indCount;
+    emittedIndPtrBegin = outIndexStorage;
     emittedIndPtrEnd = emittedIndPtrBegin;
     for (outVertPtrIter = outVertPtrBegin; outVertPtrIter != outVertPtrEnd; ++outVertPtrIter)
     {
@@ -1256,13 +1310,22 @@ void __cdecl FX_ConvertTrail_CompileVertices(
             "outTrailDef->indCount * sizeof( ushort ) <= static_cast< size_t >( indBytes )");
 }
 
-void __cdecl FX_ConvertTrail(FxTrailDef **outTrailDef, const FxEditorElemDef *edElemDef, uint8_t **mempool)
+bool __cdecl FX_ConvertTrail(
+    FxTrailDef **outTrailDef,
+    const FxEditorElemDef *edElemDef,
+    FxRuntimeBlobCursor *cursor)
 {
     if (edElemDef->elemType == 3)
     {
-        *outTrailDef = (FxTrailDef *)*mempool;
-        *mempool += 28;
-        FX_ConvertTrail_CompileVertices(edElemDef, *outTrailDef, mempool);
+        FxTrailVertex *vertices = nullptr;
+        uint16_t *indices = nullptr;
+        if (!FX_ReserveTrailPayload(
+                cursor, edElemDef->trailDef.indCount, outTrailDef, &vertices, &indices))
+        {
+            return false;
+        }
+        FX_ConvertTrail_CompileVertices(
+            edElemDef, *outTrailDef, vertices, indices);
         if (edElemDef->trailSplitDist <= 0)
             MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 968, 0, "%s", "edElemDef->trailSplitDist > 0");
         if (edElemDef->trailRepeatDist <= 0)
@@ -1275,15 +1338,16 @@ void __cdecl FX_ConvertTrail(FxTrailDef **outTrailDef, const FxEditorElemDef *ed
     {
         *outTrailDef = 0;
     }
+    return true;
 }
 
-void __cdecl FX_ConvertElemDef(
+bool __cdecl FX_ConvertElemDef(
     FxElemDef *elemDef,
     const FxEditorElemDef *edElemDef,
     int32_t velStateCount,
     int32_t visStateCount,
     int32_t emitIndex,
-    uint8_t **memPool)
+    FxRuntimeBlobCursor *cursor)
 {
     int32_t count; // edx
     int32_t amplitude; // ecx
@@ -1345,13 +1409,13 @@ void __cdecl FX_ConvertElemDef(
     FX_CopyCanonicalFloatRange(&elemDef->spawnOrigin[2], &edElemDef->spawnOrigin[2]);
     FX_CopyCanonicalFloatRange(&elemDef->spawnOffsetRadius, &edElemDef->spawnOffsetRadius);
     FX_CopyCanonicalFloatRange(&elemDef->spawnOffsetHeight, &edElemDef->spawnOffsetHeight);
-    FX_ScaleFloatRange(elemDef->spawnAngles, edElemDef->spawnAngles, PI_DIV_180);
-    FX_ScaleFloatRange(&elemDef->spawnAngles[1], &edElemDef->spawnAngles[1], PI_DIV_180);
-    FX_ScaleFloatRange(&elemDef->spawnAngles[2], &edElemDef->spawnAngles[2], PI_DIV_180);
+    FX_ScaleFloatRange(elemDef->spawnAngles, edElemDef->spawnAngles, 0.017453292f);
+    FX_ScaleFloatRange(&elemDef->spawnAngles[1], &edElemDef->spawnAngles[1], 0.017453292f);
+    FX_ScaleFloatRange(&elemDef->spawnAngles[2], &edElemDef->spawnAngles[2], 0.017453292f);
     FX_ScaleFloatRange(elemDef->angularVelocity, edElemDef->angularVelocity, 0.000017453292f);
     FX_ScaleFloatRange(&elemDef->angularVelocity[1], &edElemDef->angularVelocity[1], 0.000017453292f);
     FX_ScaleFloatRange(&elemDef->angularVelocity[2], &edElemDef->angularVelocity[2], 0.000017453292f);
-    FX_ScaleFloatRange(&elemDef->initialRotation, &edElemDef->initialRotation, PI_DIV_180);
+    FX_ScaleFloatRange(&elemDef->initialRotation, &edElemDef->initialRotation, 0.017453292f);
     FX_ScaleFloatRange(&elemDef->gravity, &edElemDef->gravity, 0.0099999998f);
     if (elemDef->gravity.base != 0.0 || elemDef->gravity.amplitude != 0.0)
         elemDef->flags |= 0x4000000u;
@@ -1366,7 +1430,8 @@ void __cdecl FX_ConvertElemDef(
     else
         v9 = 0;
     elemDef->visStateIntervalCount = v9;
-    FX_ReserveElemDefMemory(elemDef, memPool);
+    if (!FX_ReserveElemDefMemory(elemDef, cursor))
+        return false;
     FX_SampleVelocity(elemDef, edElemDef);
     if (visStateCount)
         FX_SampleVisualState(elemDef, edElemDef);
@@ -1449,7 +1514,8 @@ void __cdecl FX_ConvertElemDef(
         FX_ConvertEffectDefRef(&elemDef->effectEmitted, 0);
     FX_CopyCanonicalFloatRange(&elemDef->emitDist, &edElemDef->emitDist);
     FX_CopyCanonicalFloatRange(&elemDef->emitDistVariance, &edElemDef->emitDistVariance);
-    FX_ConvertTrail(&elemDef->trailDef, edElemDef, memPool);
+    if (!FX_ConvertTrail(&elemDef->trailDef, edElemDef, cursor))
+        return false;
     if (edElemDef->sortOrder < 255)
         sortOrder = edElemDef->sortOrder;
     else
@@ -1459,6 +1525,7 @@ void __cdecl FX_ConvertElemDef(
     else
         v8 = 0;
     elemDef->sortOrder = v8;
+    return true;
 }
 
 int32_t __cdecl FX_ConvertElemDefsOfType(
@@ -1468,7 +1535,7 @@ int32_t __cdecl FX_ConvertElemDefsOfType(
     const int32_t *velStateCount,
     const int32_t *visStateCount,
     const int32_t *emitIndex,
-    uint8_t **memPool)
+    FxRuntimeBlobCursor *cursor)
 {
     FxElemDef *elemDef; // [esp+0h] [ebp-Ch]
     int32_t elemIndex; // [esp+4h] [ebp-8h]
@@ -1496,13 +1563,16 @@ int32_t __cdecl FX_ConvertElemDefsOfType(
         if ((editorEffect->elems[elemIndex].editorFlags & 0x80000001) == loopingFlagState)
         {
             elemDef = &elemDefArray[elemCount++];
-            FX_ConvertElemDef(
-                elemDef,
-                &editorEffect->elems[elemIndex],
-                velStateCount[elemIndex],
-                visStateCount[elemIndex],
-                emitIndex[elemIndex],
-                memPool);
+            if (!FX_ConvertElemDef(
+                    elemDef,
+                    &editorEffect->elems[elemIndex],
+                    velStateCount[elemIndex],
+                    visStateCount[elemIndex],
+                    emitIndex[elemIndex],
+                    cursor))
+            {
+                return -1;
+            }
         }
     }
     return elemCount;
@@ -1511,9 +1581,9 @@ int32_t __cdecl FX_ConvertElemDefsOfType(
 int32_t __cdecl FX_CopyEmittedElemDefs(
     FxElemDef *elemDefArray,
     const FxEditorEffectDef *editorEffect,
-    uint8_t **memPool)
+    FxRuntimeBlobCursor *cursor)
 {
-    uint8_t **elemDefEmit; // [esp+8h] [ebp-20h]
+    const FxElemDef *elemDefEmit; // [esp+8h] [ebp-20h]
     const FxEffectDef *emission; // [esp+Ch] [ebp-1Ch]
     int32_t elemIndexEmit; // [esp+10h] [ebp-18h]
     FxElemDef *elemDef; // [esp+14h] [ebp-14h]
@@ -1527,29 +1597,148 @@ int32_t __cdecl FX_CopyEmittedElemDefs(
     for (elemIndex = 0; elemIndex < editorEffect->elemCount; ++elemIndex)
     {
         emission = editorEffect->elems[elemIndex].emission;
+        if (emission
+            && (emission->elemDefCountOneShot < 0
+                || emission->elemDefCountLooping < 0
+                || emission->elemDefCountOneShot
+                    > (std::numeric_limits<int32_t>::max)() - emission->elemDefCountLooping))
+        {
+            return -1;
+        }
         if (emission && emission->elemDefCountOneShot && FX_FindEmission(emission, editorEffect) == elemIndex)
         {
             elemIndexStop = emission->elemDefCountOneShot + emission->elemDefCountLooping;
+            if (!emission->elemDefs)
+                return -1;
             for (elemIndexEmit = emission->elemDefCountLooping; elemIndexEmit != elemIndexStop; ++elemIndexEmit)
             {
                 elemDef = &elemDefArray[elemCount++];
-                elemDefEmit = (uint8_t **)&emission->elemDefs[elemIndexEmit];
+                elemDefEmit = &emission->elemDefs[elemIndexEmit];
                 memcpy((void *)elemDef, elemDefEmit, sizeof(FxElemDef));
                 if ((elemDef->flags & 0xC0) == 0x40)
                 {
                     elemDef->flags &= 0xFFFFFF3F;
                     elemDef->flags = elemDef->flags;
                 }
-                FX_ReserveElemDefMemory(elemDef, memPool);
-                memcpy((uint8_t *)elemDef->velSamples, elemDefEmit[45], 96 * (elemDef->velIntervalCount + 1));
+                if (!FX_ReserveElemDefMemory(elemDef, cursor))
+                    return -1;
+                memcpy(
+                    (uint8_t *)elemDef->velSamples,
+                    elemDefEmit->velSamples,
+                    sizeof(FxElemVelStateSample) * (elemDef->velIntervalCount + 1));
                 if (elemDef->visSamples)
-                    memcpy(elemDef->visSamples->base.color, elemDefEmit[46], 48 * (elemDef->visStateIntervalCount + 1));
-                if (elemDef->visualCount > 1u)
-                    memcpy((uint8_t *)elemDef->visuals.markArray, elemDefEmit[47], 4 * elemDef->visualCount);
+                {
+                    memcpy(
+                        elemDef->visSamples->base.color,
+                        elemDefEmit->visSamples,
+                        sizeof(FxElemVisStateSample) * (elemDef->visStateIntervalCount + 1));
+                }
+                if (elemDef->elemType == 9 || elemDef->visualCount > 1u)
+                {
+                    if (elemDef->elemType == 9)
+                    {
+                        memcpy(
+                            elemDef->visuals.markArray,
+                            elemDefEmit->visuals.markArray,
+                            sizeof(FxElemMarkVisuals) * elemDef->visualCount);
+                    }
+                    else
+                    {
+                        memcpy(
+                            elemDef->visuals.array,
+                            elemDefEmit->visuals.array,
+                            sizeof(FxElemVisuals) * elemDef->visualCount);
+                    }
+                }
             }
         }
     }
     return elemCount;
+}
+
+bool FX_PlanEditorElemDefPayload(
+    FxRuntimeBlobCursor *cursor,
+    const FxEditorElemDef *elemDef,
+    int32_t velStateSampleCount,
+    int32_t visStateSampleCount)
+{
+    return FX_ReserveElemDefPayload(
+            cursor,
+            elemDef->elemType,
+            velStateSampleCount,
+            visStateSampleCount,
+            elemDef->visualCount)
+        && (elemDef->elemType != 3
+            || FX_ReserveTrailPayload(cursor, elemDef->trailDef.indCount));
+}
+
+bool FX_PlanElemDefsOfType(
+    FxRuntimeBlobCursor *cursor,
+    const FxEditorEffectDef *editorEffect,
+    uint32_t loopingFlagState,
+    const int32_t *velStateCount,
+    const int32_t *visStateCount)
+{
+    for (int32_t elemIndex = 0; elemIndex < editorEffect->elemCount; ++elemIndex)
+    {
+        if ((editorEffect->elems[elemIndex].editorFlags & 0x80000001) == loopingFlagState
+            && !FX_PlanEditorElemDefPayload(
+                cursor,
+                &editorEffect->elems[elemIndex],
+                velStateCount[elemIndex],
+                visStateCount[elemIndex]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool FX_PlanEmittedElemDefPayloads(
+    FxRuntimeBlobCursor *cursor,
+    const FxEditorEffectDef *editorEffect)
+{
+    for (int32_t elemIndex = 0; elemIndex < editorEffect->elemCount; ++elemIndex)
+    {
+        const FxEffectDef *const emission = editorEffect->elems[elemIndex].emission;
+        if (!emission)
+        {
+            continue;
+        }
+        if (emission->elemDefCountOneShot < 0
+            || emission->elemDefCountLooping < 0
+            || emission->elemDefCountOneShot
+                > (std::numeric_limits<int32_t>::max)() - emission->elemDefCountLooping)
+        {
+            return false;
+        }
+        if (!emission->elemDefCountOneShot
+            || FX_FindEmission(emission, editorEffect) != elemIndex)
+        {
+            continue;
+        }
+
+        const int32_t elemDefStop =
+            emission->elemDefCountLooping + emission->elemDefCountOneShot;
+        if (elemDefStop != 0 && !emission->elemDefs)
+            return false;
+        for (int32_t elemDefIndex = emission->elemDefCountLooping;
+            elemDefIndex < elemDefStop;
+            ++elemDefIndex)
+        {
+            const FxElemDef *const elemDef = &emission->elemDefs[elemDefIndex];
+            if (!FX_ReserveElemDefPayload(
+                    cursor,
+                    elemDef->elemType,
+                    elemDef->velIntervalCount + 1,
+                    elemDef->visStateIntervalCount ? elemDef->visStateIntervalCount + 1 : 0,
+                    elemDef->visualCount))
+            {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 int32_t __cdecl FX_GetLoopingLife(const FxEffectDef *effectDef)
@@ -1575,16 +1764,10 @@ const FxEffectDef *__cdecl FX_Convert(const FxEditorEffectDef *editorEffect, voi
     PhysPreset *v2; // eax
     int32_t v4; // eax
     int32_t v5; // eax
-    int32_t v6; // eax
-    int32_t v7; // eax
-    int32_t v8; // eax
     int32_t v9; // eax
     int32_t v10; // eax
     int32_t v11; // eax
     int32_t LoopingLife; // eax
-    char v13; // [esp+13h] [ebp-1E1h]
-    char *name; // [esp+18h] [ebp-1DCh]
-    const FxEditorEffectDef *v15; // [esp+1Ch] [ebp-1D8h]
     int32_t intervalLimit; // [esp+34h] [ebp-1C0h]
     int32_t elemCountTotal; // [esp+38h] [ebp-1BCh]
     int32_t velStateCount[32]; // [esp+3Ch] [ebp-1B8h] BYREF
@@ -1592,19 +1775,30 @@ const FxEffectDef *__cdecl FX_Convert(const FxEditorEffectDef *editorEffect, voi
     int32_t visualIndex; // [esp+C0h] [ebp-134h]
     int32_t emitIndex[32]; // [esp+C4h] [ebp-130h] BYREF
     int32_t firstEmitted; // [esp+144h] [ebp-B0h]
-    int32_t totalBytesNeeded; // [esp+148h] [ebp-ACh]
+    uint32_t totalBytesNeeded; // [esp+148h] [ebp-ACh]
     int32_t visStateCount[33]; // [esp+14Ch] [ebp-A8h] BYREF
     const FxEditorElemDef *edElemDef; // [esp+1D0h] [ebp-24h]
     int32_t elemIndex; // [esp+1D4h] [ebp-20h]
-    uint8_t *memPool; // [esp+1D8h] [ebp-1Ch] BYREF
     FxSampleChannel routing[5]; // [esp+1DCh] [ebp-18h] BYREF
     const FxElemVisuals *elemVisual; // [esp+1F0h] [ebp-4h]
 
     if (!editorEffect)
+    {
         MyAssertHandler(".\\EffectsCore\\fx_convert.cpp", 1429, 0, "%s", "editorEffect");
+        return 0;
+    }
+    if (editorEffect->elemCount < 0
+        || editorEffect->elemCount > static_cast<int32_t>(ARRAY_COUNT(emitIndex)))
+    {
+        return 0;
+    }
     memset((uint8_t *)emitIndex, 0xFFu, sizeof(emitIndex));
-    totalBytesNeeded = 252 * editorEffect->elemCount + 32;
-    elemCountTotal = editorEffect->elemCount;
+    elemCountTotal = 0;
+    for (elemIndex = 0; elemIndex < editorEffect->elemCount; ++elemIndex)
+    {
+        if ((editorEffect->elems[elemIndex].editorFlags & 0x80000000) == 0)
+            ++elemCountTotal;
+    }
     for (elemIndex = 0; elemIndex < editorEffect->elemCount; ++elemIndex)
     {
         edElemDef = &editorEffect->elems[elemIndex];
@@ -1613,16 +1807,17 @@ const FxEffectDef *__cdecl FX_Convert(const FxEditorEffectDef *editorEffect, voi
             for (visualIndex = 0; visualIndex < edElemDef->visualCount; ++visualIndex)
             {
                 elemVisual = &edElemDef->visuals[visualIndex];
-                if (elemVisual->anonymous)
+                XModel *const model = elemVisual->model;
+                if (model)
                 {
-                    if (!*((_DWORD *)elemVisual->anonymous + 53))
+                    if (!model->physPreset)
                     {
                         v2 = FX_RegisterPhysPreset("default");
-                        *((_DWORD *)elemVisual->anonymous + 53) = (_DWORD)v2;
+                        model->physPreset = v2;
                         Com_PrintError(
                             CON_CHANNEL_PHYS,
                             "ERROR: no physics preset specified for the FX model [%s]\n",
-                            *(const char **)elemVisual->anonymous);
+                            model->name);
                     }
                 }
             }
@@ -1639,52 +1834,84 @@ const FxEffectDef *__cdecl FX_Convert(const FxEditorEffectDef *editorEffect, voi
         velStateCount[elemIndex] = v4;
         v5 = FX_DecideVisualSampleCount(edElemDef, routing, intervalLimit);
         visStateCount[elemIndex] = v5;
-        v6 = FX_AdditionalBytesNeededForElemDef(
-            edElemDef->elemType,
-            velStateCount[elemIndex],
-            visStateCount[elemIndex],
-            edElemDef->visualCount);
-        totalBytesNeeded += v6;
-        v7 = FX_AdditionalBytesNeededForGeomTrail(edElemDef);
-        totalBytesNeeded += v7;
         if (edElemDef->emission && edElemDef->emission->elemDefCountOneShot)
         {
             firstEmitted = FX_FindEmission(edElemDef->emission, editorEffect);
             if (firstEmitted == elemIndex)
             {
                 emitIndex[elemIndex] = elemCountTotal;
+                if (edElemDef->emission->elemDefCountOneShot < 0
+                    || edElemDef->emission->elemDefCountLooping < 0
+                    || elemCountTotal > (std::numeric_limits<int32_t>::max)()
+                        - edElemDef->emission->elemDefCountOneShot)
+                {
+                    return 0;
+                }
                 elemCountTotal += edElemDef->emission->elemDefCountOneShot;
-                v8 = FX_AdditionalBytesNeededForEmission(edElemDef->emission);
-                totalBytesNeeded += v8;
             }
             else
             {
+                if (firstEmitted < 0 || firstEmitted >= editorEffect->elemCount)
+                    return 0;
                 emitIndex[elemIndex] = emitIndex[firstEmitted];
             }
         }
     }
-    totalBytesNeeded += strlen(editorEffect->name) + 1;
+    const size_t effectNameBytes = strlen(editorEffect->name) + 1;
+    FxRuntimeBlobCursor sizePlanner;
+    if (!sizePlanner.ReserveArray<FxEffectDef>(1)
+        || !sizePlanner.ReserveArray<FxElemDef>(static_cast<uint32_t>(elemCountTotal))
+        || !FX_PlanElemDefsOfType(
+            &sizePlanner, editorEffect, 1u, velStateCount, visStateCount)
+        || !FX_PlanElemDefsOfType(
+            &sizePlanner, editorEffect, 0u, velStateCount, visStateCount)
+        || !FX_PlanEmittedElemDefPayloads(&sizePlanner, editorEffect)
+        || !sizePlanner.ReserveBytes(effectNameBytes, alignof(char)))
+    {
+        return 0;
+    }
+    totalBytesNeeded = sizePlanner.Offset();
     effect = (FxEffectDef *)Alloc(totalBytesNeeded);
-    memPool = (uint8_t *)&effect[1];
-    effect->elemDefs = (const FxElemDef *)&effect[1];
-    memPool += 252 * elemCountTotal;
-    v9 = FX_ConvertElemDefsOfType((FxElemDef*)effect->elemDefs, editorEffect, 1u, velStateCount, visStateCount, emitIndex, &memPool);
+    if (!effect
+        || reinterpret_cast<uintptr_t>(effect) % alignof(FxEffectDef) != 0)
+    {
+        return 0;
+    }
+    FxRuntimeBlobCursor writer(reinterpret_cast<uint8_t *>(effect), totalBytesNeeded);
+    FxEffectDef *effectStorage = nullptr;
+    FxElemDef *elemDefStorage = nullptr;
+    if (!writer.ReserveArray(1, &effectStorage)
+        || !writer.ReserveArray(static_cast<uint32_t>(elemCountTotal), &elemDefStorage)
+        || effectStorage != effect)
+    {
+        return 0;
+    }
+    effect->elemDefs = elemDefStorage;
+    v9 = FX_ConvertElemDefsOfType(
+        elemDefStorage, editorEffect, 1u, velStateCount, visStateCount, emitIndex, &writer);
+    if (v9 < 0)
+        return 0;
     effect->elemDefCountLooping = v9;
     v10 = FX_ConvertElemDefsOfType(
-        (FxElemDef*)&effect->elemDefs[effect->elemDefCountLooping],
+        &elemDefStorage[effect->elemDefCountLooping],
         editorEffect,
         0,
         velStateCount,
         visStateCount,
         emitIndex,
-        &memPool);
+        &writer);
+    if (v10 < 0)
+        return 0;
     effect->elemDefCountOneShot = v10;
     v11 = FX_CopyEmittedElemDefs(
-        (FxElemDef *)&effect->elemDefs[effect->elemDefCountOneShot + effect->elemDefCountLooping],
+        &elemDefStorage[effect->elemDefCountOneShot + effect->elemDefCountLooping],
         editorEffect,
-        &memPool);
+        &writer);
+    if (v11 < 0)
+        return 0;
     effect->elemDefCountEmission = v11;
     if (effect->elemDefCountEmission + effect->elemDefCountOneShot + effect->elemDefCountLooping != elemCountTotal)
+    {
         MyAssertHandler(
             ".\\EffectsCore\\fx_convert.cpp",
             1515,
@@ -1693,6 +1920,8 @@ const FxEffectDef *__cdecl FX_Convert(const FxEditorEffectDef *editorEffect, voi
             "\t%i, %i",
             effect->elemDefCountEmission + effect->elemDefCountOneShot + effect->elemDefCountLooping,
             elemCountTotal);
+        return 0;
+    }
     effect->flags = 0;
     for (elemIndex = 0; elemIndex != elemCountTotal; ++elemIndex)
     {
@@ -1704,25 +1933,23 @@ const FxEffectDef *__cdecl FX_Convert(const FxEditorEffectDef *editorEffect, voi
     }
     LoopingLife = FX_GetLoopingLife(effect);
     effect->msecLoopingLife = LoopingLife;
-    effect->totalSize = totalBytesNeeded;
-    effect->name = (const char *)memPool;
-    v15 = editorEffect;
-    name = (char *)effect->name;
-    do
+    effect->totalSize = static_cast<int32_t>(totalBytesNeeded);
+    void *effectNameStorage = nullptr;
+    if (!writer.ReserveBytes(effectNameBytes, alignof(char), &effectNameStorage))
+        return 0;
+    effect->name = static_cast<const char *>(effectNameStorage);
+    memcpy(effectNameStorage, editorEffect->name, effectNameBytes);
+    const ptrdiff_t convertedBytes = writer.Offset();
+    if (convertedBytes != static_cast<ptrdiff_t>(effect->totalSize))
     {
-        v13 = v15->name[0];
-        *name = v15->name[0];
-        v15 = (const FxEditorEffectDef *)((char *)v15 + 1);
-        ++name;
-    } while (v13);
-    memPool += &effect->name[strlen(effect->name) + 1] - effect->name;
-    if (memPool - (uint8_t *)effect != effect->totalSize)
         MyAssertHandler(
             ".\\EffectsCore\\fx_convert.cpp",
             1536,
             1,
-            "memPool - reinterpret_cast< byte * >( effect ) == effect->totalSize\n\t%i, %i",
-            memPool - (uint8_t *)effect,
+            "memPool - reinterpret_cast< byte * >( effect ) == effect->totalSize\n\t%lld, %i",
+            static_cast<long long>(convertedBytes),
             effect->totalSize);
+        return 0;
+    }
     return effect;
 }

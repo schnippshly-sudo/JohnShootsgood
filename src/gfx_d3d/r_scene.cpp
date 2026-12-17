@@ -1,4 +1,5 @@
 #include <universal/q_shared.h>
+#include <qcommon/t5_world_dispatch.h>
 #include "r_scene.h"
 #include <qcommon/mem_track.h>
 #include "r_init.h"
@@ -61,9 +62,1056 @@ void __cdecl CL_UpdateSound();
 GfxViewParms lockPvsViewParms;
 GfxScene scene;
 
+namespace
+{
+    constexpr uint32_t SPLIT_CAPTURE_CAPACITY = 2048;
+    constexpr uint32_t SPLIT_CAPTURE_ENTITY_CAPACITY = 64;
+    constexpr uint32_t SPLIT_CAPTURE_BSP_SURFACE_CAPACITY = 48;
+    constexpr uint32_t SPLIT_CAPTURE_CULLED_BSP_SURFACE_CAPACITY = 64;
+    constexpr uint32_t SPLIT_CAPTURE_STATIC_MODEL_CAPACITY = 24;
+    constexpr uint32_t SPLIT_MODEL_SURFACE_ID_LIMIT = 1 << MTL_SORT_OBJECT_ID_BITS;
+    constexpr uint32_t SPLIT_MODEL_BACKEND_EVENT_CAPACITY = 16384;
+
+    struct SplitCaptureEntity
+    {
+        uint16_t entnum;
+        uint8_t eType;
+        uint8_t dpvsVisible;
+        uint8_t sceneVisible;
+        uint8_t cullState;
+        uint8_t hasSkinnedSurfaces;
+        uint8_t predictiveSkinState;
+        uint8_t nextValid;
+        uint8_t poseLocalClientNum;
+        const DObj_s *dobj;
+        float origin[3];
+        float mins[3];
+        float maxs[3];
+        uint32_t skinFrame;
+        int32_t skinOffset;
+        uint16_t skinVerts;
+        uint16_t gfxEntIndex;
+        uint16_t modelCount;
+        uint16_t modelSurfaceCount;
+        uint16_t frontendSurfaceCount[3];
+        uint16_t backendDrawCount;
+        const char *modelName;
+    };
+
+    struct SplitCaptureSurfaceOwner
+    {
+        uint32_t captureSequence;
+        uint16_t entnum;
+        uint8_t entityIndex;
+        uint8_t eType;
+        uint8_t modelIndex;
+        uint8_t surfaceIndex;
+        uint8_t lod;
+        uint8_t drawListMask;
+        const char *modelName;
+    };
+
+    struct SplitCaptureBackendEvent
+    {
+        uint32_t captureSequence;
+        uint32_t rendererFrame;
+        uint16_t entnum;
+        uint16_t objectId;
+        uint16_t vertexCount;
+        uint16_t triCount;
+        uint32_t baseIndex;
+        uint32_t vertexOffset;
+        uint32_t vertexStride;
+        uint8_t localClientNum;
+        uint8_t eType;
+        uint8_t modelIndex;
+        uint8_t surfaceIndex;
+        uint8_t lod;
+        uint8_t stage;
+        uint8_t drawListMask;
+        uint8_t hrSucceeded;
+        const char *modelName;
+        const char *materialName;
+        const XSurface *xsurf;
+        const void *vertexBuffer;
+        const void *indexBuffer;
+        float worldOrigin[3];
+    };
+
+    struct SplitCaptureBspSurface
+    {
+        uint16_t surfaceIndex;
+        uint8_t visible;
+        uint8_t drawListMask;
+        uint16_t vertexCount;
+        uint16_t triCount;
+        float depth;
+        float screenBounds[4];
+        float worldBounds[2][3];
+        const char *materialName;
+    };
+
+    struct SplitCaptureStaticModel
+    {
+        uint16_t modelIndex;
+        uint8_t visible;
+        uint8_t reserved;
+        float depth;
+        float screenBounds[4];
+        float worldBounds[2][3];
+        const char *modelName;
+    };
+
+    struct SplitCaptureCulledBspSurface
+    {
+        uint16_t surfaceIndex;
+        uint16_t triCount;
+        float depth;
+        float screenBounds[4];
+        const char *materialName;
+    };
+
+    struct SplitCaptureFrame
+    {
+        uint32_t sequence;
+        uint32_t rendererFrame;
+        int localClientNum;
+        int rendererViewIndex;
+        int sceneLocalClientNum;
+        int time;
+        int snapshotTime;
+        int nextSnapshotTime;
+        GfxViewport viewport;
+        GfxViewport sceneViewport;
+        GfxViewport displayViewport;
+        GfxViewport scissorViewport;
+        float tanHalfFovX;
+        float tanHalfFovY;
+        float zNear;
+        uint64_t viewMatrixHash;
+        uint64_t projectionMatrixHash;
+        uint64_t viewProjectionMatrixHash;
+        float camera[3];
+        float angles[3];
+        uint32_t sceneDObjCount;
+        uint32_t sceneModelCount;
+        uint32_t sceneBrushCount;
+        uint32_t sceneDynModelCount;
+        uint32_t sceneDynBrushCount;
+        uint32_t drawSurfStageCounts[12];
+        uint64_t bspDrawSurfHashes[3];
+        uint32_t drawSurfLit;
+        uint32_t drawSurfDecal;
+        uint32_t drawSurfEmissive;
+        uint32_t actorCount;
+        uint32_t vehicleCount;
+        uint32_t entityCount;
+        uint32_t bspSurfaceCount;
+        uint32_t staticModelsCount;
+        uint32_t bspTested;
+        uint32_t bspProjected;
+        uint32_t bspRegionOverlaps;
+        uint32_t bspRegionVisible;
+        uint32_t bspVisible;
+        uint64_t bspVisibilityHash;
+        uint32_t staticProjected;
+        uint32_t staticRegionOverlaps;
+        uint32_t staticRegionVisible;
+        uint32_t staticVisible;
+        uint64_t staticVisibilityHash;
+        uint32_t worldSurfaceCount;
+        uint32_t worldModelFirstSurface;
+        uint32_t worldModelSurfaceCount;
+        uint32_t staticModelCount;
+        uint8_t bspProbeStatus;
+        uint8_t staticProbeStatus;
+        const void *backEndData;
+        bool marked;
+        SplitCaptureEntity entities[SPLIT_CAPTURE_ENTITY_CAPACITY];
+        SplitCaptureBspSurface bspSurfaces[SPLIT_CAPTURE_BSP_SURFACE_CAPACITY];
+        uint32_t culledBspSurfaceCount;
+        SplitCaptureCulledBspSurface culledBspSurfaces[SPLIT_CAPTURE_CULLED_BSP_SURFACE_CAPACITY];
+        SplitCaptureStaticModel staticModels[SPLIT_CAPTURE_STATIC_MODEL_CAPACITY];
+    };
+
+    SplitCaptureFrame s_splitCaptureFrames[SPLIT_CAPTURE_CAPACITY]{};
+    uint32_t s_splitCaptureSequence = 0;
+    const void *s_splitCaptureBackEndData[2]{};
+    SplitCaptureSurfaceOwner s_splitCaptureSurfaceOwners[2][SPLIT_MODEL_SURFACE_ID_LIMIT]{};
+    uint32_t s_splitCaptureSurfaceOwnerCount[2]{};
+    uint16_t s_splitCaptureSurfaceOwnerIds[2][4096]{};
+    SplitCaptureBackendEvent s_splitCaptureBackendEvents[SPLIT_MODEL_BACKEND_EVENT_CAPACITY]{};
+    uint32_t s_splitCaptureBackendSequence = 0;
+    uint32_t s_splitCaptureBspDiagnosticFrame[2] = { UINT32_MAX, UINT32_MAX };
+
+    int R_SplitCaptureBufferIndex(const void *backEndData, bool create)
+    {
+        for (int index = 0; index < 2; ++index)
+        {
+            if (s_splitCaptureBackEndData[index] == backEndData)
+                return index;
+        }
+        if (!create)
+            return -1;
+        for (int index = 0; index < 2; ++index)
+        {
+            if (!s_splitCaptureBackEndData[index])
+            {
+                s_splitCaptureBackEndData[index] = backEndData;
+                return index;
+            }
+        }
+        return -1;
+    }
+
+    bool R_SplitCaptureProjectBounds(const float bounds[2][3], const refdef_s *refdef,
+        float *depth, float *screenBounds)
+    {
+        float minX = 1.0f;
+        float maxX = 0.0f;
+        float minY = 1.0f;
+        float maxY = 0.0f;
+        float center[3];
+        for (int axis = 0; axis < 3; ++axis)
+            center[axis] = (bounds[0][axis] + bounds[1][axis]) * 0.5f;
+        float centerOffset[3];
+        Vec3Sub(center, refdef->vieworg, centerOffset);
+        *depth = Vec3Dot(centerOffset, refdef->viewaxis[0]);
+        bool projected = false;
+        for (int corner = 0; corner < 8; ++corner)
+        {
+            float point[3];
+            for (int axis = 0; axis < 3; ++axis)
+                point[axis] = bounds[(corner >> axis) & 1][axis];
+            float offset[3];
+            Vec3Sub(point, refdef->vieworg, offset);
+            const float forward = Vec3Dot(offset, refdef->viewaxis[0]);
+            if (forward <= 1.0f)
+                continue;
+            const float x = 0.5f + 0.5f * Vec3Dot(offset, refdef->viewaxis[1])
+                / (forward * refdef->tanHalfFovX);
+            const float y = 0.5f - 0.5f * Vec3Dot(offset, refdef->viewaxis[2])
+                / (forward * refdef->tanHalfFovY);
+            minX = (std::min)(minX, x);
+            maxX = (std::max)(maxX, x);
+            minY = (std::min)(minY, y);
+            maxY = (std::max)(maxY, y);
+            projected = true;
+        }
+        if (!projected || *depth <= 1.0f)
+            return false;
+
+        screenBounds[0] = minX;
+        screenBounds[1] = minY;
+        screenBounds[2] = maxX;
+        screenBounds[3] = maxY;
+        return true;
+    }
+
+    bool R_SplitCaptureBoundsOverlapFacadeRegion(const float screenBounds[4])
+    {
+        // Select the rectangular opening in the upper-center facade of the
+        // bookmarked split-view capture. This never changes submission.
+        return screenBounds[2] >= 0.35f && screenBounds[0] <= 0.62f
+            && screenBounds[3] >= 0.13f && screenBounds[1] <= 0.34f;
+    }
+
+    bool R_SplitCaptureBoundsOverlapFacadeTraceRegion(const float screenBounds[4])
+    {
+        // The visible opening spans most of the upper viewport once projected
+        // into per-view coordinates; keep this wider band for culled-surface
+        // tracing while retaining the narrow legacy surface sample above.
+        return screenBounds[2] >= 0.35f && screenBounds[0] <= 0.62f
+            && screenBounds[3] >= 0.13f && screenBounds[1] <= 0.90f;
+    }
+
+    void R_SplitCaptureCollectBspSurfaceCandidates(SplitCaptureFrame *record, const refdef_s *refdef)
+    {
+        if (!record || !refdef)
+            return;
+        if (!rgp.world || !rgp.world->models || rgp.world->modelCount == 0)
+        {
+            record->bspProbeStatus = 2;
+            return;
+        }
+
+        const GfxBrushModel &worldModel = rgp.world->models[0];
+        const uint32_t firstSurface = worldModel.startSurfIndex;
+        const uint32_t endSurface = (std::min<uint32_t>)(rgp.world->surfaceCount,
+            firstSurface + worldModel.surfaceCount);
+        record->worldSurfaceCount = rgp.world->surfaceCount;
+        record->worldModelFirstSurface = firstSurface;
+        record->worldModelSurfaceCount = worldModel.surfaceCount;
+        if (!rgp.world->dpvs.surfaces || !rgp.world->dpvs.surfaceVisData[0])
+        {
+            record->bspProbeStatus = 3;
+            return;
+        }
+        if (refdef->tanHalfFovX <= 0.0f || refdef->tanHalfFovY <= 0.0f)
+        {
+            record->bspProbeStatus = 4;
+            return;
+        }
+        const uint8_t *surfaceVisData = rgp.world->dpvs.surfaceVisData[0];
+        uint64_t visibilityHash = 1469598103934665603ull;
+        for (uint32_t surfaceIndex = 0; surfaceIndex < rgp.world->surfaceCount; ++surfaceIndex)
+        {
+            visibilityHash ^= surfaceVisData[surfaceIndex];
+            visibilityHash *= 1099511628211ull;
+        }
+        record->bspVisibilityHash = visibilityHash;
+        for (uint32_t surfaceIndex = firstSurface; surfaceIndex < endSurface; ++surfaceIndex)
+        {
+            ++record->bspTested;
+            const GfxSurface &surface = rgp.world->dpvs.surfaces[surfaceIndex];
+            float depth = 0.0f;
+            float projectedBounds[4];
+            if (!R_SplitCaptureProjectBounds(surface.bounds, refdef, &depth, projectedBounds))
+                continue;
+            ++record->bspProjected;
+            if (!surfaceVisData[surfaceIndex]
+                && R_SplitCaptureBoundsOverlapFacadeTraceRegion(projectedBounds))
+            {
+                uint32_t insertIndex = record->culledBspSurfaceCount;
+                if (insertIndex >= SPLIT_CAPTURE_CULLED_BSP_SURFACE_CAPACITY)
+                {
+                    if (depth >= record->culledBspSurfaces[insertIndex - 1].depth)
+                        insertIndex = UINT32_MAX;
+                    else
+                        insertIndex = SPLIT_CAPTURE_CULLED_BSP_SURFACE_CAPACITY - 1;
+                }
+                else
+                {
+                    ++record->culledBspSurfaceCount;
+                }
+                if (insertIndex < SPLIT_CAPTURE_CULLED_BSP_SURFACE_CAPACITY)
+                {
+                    while (insertIndex > 0 && depth < record->culledBspSurfaces[insertIndex - 1].depth)
+                    {
+                        record->culledBspSurfaces[insertIndex] = record->culledBspSurfaces[insertIndex - 1];
+                        --insertIndex;
+                    }
+                    SplitCaptureCulledBspSurface &culled = record->culledBspSurfaces[insertIndex];
+                    culled.surfaceIndex = static_cast<uint16_t>(surfaceIndex);
+                    culled.triCount = static_cast<uint16_t>(surface.tris.triCount > UINT16_MAX
+                        ? UINT16_MAX : surface.tris.triCount);
+                    culled.depth = depth;
+                    for (int axis = 0; axis < 4; ++axis)
+                        culled.screenBounds[axis] = projectedBounds[axis];
+                    culled.materialName = surface.material && surface.material->info.name
+                        ? surface.material->info.name : "<unnamed>";
+                }
+            }
+            if (surfaceVisData[surfaceIndex])
+                ++record->bspVisible;
+            if (!R_SplitCaptureBoundsOverlapFacadeRegion(projectedBounds))
+                continue;
+            ++record->bspRegionOverlaps;
+            if (surfaceVisData[surfaceIndex])
+                ++record->bspRegionVisible;
+
+            uint32_t insertIndex = record->bspSurfaceCount;
+            if (insertIndex >= SPLIT_CAPTURE_BSP_SURFACE_CAPACITY)
+            {
+                if (depth >= record->bspSurfaces[insertIndex - 1].depth)
+                    continue;
+                insertIndex = SPLIT_CAPTURE_BSP_SURFACE_CAPACITY - 1;
+            }
+            else
+            {
+                ++record->bspSurfaceCount;
+            }
+            while (insertIndex > 0 && depth < record->bspSurfaces[insertIndex - 1].depth)
+            {
+                record->bspSurfaces[insertIndex] = record->bspSurfaces[insertIndex - 1];
+                --insertIndex;
+            }
+
+            SplitCaptureBspSurface &candidate = record->bspSurfaces[insertIndex];
+            candidate.surfaceIndex = static_cast<uint16_t>(surfaceIndex);
+            candidate.visible = surfaceVisData[surfaceIndex] != 0;
+            candidate.vertexCount = surface.tris.vertexCount;
+            candidate.triCount = surface.tris.triCount;
+            candidate.depth = depth;
+            for (int axis = 0; axis < 4; ++axis)
+                candidate.screenBounds[axis] = projectedBounds[axis];
+            for (int bound = 0; bound < 2; ++bound)
+                Vec3Copy(surface.bounds[bound], candidate.worldBounds[bound]);
+            candidate.materialName = surface.material && surface.material->info.name
+                ? surface.material->info.name : "<unnamed>";
+        }
+        record->bspProbeStatus = 5;
+    }
+
+    void R_SplitCaptureHashWord(uint64_t *hash, uint32_t value)
+    {
+        for (uint32_t byteIndex = 0; byteIndex < sizeof(value); ++byteIndex)
+        {
+            *hash ^= static_cast<uint8_t>(value >> (byteIndex * 8));
+            *hash *= 1099511628211ull;
+        }
+    }
+
+    uint64_t R_SplitCaptureHashBytes(const void *data, size_t size)
+    {
+        const uint8_t *bytes = static_cast<const uint8_t *>(data);
+        uint64_t hash = 1469598103934665603ull;
+        for (size_t index = 0; index < size; ++index)
+        {
+            hash ^= bytes[index];
+            hash *= 1099511628211ull;
+        }
+        return hash;
+    }
+
+    void R_SplitCaptureCollectSubmittedBsp(SplitCaptureFrame *record)
+    {
+        if (!record || !frontEndDataOut || record->bspProbeStatus != 5)
+            return;
+
+        const uint32_t stages[3] = { 0, 3, 9 };
+        const uint32_t dataWordCount = frontEndDataOut->primDrawSurfPos;
+        for (uint32_t category = 0; category < ARRAY_COUNT(stages); ++category)
+        {
+            const uint32_t stage = stages[category];
+            uint64_t hash = 1469598103934665603ull;
+            R_SplitCaptureHashWord(&hash, scene.drawSurfCount[stage]);
+            for (uint32_t drawSurfIndex = 0; drawSurfIndex < scene.drawSurfCount[stage]; ++drawSurfIndex)
+            {
+                const GfxDrawSurf &drawSurf = scene.drawSurfs[stage][drawSurfIndex];
+                const uint64_t normalizedKey = drawSurf.packed & ~static_cast<uint64_t>(0xFFFFu);
+                R_SplitCaptureHashWord(&hash, static_cast<uint32_t>(normalizedKey));
+                R_SplitCaptureHashWord(&hash, static_cast<uint32_t>(normalizedKey >> 32));
+                const uint32_t objectId = drawSurf.fields.objectId;
+                if (objectId >= dataWordCount)
+                {
+                    R_SplitCaptureHashWord(&hash, 0xFFFFFFFFu);
+                    continue;
+                }
+
+                const uint32_t *data = &frontEndDataOut->primDrawSurfsBuf[objectId];
+                if (drawSurf.fields.surfType == SF_TRIANGLES)
+                {
+                    const uint32_t surfaceCount = data[0];
+                    const uint32_t listWords = (surfaceCount + 1) >> 1;
+                    if (surfaceCount == 0 || objectId + 1 + listWords > dataWordCount)
+                    {
+                        R_SplitCaptureHashWord(&hash, 0xFFFFFFFEu);
+                        continue;
+                    }
+                    R_SplitCaptureHashWord(&hash, surfaceCount);
+                    const uint16_t *surfaces = reinterpret_cast<const uint16_t *>(data + 1);
+                    for (uint32_t item = 0; item < surfaceCount; ++item)
+                    {
+                        const uint16_t surfaceIndex = surfaces[item];
+                        R_SplitCaptureHashWord(&hash, surfaceIndex);
+                        for (uint32_t candidateIndex = 0; candidateIndex < record->bspSurfaceCount; ++candidateIndex)
+                        {
+                            if (record->bspSurfaces[candidateIndex].surfaceIndex == surfaceIndex)
+                                record->bspSurfaces[candidateIndex].drawListMask |= 1u << category;
+                        }
+                    }
+                }
+                else if (drawSurf.fields.surfType == SF_TRIANGLES_PRETESS)
+                {
+                    const uint32_t simplifiedCount = data[0];
+                    if (simplifiedCount == 0 || objectId + 2 + simplifiedCount > dataWordCount)
+                    {
+                        R_SplitCaptureHashWord(&hash, 0xFFFFFFFDu);
+                        continue;
+                    }
+                    R_SplitCaptureHashWord(&hash, simplifiedCount);
+                    const GfxBspPreTessDrawSurf *surfaces =
+                        reinterpret_cast<const GfxBspPreTessDrawSurf *>(data + 2);
+                    for (uint32_t item = 0; item < simplifiedCount; ++item)
+                    {
+                        R_SplitCaptureHashWord(&hash, surfaces[item].baseSurfIndex);
+                        R_SplitCaptureHashWord(&hash, surfaces[item].totalTriCount);
+                        for (uint32_t candidateIndex = 0; candidateIndex < record->bspSurfaceCount; ++candidateIndex)
+                        {
+                            if (record->bspSurfaces[candidateIndex].surfaceIndex == surfaces[item].baseSurfIndex)
+                                record->bspSurfaces[candidateIndex].drawListMask |= 1u << category;
+                        }
+                    }
+                }
+                else
+                {
+                    R_SplitCaptureHashWord(&hash, drawSurf.fields.surfType);
+                }
+            }
+            record->bspDrawSurfHashes[category] = hash;
+        }
+    }
+
+    void R_SplitCaptureCollectStaticModelCandidates(SplitCaptureFrame *record, const refdef_s *refdef)
+    {
+        if (!record || !refdef)
+            return;
+        if (!rgp.world)
+        {
+            record->staticProbeStatus = 2;
+            return;
+        }
+        if (!rgp.world->dpvs.smodelInsts || !rgp.world->dpvs.smodelDrawInsts
+            || !rgp.world->dpvs.smodelVisData[0])
+        {
+            record->staticProbeStatus = 3;
+            return;
+        }
+
+        record->staticModelCount = rgp.world->dpvs.smodelCount;
+        uint64_t visibilityHash = 1469598103934665603ull;
+        for (uint32_t modelIndex = 0; modelIndex < record->staticModelCount; ++modelIndex)
+        {
+            visibilityHash ^= rgp.world->dpvs.smodelVisData[0][modelIndex];
+            visibilityHash *= 1099511628211ull;
+        }
+        record->staticVisibilityHash = visibilityHash;
+        for (uint32_t modelIndex = 0; modelIndex < record->staticModelCount; ++modelIndex)
+        {
+            const GfxStaticModelInst &instance = rgp.world->dpvs.smodelInsts[modelIndex];
+            float instanceBounds[2][3];
+            Vec3Copy(instance.mins, instanceBounds[0]);
+            Vec3Copy(instance.maxs, instanceBounds[1]);
+            float depth = 0.0f;
+            float projectedBounds[4];
+            if (!R_SplitCaptureProjectBounds(instanceBounds, refdef, &depth, projectedBounds))
+                continue;
+            ++record->staticProjected;
+            const bool visible = rgp.world->dpvs.smodelVisData[0][modelIndex] != 0;
+            if (visible)
+                ++record->staticVisible;
+            if (!R_SplitCaptureBoundsOverlapFacadeRegion(projectedBounds))
+                continue;
+            ++record->staticRegionOverlaps;
+            if (visible)
+                ++record->staticRegionVisible;
+
+            uint32_t insertIndex = record->staticModelsCount;
+            if (insertIndex >= SPLIT_CAPTURE_STATIC_MODEL_CAPACITY)
+            {
+                if (depth >= record->staticModels[insertIndex - 1].depth)
+                    continue;
+                insertIndex = SPLIT_CAPTURE_STATIC_MODEL_CAPACITY - 1;
+            }
+            else
+            {
+                ++record->staticModelsCount;
+            }
+            while (insertIndex > 0 && depth < record->staticModels[insertIndex - 1].depth)
+            {
+                record->staticModels[insertIndex] = record->staticModels[insertIndex - 1];
+                --insertIndex;
+            }
+
+            const GfxStaticModelDrawInst &drawInstance = rgp.world->dpvs.smodelDrawInsts[modelIndex];
+            SplitCaptureStaticModel &candidate = record->staticModels[insertIndex];
+            candidate.modelIndex = static_cast<uint16_t>(modelIndex);
+            candidate.visible = visible ? 1 : 0;
+            candidate.depth = depth;
+            for (int axis = 0; axis < 4; ++axis)
+                candidate.screenBounds[axis] = projectedBounds[axis];
+            Vec3Copy(instance.mins, candidate.worldBounds[0]);
+            Vec3Copy(instance.maxs, candidate.worldBounds[1]);
+            candidate.modelName = drawInstance.model && drawInstance.model->name
+                ? drawInstance.model->name : "<unnamed>";
+        }
+        record->staticProbeStatus = 5;
+    }
+
+#ifdef KISAK_MP
+    void R_SplitScreenCaptureView(const refdef_s *refdef, const GfxViewInfo *viewInfo)
+    {
+        const dvar_s *capture = Dvar_FindVar("iw3_campaign_splitScreenFrameCapture");
+        const bool iw4CampaignCapture = DB_IsIW4CampaignSession()
+            && Dvar_GetBool("iw4_campaignPlayerDiagnostics");
+        if (!refdef || !viewInfo
+            || ((!capture || capture->type != DVAR_TYPE_BOOL || !capture->current.enabled)
+                && !iw4CampaignCapture)
+            || (!iw4CampaignCapture && !CL_IsCampaignBotViewActive(refdef->localClientNum)))
+            return;
+
+        SplitCaptureFrame &record = s_splitCaptureFrames[s_splitCaptureSequence % SPLIT_CAPTURE_CAPACITY];
+        Com_Memset(&record, 0, sizeof(record));
+        record.sequence = ++s_splitCaptureSequence;
+        record.rendererFrame = frontEndDataOut ? frontEndDataOut->frameCount : rg.frontEndFrameCount;
+        record.backEndData = frontEndDataOut;
+        const int backEndBuffer = R_SplitCaptureBufferIndex(frontEndDataOut, true);
+        if (backEndBuffer >= 0)
+        {
+            for (uint32_t ownerIndex = 0; ownerIndex < s_splitCaptureSurfaceOwnerCount[backEndBuffer]; ++ownerIndex)
+                s_splitCaptureSurfaceOwners[backEndBuffer][s_splitCaptureSurfaceOwnerIds[backEndBuffer][ownerIndex]].captureSequence = 0;
+            s_splitCaptureSurfaceOwnerCount[backEndBuffer] = 0;
+        }
+        record.localClientNum = static_cast<int>(refdef->localClientNum);
+        record.rendererViewIndex = frontEndDataOut ? static_cast<int>(viewInfo - frontEndDataOut->viewInfo) : -1;
+        record.sceneLocalClientNum = static_cast<int>(scene.dpvs.localClientNum);
+        record.time = refdef->time;
+        const cg_s *cgame = CG_GetLocalClientGlobals(record.localClientNum);
+        record.snapshotTime = cgame && cgame->snap ? cgame->snap->serverTime : -1;
+        record.nextSnapshotTime = cgame && cgame->nextSnap ? cgame->nextSnap->serverTime : -1;
+        record.viewport.x = refdef->x;
+        record.viewport.y = refdef->y;
+        record.viewport.width = refdef->width;
+        record.viewport.height = refdef->height;
+        record.sceneViewport = viewInfo->sceneViewport;
+        record.displayViewport = viewInfo->displayViewport;
+        record.scissorViewport = viewInfo->scissorViewport;
+        record.tanHalfFovX = refdef->tanHalfFovX;
+        record.tanHalfFovY = refdef->tanHalfFovY;
+        record.zNear = viewInfo->viewParms.zNear;
+        record.viewMatrixHash = R_SplitCaptureHashBytes(&viewInfo->viewParms.viewMatrix,
+            sizeof(viewInfo->viewParms.viewMatrix));
+        record.projectionMatrixHash = R_SplitCaptureHashBytes(&viewInfo->viewParms.projectionMatrix,
+            sizeof(viewInfo->viewParms.projectionMatrix));
+        record.viewProjectionMatrixHash = R_SplitCaptureHashBytes(&viewInfo->viewParms.viewProjectionMatrix,
+            sizeof(viewInfo->viewParms.viewProjectionMatrix));
+        Vec3Copy(refdef->vieworg, record.camera);
+        AxisToAngles(refdef->viewaxis, record.angles);
+        record.sceneDObjCount = scene.sceneDObjCount;
+        record.sceneModelCount = scene.sceneModelCount;
+        record.sceneBrushCount = scene.sceneBrushCount;
+        record.sceneDynModelCount = scene.sceneDynModelCount;
+        record.sceneDynBrushCount = scene.sceneDynBrushCount;
+        for (uint32_t stage = 0; stage < ARRAY_COUNT(record.drawSurfStageCounts); ++stage)
+            record.drawSurfStageCounts[stage] = static_cast<uint32_t>(scene.drawSurfCount[stage]);
+        record.drawSurfLit = viewInfo->litInfo.drawSurfCount;
+        record.drawSurfDecal = viewInfo->decalInfo.drawSurfCount;
+        record.drawSurfEmissive = viewInfo->emissiveInfo.drawSurfCount;
+
+        const dvar_s *surfaceDiagnostics = Dvar_FindVar("iw3_campaign_splitScreenSurfaceDiagnostics");
+        record.bspProbeStatus = !surfaceDiagnostics ? 11
+            : surfaceDiagnostics->type != DVAR_TYPE_BOOL ? 10
+            : surfaceDiagnostics->current.enabled ? 8 : 9;
+        record.staticProbeStatus = record.bspProbeStatus;
+        if (surfaceDiagnostics && surfaceDiagnostics->type == DVAR_TYPE_BOOL
+            && surfaceDiagnostics->current.enabled)
+        {
+            record.bspProbeStatus = 1; // enabled, waiting for the per-client sampling interval
+            record.staticProbeStatus = 1;
+            if (record.localClientNum >= 0
+                && record.localClientNum < ARRAY_COUNT(s_splitCaptureBspDiagnosticFrame)
+                && (s_splitCaptureBspDiagnosticFrame[record.localClientNum] == UINT32_MAX
+                    || record.rendererFrame - s_splitCaptureBspDiagnosticFrame[record.localClientNum] >= 30))
+            {
+                s_splitCaptureBspDiagnosticFrame[record.localClientNum] = record.rendererFrame;
+                record.bspProbeStatus = 6; // collection entered
+                record.staticProbeStatus = 6;
+                R_SplitCaptureCollectBspSurfaceCandidates(&record, refdef);
+                R_SplitCaptureCollectStaticModelCandidates(&record, refdef);
+            }
+        }
+        R_SplitCaptureCollectSubmittedBsp(&record);
+
+        for (uint32_t sceneIndex = 0; sceneIndex < scene.sceneDObjCount; ++sceneIndex)
+        {
+            const GfxSceneEntity &sceneEnt = scene.sceneDObj[sceneIndex];
+            const cpose_t *pose = sceneEnt.info.pose;
+            if (!pose)
+                continue;
+            if (pose->eType == ET_T4_ACTOR || pose->eType == ET_T4_ACTOR_CORPSE)
+                ++record.actorCount;
+            else if (pose->eType == ET_VEHICLE || pose->eType == ET_HELICOPTER)
+                ++record.vehicleCount;
+            else
+                continue;
+
+            if (record.entityCount >= SPLIT_CAPTURE_ENTITY_CAPACITY)
+                continue;
+
+            SplitCaptureEntity &entity = record.entities[record.entityCount++];
+            entity.entnum = sceneEnt.entnum;
+            entity.eType = pose->eType;
+            const centity_s *cent = CG_GetEntity(record.localClientNum, sceneEnt.entnum);
+            entity.nextValid = cent && cent->nextValid ? 1 : 0;
+            entity.poseLocalClientNum = static_cast<uint8_t>(pose->localClientNum);
+            entity.dobj = sceneEnt.obj;
+            entity.gfxEntIndex = sceneEnt.gfxEntIndex;
+            entity.modelCount = static_cast<uint16_t>(DObjGetNumModels(sceneEnt.obj));
+            const XModel *firstModel = entity.modelCount ? DObjGetModel(sceneEnt.obj, 0) : nullptr;
+            entity.modelName = firstModel && firstModel->name ? firstModel->name : "<none>";
+            entity.dpvsVisible = sceneEnt.entnum < gfxCfg.entCount && scene.dpvs.entVisData[0]
+                ? scene.dpvs.entVisData[0][sceneEnt.entnum] : 0;
+            entity.sceneVisible = scene.sceneDObjVisData[0][sceneIndex];
+            entity.cullState = static_cast<uint8_t>(sceneEnt.cull.state);
+            entity.hasSkinnedSurfaces = sceneEnt.cull.skinnedSurfs.firstSurf != nullptr;
+            entity.predictiveSkinState = static_cast<uint8_t>(pose->cullIn);
+            entity.origin[0] = sceneEnt.placement.base.origin[0];
+            entity.origin[1] = sceneEnt.placement.base.origin[1];
+            entity.origin[2] = sceneEnt.placement.base.origin[2];
+            Vec3Copy(sceneEnt.cull.mins, entity.mins);
+            Vec3Copy(sceneEnt.cull.maxs, entity.maxs);
+            entity.skinFrame = pose->skinCacheEntry.frameCount;
+            entity.skinOffset = pose->skinCacheEntry.skinnedCachedOffset;
+            entity.skinVerts = pose->skinCacheEntry.numSkinnedVerts;
+
+            if (backEndBuffer >= 0 && sceneEnt.cull.skinnedSurfs.firstSurf)
+            {
+                char *modelSurf = (char *)sceneEnt.cull.skinnedSurfs.firstSurf;
+                for (uint32_t modelIndex = 0; modelIndex < entity.modelCount; ++modelIndex)
+                {
+                    const int lod = sceneEnt.cull.lods[modelIndex];
+                    const XModel *model = DObjGetModel(sceneEnt.obj, modelIndex);
+                    if (!model || lod < 0)
+                        continue;
+                    const uint32_t surfaceCount = XModelGetSurfCount((XModel *)model, lod);
+                    entity.modelSurfaceCount = static_cast<uint16_t>(entity.modelSurfaceCount + surfaceCount);
+                    for (uint32_t surfaceIndex = 0; surfaceIndex < surfaceCount; ++surfaceIndex)
+                    {
+                        const int surfaceKind = *(const int *)modelSurf;
+                        if (surfaceKind != -3)
+                        {
+                            const ptrdiff_t objectId = (modelSurf - (char *)frontEndDataOut) / 4;
+                            if (objectId >= 0 && objectId < SPLIT_MODEL_SURFACE_ID_LIMIT
+                                && s_splitCaptureSurfaceOwnerCount[backEndBuffer] < ARRAY_COUNT(s_splitCaptureSurfaceOwnerIds[backEndBuffer]))
+                            {
+                                SplitCaptureSurfaceOwner &owner = s_splitCaptureSurfaceOwners[backEndBuffer][objectId];
+                                owner.captureSequence = record.sequence;
+                                owner.entnum = sceneEnt.entnum;
+                                owner.entityIndex = static_cast<uint8_t>(record.entityCount - 1);
+                                owner.eType = pose->eType;
+                                owner.modelIndex = static_cast<uint8_t>(modelIndex);
+                                owner.surfaceIndex = static_cast<uint8_t>(surfaceIndex);
+                                owner.lod = static_cast<uint8_t>(lod);
+                                owner.drawListMask = 0;
+                                owner.modelName = model->name ? model->name : "<none>";
+                                s_splitCaptureSurfaceOwnerIds[backEndBuffer][s_splitCaptureSurfaceOwnerCount[backEndBuffer]++] = static_cast<uint16_t>(objectId);
+                            }
+                        }
+                        const int stride = surfaceKind == -2
+                            ? sizeof(GfxModelRigidSurface)
+                            : surfaceKind == -3 ? sizeof(int) : sizeof(GfxModelSkinnedSurface);
+                        modelSurf += stride;
+                    }
+                }
+            }
+        }
+
+        if (backEndBuffer >= 0)
+        {
+            const GfxDrawSurfListInfo *drawLists[] = { &viewInfo->litInfo, &viewInfo->decalInfo, &viewInfo->emissiveInfo };
+            for (uint32_t listIndex = 0; listIndex < ARRAY_COUNT(drawLists); ++listIndex)
+            {
+                const GfxDrawSurfListInfo *drawList = drawLists[listIndex];
+                for (uint32_t drawIndex = 0; drawList->drawSurfs && drawIndex < drawList->drawSurfCount; ++drawIndex)
+                {
+                    // Object IDs are scoped to the surface type. Provider and BSP
+                    // records may share an ID with a model surface.
+                    const auto surfaceType = drawList->drawSurfs[drawIndex].fields.surfType;
+                    if (surfaceType != SF_XMODEL_RIGID && surfaceType != SF_XMODEL_RIGID_SKINNED
+                        && surfaceType != SF_XMODEL_SKINNED)
+                        continue;
+                    const uint32_t objectId = drawList->drawSurfs[drawIndex].fields.objectId;
+                    if (objectId >= SPLIT_MODEL_SURFACE_ID_LIMIT)
+                        continue;
+                    SplitCaptureSurfaceOwner &owner = s_splitCaptureSurfaceOwners[backEndBuffer][objectId];
+                    if (owner.captureSequence != record.sequence || owner.entityIndex >= record.entityCount)
+                        continue;
+                    owner.drawListMask |= static_cast<uint8_t>(1u << listIndex);
+                    ++record.entities[owner.entityIndex].frontendSurfaceCount[listIndex];
+
+                    const XSurface *xsurf = reinterpret_cast<const GfxModelSkinnedSurface *>(
+                        (const char *)frontEndDataOut + 4 * objectId)->xsurf;
+                    SplitCaptureBackendEvent &event = s_splitCaptureBackendEvents[
+                        s_splitCaptureBackendSequence++ % SPLIT_MODEL_BACKEND_EVENT_CAPACITY];
+                    event.captureSequence = record.sequence;
+                    event.rendererFrame = record.rendererFrame;
+                    event.entnum = owner.entnum;
+                    event.objectId = static_cast<uint16_t>(objectId);
+                    event.vertexCount = xsurf ? static_cast<uint16_t>(xsurf->vertCount > UINT16_MAX ? UINT16_MAX : xsurf->vertCount) : 0;
+                    event.triCount = xsurf ? static_cast<uint16_t>(xsurf->triCount > UINT16_MAX ? UINT16_MAX : xsurf->triCount) : 0;
+                    event.baseIndex = 0;
+                    event.vertexOffset = 0;
+                    event.vertexStride = 0;
+                    event.localClientNum = static_cast<uint8_t>(record.localClientNum);
+                    event.eType = owner.eType;
+                    event.modelIndex = owner.modelIndex;
+                    event.surfaceIndex = owner.surfaceIndex;
+                    event.lod = owner.lod;
+                    event.stage = 1;
+                    event.drawListMask = static_cast<uint8_t>(1u << listIndex);
+                    event.hrSucceeded = 0;
+                    event.modelName = owner.modelName;
+                    const uint32_t sortedMaterialIndex = drawList->drawSurfs[drawIndex].fields.materialSortedIndex;
+                    const Material *sortedMaterial = sortedMaterialIndex < static_cast<uint32_t>(rgp.materialCount)
+                        ? rgp.sortedMaterials[sortedMaterialIndex] : nullptr;
+                    event.materialName = sortedMaterial && sortedMaterial->info.name
+                        ? sortedMaterial->info.name : "<invalid-sorted-material-index>";
+                    event.xsurf = xsurf;
+                    event.vertexBuffer = nullptr;
+                    event.indexBuffer = nullptr;
+                    event.worldOrigin[0] = 0.0f;
+                    event.worldOrigin[1] = 0.0f;
+                    event.worldOrigin[2] = 0.0f;
+                }
+            }
+        }
+    }
+#endif
+}
+
+void R_SplitScreenRecordBackendModelDraw(
+    const void *backEndData,
+    uint32_t objectId,
+    const XSurface *xsurf,
+    const char *materialName,
+    const void *vertexBuffer,
+    uint32_t vertexOffset,
+    uint32_t vertexStride,
+    const void *indexBuffer,
+    uint32_t baseIndex,
+    uint32_t vertexCount,
+    uint32_t triCount,
+    const float *worldOrigin)
+{
+    const dvar_s *capture = Dvar_FindVar("iw3_campaign_splitScreenFrameCapture");
+    if (!capture || capture->type != DVAR_TYPE_BOOL || !capture->current.enabled
+        || objectId >= SPLIT_MODEL_SURFACE_ID_LIMIT || !worldOrigin)
+        return;
+    const int backEndBuffer = R_SplitCaptureBufferIndex(backEndData, false);
+    if (backEndBuffer < 0)
+        return;
+    const SplitCaptureSurfaceOwner &owner = s_splitCaptureSurfaceOwners[backEndBuffer][objectId];
+    if (!owner.captureSequence || owner.drawListMask == 0)
+        return;
+    SplitCaptureFrame &record = s_splitCaptureFrames[(owner.captureSequence - 1) % SPLIT_CAPTURE_CAPACITY];
+    if (record.sequence != owner.captureSequence || record.backEndData != backEndData
+        || owner.entityIndex >= record.entityCount)
+        return;
+
+    ++record.entities[owner.entityIndex].backendDrawCount;
+    SplitCaptureBackendEvent &event = s_splitCaptureBackendEvents[s_splitCaptureBackendSequence++ % SPLIT_MODEL_BACKEND_EVENT_CAPACITY];
+    event.captureSequence = owner.captureSequence;
+    event.rendererFrame = record.rendererFrame;
+    event.entnum = owner.entnum;
+    event.objectId = static_cast<uint16_t>(objectId);
+    event.vertexCount = static_cast<uint16_t>(vertexCount > UINT16_MAX ? UINT16_MAX : vertexCount);
+    event.triCount = static_cast<uint16_t>(triCount > UINT16_MAX ? UINT16_MAX : triCount);
+    event.baseIndex = baseIndex;
+    event.vertexOffset = vertexOffset;
+    event.vertexStride = vertexStride;
+    event.localClientNum = static_cast<uint8_t>(record.localClientNum);
+    event.eType = owner.eType;
+    event.modelIndex = owner.modelIndex;
+    event.surfaceIndex = owner.surfaceIndex;
+    event.lod = owner.lod;
+    event.stage = 2;
+    event.drawListMask = owner.drawListMask;
+    event.hrSucceeded = 1;
+    event.modelName = owner.modelName;
+    event.materialName = materialName ? materialName : "<none>";
+    event.xsurf = xsurf;
+    event.vertexBuffer = vertexBuffer;
+    event.indexBuffer = indexBuffer;
+    Vec3Copy(worldOrigin, event.worldOrigin);
+}
+
+void R_SplitScreenCaptureMarkRecent()
+{
+    if (!s_splitCaptureSequence)
+    {
+        Com_Printf(CON_CHANNEL_GFX, "Split capture: no frames retained. Enable iw3_campaign_splitScreenFrameCapture first.\n");
+        return;
+    }
+    const uint32_t available = s_splitCaptureSequence < SPLIT_CAPTURE_CAPACITY
+        ? s_splitCaptureSequence : SPLIT_CAPTURE_CAPACITY;
+    const uint32_t first = s_splitCaptureSequence - available;
+    for (uint32_t sequence = first; sequence < s_splitCaptureSequence; ++sequence)
+        s_splitCaptureFrames[sequence % SPLIT_CAPTURE_CAPACITY].marked = false;
+
+    uint32_t latest = (s_splitCaptureSequence - 1) % SPLIT_CAPTURE_CAPACITY;
+    uint32_t markedCount = 1;
+    const dvar_s *surfaceDiagnostics = Dvar_FindVar("iw3_campaign_splitScreenSurfaceDiagnostics");
+    const bool preferSampledPair = surfaceDiagnostics && surfaceDiagnostics->type == DVAR_TYPE_BOOL
+        && surfaceDiagnostics->current.enabled;
+    if (preferSampledPair)
+    {
+        for (uint32_t sequence = s_splitCaptureSequence - 1; sequence > first; --sequence)
+        {
+            const uint32_t latestIndex = sequence % SPLIT_CAPTURE_CAPACITY;
+            const uint32_t priorIndex = (sequence - 1) % SPLIT_CAPTURE_CAPACITY;
+            SplitCaptureFrame &candidateLatest = s_splitCaptureFrames[latestIndex];
+            SplitCaptureFrame &candidatePrior = s_splitCaptureFrames[priorIndex];
+            const bool candidateHasSamples = candidateLatest.bspProbeStatus >= 2
+                && candidateLatest.bspProbeStatus <= 5 && candidatePrior.bspProbeStatus >= 2
+                && candidatePrior.bspProbeStatus <= 5 && candidateLatest.staticProbeStatus >= 2
+                && candidateLatest.staticProbeStatus <= 5 && candidatePrior.staticProbeStatus >= 2
+                && candidatePrior.staticProbeStatus <= 5;
+            if (candidateLatest.sequence == sequence + 1 && candidatePrior.sequence == sequence
+                && candidateLatest.localClientNum != candidatePrior.localClientNum
+                && candidatePrior.rendererFrame + 1 == candidateLatest.rendererFrame && candidateHasSamples)
+            {
+                latest = latestIndex;
+                candidateLatest.marked = true;
+                candidatePrior.marked = true;
+                markedCount = 2;
+                break;
+            }
+        }
+    }
+    if (markedCount == 1)
+    {
+        s_splitCaptureFrames[latest].marked = true;
+        if (s_splitCaptureSequence >= 2)
+        {
+            const uint32_t previous = (s_splitCaptureSequence - 2) % SPLIT_CAPTURE_CAPACITY;
+            SplitCaptureFrame &priorRecord = s_splitCaptureFrames[previous];
+            const SplitCaptureFrame &latestRecord = s_splitCaptureFrames[latest];
+            if (priorRecord.sequence + 1 == latestRecord.sequence
+                && priorRecord.localClientNum != latestRecord.localClientNum
+                && priorRecord.rendererFrame + 1 == latestRecord.rendererFrame)
+            {
+                priorRecord.marked = true;
+                markedCount = 2;
+            }
+        }
+    }
+    Com_Printf(CON_CHANNEL_GFX, "Split capture: marked the latest %s pair (%u view records; newest seq=%u client=%d rendererFrame=%u).\n",
+        preferSampledPair && markedCount == 2 ? "sampled presentation" : "presentation",
+        markedCount, s_splitCaptureFrames[latest].sequence, s_splitCaptureFrames[latest].localClientNum,
+        s_splitCaptureFrames[latest].rendererFrame);
+}
+
+void R_SplitScreenCaptureDumpRecent()
+{
+    const uint32_t available = s_splitCaptureSequence < SPLIT_CAPTURE_CAPACITY
+        ? s_splitCaptureSequence : SPLIT_CAPTURE_CAPACITY;
+    const uint32_t first = s_splitCaptureSequence - available;
+    uint32_t selected[64]{};
+    uint32_t selectedCount = 0;
+    bool hasMarkedRecords = false;
+    for (uint32_t sequence = first; sequence < s_splitCaptureSequence; ++sequence)
+    {
+        const SplitCaptureFrame &record = s_splitCaptureFrames[sequence % SPLIT_CAPTURE_CAPACITY];
+        if (record.sequence == sequence + 1 && record.marked && selectedCount < ARRAY_COUNT(selected))
+        {
+            selected[selectedCount++] = sequence % SPLIT_CAPTURE_CAPACITY;
+            hasMarkedRecords = true;
+        }
+    }
+    if (!hasMarkedRecords)
+    {
+        selectedCount = available < 32 ? available : 32;
+        const uint32_t recentFirst = s_splitCaptureSequence - selectedCount;
+        for (uint32_t i = 0; i < selectedCount; ++i)
+            selected[i] = (recentFirst + i) % SPLIT_CAPTURE_CAPACITY;
+    }
+    Com_Printf(CON_CHANNEL_GFX, "Split capture dump: %u %s per-view records, newest sequence %u.\n",
+        selectedCount, hasMarkedRecords ? "marked" : "recent", s_splitCaptureSequence);
+    for (uint32_t selectedIndex = 0; selectedIndex < selectedCount; ++selectedIndex)
+    {
+        const SplitCaptureFrame &record = s_splitCaptureFrames[selected[selectedIndex]];
+        Com_Printf(CON_CHANNEL_GFX,
+            "Split frame seq=%u mark=%u client=%d renderFrame=%u view=%d sceneClient=%d time=%d snapshots=%d/%d viewport=[%d,%d %dx%d] fovTan=[%.5f %.5f] sceneVP=[%d,%d %dx%d] displayVP=[%d,%d %dx%d] scissorVP=[%d,%d %dx%d] zNear=%.4f matrixHash=%016llX/%016llX/%016llX camera=[%.2f %.2f %.2f] angles=[%.2f %.2f %.2f] sceneCounts=%u/%u/%u/%u/%u surf=%u/%u/%u stages[bsp=%u/%u/%u smodel=%u/%u/%u entity=%u/%u/%u] bspDrawHash=%016llX/%016llX/%016llX actors=%u vehicles=%u captured=%u bspCandidates=%u bspProbe=%u worldSurfs=%u modelRange=%u+%u tested=%u projected=%u roi=%u roiVisible=%u visible=%u visHash=%016llX staticProbe=%u staticModels=%u projected=%u roi=%u roiVisible=%u visible=%u visHash=%016llX candidates=%u.\n",
+            record.sequence, record.marked ? 1u : 0u, record.localClientNum, record.rendererFrame,
+            record.rendererViewIndex, record.sceneLocalClientNum, record.time, record.snapshotTime, record.nextSnapshotTime,
+            record.viewport.x, record.viewport.y, record.viewport.width, record.viewport.height,
+            record.tanHalfFovX, record.tanHalfFovY,
+            record.sceneViewport.x, record.sceneViewport.y, record.sceneViewport.width, record.sceneViewport.height,
+            record.displayViewport.x, record.displayViewport.y, record.displayViewport.width, record.displayViewport.height,
+            record.scissorViewport.x, record.scissorViewport.y, record.scissorViewport.width, record.scissorViewport.height,
+            record.zNear, static_cast<unsigned long long>(record.viewMatrixHash),
+            static_cast<unsigned long long>(record.projectionMatrixHash),
+            static_cast<unsigned long long>(record.viewProjectionMatrixHash),
+            record.camera[0], record.camera[1], record.camera[2], record.angles[0], record.angles[1], record.angles[2],
+            record.sceneDObjCount, record.sceneModelCount, record.sceneBrushCount,
+            record.sceneDynModelCount, record.sceneDynBrushCount,
+            record.drawSurfLit, record.drawSurfDecal, record.drawSurfEmissive,
+            record.drawSurfStageCounts[0], record.drawSurfStageCounts[3], record.drawSurfStageCounts[9],
+            record.drawSurfStageCounts[1], record.drawSurfStageCounts[4], record.drawSurfStageCounts[10],
+            record.drawSurfStageCounts[2], record.drawSurfStageCounts[5], record.drawSurfStageCounts[11],
+            static_cast<unsigned long long>(record.bspDrawSurfHashes[0]),
+            static_cast<unsigned long long>(record.bspDrawSurfHashes[1]),
+            static_cast<unsigned long long>(record.bspDrawSurfHashes[2]),
+            record.actorCount, record.vehicleCount, record.entityCount, record.bspSurfaceCount,
+            record.bspProbeStatus, record.worldSurfaceCount, record.worldModelFirstSurface,
+            record.worldModelSurfaceCount, record.bspTested, record.bspProjected,
+            record.bspRegionOverlaps, record.bspRegionVisible, record.bspVisible,
+            static_cast<unsigned long long>(record.bspVisibilityHash), record.staticProbeStatus,
+            record.staticModelCount, record.staticProjected, record.staticRegionOverlaps,
+            record.staticRegionVisible, record.staticVisible,
+            static_cast<unsigned long long>(record.staticVisibilityHash), record.staticModelsCount);
+        for (uint32_t surfaceIndex = 0; surfaceIndex < record.bspSurfaceCount; ++surfaceIndex)
+        {
+            const SplitCaptureBspSurface &surface = record.bspSurfaces[surfaceIndex];
+            Com_Printf(CON_CHANNEL_GFX,
+                "  world-bsp surface=%u visible=%u drawLists=0x%02X material='%s' verts=%u tris=%u depth=%.1f screen=[%.3f %.3f %.3f %.3f] bounds=[%.1f %.1f %.1f]-[%.1f %.1f %.1f].\n",
+                surface.surfaceIndex, surface.visible, surface.drawListMask, surface.materialName ? surface.materialName : "<unnamed>",
+                surface.vertexCount, surface.triCount, surface.depth,
+                surface.screenBounds[0], surface.screenBounds[1], surface.screenBounds[2], surface.screenBounds[3],
+                surface.worldBounds[0][0], surface.worldBounds[0][1], surface.worldBounds[0][2],
+                surface.worldBounds[1][0], surface.worldBounds[1][1], surface.worldBounds[1][2]);
+        }
+        for (uint32_t surfaceIndex = 0; surfaceIndex < record.culledBspSurfaceCount; ++surfaceIndex)
+        {
+            const SplitCaptureCulledBspSurface &surface = record.culledBspSurfaces[surfaceIndex];
+            Com_Printf(CON_CHANNEL_GFX,
+                "  culled-world-bsp surface=%u material='%s' tris=%u depth=%.1f screen=[%.3f %.3f %.3f %.3f].\n",
+                surface.surfaceIndex, surface.materialName ? surface.materialName : "<unnamed>",
+                surface.triCount, surface.depth, surface.screenBounds[0], surface.screenBounds[1],
+                surface.screenBounds[2], surface.screenBounds[3]);
+        }
+        for (uint32_t modelIndex = 0; modelIndex < record.staticModelsCount; ++modelIndex)
+        {
+            const SplitCaptureStaticModel &model = record.staticModels[modelIndex];
+            Com_Printf(CON_CHANNEL_GFX,
+                "  static-model index=%u visible=%u model='%s' depth=%.1f screen=[%.3f %.3f %.3f %.3f] bounds=[%.1f %.1f %.1f]-[%.1f %.1f %.1f].\n",
+                model.modelIndex, model.visible, model.modelName ? model.modelName : "<unnamed>", model.depth,
+                model.screenBounds[0], model.screenBounds[1], model.screenBounds[2], model.screenBounds[3],
+                model.worldBounds[0][0], model.worldBounds[0][1], model.worldBounds[0][2],
+                model.worldBounds[1][0], model.worldBounds[1][1], model.worldBounds[1][2]);
+        }
+        for (uint32_t entityIndex = 0; entityIndex < record.entityCount; ++entityIndex)
+        {
+            const SplitCaptureEntity &entity = record.entities[entityIndex];
+            Com_Printf(CON_CHANNEL_GFX,
+                "  entity=%u type=%u model='%s' models=%u modelSurfs=%u drawLists=%u/%u/%u backendDraws=%u nextValid=%u poseClient=%u dobj=%p origin=[%.1f %.1f %.1f] bounds=[%.1f %.1f %.1f]-[%.1f %.1f %.1f] dpvs=%u sceneVis=%u cullState=%u skinned=%u predictiveSkinState=%u skinCache=[%u,%d,%u].\n",
+                entity.entnum, entity.eType, entity.modelName ? entity.modelName : "<none>",
+                entity.modelCount, entity.modelSurfaceCount,
+                entity.frontendSurfaceCount[0], entity.frontendSurfaceCount[1], entity.frontendSurfaceCount[2],
+                entity.backendDrawCount, entity.nextValid, entity.poseLocalClientNum, entity.dobj,
+                entity.origin[0], entity.origin[1], entity.origin[2],
+                entity.mins[0], entity.mins[1], entity.mins[2], entity.maxs[0], entity.maxs[1], entity.maxs[2],
+                entity.dpvsVisible, entity.sceneVisible, entity.cullState, entity.hasSkinnedSurfaces,
+                entity.predictiveSkinState, entity.skinFrame, entity.skinOffset, entity.skinVerts);
+        }
+        if (record.marked)
+        {
+            for (uint32_t eventIndex = 0; eventIndex < SPLIT_MODEL_BACKEND_EVENT_CAPACITY; ++eventIndex)
+            {
+                const SplitCaptureBackendEvent &event = s_splitCaptureBackendEvents[eventIndex];
+                if (event.captureSequence != record.sequence)
+                    continue;
+                if (event.stage == 1)
+                {
+                    static const char *listNames[3] = { "lit", "decal", "emissive" };
+                    const uint32_t listIndex = (event.drawListMask == 1) ? 0u : (event.drawListMask == 2) ? 1u : 2u;
+                    Com_Printf(CON_CHANNEL_GFX,
+                        "  frontend-surface ent=%u client=%u model='%s' lod=%u surface=%u objectId=%u list=%s material='%s' xsurf=%p verts=%u tris=%u.\n",
+                        event.entnum, event.localClientNum, event.modelName ? event.modelName : "<none>",
+                        event.lod, event.surfaceIndex, event.objectId, listNames[listIndex],
+                        event.materialName ? event.materialName : "<none>", event.xsurf,
+                        event.vertexCount, event.triCount);
+                }
+                else
+                {
+                    Com_Printf(CON_CHANNEL_GFX,
+                        "  backend-draw ent=%u client=%u model='%s' lod=%u surface=%u objectId=%u material='%s' xsurf=%p verts=%u tris=%u VB=%p+%u stride=%u IB=%p baseIndex=%u origin=[%.2f %.2f %.2f] success=%u.\n",
+                        event.entnum, event.localClientNum, event.modelName ? event.modelName : "<none>",
+                        event.lod, event.surfaceIndex, event.objectId,
+                        event.materialName ? event.materialName : "<none>", event.xsurf,
+                        event.vertexCount, event.triCount, event.vertexBuffer, event.vertexOffset,
+                        event.vertexStride, event.indexBuffer, event.baseIndex,
+                        event.worldOrigin[0], event.worldOrigin[1], event.worldOrigin[2], event.hrSucceeded);
+                }
+            }
+        }
+    }
+}
+
 void __cdecl TRACK_r_scene()
 {
-    track_static_alloc_internal(&scene, 1395968, "scene", 18);
+    track_static_alloc_internal(&scene, sizeof(scene), "scene", 18);
 }
 
 uint32_t __cdecl R_AllocSceneDObj()
@@ -73,10 +1121,10 @@ uint32_t __cdecl R_AllocSceneDObj()
     iassert( rg.registered );
     iassert( rg.inFrame );
     sceneEntIndex = InterlockedExchangeAdd(&scene.sceneDObjCount, 1);
-    if (sceneEntIndex >= 0x200)
+    if (sceneEntIndex >= R_MAX_SCENE_DOBJS)
     {
-        scene.sceneDObjCount = 512;
-        R_WarnOncePerFrame(R_WARN_KNOWN_MODELS, 512);
+        scene.sceneDObjCount = R_MAX_SCENE_DOBJS;
+        R_WarnOncePerFrame(R_WARN_KNOWN_MODELS, R_MAX_SCENE_DOBJS);
     }
     return sceneEntIndex;
 }
@@ -88,10 +1136,10 @@ uint32_t __cdecl R_AllocSceneModel()
     iassert( rg.registered );
     iassert( rg.inFrame );
     sceneEntIndex = InterlockedExchangeAdd(&scene.sceneModelCount, 1);
-    if (sceneEntIndex >= 0x400)
+    if (sceneEntIndex >= R_MAX_SCENE_MODELS)
     {
-        scene.sceneModelCount = 1024;
-        R_WarnOncePerFrame(R_WARN_KNOWN_MODELS, 1024);
+        scene.sceneModelCount = R_MAX_SCENE_MODELS;
+        R_WarnOncePerFrame(R_WARN_KNOWN_MODELS, R_MAX_SCENE_MODELS);
     }
     return sceneEntIndex;
 }
@@ -103,10 +1151,10 @@ uint32_t __cdecl R_AllocSceneBrush()
     iassert( rg.registered );
     iassert( rg.inFrame );
     sceneEntIndex = InterlockedExchangeAdd(&scene.sceneBrushCount, 1);
-    if (sceneEntIndex >= 0x200)
+    if (sceneEntIndex >= R_MAX_SCENE_BRUSHES)
     {
-        scene.sceneBrushCount = 512;
-        R_WarnOncePerFrame(R_WARN_KNOWN_MODELS, 512);
+        scene.sceneBrushCount = R_MAX_SCENE_BRUSHES;
+        R_WarnOncePerFrame(R_WARN_KNOWN_MODELS, R_MAX_SCENE_BRUSHES);
     }
     return sceneEntIndex;
 }
@@ -138,7 +1186,7 @@ void __cdecl R_AddBrushModelToSceneFromAngles(
     if (r_drawEntities->current.enabled && r_drawBModels->current.enabled && bmodel->surfaceCount)
     {
         sceneEntIndex = R_AllocSceneBrush();
-        if (sceneEntIndex < 0x200)
+        if (sceneEntIndex < R_MAX_SCENE_BRUSHES)
         {
             sceneBrush = &scene.sceneBrush[sceneEntIndex];
             sceneBrush->bmodel = bmodel;
@@ -175,10 +1223,23 @@ void __cdecl R_AddDObjToScene(
     iassert(pose);
     bcassert(entnum, gfxCfg.entCount);
 
+#ifdef KISAK_MP
+    const dvar_s *hideSplitScreenSceneModels = Dvar_FindVar("iw3_campaign_splitScreenHideSceneModels");
+    if (hideSplitScreenSceneModels && hideSplitScreenSceneModels->type == DVAR_TYPE_BOOL
+        && hideSplitScreenSceneModels->current.enabled && CL_IsCampaignBotViewActive(scene.dpvs.localClientNum))
+        return;
+
+    const dvar_s *hideSplitScreenPlayerModels = Dvar_FindVar("iw3_campaign_splitScreenHidePlayerModels");
+    if (hideSplitScreenPlayerModels && hideSplitScreenPlayerModels->type == DVAR_TYPE_BOOL
+        && hideSplitScreenPlayerModels->current.enabled && CL_IsCampaignBotViewActive(scene.dpvs.localClientNum)
+        && pose->eType == ET_PLAYER)
+        return;
+#endif
+
     if (r_drawEntities->current.enabled)
     {
 #ifdef KISAK_MP
-        if (DB_IsT4CoopSession())
+        if (DB_IsT4CoopSession() || DB_IsIW4CampaignSession())
         {
             bool materialsReady = true;
             const XModel *failedMaterialModel = nullptr;
@@ -187,9 +1248,12 @@ void __cdecl R_AddDObjToScene(
             for (uint32_t modelIndex = 0; modelIndex < modelCount; ++modelIndex)
             {
                 const XModel *model = DObjGetModel(obj, modelIndex);
-                if (!DB_T4OatIsSkeletalXModel(model))
+                const bool t4Model = DB_T4OatIsSkeletalXModel(model);
+                const bool iw4Model = DB_IW4OatIsSkeletalXModel(model);
+                if (!t4Model && !iw4Model)
                     continue;
-                if (!DB_T4OatPrepareSkeletalXModelMaterials(model, materialError))
+                if ((t4Model && !DB_T4OatPrepareSkeletalXModelMaterials(model, materialError))
+                    || (iw4Model && !DB_IW4OatPrepareSkeletalXModelMaterials(model, materialError)))
                 {
                     materialsReady = false;
                     failedMaterialModel = model;
@@ -208,7 +1272,7 @@ void __cdecl R_AddDObjToScene(
                 if (lastWarnedModel != failedMaterialModel)
                 {
                     Com_PrintWarning(CON_CHANNEL_GFX,
-                        "T4 DObj entity %u model '%s' was not added to the scene: %s.\n",
+                        "campaign DObj entity %u model '%s' was not added to the scene: %s.\n",
                         entnum,
                         failedMaterialModel && failedMaterialModel->name ? failedMaterialModel->name : "<missing>",
                         materialError.c_str());
@@ -226,10 +1290,10 @@ void __cdecl R_AddDObjToScene(
         else
         {
             gfxEntIndex = InterlockedExchangeAdd(&frontEndDataOut->gfxEntCount, 1);
-            if (gfxEntIndex >= 0x80)
+            if (gfxEntIndex >= 512)
             {
-                frontEndDataOut->gfxEntCount = 128;
-                R_WarnOncePerFrame(R_WARN_KNOWN_SPECIAL_MODELS, 128);
+                frontEndDataOut->gfxEntCount = 512;
+                R_WarnOncePerFrame(R_WARN_KNOWN_SPECIAL_MODELS, 512);
                 return;
             }
             gfxEnt = &frontEndDataOut->gfxEnts[gfxEntIndex];
@@ -239,7 +1303,7 @@ void __cdecl R_AddDObjToScene(
         if ((renderFxFlags & 4) != 0 || DObjGetTree(obj) || DObjGetNumModels(obj) != 1)
         {
             sceneEntIndex = R_AllocSceneDObj();
-            if (sceneEntIndex < 0x200)
+            if (sceneEntIndex < R_MAX_SCENE_DOBJS)
             {
                 sceneEnt = &scene.sceneDObj[sceneEntIndex];
                 sceneEnt->obj = obj;
@@ -265,7 +1329,7 @@ void __cdecl R_AddDObjToScene(
         else
         {
             sceneEntIndex = R_AllocSceneModel();
-            if (sceneEntIndex < 0x400)
+            if (sceneEntIndex < R_MAX_SCENE_MODELS)
             {
                 sceneModel = &scene.sceneModel[sceneEntIndex];
                 model = DObjGetModel(obj, 0);
@@ -273,7 +1337,7 @@ void __cdecl R_AddDObjToScene(
                 sceneModel->obj = obj;
                 sceneModel->entnum = entnum;
                 scene.dpvs.sceneXModelIndex[entnum] = sceneEntIndex;
-                sceneModel->cachedLightingHandle = (uint16_t *)LongNoSwap((uint32_t)pose);
+                sceneModel->cachedLightingHandle = const_cast<uint16_t *>(&pose->lightingHandle);
                 radius = XModelGetRadius(model);
                 CG_GetPoseOrigin(pose, sceneModel->placement.base.origin);
                 CG_GetPoseAngles(pose, angles);
@@ -552,11 +1616,13 @@ GfxDrawSurf *__cdecl R_AddBModelSurfaces(
     return drawSurf;
 }
 
-const XSurface *__cdecl R_GetXSurface(uint32_t *modelSurf, surfaceType_t surfType)
+const XSurface *__cdecl R_GetXSurface(
+    const GfxModelSkinnedSurface *modelSurf,
+    surfaceType_t surfType)
 {
     iassert( modelSurf );
     iassert( R_IsModelSurfaceType( surfType ) );
-    return (const XSurface *)modelSurf[1];
+    return modelSurf ? modelSurf->xsurf : nullptr;
 }
 
 void __cdecl R_AddXModelSurfacesCamera(
@@ -606,8 +1672,9 @@ void __cdecl R_AddXModelSurfacesCamera(
         skinnedCachedOffset = modelSurf->surf.skinnedCachedOffset;
         if (modelSurf->surf.skinnedCachedOffset == -3)
         {
-            ++surfId;
-            modelSurf = (GfxModelRigidSurface*)((char*)modelSurf + 4);
+            surfId += sizeof(GfxModelHiddenSurface) / sizeof(uint32_t);
+            modelSurf = reinterpret_cast<GfxModelRigidSurface *>(
+                reinterpret_cast<char *>(modelSurf) + sizeof(GfxModelHiddenSurface));
         }
         else
         {
@@ -680,12 +1747,12 @@ void __cdecl R_AddXModelSurfacesCamera(
                 ++drawSurfs[region];
                 if (r_showTriCounts->current.enabled)
                 {
-                    xSurf = R_GetXSurface((uint32_t*)modelSurf, surfType);
+                    xSurf = R_GetXSurface(&modelSurf->surf, surfType);
                     totalTriCount += XSurfaceGetNumTris(xSurf);
                 }
                 else if (r_showVertCounts->current.enabled)
                 {
-                    v12 = R_GetXSurface((uint32_t *)modelSurf, surfType);
+                    v12 = R_GetXSurface(&modelSurf->surf, surfType);
                     totalVertCount += XSurfaceGetNumVerts(v12);
                 }
                 surfId += (sizeof(GfxModelRigidSurface) / sizeof(uint));
@@ -742,8 +1809,9 @@ GfxDrawSurf *__cdecl R_AddXModelSurfaces(
         skinnedCachedOffset = modelSurf->surf.skinnedCachedOffset;
         if (modelSurf->surf.skinnedCachedOffset == -3)
         {
-            ++surfId;
-            modelSurf = (GfxModelRigidSurface *)((char *)modelSurf + 4);
+            surfId += sizeof(GfxModelHiddenSurface) / sizeof(uint32_t);
+            modelSurf = reinterpret_cast<GfxModelRigidSurface *>(
+                reinterpret_cast<char *>(modelSurf) + sizeof(GfxModelHiddenSurface));
         }
         else
         {
@@ -875,17 +1943,17 @@ LABEL_15:
             if (*(uint32_t *)modelSurf == -2)
             {
                 surfType = SF_BEGIN_XMODEL;
-                surfSize = 56;
+                surfSize = sizeof(GfxModelRigidSurface);
             }
             else
             {
                 if (*(uint32_t *)modelSurf == -3)
                 {
-                    surfSize = 4;
+                    surfSize = sizeof(GfxModelHiddenSurface);
                     goto LABEL_22;
                 }
                 surfType = SF_XMODEL_SKINNED;
-                surfSize = 24;
+                surfSize = sizeof(GfxModelSkinnedSurface);
             }
             iassert(*material);
             iassert(rgp.sortedMaterials[(*material)->info.drawSurf.fields.materialSortedIndex] == *material);
@@ -910,8 +1978,9 @@ LABEL_15:
                     R_WarnOncePerFrame(R_WARN_MAX_SCENE_DRAWSURFS, "R_AddDObjSurfacesCamera");
                     goto LABEL_45;
                 }
-                *((_WORD *)modelSurf + 7) = gfxEntIndex;
-                *((_WORD *)modelSurf + 8) = lightingHandle;
+                auto &surfaceInfo = reinterpret_cast<GfxModelSkinnedSurface *>(modelSurf)->info;
+                surfaceInfo.gfxEntIndex = static_cast<uint16_t>(gfxEntIndex);
+                surfaceInfo.lightingHandle = lightingHandle;
                 surfId = modelSurf - (char *)frontEndDataOut;
                 iassert( !(surfId & 3) );
                 surfId = surfId >> 2;
@@ -941,12 +2010,16 @@ LABEL_15:
                 ++drawSurfs[region];
                 if (r_showTriCounts->current.enabled)
                 {
-                    xSurf = R_GetXSurface((uint32_t *)modelSurf, surfType);
+                    xSurf = R_GetXSurface(
+                        reinterpret_cast<const GfxModelSkinnedSurface *>(modelSurf),
+                        surfType);
                     totalTriCount += XSurfaceGetNumTris(xSurf);
                 }
                 else if (r_showVertCounts->current.enabled)
                 {
-                    v6 = R_GetXSurface((uint32_t*)modelSurf, surfType);
+                    v6 = R_GetXSurface(
+                        reinterpret_cast<const GfxModelSkinnedSurface *>(modelSurf),
+                        surfType);
                     totalVertCount += XSurfaceGetNumVerts(v6);
                 }
             }
@@ -1017,13 +2090,13 @@ GfxDrawSurf *__cdecl R_AddDObjSurfaces(
             if (*(uint32_t *)modelSurf == -2)
             {
                 surfType = SF_XMODEL_RIGID;
-                surfSize = 56;
+                surfSize = sizeof(GfxModelRigidSurface);
             }
             else
             {
                 if (*(uint32_t *)modelSurf == -3)
                 {
-                    surfSize = 4;
+                    surfSize = sizeof(GfxModelHiddenSurface);
                 LABEL_17:
                     ++subMatIndex;
                     ++material;
@@ -1031,7 +2104,7 @@ GfxDrawSurf *__cdecl R_AddDObjSurfaces(
                     goto LABEL_18;
                 }
                 surfType = SF_XMODEL_SKINNED;
-                surfSize = 24;
+                surfSize = sizeof(GfxModelSkinnedSurface);
             }
             iassert(*material);
             iassert(rgp.sortedMaterials[(*material)->info.drawSurf.fields.materialSortedIndex] == *material);
@@ -1167,6 +2240,9 @@ void __cdecl R_InitScene()
 
 void __cdecl R_ClearScene(uint32_t localClientNum)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    R_ClearT5Characters(localClientNum);
+#endif
     uint32_t viewIndex; // [esp+0h] [ebp-4h]
 
     iassert( rg.inFrame );
@@ -1185,7 +2261,7 @@ void __cdecl R_ClearScene(uint32_t localClientNum)
     // Entity indices and per-view visibility belong to the scene, not the
     // IW3 world. T4 sessions also submit native entities and need that state
     // reset even though they have no IW3 world-cell arrays.
-    if (rgp.world || DB_IsT4WorldSession())
+    if (rgp.world || DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
         R_ClearDpvsScene();
 }
 
@@ -1217,8 +2293,22 @@ void __cdecl R_SetLodOrigin(const refdef_s *refdef)
     // T4 worlds have no IW3 sun state, but server fog still feeds shared
     // CoD4 techniques used by co-op models and effects. Keep the fog frame
     // state current while leaving native T4 sun updates on their own path.
-    if (!DB_IsT4WorldSession())
+    static bool reportedMissingIw3World = false;
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
+    {
+        reportedMissingIw3World = false;
+    }
+    else if (rgp.world)
+    {
+        reportedMissingIw3World = false;
         R_UpdateFrameSun();
+    }
+    else if (!reportedMissingIw3World)
+    {
+        Com_Printf(CON_CHANNEL_GFX,
+            "R_SetLodOrigin: skipped CoD4 sun update because rgp.world is unavailable.\n");
+        reportedMissingIw3World = true;
+    }
 }
 
 void R_UpdateFrameFog()
@@ -1562,7 +2652,9 @@ void __cdecl R_RenderScene(const refdef_s *refdef)
     GfxViewParms *dpvs; // [esp+0h] [ebp-E8h]
     GfxSceneParms sceneParms; // [esp+40h] [ebp-A8h] BYREF
     GfxViewParms *viewParmsDraw; // [esp+E4h] [ebp-4h]
-    static unsigned int splitRenderDiagnosticCount[2] = {};
+    static unsigned int splitRenderDiagnosticCount[GFX_MAX_CLIENT_VIEWS] = {};
+    static uint32_t splitRenderVerboseFrame[GFX_MAX_CLIENT_VIEWS] = {};
+    static bool splitRenderVerboseSeen[GFX_MAX_CLIENT_VIEWS] = {};
 
     iassert( refdef->tanHalfFovX > 0 );
     iassert( refdef->tanHalfFovY > 0 );
@@ -1582,7 +2674,7 @@ void __cdecl R_RenderScene(const refdef_s *refdef)
 
         if (r_logFile->current.integer)
             RB_LogPrint("====== R_RenderScene ======\n");
-        if (!rgp.world && !DB_IsT4WorldSession())
+        if (!rgp.world && !DB_IsT4WorldSession() && !DB_IsIW4WorldSession() && !JSG_T5IsGameplayWorld())
             Com_Error(ERR_DROP, "R_RenderScene: NULL worldmodel");
         rg.viewOrg[0] = refdef->vieworg[0];
         rg.viewOrg[1] = refdef->vieworg[1];
@@ -1597,44 +2689,106 @@ void __cdecl R_RenderScene(const refdef_s *refdef)
         iassert( scene.def.time == refdef->time );
         iassert( rg.lodParms.valid );
         const dvar_s *splitRenderProbe = Dvar_FindVar("iw3_campaign_splitScreenCGameProbe");
+        const dvar_s *splitRenderDiagnostics = Dvar_FindVar("iw3_campaign_splitScreenDiagnostics");
         const int splitRenderClient = static_cast<int>(refdef->localClientNum);
+        const bool splitRenderVerboseEnabled = splitRenderDiagnostics
+            && splitRenderDiagnostics->type == DVAR_TYPE_BOOL && splitRenderDiagnostics->current.enabled;
         const bool logSplitRender = splitRenderProbe && splitRenderProbe->type == DVAR_TYPE_BOOL
-            && splitRenderProbe->current.enabled && CL_IsCampaignBotViewActive(1)
-            && splitRenderClient >= 0 && splitRenderClient < 2
+            && splitRenderProbe->current.enabled && CL_IsCampaignBotViewActive(splitRenderClient)
+            && splitRenderClient >= 0 && splitRenderClient < GFX_MAX_CLIENT_VIEWS
             && splitRenderDiagnosticCount[splitRenderClient] < 2;
+        const bool logSplitRenderVerbose = splitRenderVerboseEnabled && CL_IsCampaignBotViewActive(splitRenderClient)
+            && splitRenderClient >= 0 && splitRenderClient < GFX_MAX_CLIENT_VIEWS
+            && (!splitRenderVerboseSeen[splitRenderClient]
+                || rg.frontEndFrameCount - splitRenderVerboseFrame[splitRenderClient] >= 60);
+        const bool logSplitRenderDetail = logSplitRender || logSplitRenderVerbose;
         const int splitRenderViewIndex = rg.viewInfoCount;
-        if (logSplitRender)
+        if (logSplitRenderDetail)
         {
-            Com_Printf(CON_CHANNEL_GFX,
-                "IW3 split render submission: client=%u view=%d viewport=[%d,%d %dx%d] camera=[%.1f %.1f %.1f] forward=[%.3f %.3f %.3f] fovTan=[%.3f %.3f] world=%p T4=%d.\n",
-                refdef->localClientNum, splitRenderViewIndex,
-                sceneParms.displayViewport.x, sceneParms.displayViewport.y,
-                sceneParms.displayViewport.width, sceneParms.displayViewport.height,
-                refdef->vieworg[0], refdef->vieworg[1], refdef->vieworg[2],
-                refdef->viewaxis[0][0], refdef->viewaxis[0][1], refdef->viewaxis[0][2],
-                refdef->tanHalfFovX, refdef->tanHalfFovY, rgp.world, DB_IsT4WorldSession() ? 1 : 0);
+            if (logSplitRenderVerbose)
+            {
+                const cg_s *clientGame = CG_GetLocalClientGlobals(splitRenderClient);
+                const playerState_s *predicted = clientGame ? &clientGame->predictedPlayerState : nullptr;
+                Com_Printf(CON_CHANNEL_GFX,
+                    "IW3 split camera: client=%u rendererFrame=%u frameData=%p viewport=[%d,%d %dx%d] camera=[%.2f %.2f %.2f] axis0=[%.4f %.4f %.4f] axis1=[%.4f %.4f %.4f] predictedOrigin=[%.2f %.2f %.2f] predictedAngles=[%.2f %.2f %.2f] time=%d.\n",
+                    refdef->localClientNum, frontEndDataOut->frameCount, frontEndDataOut,
+                    sceneParms.displayViewport.x, sceneParms.displayViewport.y,
+                    sceneParms.displayViewport.width, sceneParms.displayViewport.height,
+                    refdef->vieworg[0], refdef->vieworg[1], refdef->vieworg[2],
+                    refdef->viewaxis[0][0], refdef->viewaxis[0][1], refdef->viewaxis[0][2],
+                    refdef->viewaxis[1][0], refdef->viewaxis[1][1], refdef->viewaxis[1][2],
+                    predicted ? predicted->origin[0] : 0.0f,
+                    predicted ? predicted->origin[1] : 0.0f,
+                    predicted ? predicted->origin[2] : 0.0f,
+                    predicted ? predicted->viewangles[0] : 0.0f,
+                    predicted ? predicted->viewangles[1] : 0.0f,
+                    predicted ? predicted->viewangles[2] : 0.0f,
+                    refdef->time);
+            }
+            else
+            {
+                Com_Printf(CON_CHANNEL_GFX,
+                    "IW3 split render submission: client=%u view=%d viewport=[%d,%d %dx%d] camera=[%.1f %.1f %.1f] forward=[%.3f %.3f %.3f] fovTan=[%.3f %.3f] world=%p T4=%d.\n",
+                    refdef->localClientNum, splitRenderViewIndex,
+                    sceneParms.displayViewport.x, sceneParms.displayViewport.y,
+                    sceneParms.displayViewport.width, sceneParms.displayViewport.height,
+                    refdef->vieworg[0], refdef->vieworg[1], refdef->vieworg[2],
+                    refdef->viewaxis[0][0], refdef->viewaxis[0][1], refdef->viewaxis[0][2],
+                    refdef->tanHalfFovX, refdef->tanHalfFovY, rgp.world, DB_IsT4WorldSession() ? 1 : 0);
+            }
         }
         if (r_lockPvs->current.enabled)
             dpvs = &lockPvsViewParms;
         else
             dpvs = viewParmsDraw;
-        if (DB_IsT4WorldSession())
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        const int t5ViewIndex=rg.viewInfoCount;
+#endif
+        if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
+        {
+            const int index = rg.viewInfoCount;
             R_GenerateProviderView(&sceneParms, dpvs, viewParmsDraw);
+            auto &view = frontEndDataOut->viewInfo[index];
+            view.t5GameplayCamera = {};
+            if (JSG_T5IsGameplayWorld() && !T5GameplayCameraFromRefdef(*refdef, viewParmsDraw->zNear, view.t5GameplayCamera))
+                Com_Error(ERR_DROP, "T5 gameplay refdef is invalid");
+        }
         else
             R_GenerateSortedDrawSurfs(&sceneParms, dpvs, viewParmsDraw);
-        if (logSplitRender && splitRenderViewIndex < frontEndDataOut->viewInfoCount)
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        if(t5ViewIndex<frontEndDataOut->viewInfoCount)
+        {
+            auto &view=frontEndDataOut->viewInfo[t5ViewIndex];
+            view.t5CharacterCount=R_CopyT5Characters(scene.dpvs.localClientNum,view.t5Characters);
+            if(view.t5CharacterCount)
+                T5GameplayCameraFromRefdef(*refdef,viewParmsDraw->zNear,view.t5GameplayCamera);
+        }
+#endif
+#ifdef KISAK_MP
+        extern void CG_CaptureCargoRideRenderer(const refdef_s *, unsigned);
+        CG_CaptureCargoRideRenderer(refdef, frontEndDataOut->frameCount);
+#endif
+        if (splitRenderViewIndex < frontEndDataOut->viewInfoCount)
+            R_SplitScreenCaptureView(refdef, &frontEndDataOut->viewInfo[splitRenderViewIndex]);
+        if (logSplitRenderDetail && splitRenderViewIndex < frontEndDataOut->viewInfoCount)
         {
             const GfxViewInfo *viewInfo = &frontEndDataOut->viewInfo[splitRenderViewIndex];
             Com_Printf(CON_CHANNEL_GFX,
-                "IW3 split render result: client=%u view=%d viewport=[%d,%d %dx%d] viewCamera=[%.1f %.1f %.1f] surfaces=%u/%u/%u DObjs=%u models=%u brushes=%u.\n",
-                viewInfo->localClientNum, splitRenderViewIndex,
+                "IW3 split render result: client=%u rendererFrame=%u view=%d viewport=[%d,%d %dx%d] viewCamera=[%.2f %.2f %.2f] surfaces=%u/%u/%u DObjs=%u models=%u brushes=%u.\n",
+                viewInfo->localClientNum, frontEndDataOut->frameCount, splitRenderViewIndex,
                 viewInfo->displayViewport.x, viewInfo->displayViewport.y,
                 viewInfo->displayViewport.width, viewInfo->displayViewport.height,
                 viewInfo->viewParms.origin[0], viewInfo->viewParms.origin[1], viewInfo->viewParms.origin[2],
                 viewInfo->litInfo.drawSurfCount, viewInfo->decalInfo.drawSurfCount,
                 viewInfo->emissiveInfo.drawSurfCount, scene.sceneDObjCount,
                 scene.sceneModelCount, scene.sceneBrushCount);
-            ++splitRenderDiagnosticCount[splitRenderClient];
+            if (logSplitRender)
+                ++splitRenderDiagnosticCount[splitRenderClient];
+            if (logSplitRenderVerbose)
+            {
+                splitRenderVerboseFrame[splitRenderClient] = rg.frontEndFrameCount;
+                splitRenderVerboseSeen[splitRenderClient] = true;
+            }
         }
     }
 }
@@ -1796,12 +2950,13 @@ static void R_GenerateProviderView(const GfxSceneParms *sceneParms,
             }
             rg.sunShadowmapScale = static_cast<float>(bestNum) / static_cast<float>(bestDen);
             rg.sunShadowmapScaleNum = static_cast<float>(bestNum);
-            rg.sunShadowSize = static_cast<uint32_t>(ceilf(rg.sunShadowmapScale * 1024.0f));
+            rg.sunShadowSize = static_cast<uint32_t>(ceilf(rg.sunShadowmapScale
+                * gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width));
             rg.sunShadowPartitionRatio = 4.0f / rg.sunShadowmapScale;
         }
         else
         {
-            rg.sunShadowSize = 1024;
+            rg.sunShadowSize = gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width;
             rg.sunShadowmapScale = 1.0f;
             rg.sunShadowmapScaleNum = 1.0f;
             rg.sunShadowPartitionRatio = 4.0f;
@@ -1832,7 +2987,8 @@ static void R_GenerateProviderView(const GfxSceneParms *sceneParms,
     R_UpdateDrawMethod(frontEndDataOut, viewInfo);
     R_SetupDynamicModelLighting(&viewInfo->input);
     R_SetFrameFog(&viewInfo->input);
-    R_SetT4FrameFog(&viewInfo->input, viewParmsDraw->origin[2]);
+    if (!JSG_T5IsGameplayWorld())
+        R_SetT4FrameFog(&viewInfo->input, viewParmsDraw->origin[2]);
     R_SetSunConstants(&viewInfo->input);
     R_SetDepthOfField(viewInfo, sceneParms);
     R_SetFilmInfo(viewInfo, sceneParms);
@@ -1858,7 +3014,8 @@ static void R_GenerateProviderView(const GfxSceneParms *sceneParms,
     R_DrawAllSceneEnt(viewInfo);
     R_WaitWorkerCmdsOfType(WRKCMD_SKIN_ENT_DELAYED);
     R_AddAllSceneEntSurfacesCamera(viewInfo);
-    R_T4Scene_EmitSurfaces(viewInfo);
+    if (!JSG_T5IsGameplayWorld())
+        R_T4Scene_EmitSurfaces(viewInfo);
     if (viewInfo->dynamicShadowType == SHADOW_MAP)
     {
         // R_SunShadowMaps walks IW3 BSP cells and is intentionally not called
@@ -1975,12 +3132,13 @@ void __cdecl R_GenerateSortedDrawSurfs(
 
         rg.sunShadowmapScale = (float)bestNum / (float)bestDen;
         rg.sunShadowmapScaleNum = (float)bestNum;
-        rg.sunShadowSize = (uint32_t)ceilf(rg.sunShadowmapScale * 1024.0f);
+        rg.sunShadowSize = (uint32_t)ceilf(rg.sunShadowmapScale
+            * gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width);
         rg.sunShadowPartitionRatio = 4.0f / rg.sunShadowmapScale;
     }
     else
     {
-        rg.sunShadowSize = 1024;
+        rg.sunShadowSize = gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN].width;
         rg.sunShadowmapScale = 1.0f;
         rg.sunShadowmapScaleNum = 1.0f;
         rg.sunShadowPartitionRatio = 4.0f;
@@ -2116,7 +3274,7 @@ void __cdecl R_GenerateSortedDrawSurfs(
     R_DrawAllSceneEnt(viewInfo);
     R_WaitWorkerCmdsOfType(WRKCMD_SKIN_ENT_DELAYED);
     sceneEntCmd.viewInfo = viewInfo;
-    R_AddWorkerCmd(WRKCMD_ADD_SCENE_ENT, (uint8_t *)&sceneEntCmd);
+    R_AddWorkerCmd<WRKCMD_ADD_SCENE_ENT>(sceneEntCmd);
     R_SortAllStaticModelSurfacesCamera();
     visibleLightCount = R_GetVisibleDLights(visibleLights);
     R_GetLightSurfs(visibleLightCount, visibleLights);
@@ -2137,11 +3295,12 @@ void __cdecl R_GenerateSortedDrawSurfs(
         }
         else if (dynamicShadowType == SHADOW_COOKIE)
         {
-            data[0] = (uint32_t)viewParmsDpvs;
-            data[1] = (uint32_t)viewParmsDraw;
-            data[2] = (uint32_t)&viewInfo->shadowCookieList;
-            data[3] = viewInfo->localClientNum;
-            R_AddWorkerCmd(WRKCMD_SHADOW_COOKIE, (uint8_t *)data);
+            ShadowCookieCmd shadowCookieCmd{};
+            shadowCookieCmd.viewParmsDpvs = viewParmsDpvs;
+            shadowCookieCmd.viewParmsDraw = viewParmsDraw;
+            shadowCookieCmd.shadowCookieList = &viewInfo->shadowCookieList;
+            shadowCookieCmd.localClientNum = viewInfo->localClientNum;
+            R_AddWorkerCmd<WRKCMD_SHADOW_COOKIE>(shadowCookieCmd);
         }
     }
     R_SetAllStaticModelLighting();
@@ -2496,7 +3655,7 @@ void R_GenerateMarkVertsForDynamicModels()
         entnum = sceneEntity->entnum;
         if (entnum < gfxCfg.entnumOrdinaryEnd && (scene.sceneDObjVisData[0][dobjIndex] & 1) != 0)
         {
-            lightHandle = *(_WORD *)LongNoSwap((uint32_t)sceneEntity->info.pose);
+            lightHandle = sceneEntity->info.pose->lightingHandle;
             FX_GenerateMarkVertsForEntDObj(
                 scene.dpvs.localClientNum,
                 entnum,
@@ -2696,7 +3855,7 @@ void __cdecl R_LinkDObjEntity(uint32_t localClientNum, uint32_t entnum, float *o
 {
     // T4 has no IW3 cell or primary-light tables. Its scene visibility must
     // be derived from the active view until a T4 visibility provider exists.
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
         return;
     R_FilterDObjIntoCells(localClientNum, entnum, origin, radius);
     R_LinkSphereEntityToPrimaryLights(localClientNum, entnum, origin, radius);
@@ -2704,7 +3863,7 @@ void __cdecl R_LinkDObjEntity(uint32_t localClientNum, uint32_t entnum, float *o
 
 void __cdecl R_LinkBModelEntity(uint32_t localClientNum, uint32_t entnum, GfxBrushModel *bmodel)
 {
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
         return;
     R_FilterBModelIntoCells(localClientNum, entnum, bmodel);
     R_LinkBoxEntityToPrimaryLights(localClientNum, entnum, bmodel->writable.mins, bmodel->writable.maxs);
@@ -2712,7 +3871,7 @@ void __cdecl R_LinkBModelEntity(uint32_t localClientNum, uint32_t entnum, GfxBru
 
 void __cdecl R_UnlinkEntity(uint32_t localClientNum, uint32_t entnum)
 {
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
         return;
     R_UnfilterEntFromCells(localClientNum, entnum);
     R_UnlinkEntityFromPrimaryLights(localClientNum, entnum);
@@ -2720,7 +3879,7 @@ void __cdecl R_UnlinkEntity(uint32_t localClientNum, uint32_t entnum)
 
 void __cdecl R_LinkDynEnt(uint32_t dynEntId, DynEntityDrawType drawType, float *mins, float *maxs)
 {
-    if (DB_IsT4WorldSession())
+    if (DB_IsT4WorldSession() || DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld())
         return;
     R_FilterDynEntIntoCells(dynEntId, drawType, mins, maxs);
     R_LinkDynEntToPrimaryLights(dynEntId, drawType, mins, maxs);

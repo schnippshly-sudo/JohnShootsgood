@@ -27,9 +27,10 @@ void __cdecl Scr_ShutdownAllocNode()
 sval_u *__cdecl Scr_AllocNode(int size)
 {
     iassert(g_allocNodeUser);
-    return (sval_u *)Hunk_UserAlloc(g_allocNodeUser, 4 * size, 4);
+    return static_cast<sval_u *>(Hunk_UserAlloc(g_allocNodeUser, sizeof(sval_u) * size, alignof(sval_u)));
 }
 
+//SCRIPT_DEBUGGER_ORDINARY_NODES_BEGIN
 sval_u __cdecl node0(Enum_t type)
 {
     sval_u result; // eax
@@ -163,7 +164,9 @@ sval_u __cdecl node8(
     result.node[8] = val8;
     return result;
 }
+//SCRIPT_DEBUGGER_ORDINARY_NODES_END
 
+//SCRIPT_DEBUGGER_LINKED_LIST_END_BEGIN
 sval_u linked_list_end(sval_u val)
 {
     sval_u *node;
@@ -177,7 +180,9 @@ sval_u linked_list_end(sval_u val)
     result.node[1].node = node;
     return result;
 }
+//SCRIPT_DEBUGGER_LINKED_LIST_END_END
 
+//SCRIPT_DEBUGGER_PREPEND_NODE_BEGIN
 sval_u prepend_node(sval_u val1, sval_u val2)
 {
     sval_u *node;
@@ -188,7 +193,9 @@ sval_u prepend_node(sval_u val1, sval_u val2)
     val2.node[0].node = node;
     return val2;
 }
+//SCRIPT_DEBUGGER_PREPEND_NODE_END
 
+//SCRIPT_DEBUGGER_APPEND_NODE_BEGIN
 sval_u append_node(sval_u val1, sval_u val2)
 {
     sval_u *node;
@@ -200,6 +207,7 @@ sval_u append_node(sval_u val1, sval_u val2)
     val1.node[1].node = node;
     return val1;
 }
+//SCRIPT_DEBUGGER_APPEND_NODE_END
 
 void __cdecl Scr_ClearDebugExpr(debugger_sval_s *debugExprHead)
 {
@@ -215,6 +223,7 @@ void __cdecl Scr_ClearDebugExpr(debugger_sval_s *debugExprHead)
     }
 }
 
+//SCRIPT_DEBUGGER_SCR_ALLOCDEBUGEXPR_BEGIN
 sval_u *__cdecl Scr_AllocDebugExpr(Enum_t type, int size, const char *name)
 {
     sval_u *val; // eax
@@ -231,9 +240,11 @@ sval_u *__cdecl Scr_AllocDebugExpr(Enum_t type, int size, const char *name)
     g_debugExprHead = debugval;
 
     // set val type (convenience vs. the non-debug way) and return it
+    val->node = nullptr; // ENUM_NOP is also used as an initially empty list head.
     val->type = type;
     return val;
 }
+//SCRIPT_DEBUGGER_SCR_ALLOCDEBUGEXPR_END
 
 void __cdecl Scr_FreeDebugExpr(ScriptExpression_t *expr)
 {
@@ -259,13 +270,16 @@ void __cdecl Scr_FreeDebugExpr(ScriptExpression_t *expr)
     }
 }
 
+//SCRIPT_DEBUGGER_DEBUGGER_NODE0_BEGIN
 sval_u __cdecl debugger_node0(Enum_t type)
 {
     sval_u result;
     result.node = Scr_AllocDebugExpr(type, sizeof(sval_u), "debugger_node0");
     return result;
 }
+//SCRIPT_DEBUGGER_DEBUGGER_NODE0_END
 
+//SCRIPT_DEBUGGER_DEBUGGER_NODE1_BEGIN
 sval_u __cdecl debugger_node1(Enum_t type, sval_u val1)
 {
     sval_u result; // eax
@@ -275,7 +289,9 @@ sval_u __cdecl debugger_node1(Enum_t type, sval_u val1)
 
     return result;
 }
+//SCRIPT_DEBUGGER_DEBUGGER_NODE1_END
 
+//SCRIPT_DEBUGGER_DEBUGGER_NODE2_BEGIN
 sval_u __cdecl debugger_node2(Enum_t type, sval_u val1, sval_u val2)
 {
     sval_u result; // eax
@@ -285,7 +301,9 @@ sval_u __cdecl debugger_node2(Enum_t type, sval_u val1, sval_u val2)
     result.node[2] = val2;
     return result;
 }
+//SCRIPT_DEBUGGER_DEBUGGER_NODE2_END
 
+//SCRIPT_DEBUGGER_DEBUGGER_NODE3_BEGIN
 sval_u __cdecl debugger_node3(Enum_t type, sval_u val1, sval_u val2, sval_u val3)
 {
     sval_u result; // eax
@@ -296,7 +314,9 @@ sval_u __cdecl debugger_node3(Enum_t type, sval_u val1, sval_u val2, sval_u val3
     result.node[3] = val3;
     return result;
 }
+//SCRIPT_DEBUGGER_DEBUGGER_NODE3_END
 
+//SCRIPT_DEBUGGER_DEBUGGER_NODE4_BEGIN
 sval_u __cdecl debugger_node4(Enum_t type, sval_u val1, sval_u val2, sval_u val3, sval_u val4)
 {
     sval_u result; // eax
@@ -308,14 +328,18 @@ sval_u __cdecl debugger_node4(Enum_t type, sval_u val1, sval_u val2, sval_u val3
     result.node[4] = val4;
     return result;
 }
+//SCRIPT_DEBUGGER_DEBUGGER_NODE4_END
 
+//SCRIPT_DEBUGGER_DEBUGGER_PREPEND_NODE_BEGIN
 sval_u __cdecl debugger_prepend_node(sval_u val1, sval_u val2)
 {
     sval_u nop = debugger_node2(ENUM_NOP, val1, val2.node[0]);
     val2.node[0].node = nop.node + 1;
     return val2;
 }
+//SCRIPT_DEBUGGER_DEBUGGER_PREPEND_NODE_END
 
+//SCRIPT_DEBUGGER_DEBUGGER_BUFFER_BEGIN
 sval_u __cdecl debugger_buffer(Enum_t type, char *buf, uint32_t size, int alignment)
 {
     iassert(IsPowerOf2(alignment));
@@ -324,12 +348,17 @@ sval_u __cdecl debugger_buffer(Enum_t type, char *buf, uint32_t size, int alignm
     sval_u *result = Scr_AllocDebugExpr(type, size + alignMask + 2 * sizeof(sval_u), "debugger_buffer");
     uint8_t *bufCopy = (uint8_t *)(((uintptr_t)&result[2] + alignMask) & ~(uintptr_t)alignMask);
     memcpy(bufCopy, buf, size);
-    result[1].intValue = (int)bufCopy;
-    return result[0];
+    result[1].debugString = reinterpret_cast<const char *>(bufCopy);
+    sval_u value;
+    value.node = result;
+    return value;
 }
+//SCRIPT_DEBUGGER_DEBUGGER_BUFFER_END
 
+//SCRIPT_DEBUGGER_DEBUGGER_STRING_BEGIN
 sval_u __cdecl debugger_string(Enum_t type, char *s)
 {
     return debugger_buffer(type, s, strlen(s) + 1, 1);
 }
+//SCRIPT_DEBUGGER_DEBUGGER_STRING_END
 

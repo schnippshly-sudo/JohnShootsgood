@@ -168,6 +168,17 @@
  const dvar_t *sc_showDebug;
  const dvar_t *r_drawWater;
  const dvar_t *r_watersim_enabled;
+ const dvar_t *r_watersim_waveSeedDelay;
+ const dvar_t *r_watersim_curlAmount;
+ const dvar_t *r_watersim_curlMax;
+ const dvar_t *r_watersim_curlReduce;
+ const dvar_t *r_watersim_minShoreHeight;
+ const dvar_t *r_watersim_foamAppear;
+ const dvar_t *r_watersim_foamDisappear;
+ const dvar_t *r_watersim_windAmount;
+ const dvar_t *r_watersim_windDir;
+ const dvar_t *r_watersim_windMax;
+ const dvar_t *r_watersim_scroll;
  const dvar_t *r_clearColor;
  const dvar_t *r_lodScaleRigid;
  const dvar_t *r_colorMap;
@@ -458,6 +469,20 @@
 
  void __cdecl R_RegisterDvars()
  {
+#ifdef KISAK_MP
+     Dvar_RegisterBool("iw3_campaignPresentDiagnostics", false, DVAR_NOFLAG,
+         "Log measured intervals between complete D3D presentations during campaign validation");
+     Dvar_RegisterBool("iw3_campaign_splitScreenBackendSurfaceTrace", false, DVAR_NOFLAG,
+         "Capture the actual per-view BSP backend draw and D3D viewport state for a split-screen diagnostic");
+     Dvar_RegisterInt("iw3_campaign_splitScreenBackendSurfaceTraceIndex", -1, -1, 0x7FFFFFFF, DVAR_NOFLAG,
+         "BSP surface index for bounded per-view backend state tracing; -1 disables surface selection");
+     Dvar_RegisterBool("iw3_campaign_splitScreenHideSceneModels", false, DVAR_NOFLAG,
+         "Temporarily omit dynamic scene models from a matched campaign split-screen render comparison");
+     Dvar_RegisterBool("iw3_campaign_splitScreenHidePlayerModels", false, DVAR_NOFLAG,
+         "Temporarily omit player models from a matched campaign split-screen render comparison");
+     Dvar_RegisterBool("iw3_campaign_splitScreenHideStaticModels", false, DVAR_NOFLAG,
+         "Temporarily omit static world models from a matched campaign split-screen render comparison");
+#endif
      DvarLimits min; // [esp+Ch] [ebp-10h]
      DvarLimits mina; // [esp+Ch] [ebp-10h]
      DvarLimits minb; // [esp+Ch] [ebp-10h]
@@ -994,11 +1019,36 @@
      r_skipDrawTris = Dvar_RegisterBool("r_skipDrawTris", false, DVAR_CHEAT, "Skip drawing primitive tris.");
      r_drawWater = Dvar_RegisterBool("r_drawWater", true, DVAR_ARCHIVE, "Enable water animation");
      // WaW's WaterSimEnable script builtin writes this renderer setting.
-     // The IW3 renderer still has no T4 ComWater-cell simulation consumer,
-     // but retaining the original dvar lets T4 scripts set/query it without
-     // conflating it with r_drawWater (which hides ordinary water surfaces).
+     // The T4 world renderer consumes this for its ComWater-driven ocean
+     // simulation. Keep it separate from r_drawWater, which gates ordinary
+     // material water surfaces.
      r_watersim_enabled = Dvar_RegisterBool("r_watersim_enabled", true, DVAR_NOFLAG,
          "Enable WaW-style dynamic water simulation when a compatible world renderer is active");
+    r_watersim_waveSeedDelay = Dvar_RegisterFloat("r_watersim_waveSeedDelay", 500.0f, 1.0f, 50000.0f,
+         DVAR_NOFLAG, "Milliseconds between native-style ocean wave seed events");
+    r_watersim_curlAmount = Dvar_RegisterFloat("r_watersim_curlAmount", 0.5f, 0.0f, 1.0f,
+         DVAR_NOFLAG, "Water simulation curl force");
+    r_watersim_curlMax = Dvar_RegisterFloat("r_watersim_curlMax", 0.4f, 0.0f, 8.0f,
+         DVAR_NOFLAG, "Maximum water simulation curl contribution");
+    r_watersim_curlReduce = Dvar_RegisterFloat("r_watersim_curlReduce", 0.95f, 0.0f, 1.0f,
+         DVAR_NOFLAG, "Water simulation curl reduction");
+    r_watersim_minShoreHeight = Dvar_RegisterFloat("r_watersim_minShoreHeight", 0.04f, -5.0f, 5.0f,
+         DVAR_NOFLAG, "Minimum shoreline rise used by water simulation");
+    r_watersim_foamAppear = Dvar_RegisterFloat("r_watersim_foamAppear", 20.0f, 0.0f, 20.0f,
+         DVAR_NOFLAG, "Water simulation foam response to curl and shoreline");
+    r_watersim_foamDisappear = Dvar_RegisterFloat("r_watersim_foamDisappear", 0.78f, 0.0f, 1.0f,
+         DVAR_NOFLAG, "Water simulation foam decay");
+    r_watersim_windAmount = Dvar_RegisterFloat("r_watersim_windAmount", 0.02f, 0.0f, 0.2f,
+         DVAR_NOFLAG, "Water simulation wind force");
+    r_watersim_windDir = Dvar_RegisterFloat("r_watersim_windDir", 45.0f, 0.0f, 360.0f,
+         DVAR_NOFLAG, "Water simulation wind direction in degrees");
+    r_watersim_windMax = Dvar_RegisterFloat("r_watersim_windMax", 0.4f, 0.0f, 4.0f,
+         DVAR_NOFLAG, "Maximum water simulation wind velocity");
+     DvarLimits waterScrollLimits;
+     waterScrollLimits.vector.min = -8.0f;
+     waterScrollLimits.vector.max = 8.0f;
+     r_watersim_scroll = Dvar_RegisterVec2("r_watersim_scroll", 0.0f, 0.0f, waterScrollLimits,
+         DVAR_NOFLAG, "Authored water material scroll rate");
      r_lockPvs = Dvar_RegisterBool(
          "r_lockPvs",
          false,
@@ -1009,6 +1059,11 @@
          false,
          DVAR_CHEAT,
          "Skipt the determination of what is in the potentially visible set (disables most drawing)");
+     Dvar_RegisterBool(
+         "r_splitScreenDisableCulling",
+         false,
+         DVAR_NOFLAG,
+         "Bypass camera-dependent DPVS/frustum rejection for submitted scene models in split-screen views");
      minba.value.max = 1.0f;
      minba.value.min = 0.0f;
      r_portalBevels = Dvar_RegisterFloat(
@@ -1190,6 +1245,13 @@
          DVAR_CHEAT,
          "Shadow cookie off-screen caster level of detail scale");
      sm_enable = Dvar_RegisterBool("sm_enable", 1, 1u, "Enable shadow mapping");
+     Dvar_RegisterInt("iw3_shadowTraceFrames", 0, 0, 32, DVAR_NOFLAG, "Trace consecutive campaign shadow passes");
+     Dvar_RegisterBool("iw3_shadowDiagnostics", false, DVAR_NOFLAG,
+         "Log per-view sun-shadow projections, casters, draw surfaces, and target rectangles");
+     Dvar_RegisterBool("iw3_shadowForceFrustumCellWalk", false, DVAR_NOFLAG,
+         "Diagnostic: test sun-shadow cell frustum traversal without camera-PVS caster filtering");
+     Dvar_RegisterBool("iw3_shadowOverlay", false, DVAR_NOFLAG,
+         "Show the sun shadow-map atlas as a temporary renderer diagnostic overlay");
      sm_sunEnable = Dvar_RegisterBool("sm_sunEnable", 1, DVAR_SAVED | DVAR_CHEAT, "Enable sun shadow mapping from script");
      sm_spotEnable = Dvar_RegisterBool("sm_spotEnable", 1, DVAR_SAVED | DVAR_CHEAT, "Enable spot shadow mapping from script");
      sm_maxLights = Dvar_RegisterInt(
@@ -1241,7 +1303,8 @@
      minbs.value.min = 0.0f;
      sm_polygonOffsetBias = Dvar_RegisterFloat("sm_polygonOffsetBias", 0.5f, minbs, DVAR_NOFLAG, "Shadow map offset bias");
      minbt.value.max = 32.0f;
-     minbt.value.min = 0.0625f;
+     // Retail campaign flare scripts animate this from zero through 0.25.
+     minbt.value.min = 0.0f;
      sm_sunSampleSizeNear = Dvar_RegisterFloat("sm_sunSampleSizeNear", 0.25f, minbt, DVAR_SAVED | DVAR_CHEAT, "Shadow sample size");
      minbu.value.max = FLT_MAX;
      minbu.value.min = -FLT_MAX;
@@ -1486,9 +1549,30 @@
          GFX_ASPECT_RATIO_AUTO,
          DVAR_ARCHIVE | DVAR_LATCH,
          "Screen aspect ratio.  Most widescreen monitors are 16:10 instead of 16:9.");
+     char startupResolution[32] = {};
+     const char *hostCommandLine = GetCommandLineA();
+     if (hostCommandLine)
+     {
+         const char *resolutionOption = strstr(hostCommandLine, "--resolution");
+         if (resolutionOption)
+         {
+             resolutionOption += strlen("--resolution");
+             while (*resolutionOption == ' ' || *resolutionOption == '\t' || *resolutionOption == '"')
+                 ++resolutionOption;
+             if (sscanf(resolutionOption, "%31[^ \t\"]", startupResolution) != 1)
+                 startupResolution[0] = '\0';
+         }
+     }
+     int startupWidth = 0;
+     int startupHeight = 0;
+     char trailingResolutionCharacter = 0;
+     if (sscanf(startupResolution, "%dx%d%c", &startupWidth, &startupHeight, &trailingResolutionCharacter) != 2
+         || startupWidth < 640 || startupHeight < 480 || startupWidth > 7680 || startupHeight > 4320)
+         startupResolution[0] = '\0';
+     const char *customResolution = startupResolution;
      r_customMode = Dvar_RegisterString(
          "r_customMode",
-         (char *)"",
+         (char *)customResolution,
          DVAR_ARCHIVE | DVAR_LATCH,
          "Special resolution mode for the remote debugger");
      R_WarnInitDvars();

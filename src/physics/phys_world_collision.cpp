@@ -6,6 +6,7 @@
 #include <ode/objects.h>
 #include <universal/assertive.h>
 #include <qcommon/qcommon.h>
+#include <array>
 #include <qcommon/threads.h>
 #include <cgame/cg_local.h>
 #include "ode/odeext.h"
@@ -15,6 +16,22 @@
 #include "phys_coll_local.h"
 
 #include <bgame/bg_public.h>
+
+static bool CM_TryReadPhysicsTriangle(const uint16_t *indices, unsigned int triangle,
+    uint16_t (&triangleIndices)[3])
+{
+    __try
+    {
+        triangleIndices[0] = indices[3 * triangle + 0];
+        triangleIndices[1] = indices[3 * triangle + 1];
+        triangleIndices[2] = indices[3 * triangle + 2];
+        return true;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        return false;
+    }
+}
 
 #ifdef KISAK_MP
 #include <game_mp/g_main_mp.h>
@@ -145,10 +162,13 @@ void __cdecl CM_PositionGeomTestInAabbTree_r(CollisionAabbTree *aabbTree, const 
     int surfaceFlags; // [esp+74h] [ebp-1Ch]
     int childIndex; // [esp+78h] [ebp-18h]
     unsigned __int16 *indices; // [esp+7Ch] [ebp-14h]
+    float (*vertices)[3];
     int partitionIndex; // [esp+80h] [ebp-10h]
     CollisionAabbTree *child; // [esp+84h] [ebp-Ch]
     int checkStamp; // [esp+88h] [ebp-8h]
     CollisionPartition *partition; // [esp+8Ch] [ebp-4h]
+    std::array<uint16_t, 3 * 255> validIndices{};
+    int validTriangleCount = 0;
 
     if (!CM_CullBox2(input, aabbTree->origin, aabbTree->halfSize))
     {
@@ -166,19 +186,91 @@ void __cdecl CM_PositionGeomTestInAabbTree_r(CollisionAabbTree *aabbTree, const 
         else
         {
             partitionIndex = aabbTree->u.firstChildIndex;
+            if (!cm.partitions || partitionIndex < 0 || partitionIndex >= cm.partitionCount)
+            {
+                Com_PrintWarning(CON_CHANNEL_SERVER,
+                    "Skipping malformed physics collision partition index %d (partitions=%d).\n",
+                    partitionIndex, cm.partitionCount);
+                return;
+            }
             checkStamp = SLOWORD(input->threadInfo.checkcount.global);
             if (input->threadInfo.checkcount.partitions[partitionIndex] != checkStamp)
             {
                 input->threadInfo.checkcount.partitions[partitionIndex] = checkStamp;
                 partition = &cm.partitions[partitionIndex];
-                indices = &cm.triIndices[3 * partition->firstTri];
+                const int triangleCount = cm.iw2Collision ? cm.iw2TriangleCount : cm.triCount;
+                if (partition->firstTri < 0 || partition->triCount > triangleCount
+                    || partition->firstTri > triangleCount - partition->triCount)
+                {
+                    Com_PrintWarning(CON_CHANNEL_SERVER,
+                        "Skipping malformed physics collision triangle range (partition=%d firstTri=%d triCount=%u triangles=%d iw2=%d).\n",
+                        partitionIndex, partition->firstTri, partition->triCount, triangleCount, cm.iw2Collision);
+                    return;
+                }
+                if (cm.iw2Collision)
+                {
+                    if (!cm.iw2PhysicsIndices || !cm.iw2PhysicsVerts)
+                    {
+                        Com_PrintWarning(CON_CHANNEL_SERVER,
+                            "Skipping IW2 physics collision partition %d without reconstructed triangle data.\n",
+                            partitionIndex);
+                        return;
+                    }
+                    indices = &cm.iw2PhysicsIndices[3 * partition->firstTri];
+                    vertices = cm.iw2PhysicsVerts;
+                }
+                else
+                {
+                    if (!cm.triIndices || !cm.verts)
+                        return;
+                    indices = &cm.triIndices[3 * partition->firstTri];
+                    vertices = cm.verts;
+                }
+                // Some retail campaign clipmaps carry partition indices whose
+                // vertex references exceed the corresponding vertex pool. Keep
+                // corrupt triangles out of ODE's unchecked collision walkers.
+                const uint32_t vertexCount = cm.iw2Collision
+                    ? static_cast<uint32_t>(cm.iw2TriangleCount) * 3u : cm.vertCount;
+                const uint16_t *sourceIndices = indices;
+                for (unsigned int tri = 0; tri < partition->triCount; ++tri)
+                {
+                    uint16_t triangleIndices[3];
+                    if (!CM_TryReadPhysicsTriangle(sourceIndices, tri, triangleIndices))
+                    {
+                        static unsigned int unreadableIndexDiagnostics;
+                        if (unreadableIndexDiagnostics++ < 8)
+                            Com_PrintWarning(CON_CHANNEL_SERVER,
+                                "Skipping physics collision partition %d with unreadable triangle indices (firstTri=%d tri=%u count=%u).\n",
+                                partitionIndex, partition->firstTri, tri, partition->triCount);
+                        return;
+                    }
+                    const uint16_t a = triangleIndices[0];
+                    const uint16_t b = triangleIndices[1];
+                    const uint16_t c = triangleIndices[2];
+                    if (a >= vertexCount || b >= vertexCount || c >= vertexCount)
+                    {
+                        static unsigned int invalidVertexDiagnostics;
+                        if (invalidVertexDiagnostics++ < 8)
+                            Com_PrintWarning(CON_CHANNEL_SERVER,
+                                "Skipping malformed physics collision triangle (partition=%d tri=%u indices=%u/%u/%u vertices=%u iw2=%d).\n",
+                                partitionIndex, tri, a, b, c, vertexCount, cm.iw2Collision);
+                        continue;
+                    }
+                    validIndices[3 * validTriangleCount + 0] = a;
+                    validIndices[3 * validTriangleCount + 1] = b;
+                    validIndices[3 * validTriangleCount + 2] = c;
+                    ++validTriangleCount;
+                }
+                if (!validTriangleCount)
+                    return;
+                indices = validIndices.data();
                 surfaceFlags = cm.materials[aabbTree->materialIndex].surfaceFlags;
                 switch (input->type)
                 {
                 case PHYS_GEOM_BOX:
                     {
                         PROF_SCOPED("Phys_BoxTriColl");
-                        Phys_CollideBoxWithTriangleList(indices, cm.verts, partition->triCount, input, surfaceFlags, results);
+                        Phys_CollideBoxWithTriangleList(indices, vertices, validTriangleCount, input, surfaceFlags, results);
                     }
                     break;
                 case PHYS_GEOM_BRUSHMODEL:
@@ -186,8 +278,8 @@ void __cdecl CM_PositionGeomTestInAabbTree_r(CollisionAabbTree *aabbTree, const 
                         PROF_SCOPED("Phys_BrushTriColl");
                         Phys_CollideOrientedBrushModelWithTriangleList(
                             indices,
-                            cm.verts,
-                            partition->triCount,
+                            vertices,
+                            validTriangleCount,
                             input,
                             surfaceFlags,
                             results);
@@ -199,8 +291,8 @@ void __cdecl CM_PositionGeomTestInAabbTree_r(CollisionAabbTree *aabbTree, const 
                     Phys_CollideOrientedBrushWithTriangleList(
                         input->u.brush,
                         indices,
-                        cm.verts,
-                        partition->triCount,
+                        vertices,
+                        validTriangleCount,
                         input,
                         surfaceFlags,
                         results);
@@ -209,13 +301,13 @@ void __cdecl CM_PositionGeomTestInAabbTree_r(CollisionAabbTree *aabbTree, const 
                 case PHYS_GEOM_CYLINDER:
                 {
                     PROF_SCOPED("Phys_CylinderTriColl");
-                    Phys_CollideCylinderWithTriangleList(indices, cm.verts, partition->triCount, input, surfaceFlags, results);
+                    Phys_CollideCylinderWithTriangleList(indices, vertices, validTriangleCount, input, surfaceFlags, results);
                     break;
                 }
                 case PHYS_GEOM_CAPSULE:
                 {
                     PROF_SCOPED("Phys_CapsuleTriColl");
-                    Phys_CollideCapsuleWithTriangleList(indices, cm.verts, partition->triCount, input, surfaceFlags, results);
+                    Phys_CollideCapsuleWithTriangleList(indices, vertices, validTriangleCount, input, surfaceFlags, results);
                     break;
                 }
                 default:
@@ -223,10 +315,10 @@ void __cdecl CM_PositionGeomTestInAabbTree_r(CollisionAabbTree *aabbTree, const 
                 }
                 if (phys_drawCollisionWorld->current.enabled)
                 {
-                    for (i = 0; i < partition->triCount; ++i)
+                    for (i = 0; i < validTriangleCount; ++i)
                     {
                         for (j = 0; j < 3; ++j)
-                            CG_DebugLine(cm.verts[indices[3 * i + j]], cm.verts[indices[3 * i + (j + 1) % 3]], colorGreen, 0, 2);
+                            CG_DebugLine(vertices[indices[3 * i + j]], vertices[indices[3 * i + (j + 1) % 3]], colorGreen, 0, 2);
                     }
                 }
             }
@@ -284,51 +376,48 @@ void __cdecl CM_TestGeomInLeafBrushNode(cLeaf_t *leaf, const objInfo *input, Res
         input->bounds[1],
         1,
         input->clipMask,
-        (void(__cdecl *)(const cbrush_t *, void *))Phys_TestGeomInBrush,
+        Phys_TestGeomInBrush,
         &io);
 }
 
-void __cdecl Phys_TestGeomInBrush(const cbrush_t *brush, uint32_t *userData)
+void __cdecl Phys_TestGeomInBrush(const cbrush_t *brush, void *userData)
 {
-    Results *results; // [esp+68h] [ebp-8h]
+    const auto *io = static_cast<const InputOutput *>(userData);
+    const objInfo *input = io->Input;
+    Results *results = io->Output;
 
-    results = (Results *)userData[1];
     if (results->contactCount < results->maxContacts)
     {
-        switch (*(uint32_t *)(*userData + 52))
+        switch (input->type)
         {
         case 1:
         {
             PROF_SCOPED("Phys_BoxBrushColl");
-            Phys_CollideBoxWithBrush(brush, (const objInfo *)*userData, results);
+            Phys_CollideBoxWithBrush(brush, input, results);
             break;
         }
         case 2:
         {
             PROF_SCOPED("Phys_BrushBrushColl");
-            Phys_CollideOrientedBrushModelWithBrush(brush, (const objInfo *)*userData, results);
+            Phys_CollideOrientedBrushModelWithBrush(brush, input, results);
             break;
         }
         case 3:
         {
             PROF_SCOPED("Phys_BrushBrushColl");
-            Phys_CollideOrientedBrushWithBrush(
-                *(const cbrush_t **)(*userData + 140),
-                brush,
-                (const objInfo *)*userData,
-                results);
+            Phys_CollideOrientedBrushWithBrush(input->u.brush, brush, input, results);
             break;
         }
         case 4:
         {
             PROF_SCOPED("Phys_CylinderBrushColl");
-            Phys_CollideCylinderWithBrush(brush, (const objInfo *)*userData, results);
+            Phys_CollideCylinderWithBrush(brush, input, results);
             break;
         }
         case 5:
         {
             PROF_SCOPED("Phys_CapsuleBrushColl");
-            Phys_CollideCapsuleWithBrush(brush, (const objInfo *)*userData, results);
+            Phys_CollideCapsuleWithBrush(brush, input, results);
             break;
         }
         default:
@@ -384,8 +473,14 @@ dColliderFn *Phys_GetColliderNull(int num)
     return NULL;
 }
 
-static int dCollideWorldGeom(dxGeom *o1, dxGeom *o2, int flags, dContactGeomExt *contact, int skip)
+static int dCollideWorldGeom(dxGeom *o1, dxGeom *o2, int flags, dContactGeom *contactArray, int skip)
 {
+    // The world collider also writes surfFlags, so every caller of class 15
+    // passes an array of dContactGeomExt. dCollide calls the installed entry
+    // through dColliderFn, which takes dContactGeom*, so the parameter has to
+    // carry that type; the cast below recovers the element type the callers
+    // actually allocate.
+    dContactGeomExt *contact = reinterpret_cast<dContactGeomExt *>(contactArray);
     dxBody *Body; // eax
     const float *Rotation; // eax
     float v8; // [esp+Ch] [ebp-AE0h]
@@ -656,7 +751,7 @@ static dColliderFn *dGetColliderWorld(int classnum)
             "%s",
             "classnum == dBoxClass || classnum == GEOM_CLASS_BRUSHMODEL || classnum == GEOM_CLASS_BRUSH || classnum == GEOM_CLA"
             "SS_CYLINDER || classnum == GEOM_CLASS_CAPSULE");
-    return (dColliderFn *)&dCollideWorldGeom;
+    return &dCollideWorldGeom;
 }
 
 void __cdecl Phys_InitWorldCollision()
@@ -691,7 +786,7 @@ void __cdecl Phys_InitBrushmodelGeomClass()
     gclass.isPlaceable = true;
     gclass.collider = Phys_GetColliderNull;
     gclass.aabb = Phys_GetBrushmodelAABB;
-    gclass.bytes = 16;
+    gclass.bytes = sizeof(BrushInfo);
     classID = dCreateGeomClass(&gclass);
     if (classID != 11)
         MyAssertHandler(
@@ -749,7 +844,7 @@ void __cdecl Phys_InitBrushGeomClass()
     gclass.isPlaceable = true;
     gclass.collider = Phys_GetColliderNull;
     gclass.aabb = Phys_GetBrushAABB;
-    gclass.bytes = 16;
+    gclass.bytes = sizeof(BrushInfo);
     classID = dCreateGeomClass(&gclass);
     if (classID != 12)
         MyAssertHandler(

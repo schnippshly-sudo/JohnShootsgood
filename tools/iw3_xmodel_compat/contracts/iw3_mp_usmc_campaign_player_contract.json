@@ -1,0 +1,18 @@
+{
+  "target_entity_family": "iw3_mp_usmc_assault",
+  "required_root_bone": "tag_origin",
+  "required_controller_bones": ["pelvis", "back_low", "back_mid", "neck", "head"],
+  "required_parent_relations": {
+    "back_low": "j_spinelower",
+    "back_mid": "j_spineupper",
+    "neck": "j_neck",
+    "head": "j_head"
+  },
+  "required_attachment_tags": [
+    "tag_inhand", "tag_stowed_back", "tag_stowed_hip_rear",
+    "tag_weapon_chest", "tag_weapon_left", "tag_weapon_right"
+  ],
+  "max_influences_per_vertex": 4,
+  "bind_transform_tolerance": 0.0035,
+  "compiled_weight_tolerance": 0.003932
+}

@@ -1820,11 +1820,9 @@ void __cdecl G_RunFrameForEntity(gentity_s *ent)
         {
             if (SV_DObjExists(ent))
             {
-                int partBits[4];
-                partBits[0] = 0xFFFFFFFF;
-                partBits[1] = 0xFFFFFFFF;
-                partBits[2] = 0xFFFFFFFF;
-                partBits[3] = 0xFFFFFFFF;
+                int partBits[DOBJ_MAX_PART_BITS];
+                for (int word = 0; word < DOBJ_MAX_PART_BITS; ++word)
+                    partBits[word] = 0xFFFFFFFF;
                 G_DObjCalcPose(ent, partBits);
                 SV_XModelDebugBoxes(ent);
             }

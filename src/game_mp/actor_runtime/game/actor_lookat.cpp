@@ -4,6 +4,16 @@
 #include <qcommon/qcommon.h>
 #include <game_mp/g_main_mp.h>
 
+static void Actor_ClearLookAtEntityTarget(actor_s *self)
+{
+    T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(self);
+    if (!extension->hasLookAtEntityTarget)
+        return;
+
+    extension->lookAtEntityTarget.setEnt(nullptr);
+    extension->hasLookAtEntityTarget = false;
+}
+
 void __cdecl Actor_InitLookAt(actor_s *self)
 {
     self->lookAtInfo.bDoLookAt = 0;
@@ -51,6 +61,7 @@ void __cdecl Actor_SetLookAtAnimNodes(
 
 void __cdecl Actor_SetLookAt(actor_s *self, const float *vPosition, float fTurnAccel)
 {
+    Actor_ClearLookAtEntityTarget(self);
     self->lookAtInfo.vLookAtPos[0] = *vPosition;
     self->lookAtInfo.vLookAtPos[1] = vPosition[1];
     self->lookAtInfo.vLookAtPos[2] = vPosition[2];
@@ -132,6 +143,7 @@ double __cdecl Actor_CurrentLookAtYawMax(actor_s *self)
 
 void __cdecl Actor_StopLookAt(actor_s *self, float fTurnAccel)
 {
+    Actor_ClearLookAtEntityTarget(self);
     if ( fTurnAccel > 20.0 )
         self->lookAtInfo.fLookAtTurnAccel = fTurnAccel;
     self->lookAtInfo.bDoLookAt = 0;
@@ -151,6 +163,21 @@ void __cdecl Actor_UpdateLookAt(actor_s *self)
     int bNegativeTarget; // [esp+4Ch] [ebp-4h]
 
     bNegativeTarget = 0;
+    T4ActorScriptExtension *extension = T4Actor_GetScriptExtension(self);
+    if (extension->hasLookAtEntityTarget)
+    {
+        if (extension->lookAtEntityTarget.isDefined())
+        {
+            gentity_s *target = extension->lookAtEntityTarget.ent();
+            self->lookAtInfo.vLookAtPos[0] = target->r.currentOrigin[0];
+            self->lookAtInfo.vLookAtPos[1] = target->r.currentOrigin[1];
+            self->lookAtInfo.vLookAtPos[2] = target->r.currentOrigin[2];
+        }
+        else
+        {
+            Actor_StopLookAt(self, 0.0f);
+        }
+    }
     if ( self->lookAtInfo.bLookAtSetup
         && (self->lookAtInfo.bDoLookAt
          && self->lookAtInfo.fLookAtAnimYawLimit != 0.0

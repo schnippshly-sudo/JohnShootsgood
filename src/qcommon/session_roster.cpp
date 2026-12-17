@@ -44,6 +44,39 @@ namespace session
         return true;
     }
 
+    bool SessionRoster::RegisterPartyMember(PartyRole role, ParticipantId *outId)
+    {
+        if (role == PartyRole::None || PartyMemberCount() >= MaxPartyMembers || !RegisterParticipant(outId))
+            return false;
+        FindEntry(*outId)->participant.partyRole = role;
+        return true;
+    }
+
+    int32_t SessionRoster::PartyMemberCount(PartyRole role) const
+    {
+        int32_t count = 0;
+        for (const Entry &entry : m_entries)
+            if (entry.active && entry.participant.partyRole != PartyRole::None
+                && (role == PartyRole::None || entry.participant.partyRole == role))
+                ++count;
+        return count;
+    }
+
+    bool SessionRoster::FindUnboundPartyMember(PartyRole role, Participant *outParticipant) const
+    {
+        if (role == PartyRole::None || !outParticipant)
+            return false;
+        for (const Entry &entry : m_entries)
+        {
+            if (entry.active && entry.participant.partyRole == role && !entry.participant.hasServerSlot)
+            {
+                *outParticipant = entry.participant;
+                return true;
+            }
+        }
+        return false;
+    }
+
     bool SessionRoster::FindByServerSlot(ServerSlotId slot, Participant *outParticipant) const
     {
         if (slot.value < 0 || !outParticipant)
@@ -150,6 +183,20 @@ namespace session
         return true;
     }
 
+    bool SessionRoster::ReleaseServerSlot(ParticipantId id, ServerSlotId expectedSlot)
+    {
+        Entry *entry = FindEntry(id);
+        if (!entry || !entry->participant.hasServerSlot || !(entry->participant.serverSlot == expectedSlot))
+            return false;
+
+        Participant &participant = entry->participant;
+        participant.serverSlot = ServerSlotId{-1};
+        participant.hasServerSlot = false;
+        participant.entity = EntityId{-1};
+        participant.hasEntity = false;
+        return true;
+    }
+
     bool SessionRoster::BindLocalController(ParticipantId id, LocalControllerId controller)
     {
         Entry *entry = FindEntry(id);
@@ -173,6 +220,43 @@ namespace session
             return false;
         entry->participant.view = view;
         entry->participant.hasView = true;
+        return true;
+    }
+
+    ParticipantId SessionRoster::GetInputDeviceOwner(InputDeviceId device) const
+    {
+        if (device)
+            for (const InputAssignment &assignment : m_inputAssignments)
+                if (assignment.device == device)
+                    return assignment.owner;
+        return {};
+    }
+
+    bool SessionRoster::AssignInputDevice(InputDeviceId device, ParticipantId expectedOwner, ParticipantId newOwner)
+    {
+        if (!device || (newOwner && !FindEntry(newOwner)))
+            return false;
+
+        InputAssignment *available = nullptr;
+        for (InputAssignment &assignment : m_inputAssignments)
+        {
+            if (assignment.device == device)
+            {
+                if (assignment.owner != expectedOwner)
+                    return false;
+                assignment = newOwner ? InputAssignment{device, newOwner} : InputAssignment{};
+                return true;
+            }
+            if (!assignment.device && !available)
+                available = &assignment;
+        }
+        if (expectedOwner)
+            return false;
+        if (!newOwner)
+            return true;
+        if (!available)
+            return false;
+        *available = {device, newOwner};
         return true;
     }
 
@@ -226,6 +310,9 @@ namespace session
         Entry *entry = FindEntry(id);
         if (!entry)
             return false;
+        for (InputAssignment &assignment : m_inputAssignments)
+            if (assignment.owner == id)
+                assignment = {};
         *entry = Entry{};
         return true;
     }
@@ -241,8 +328,11 @@ namespace session
 
     void SessionRoster::Reset()
     {
+        m_partyAdmissionsEnabled = false;
         for (int32_t i = 0; i < MaxParticipants; ++i)
             m_entries[i] = Entry{};
+        for (InputAssignment &assignment : m_inputAssignments)
+            assignment = {};
     }
 
     SessionRoster::Entry *SessionRoster::FindEntry(ParticipantId id)

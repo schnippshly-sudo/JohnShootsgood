@@ -39,6 +39,7 @@ set(CLIENT_MP
     "${SRC_DIR}/client_mp/cl_cgame_mp.cpp"
     "${SRC_DIR}/client_mp/cl_input.cpp"
     "${SRC_DIR}/client_mp/cl_main_mp.cpp"
+    "${SRC_DIR}/client_mp/cl_gamepad.cpp"
     "${SRC_DIR}/client_mp/cl_main_pc_mp.cpp"
     "${SRC_DIR}/client_mp/cl_net_chan_mp.cpp"
     "${SRC_DIR}/client_mp/cl_parse_mp.cpp"
@@ -83,7 +84,11 @@ set(GAME_MP
 )
 
 if(PROJECT_NAME STREQUAL "KisakCODUnified")
-    list(APPEND GAME_MP "${SRC_DIR}/game_mp/t4_path_data.cpp")
+    list(APPEND GAME_MP
+        "${SRC_DIR}/game_mp/t4_path_data.cpp"
+        "${SRC_DIR}/game_mp/g_campaign_checkpoint_mp.cpp"
+        "${SRC_DIR}/game_mp/g_campaign_checkpoint_mp.h"
+    )
 endif()
 
 # The unified MP runtime is the authoritative campaign/Zombies gameplay
@@ -112,6 +117,7 @@ if(PROJECT_NAME STREQUAL "KisakCODUnified")
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_grenade_safety_mp.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_grenade_mp.h"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_function_table.cpp"
+    "${SRC_DIR}/game_mp/actor_runtime/game/actor_dog_exposed.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_generic.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_lookat.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game/actor_navigation.cpp"
@@ -135,6 +141,16 @@ if(PROJECT_NAME STREQUAL "KisakCODUnified")
     "${SRC_DIR}/game_mp/actor_runtime/game/sentient.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game_mp/actor_mp.cpp"
     "${SRC_DIR}/game_mp/actor_runtime/game_mp/actor_mp_compat.cpp"
+  )
+  list(APPEND SCRIPT
+    "${SRC_DIR}/script/scr_readwrite.cpp"
+    "${SRC_DIR}/script/scr_readwrite.h"
+    "${SRC_DIR}/script/scr_checkpoint.cpp"
+    "${SRC_DIR}/script/scr_checkpoint.h"
+  )
+  list(APPEND XANIM
+    "${SRC_DIR}/xanim/xanim_readwrite.cpp"
+    "${SRC_DIR}/xanim/xanim_readwrite.h"
   )
 else()
   message(STATUS "Unified campaign/Zombies actor runtime is not added to standalone MP targets")
@@ -240,9 +256,19 @@ set(SERVER_MP
     "${SRC_DIR}/server_mp/ucmds.cpp"
 )
 
+if(PROJECT_NAME STREQUAL "KisakCODUnified")
+  list(APPEND SERVER_MP
+    "${SRC_DIR}/server_mp/checkpoint_archive.cpp"
+    "${SRC_DIR}/server_mp/checkpoint_archive.h"
+    "${SRC_DIR}/server_mp/checkpoint_probe_mp.cpp"
+    "${SRC_DIR}/server_mp/checkpoint_probe_mp.h"
+  )
+endif()
+
 set(UI_MP
     "${SRC_DIR}/ui_mp/ui_gameinfo_mp.cpp"
     "${SRC_DIR}/ui_mp/ui_main_mp.cpp"
+    "${SRC_DIR}/ui_mp/ui_campaign_lobby.cpp"
     "${SRC_DIR}/ui_mp/ui_mp.h"
 )
 

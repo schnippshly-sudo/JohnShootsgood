@@ -45,6 +45,8 @@ void __cdecl G_CalcTagParentRelAxis(gentity_s *ent, float (*parentRelAxis)[3]);
 void __cdecl G_CalcTagAxis(gentity_s *ent, int bAnglesOnly);
 void __cdecl G_SetFixedLink(gentity_s *ent, int eAngles);
 void __cdecl G_UpdateIW3CampaignViewAngleClamp(gclient_s *client, const float *worldAnglesCenter);
+void __cdecl G_SetIW4CampaignViewAngleClampLerp(gclient_s *client, float duration, float accel, float decel,
+    const float minClamp[2], const float maxClamp[2]);
 void __cdecl G_GeneralLink(gentity_s *ent);
 void __cdecl G_SafeDObjFree(gentity_s *ent);
 int __cdecl G_DObjUpdateServerTime(gentity_s *ent, int bNotify);
@@ -74,7 +76,7 @@ void __cdecl G_FreeEntityAfterEvent(gentity_s *ent);
 gentity_s *__cdecl G_TempEntity(const float *origin, int event);
 void __cdecl G_AddPredictableEvent(gentity_s *ent, entity_event_t event, uint32_t eventParm);
 void __cdecl G_AddEvent(gentity_s *ent, uint32_t event, uint32_t eventParm);
-void __cdecl G_PlaySoundAlias(gentity_s *ent, uint8_t index);
+void __cdecl G_PlaySoundAlias(gentity_s *ent, uint16_t index);
 void __cdecl G_PlaySoundAliasWithNotify(gentity_s *ent, uint16_t index, uint32_t notifyString, int stoppable, bool asMaster);
 void __cdecl G_RegisterSoundWait(gentity_s *ent, uint16_t index, uint32_t notifyString, int stoppable);
 void __cdecl G_RunSoundWait(gentity_s *ent);

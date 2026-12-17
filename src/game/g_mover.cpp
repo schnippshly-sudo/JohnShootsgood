@@ -5,6 +5,7 @@
 #include <server/sv_game.h>
 
 #ifdef KISAK_MP
+#include <database/db_t4_oat_adapter.h>
 #include <game_mp/g_utils_mp.h>
 #include <game_mp/g_animscripted_mp.h>
 #include <game_mp/iw3_campaign_coop.h>
@@ -530,12 +531,41 @@ char __cdecl G_MoverPush(gentity_s *pusher, float *move, float *amove, gentity_s
 void __cdecl G_RunMover(gentity_s *ent)
 {
 #ifdef KISAK_MP
+    // IW4 MoveSlide owns its per-tick collision and gravity integration. Keep
+    // it in the shared mover scheduler so linked players resolve against the
+    // newly published origin later in this entity frame.
+    if (ScriptMover_IsSliding(ent))
+    {
+        ScriptMover_RunSlide(ent);
+        G_RunThink(ent);
+        return;
+    }
+
     // SP evaluates scripted root motion before resolving a linked mover's
     // final attachment pose. Running it after G_GeneralLink overwrites the
     // freshly resolved animated-tag transform.
     if (ent->scripted && !ent->actor
-        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        && (DB_IsT4CoopSession() || Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+            || DB_IsIW4CampaignSession()))
+    {
+        const bool wasRagdoll = Com_IsRagdollTrajectory(&ent->s.lerp.pos);
         IW3Campaign_AnimScriptedThink(ent);
+        // Like the SP mover, publish each animated world pose as a snapshot
+        // interpolation endpoint. G_SetOrigin/G_SetAngle made it stationary.
+        // Linked movers still resolve their parent below via G_GeneralLink.
+        if (ent->scripted && !ent->tagInfo)
+        {
+            ent->s.lerp.pos.trType = TR_INTERPOLATE;
+            ent->s.lerp.apos.trType = TR_INTERPOLATE;
+            G_RunThink(ent);
+            if (wasRagdoll)
+            {
+                ent->s.lerp.pos.trType = TR_FIRST_RAGDOLL;
+                ent->s.lerp.apos.trType = TR_FIRST_RAGDOLL;
+            }
+            return;
+        }
+    }
 
     if (ent->tagInfo)
     {

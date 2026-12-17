@@ -10,6 +10,9 @@
 #include <game/bullet.h>
 #include <qcommon/qcommon.h>
 #include <xanim/dobj.h>
+#include <xanim/dobj_utils.h>
+#include <xanim/xmodel.h>
+#include <EffectsCore/fx_system.h>
 
 char __fastcall Actor_CanSeePointFrom(
                 actor_s *self,
@@ -106,6 +109,10 @@ char __fastcall Actor_SightTrace(actor_s *self, const float *start, const float 
     }
     else
     {
+        if (com_dedicated && !com_dedicated->current.integer
+            && (DB_IsIW3CampaignSession() || (DB_IsT4CoopSession() && self->species == AI_SPECIES_HUMAN))
+            && FX_GetServerVisibility(start, end) < 0.2f)
+            return 0;
         return 1;
     }
 }
@@ -525,7 +532,7 @@ void __fastcall Actor_UpdateSight(actor_s *self)
             }
         }
         if ( iCheckCount > 1 )
-            qsort(check, iCheckCount, 8u, (int (__cdecl *)(const void *, const void *))compare_sentient_sort);
+            qsort(check, iCheckCount, sizeof(*check), compare_sentient_sort);
     }
     {
         PROF_SCOPED("sight 2");
@@ -539,9 +546,11 @@ void __fastcall Actor_UpdateSight(actor_s *self)
     }
 }
 
-int __cdecl compare_sentient_sort(unsigned int *pe1, unsigned int *pe2)
+int __cdecl compare_sentient_sort(const void *pe1, const void *pe2)
 {
-    return pe2[1] - pe1[1];
+    const float first = static_cast<const sentient_sort_t *>(pe1)->fMetric;
+    const float second = static_cast<const sentient_sort_t *>(pe2)->fMetric;
+    return (second > first) - (second < first);
 }
 
 void __fastcall Actor_UpdateLastKnownPos(actor_s *self, sentient_s *other)
@@ -721,13 +730,69 @@ void __fastcall Actor_GetEyeOffset(actor_s *self, float *vEyePosOut)
 int __fastcall Actor_GetMuzzleInfo(actor_s *self, float *vOrigin, float *vForward)
 {
     float tagMat[4][3]; // [esp+1Ch] [ebp-30h] BYREF
+    static unsigned iw4MissingFlashTagTraceCount = 0;
 
     if ( !self && !Assert_MyHandler("C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_senses.cpp", 957, 0, "%s", "self") )
         __debugbreak();
     if ( self->muzzleInfo.time != level.time )
     {
         if ( !G_DObjGetWorldTagMatrix(self->ent, scr_const.tag_flash, tagMat) )
+        {
+            // A missing muzzle tag on an IW4 actor can mean either that the
+            // authored weapon model was not assembled into the DObj or that
+            // one of its converted XModels lost the native bone name. Keep a
+            // bounded developer trace of the actual DObj components so the
+            // next campaign load can distinguish those cases.
+            if (DB_IsIW4CampaignSession() && Dvar_GetInt("developer") != 0
+                && iw4MissingFlashTagTraceCount < 16)
+            {
+                ++iw4MissingFlashTagTraceCount;
+                DObj_s *dobj = Com_GetServerDObj(self->ent->s.number);
+                unsigned __int8 flashBone = NO_BONEINDEX;
+                const bool dobjHasFlash = dobj
+                    && DObjGetBoneIndex(dobj, scr_const.tag_flash, &flashBone);
+                Com_Printf(CON_CHANNEL_ANIM,
+                    "IW4 actor muzzle DObj trace %u: entity=%u modelIndex=%u models=%u bones=%u DObjTagFlash=%u bone=%u attachments:",
+                    iw4MissingFlashTagTraceCount, self->ent->s.number, self->ent->model,
+                    dobj ? DObjGetNumModels(dobj) : 0, dobj ? DObjNumBones(dobj) : 0,
+                    dobjHasFlash, flashBone);
+                for (int attach = 0; attach < ARRAY_COUNT(self->ent->attachModelNames); ++attach)
+                {
+                    if (!self->ent->attachModelNames[attach])
+                        break;
+                    const char *attachTag = self->ent->attachTagNames[attach]
+                        ? SL_ConvertToString(self->ent->attachTagNames[attach]) : "<none>";
+                    const char *attachModel = SL_ConvertToString(G_ModelName(self->ent->attachModelNames[attach]));
+                    Com_Printf(CON_CHANNEL_ANIM, " [%d] '%s' on '%s'", attach,
+                        attachModel ? attachModel : "<unknown>", attachTag);
+                }
+                Com_Printf(CON_CHANNEL_ANIM, "\n");
+                if (dobj)
+                {
+                    for (int modelIndex = 0; modelIndex < DObjGetNumModels(dobj); ++modelIndex)
+                    {
+                        XModel *model = DObjGetModel(dobj, modelIndex);
+                        bool modelHasFlash = false;
+                        if (model)
+                        {
+                            const int boneCount = XModelNumBones(model);
+                            for (int bone = 0; bone < boneCount; ++bone)
+                            {
+                                if (model->boneNames[bone] == scr_const.tag_flash)
+                                {
+                                    modelHasFlash = true;
+                                    break;
+                                }
+                            }
+                            Com_Printf(CON_CHANNEL_ANIM,
+                                "IW4 actor muzzle DObj model %u: '%s' bones=%d modelTagFlash=%u\n",
+                                modelIndex, XModelGetName(model), boneCount, modelHasFlash);
+                        }
+                    }
+                }
+            }
             return 0;
+        }
         self->muzzleInfo.time = level.time;
         self->muzzleInfo.pos[0] = tagMat[3][0];
         self->muzzleInfo.pos[1] = tagMat[3][1];

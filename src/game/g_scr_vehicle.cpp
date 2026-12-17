@@ -1,6 +1,7 @@
 #include <universal/q_shared.h>
 #include "game_public.h"
 #include <database/db_t4_oat_adapter.h>
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -11,6 +12,10 @@
 #include <game_mp/g_public_mp.h>
 #include <game_mp/g_utils_mp.h>
 #include <game_mp/iw3_campaign_coop.h>
+#if defined(KISAK_UNIFIED_RUNTIME)
+#include <database/db_t4_oat_adapter.h>
+#include <database/db_iw4_render_view.h>
+#endif
 #include "g_vehicle_path.h"
 #elif KISAK_SP
 #include "g_main.h"
@@ -38,6 +43,15 @@ vehicle_info_t s_vehicleInfos[32];
 VehicleLocalPhysics s_phys;
 VehiclePhysicsBackup s_backup;
 
+static int VEH_GetMovementClipMask(const gentity_s *ent)
+{
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession() && Dvar_GetBool("physVeh_collideWithClipOnly"))
+        return CONTENTS_VEHICLECLIP;
+#endif
+    return ent->clipmask;
+}
+
 #ifdef KISAK_SP
 uint16_t *s_wheelTags[6] =
 {
@@ -51,6 +65,48 @@ uint16_t *s_wheelTags[6] =
 #elif KISAK_MP
 extern const dvar_t *vehDebugServer;
 extern const dvar_t *vehTextureScrollScale;
+static uint32_t s_iw3CampaignVehicleFireTraceCount = 0;
+
+struct T4CampaignVehicleMotionSample
+{
+    float origin[3];
+    int time;
+    float speed;
+    bool valid;
+};
+
+static T4CampaignVehicleMotionSample s_t4CampaignVehicleMotion[MAX_GENTITIES]{};
+
+static float VEH_GetT4CampaignEntitySpeed(gentity_s *ent)
+{
+    const int entityNum = ent->s.number;
+    if (entityNum < 0 || entityNum >= MAX_GENTITIES)
+        return 0.0f;
+
+    T4CampaignVehicleMotionSample &sample = s_t4CampaignVehicleMotion[entityNum];
+    if (sample.valid && level.time > sample.time)
+    {
+        float delta[3];
+        Vec3Sub(ent->r.currentOrigin, sample.origin, delta);
+        const float elapsedSeconds = static_cast<float>(level.time - sample.time) * 0.001f;
+        sample.speed = Vec3Length(delta) / elapsedSeconds;
+    }
+    else if (!sample.valid || level.time < sample.time)
+    {
+        sample.speed = 0.0f;
+    }
+
+    Vec3Copy(ent->r.currentOrigin, sample.origin);
+    sample.time = level.time;
+    sample.valid = true;
+    return sample.speed;
+}
+
+void VEH_ResetT4CampaignSpeedSample(int entityNum)
+{
+    if (entityNum >= 0 && entityNum < MAX_GENTITIES)
+        s_t4CampaignVehicleMotion[entityNum] = {};
+}
 
 // The MP vehicle service supports both four-wheel cars and six-contact tanks.
 // Keep the full authored tag table in the shared validator so campaign tanks
@@ -76,6 +132,24 @@ uint16_t *s_flashTags[5] =
 };
 
 short s_numVehicleInfos;
+
+static const char *VEH_GetDefaultVehicleName()
+{
+#if defined(KISAK_MP)
+#if defined(KISAK_UNIFIED_RUNTIME)
+    // IW3 campaign uses the CoD4 SP vehicle config. IW4 campaign fastfiles do
+    // not provide the CoD4 SP fallback RawFile, so that provider uses the
+    // existing MP fallback config while its own XModel conversion is absent.
+    if (DB_IsIW3CampaignSession())
+        return "defaultvehicle";
+    if (DB_IsIW4CampaignSession())
+        return "defaultvehicle_mp";
+#endif
+    return "defaultvehicle_mp";
+#else
+    return "defaultvehicle";
+#endif
+}
 
 cspField_t s_vehicleFields[33] =
 {
@@ -360,12 +434,12 @@ int32_t __cdecl VEH_CorrectAllSolid(gentity_s *ent, trace_t *trace)
     for (i = 0; i < ARRAY_COUNT(s_correctSolidDeltas); ++i)
     {
         Vec3Add(phys->origin, (const float*)&s_correctSolidDeltas[i], point);
-        G_TraceCapsule(trace, point, phys->mins, phys->maxs, point, ent->s.number, ent->clipmask);
+        G_TraceCapsule(trace, point, phys->mins, phys->maxs, point, ent->s.number, VEH_GetMovementClipMask(ent));
         if (!trace->startsolid)
         {
             Vec3Copy(point, phys->origin);
             point[2] -= 1.0f;
-            G_TraceCapsule(trace, phys->origin, phys->mins, phys->maxs, point, ent->s.number, ent->clipmask);
+            G_TraceCapsule(trace, phys->origin, phys->mins, phys->maxs, point, ent->s.number, VEH_GetMovementClipMask(ent));
             memcpy(&s_phys.groundTrace, trace, sizeof(trace_t));
             Vec3Lerp(phys->origin, point, trace->fraction, phys->origin);
             return 1;
@@ -421,7 +495,7 @@ void __cdecl VEH_GroundTrace(gentity_s *ent)
     start[2] += 0.25f;
     Vec3Copy(veh->phys.origin, end);
     end[2] -= 0.25f;
-    G_TraceCapsule(&trace, start, veh->phys.mins, veh->phys.maxs, end, ent->s.number, ent->clipmask);
+    G_TraceCapsule(&trace, start, veh->phys.mins, veh->phys.maxs, end, ent->s.number, VEH_GetMovementClipMask(ent));
     memcpy(&s_phys.groundTrace, &trace, sizeof(trace_t));
     s_phys.hasGround = 0;
     s_phys.onGround = 0;
@@ -477,12 +551,12 @@ void __cdecl VEH_StepSlideMove(gentity_s *ent, int32_t gravity, float frameTime)
         Vec3Copy(startOrigin, down);
         down[2] -= 18.0f;
 
-        G_TraceCapsule(&trace, startOrigin, veh->phys.mins, veh->phys.maxs, down, ent->s.number, ent->clipmask);
+        G_TraceCapsule(&trace, startOrigin, veh->phys.mins, veh->phys.maxs, down, ent->s.number, VEH_GetMovementClipMask(ent));
         if (veh->phys.vel[2] <= 0.0f || trace.fraction != 1.0f && trace.normal[2] >= 0.7f)
         {
             Vec3Copy(startOrigin, up);
             up[2] += 18.0f;
-            G_TraceCapsule(&trace, startOrigin, veh->phys.mins, veh->phys.maxs, up, ent->s.number, ent->clipmask);
+            G_TraceCapsule(&trace, startOrigin, veh->phys.mins, veh->phys.maxs, up, ent->s.number, VEH_GetMovementClipMask(ent));
             if (!trace.startsolid)
             {
                 Vec3Lerp(startOrigin, up, trace.fraction, endpos);
@@ -491,7 +565,7 @@ void __cdecl VEH_StepSlideMove(gentity_s *ent, int32_t gravity, float frameTime)
                 VEH_SlideMove(ent, gravity, frameTime);
                 Vec3Copy(phys->origin, down);
                 down[2] += startOrigin[2] - endpos[2];
-                G_TraceCapsule(&trace, veh->phys.origin, veh->phys.mins, veh->phys.maxs, down, ent->s.number, ent->clipmask);
+                G_TraceCapsule(&trace, veh->phys.origin, veh->phys.mins, veh->phys.maxs, down, ent->s.number, VEH_GetMovementClipMask(ent));
                 if (!trace.startsolid)
                     Vec3Lerp(phys->origin, down, trace.fraction, phys->origin);
                 if (trace.fraction < 1.0f)
@@ -552,7 +626,7 @@ bool __cdecl VEH_SlideMove(gentity_s *ent, int gravity, float frameTime)
     for (bumpCount = 0; bumpCount < 4; ++bumpCount)
     {
         Vec3Mad(phys->origin, timeLeft, phys->vel, end);
-        G_TraceCapsule(&trace, phys->origin, phys->mins, phys->maxs, end, ent->s.number, ent->clipmask);
+        G_TraceCapsule(&trace, phys->origin, phys->mins, phys->maxs, end, ent->s.number, VEH_GetMovementClipMask(ent));
         if (trace.startsolid)
         {
             phys->vel[2] = 0.0;
@@ -2202,12 +2276,34 @@ void __cdecl CMD_VEH_GetSpeed(scr_entref_t entref)
 {
     scr_vehicle_s *veh; // [esp+4h] [ebp-8h]
 
+    if (DB_IsT4CoopSession() && !entref.classnum && entref.entnum >= 0
+        && entref.entnum < MAX_GENTITIES)
+    {
+        gentity_s *ent = &g_entities[entref.entnum];
+        if (ent->r.inuse && ent->classname == scr_const.script_vehicle && !ent->scr_vehicle)
+        {
+            Scr_AddFloat(VEH_GetT4CampaignEntitySpeed(ent));
+            return;
+        }
+    }
+
     veh = GScr_GetVehicle(entref)->scr_vehicle;
     Scr_AddFloat(veh->speed);
 }
 
 void __cdecl CMD_VEH_GetSpeedMPH(scr_entref_t entref)
 {
+    if (DB_IsT4CoopSession() && !entref.classnum && entref.entnum >= 0
+        && entref.entnum < MAX_GENTITIES)
+    {
+        gentity_s *ent = &g_entities[entref.entnum];
+        if (ent->r.inuse && ent->classname == scr_const.script_vehicle && !ent->scr_vehicle)
+        {
+            Scr_AddFloat(VEH_GetT4CampaignEntitySpeed(ent) / MPH_TO_INCHES_PER_SEC);
+            return;
+        }
+    }
+
     Scr_AddFloat(GScr_GetVehicle(entref)->scr_vehicle->speed / MPH_TO_INCHES_PER_SEC);
 }
 
@@ -2295,6 +2391,31 @@ void __cdecl CMD_VEH_SetVehicleTeam(scr_entref_t entref)
     const char *team; // [esp+4h] [ebp-8h]
     gentity_s *ent; // [esp+8h] [ebp-4h]
     scr_vehicle_s *veh;
+
+    // T4 campaign watercraft keep their authored controller instead of being
+    // converted into the IW3 script-vehicle simulation.  The retail T4
+    // _vehicle.gsc still calls setvehicleteam for every script_vehicle, so
+    // preserve its team state on the replicated vehicle entity when no IW3
+    // scr_vehicle component exists.
+    if (DB_IsT4CoopSession() && !entref.classnum && entref.entnum >= 0
+        && entref.entnum < MAX_GENTITIES
+        && g_entities[entref.entnum].classname == scr_const.script_vehicle
+        && !g_entities[entref.entnum].scr_vehicle)
+    {
+        ent = &g_entities[entref.entnum];
+        team = Scr_GetString(0);
+        uint32_t vehicleTeam = 0;
+        if (!I_stricmp(team, "axis"))
+            vehicleTeam = 1;
+        else if (!I_stricmp(team, "allies"))
+            vehicleTeam = 2;
+        else if (I_stricmp(team, "none"))
+            Scr_Error("setVehicleTeam: invalid team used must be 'axis', 'allies', or 'none'\n");
+
+        ent->s.lerp.u.vehicle.teamAndOwnerIndex =
+            (static_cast<uint32_t>(ent->s.lerp.u.vehicle.teamAndOwnerIndex) & ~3u) | vehicleTeam;
+        return;
+    }
 
     ent = GScr_GetVehicle(entref);
     iassert(ent);
@@ -2579,6 +2700,21 @@ void __cdecl CMD_VEH_FireWeapon(scr_entref_t entref)
     ent = GScr_GetVehicle(entref);
     veh = ent->scr_vehicle;
     info = &s_vehicleInfos[veh->infoIdx];
+#if defined(KISAK_MP)
+    const bool traceCampaignFire = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && Dvar_GetInt("developer") != 0 && s_iw3CampaignVehicleFireTraceCount < 16;
+#else
+    const bool traceCampaignFire = false;
+#endif
+    if (traceCampaignFire)
+    {
+        ++s_iw3CampaignVehicleFireTraceCount;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign vehicle fire begin: entity=%u target='%s' weapon=%u owner=%u targetEnt=%d health=%d blocked=%u.\n",
+            ent->s.number, ent->targetname ? SL_ConvertToString(ent->targetname) : "<none>",
+            ent->s.weapon, ent->r.ownerNum.isDefined() ? ent->r.ownerNum.ent()->s.number : ENTITYNUM_NONE,
+            veh->targetEnt, ent->health, veh->turret.barrelBlocked ? 1u : 0u);
+    }
     if ((float)ent->health <= 0.0f)
     {
         Scr_Error(va("Vehicle must have health to control the turret"));
@@ -2588,6 +2724,10 @@ void __cdecl CMD_VEH_FireWeapon(scr_entref_t entref)
         Scr_Error(va("Invalid weapon specified for [%s]\n", SL_ConvertToString(ent->targetname)));
     }
     wp.weapDef = BG_GetWeaponDef(ent->s.weapon);
+    if (traceCampaignFire)
+        Com_Printf(CON_CHANNEL_SERVER, "Campaign vehicle fire weapon: name='%s' type=%d class=%d fireTime=%d.\n",
+            wp.weapDef->szInternalName ? wp.weapDef->szInternalName : "<unnamed>",
+            wp.weapDef->weapType, wp.weapDef->weapClass, wp.weapDef->iFireTime);
     if (wp.weapDef->weapType != WEAPTYPE_BULLET && wp.weapDef->weapType != WEAPTYPE_PROJECTILE)
     {
         v4 = va("Vehicles only support bullet and projectile weapons\n");
@@ -2628,7 +2768,16 @@ void __cdecl CMD_VEH_FireWeapon(scr_entref_t entref)
         if (ent->r.ownerNum.isDefined()
             && numBarrels == 1
             && !veh->turret.barrelBlocked
-            && veh->targetEnt == ENTITYNUM_NONE)
+            && veh->targetEnt == ENTITYNUM_NONE
+#if defined(KISAK_MP)
+            // The player-owned MP path consumes a user view and requires a
+            // client pointer. An autonomous campaign tank instead follows
+            // its native turret bone orientation when no target entity is set.
+            && (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+                || ent->r.ownerNum.ent()->client))
+#else
+            )
+#endif
         {
             player = ent->r.ownerNum.ent();
             if (!player->client)
@@ -2731,11 +2880,22 @@ forwardDone:
                 targetOffset);
             if (!missile)
                 MyAssertHandler(".\\game\\g_scr_vehicle.cpp", 6250, 0, "%s", "missile");
+            if (traceCampaignFire)
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Campaign vehicle native projectile: vehicle=%u missile=%u origin=[%.1f %.1f %.1f] forward=[%.3f %.3f %.3f].\n",
+                    ent->s.number, missile ? missile->s.number : ENTITYNUM_NONE,
+                    wp.muzzleTrace[0], wp.muzzleTrace[1], wp.muzzleTrace[2],
+                    wp.gunForward[0], wp.gunForward[1], wp.gunForward[2]);
             Scr_AddEntity(missile);
         }
         else
         {
             Bullet_Fire(ent, 0.0f, &wp, ent, level.time);
+            if (traceCampaignFire)
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "Campaign vehicle native hitscan: vehicle=%u muzzle=[%.1f %.1f %.1f] forward=[%.3f %.3f %.3f].\n",
+                    ent->s.number, wp.muzzleTrace[0], wp.muzzleTrace[1], wp.muzzleTrace[2],
+                    wp.gunForward[0], wp.gunForward[1], wp.gunForward[2]);
         }
     }
 
@@ -2751,6 +2911,10 @@ forwardDone:
     Scr_Notify(ent, scr_const.weapon_fired, 0);
     veh->turret.fireTime = wp.weapDef->iFireTime;
     veh->turret.fireBarrel = veh->turret.fireBarrel == 0;
+    if (traceCampaignFire)
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Campaign vehicle fire complete: entity=%u event=%d weaponFiredNotify=1 nextFireDelay=%d.\n",
+            ent->s.number, event, veh->turret.fireTime);
 }
 
 int32_t __cdecl VEH_GetTagBoneIndex(gentity_s *ent, int32_t barrel)
@@ -2977,6 +3141,88 @@ int32_t __cdecl G_LoadVehicle(const char *name)
 
     iassert(name);
 
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession() && I_stricmp(name, VEH_GetDefaultVehicleName()))
+    {
+        IW4OatVehicleRuntimeData data;
+        std::string error;
+        if (!DB_IW4OatGetVehicleRuntimeData(name, data, error))
+        {
+            Com_Error(ERR_DROP, "Could not load IW4 vehicle asset [%s]: %s", name, error.c_str());
+            return -1;
+        }
+
+        // IW4 and CoD4 share the first six vehicle classes, but VehicleDef is
+        // a different layout and also has a seventh snowmobile class. Map the
+        // supported classes explicitly instead of casting the asset enum or
+        // treating VehicleDef memory as vehicle_info_t.
+        int16_t vehicleType;
+        switch (data.type)
+        {
+        case 0: vehicleType = VEH_WHEELS_4; break;
+        case 1: vehicleType = VEH_TANK; break;
+        case 2: vehicleType = VEH_PLANE; break;
+        case 3: vehicleType = VEH_BOAT; break;
+        case 4: vehicleType = VEH_ARTILLERY; break;
+        case 5: vehicleType = VEH_HELICOPTER; break;
+        default:
+            Com_Error(ERR_DROP,
+                "IW4 vehicle [%s] uses VehicleDef type %d, which the shared CoD4 vehicle runtime does not support",
+                name, data.type);
+            return -1;
+        }
+
+        if (s_numVehicleInfos >= ARRAY_COUNT(s_vehicleInfos))
+        {
+            Com_Error(ERR_DROP, "Too many script vehicle definitions while loading IW4 vehicle [%s]", name);
+            return -1;
+        }
+
+        const int32_t infoIndex = s_numVehicleInfos;
+        vehicle_info_t *info = &s_vehicleInfos[infoIndex];
+        memset(info, 0, sizeof(*info));
+        BG_StringCopy(reinterpret_cast<uint8_t *>(info), data.name.c_str());
+        info->type = vehicleType;
+        info->quadBarrel = data.quadBarrel != 0;
+        info->bulletDamage = data.bulletDamage != 0;
+        info->armorPiercingDamage = data.armorPiercingDamage != 0;
+        info->grenadeDamage = data.grenadeDamage != 0;
+        info->projectileDamage = data.projectileDamage != 0;
+        info->projectileSplashDamage = data.projectileSplashDamage != 0;
+        info->heavyExplosiveDamage = data.heavyExplosiveDamage != 0;
+        info->texScrollScale = data.texScrollScale;
+        info->texScroll = data.texScrollScale != 0.0f;
+        info->maxSpeed = data.topSpeed * MPH_TO_INCHES_PER_SEC;
+        info->accel = data.accel * MPH_TO_INCHES_PER_SEC;
+        info->rotRate = data.rotRate;
+        info->rotAccel = data.rotAccel;
+        info->maxBodyPitch = data.maxBodyPitch;
+        info->maxBodyRoll = data.maxBodyRoll;
+        info->collisionDamage = data.collisionDamage;
+        info->collisionSpeed = data.collisionSpeed * MPH_TO_INCHES_PER_SEC;
+        info->suspensionTravel = data.suspensionTravel;
+        info->turretHorizSpanLeft = data.turretHorizSpanLeft;
+        info->turretHorizSpanRight = data.turretHorizSpanRight;
+        info->turretVertSpanUp = data.turretVertSpanUp;
+        info->turretVertSpanDown = data.turretVertSpanDown;
+        info->turretRotRate = data.turretRotRate;
+        info->engineSndSpeed = data.engineSndSpeed * MPH_TO_INCHES_PER_SEC;
+        if (!data.turretWeaponName.empty())
+            I_strncpyz(info->turretWeapon, data.turretWeaponName.c_str(), sizeof(info->turretWeapon));
+
+        // The IW4 VehicleDef and CoD4 vehicle_info_t sound layouts differ.
+        // Leave the shared sound indices empty until the campaign sound alias
+        // adapter can resolve the IW4 SndAliasCustom references by name.
+        for (int soundIndex = 0; soundIndex < NUM_VEHICLE_SNDS; ++soundIndex)
+            info->sndIndices[soundIndex] = 0;
+
+        ++s_numVehicleInfos;
+        Com_Printf(CON_CHANNEL_SERVER, "Loaded IW4 VehicleDef '%s' from %s into the shared MP vehicle adapter.\n",
+            data.name.c_str(), data.sourceZone.c_str());
+        return infoIndex;
+    }
+#endif
+
     snprintf(fileName, ARRAY_COUNT(fileName), "vehicles/%s", name);
     char *infoString;
     std::string t4Contents;
@@ -3071,6 +3317,7 @@ static void VEH_GroundPlantInternal(gentity_s *ent, vehicle_physic_t *phys, int3
     float color[4];
     float mins[3];
     float maxs[3];
+    bool logIw4CampaignWheelContacts = false;
 
     iassert(ent);
     iassert(ent->scr_vehicle);
@@ -3078,12 +3325,42 @@ static void VEH_GroundPlantInternal(gentity_s *ent, vehicle_physic_t *phys, int3
 
     veh = ent->scr_vehicle;
     info = &s_vehicleInfos[veh->infoIdx];
+#ifdef KISAK_MP
+    static int nextIw4CampaignWheelContactLogTime = 0;
+    logIw4CampaignWheelContacts = DB_IsIW4CampaignSession()
+        && Dvar_GetBool("iw4_campaignVehicleMotionDiagnostics")
+        && ent->s.number == 1486 && level.time >= nextIw4CampaignWheelContactLogTime;
+    if (logIw4CampaignWheelContacts)
+    {
+        nextIw4CampaignWheelContactLogTime = level.time + 500;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW4 campaign wheel contact pass: entity=%u model='%s' type=%d time=%d gravity=%d origin=[%.3f %.3f %.3f] angles=[%.3f %.3f %.3f] prevOrigin=[%.3f %.3f %.3f] bounds=[%.3f %.3f %.3f]/[%.3f %.3f %.3f] wheelBones=[%d %d %d %d %d %d] wheelZ=[%.3f %.3f %.3f %.3f %.3f %.3f].\n",
+            ent->s.number, ent->model ? SL_ConvertToString(G_ModelName(ent->model)) : "<none>",
+            info->type, level.time, gravity, phys->origin[0], phys->origin[1], phys->origin[2],
+            phys->angles[0], phys->angles[1], phys->angles[2], phys->prevOrigin[0],
+            phys->prevOrigin[1], phys->prevOrigin[2], phys->mins[0], phys->mins[1],
+            phys->mins[2], phys->maxs[0], phys->maxs[1], phys->maxs[2],
+            veh->boneIndex.wheel[0], veh->boneIndex.wheel[1], veh->boneIndex.wheel[2],
+            veh->boneIndex.wheel[3], veh->boneIndex.wheel[4], veh->boneIndex.wheel[5],
+            phys->wheelZPos[0], phys->wheelZPos[1], phys->wheelZPos[2],
+            phys->wheelZPos[3], phys->wheelZPos[4], phys->wheelZPos[5]);
+    }
+#endif
+    // Artillery bases stay at their authored pose and have no wheel contacts.
+    if (info->type == VEH_ARTILLERY)
+        return;
     iassert((info->type == VEH_WHEELS_4) || (info->type == VEH_TANK));
 
     if (info->type != VEH_WHEELS_4)
         numWheels = 6;
     else
         numWheels = 4;
+
+    // MP vehicle state has four wheel slots even when a campaign tank uses
+    // the SP ground-plant code. Never index beyond the physical state or the
+    // corresponding bone-index table; SP retains all six contacts.
+    numWheels = (std::min)(numWheels, (int)ARRAY_COUNT(phys->wheelZPos));
+    numWheels = (std::min)(numWheels, (int)ARRAY_COUNT(veh->boneIndex.wheel));
 
     contents = CONTENTS_SOLID | CONTENTS_GLASS | CONTENTS_VEHICLECLIP;
 
@@ -3179,6 +3456,33 @@ static void VEH_GroundPlantInternal(gentity_s *ent, vehicle_physic_t *phys, int3
             phys->wheelZPos[i] = hitPos[2];
             phys->wheelZVel[i] = 0.0f;
         }
+#ifdef KISAK_MP
+        if (logIw4CampaignWheelContacts)
+        {
+            if (i == 0 && trace.fraction >= 1.0f)
+            {
+                float probeStart[3] = { traceStart[0], traceStart[1], traceStart[2] + 4096.0f };
+                float probeEnd[3] = { traceEnd[0], traceEnd[1], traceEnd[2] - 4096.0f };
+                float probeHit[3];
+                trace_t probe;
+                G_TraceCapsule(&probe, probeStart, (float *)vec3_origin, (float *)vec3_origin, probeEnd, ent->s.number, contents);
+                Vec3Lerp(probeStart, probeEnd, probe.fraction, probeHit);
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW4 campaign extended ground probe: time=%d start=[%.3f %.3f %.3f] endZ=%.3f fraction=%.6f hit=[%.3f %.3f %.3f] startsolid=%d allsolid=%d contents=0x%x normal=[%.3f %.3f %.3f].\n",
+                    level.time, probeStart[0], probeStart[1], probeStart[2], probeEnd[2], probe.fraction,
+                    probeHit[0], probeHit[1], probeHit[2], probe.startsolid, probe.allsolid,
+                    probe.contents, probe.normal[0], probe.normal[1], probe.normal[2]);
+            }
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 campaign wheel contact: entity=%u wheel=%d bone=%d local=[%.3f %.3f %.3f] traceStart=[%.3f %.3f %.3f] traceEnd=[%.3f %.3f %.3f] trace={fraction=%.5f startsolid=%d allsolid=%d hit=%u contents=0x%x surface=0x%x normal=[%.3f %.3f %.3f]} hitPos=[%.3f %.3f %.3f] wheelZ=%.3f wheelZVel=%.3f.\n",
+                ent->s.number, i, veh->boneIndex.wheel[i], temp[0], temp[1], temp[2],
+                traceStart[0], traceStart[1], traceStart[2], traceEnd[0], traceEnd[1],
+                traceEnd[2], trace.fraction, trace.startsolid, trace.allsolid, trace.hitId,
+                trace.contents, trace.surfaceFlags, trace.normal[0], trace.normal[1],
+                trace.normal[2], hitPos[0], hitPos[1], hitPos[2], phys->wheelZPos[i],
+                phys->wheelZVel[i]);
+        }
+#endif
         wheelPos[i][0] = hitPos[0];
         wheelPos[i][1] = hitPos[1];
         wheelPos[i][2] = phys->wheelZPos[i];
@@ -3448,29 +3752,24 @@ LABEL_15:
 }
 
 
-#ifdef KISAK_MP
-#define DEFAULT_VEHICLE_NAME "defaultvehicle_mp"
-#elif KISAK_SP
-#define DEFAULT_VEHICLE_NAME "defaultvehicle"
-#endif
-
 void __cdecl VEH_InitModelAndValidateTags(gentity_s *ent, int32_t *infoIdx)
 {
     int32_t defaultInfoIdx; // [esp+0h] [ebp-8h]
     bool isDefault; // [esp+7h] [ebp-1h]
 
-    defaultInfoIdx = VEH_GetVehicleInfoFromName(DEFAULT_VEHICLE_NAME);
+    const char *defaultVehicleName = VEH_GetDefaultVehicleName();
+    defaultInfoIdx = VEH_GetVehicleInfoFromName(defaultVehicleName);
     isDefault = 0;
     if (*infoIdx == defaultInfoIdx)
     {
         isDefault = 1;
-        G_SetModel(ent, (char *)DEFAULT_VEHICLE_NAME);
+        G_SetModel(ent, const_cast<char *>(defaultVehicleName));
         *infoIdx = defaultInfoIdx;
     }
     else if (ent->model && G_XModelBad(ent->model))
     {
         isDefault = 1;
-        G_OverrideModel(ent->model, (char *)DEFAULT_VEHICLE_NAME);
+        G_OverrideModel(ent->model, const_cast<char *>(defaultVehicleName));
         *infoIdx = defaultInfoIdx;
     }
     G_DObjUpdate(ent);
@@ -3482,7 +3781,7 @@ void __cdecl VEH_InitModelAndValidateTags(gentity_s *ent, int32_t *infoIdx)
             CON_CHANNEL_SERVER,
             "WARNING: vehicle '%s' is missing a required tag! switching to default vehicle model and info.\n",
             SL_ConvertToString(G_ModelName(ent->model)));
-            G_SetModel(ent, (char *)DEFAULT_VEHICLE_NAME);
+            G_SetModel(ent, const_cast<char *>(defaultVehicleName));
         *infoIdx = defaultInfoIdx;
         G_DObjUpdate(ent);
         if (!VEH_DObjHasRequiredTags(ent, *infoIdx))
@@ -3507,10 +3806,10 @@ int32_t __cdecl VEH_GetVehicleInfoFromName(const char *name)
     Com_PrintWarning(CON_CHANNEL_SERVER, "WARNING: couldn't find vehicle info for '%s', attempting to use 'defaultvehicle'.\n", name);
     for (i = 0; i < s_numVehicleInfos; ++i)
     {
-        if (!I_stricmp(DEFAULT_VEHICLE_NAME, s_vehicleInfos[i].name))
+        if (!I_stricmp(VEH_GetDefaultVehicleName(), s_vehicleInfos[i].name))
             return i;
     }
-    i = G_LoadVehicle(DEFAULT_VEHICLE_NAME);
+    i = G_LoadVehicle(VEH_GetDefaultVehicleName());
     if (i >= 0)
         return i;
     Com_Error(ERR_DROP, "Cannot find vehicle info for 'defaultvehicle'. This is a default vehicle info that you should have.");
@@ -3596,7 +3895,7 @@ void __cdecl VEH_JoltBody(gentity_s *ent, const float *dir, float intensity, flo
 }
 
 #pragma region SP_ONLY_ZONE
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_MP)
 
 // --- VEH_CalcAccel (CoD3SP 0x8225e8d0) ---
 // Maps a 3-byte (forwardmove, rightmove, handbrake) cmd to body-space
@@ -3738,6 +4037,8 @@ void __cdecl VEH_CalcAccel(gentity_s *ent, char *move, float *bodyAccel, float *
     rotAccel[2] = a;
 }
 
+#endif
+#ifdef KISAK_SP
 // --- VEH_VerifyPosition (CoD3SP 0x82260410) ---
 // Brush-model vehicles only: walks the global s_vehicles[] array and tests
 // SV_EntityContact against each other live, brush-model vehicle's bounds
@@ -3789,6 +4090,7 @@ void __cdecl VEH_VerifyPosition(gentity_s *ent)
     }
 }
 
+#endif
 // --- VEH_UpdateClient (CoD3SP 0x82261ac8) ---
 // Main per-frame physics step for a player-driven (or unmanned) non-chopper
 // vehicle.  Reads player input (forwardmove/rightmove/handbrake), feeds it
@@ -3833,9 +4135,15 @@ void __cdecl VEH_UpdateClient(gentity_s *ent)
         {
             int8_t handbrake;
             client  = player->client;
+#ifdef KISAK_SP
             buttons = client->pers.cmd.buttons;
             move[0] = client->pers.cmd.forwardmove;
             move[1] = client->pers.cmd.rightmove;
+#else
+            buttons = client->sess.cmd.buttons;
+            move[0] = client->sess.cmd.forwardmove;
+            move[1] = client->sess.cmd.rightmove;
+#endif
             handbrake = (int8_t)((buttons & BUTTON_ADS) ? 0x7F : 0);
             move[2] = handbrake;
             if (handbrake > 0)
@@ -3873,7 +4181,11 @@ void __cdecl VEH_UpdateClient(gentity_s *ent)
         if (s_phys.onGround)
             VEH_GroundMove(ent, 0.05f);
         else
+#ifdef KISAK_SP
             VEH_AirMove(ent, 1);
+#else
+            VEH_AirMove(ent, 1, 0.05f);
+#endif
     }
 
     // Land vehicles (VEH_WHEELS_4 / VEH_TANK): keep planted on the ground.
@@ -3897,11 +4209,11 @@ void __cdecl VEH_UpdateClient(gentity_s *ent)
         veh->engineSndLerp = DiffTrack(0.0f, veh->engineSndLerp, 4.0f, 0.05f);
     }
 
+#ifdef KISAK_SP
     if (g_vehicleDebug->current.enabled)
         VEH_DebugCapsule(veh->phys.origin, veh->phys.maxs[0], veh->phys.maxs[2], 1.0f, 1.0f, 0.0f);
+#endif
 }
-
-#endif // KISAK_SP — the authored path controller is shared by SP and MP.
 
 void __cdecl VEH_UpdatePath(gentity_s *ent)
 {
@@ -5066,6 +5378,20 @@ void CMD_VEH_SetEngineVolume(scr_entref_t entref)
     float _FP31; // fp31
     gentity_s *v8; // r3
     gentity_s *v9; // r3
+
+    // The shared T4 _vehicle.gsc starts a volume ramp for every authored
+    // script_vehicle. Native T4 watercraft retain their own controller and do
+    // not create IW3 idle/engine sound-blend entities, which are the only
+    // targets this method scales. Accept the authored ramp without requiring
+    // an IW3 scr_vehicle component or replacing the T4 boat controller.
+    if (DB_IsT4CoopSession() && !entref.classnum && entref.entnum >= 0
+        && entref.entnum < MAX_GENTITIES
+        && g_entities[entref.entnum].classname == scr_const.script_vehicle
+        && !g_entities[entref.entnum].scr_vehicle)
+    {
+        Scr_GetFloat(0);
+        return;
+    }
 
     if (entref.classnum)
     {

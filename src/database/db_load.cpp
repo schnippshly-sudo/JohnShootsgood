@@ -1,3 +1,7 @@
+#if defined(_M_X64)
+#include "db_disk32_load.h"
+#include "db_stream.h"
+#endif
 #include <universal/q_shared.h>
 #include "database.h"
 #ifdef KISAK_MP
@@ -22,6 +26,20 @@
 #include <gfx_d3d/r_sky.h>
 #include <gfx_d3d/r_primarylights.h>
 #include <game/g_bsp.h>
+
+// Fast-file pointer slots are 32-bit disk tokens on AMD64 until the custom
+// disk32 loader relocates them. Keep that contract explicit instead of
+// truncating a native pointer while checking the inline/shared sentinels.
+static uint32_t DB_GetDisk32PointerToken(const void *pointerToken)
+{
+    const uintptr_t value = reinterpret_cast<uintptr_t>(pointerToken);
+    if (value > UINT32_MAX)
+    {
+        Com_Error(ERR_DROP, "Fast-file disk32 pointer token has nonzero upper bits");
+        return 0;
+    }
+    return static_cast<uint32_t>(value);
+}
 
 // Static Prototypes
 static void Load_byte(bool atStreamStart);
@@ -1387,26 +1405,27 @@ void __cdecl Load_XAnimPartsPtr(bool atStreamStart)
     uint32_t value; // [esp+4h] [ebp-8h]
 
     Load_Stream(atStreamStart, (uint8_t *)varXAnimPartsPtr, 4);
+    auto *const slot = varXAnimPartsPtr;
     DB_PushStreamPos(0);
-    if (*varXAnimPartsPtr)
+    if (*slot)
     {
-        value = (uint32_t)*varXAnimPartsPtr;
+        value = DB_GetDisk32PointerToken(*slot);
         if (value == -1 || value == -2)
         {
-            *varXAnimPartsPtr = (XAnimParts *)AllocLoad_FxElemVisStateSample();
-            varXAnimParts = *varXAnimPartsPtr;
+            *slot = (XAnimParts *)AllocLoad_FxElemVisStateSample();
+            varXAnimParts = *slot;
             if (value == -2)
                 inserted = DB_InsertPointer();
             else
                 inserted = 0;
             Load_XAnimParts(1);
-            Load_XAnimPartsAsset((XAssetHeader *)varXAnimPartsPtr);
+            Load_XAnimPartsAsset((XAssetHeader *)slot);
             if (inserted)
-                *inserted = *varXAnimPartsPtr;
+                *inserted = *slot;
         }
         else
         {
-            DB_ConvertOffsetToAlias((uint32_t *)varXAnimPartsPtr);
+            DB_ConvertOffsetToAlias((uint32_t *)slot);
         }
     }
     DB_PopStreamPos();
@@ -1502,7 +1521,7 @@ void __cdecl Load_MssSound(bool atStreamStart)
     DB_PushStreamPos(0);
     if (varMssSound->data)
     {
-        value = (uint32_t)varMssSound->data;
+        value = DB_GetDisk32PointerToken(varMssSound->data);
         if (value < 0xFFFFFFFE)
         {
             DB_ConvertOffsetToAlias((uint32_t*)&varMssSound->data);
@@ -1544,7 +1563,7 @@ void __cdecl Load_LoadedSoundPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varLoadedSoundPtr)
     {
-        value = (uint32_t)*varLoadedSoundPtr;
+        value = DB_GetDisk32PointerToken(*varLoadedSoundPtr);
         if (value == -1 || value == -2)
         {
             *varLoadedSoundPtr = (LoadedSound *)AllocLoad_FxElemVisStateSample();
@@ -1612,7 +1631,7 @@ void __cdecl Load_SndCurvePtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varSndCurvePtr)
     {
-        value = (uint32_t)*varSndCurvePtr;
+        value = DB_GetDisk32PointerToken(*varSndCurvePtr);
         if (value == -1 || value == -2)
         {
             *varSndCurvePtr = (SndCurve *)AllocLoad_FxElemVisStateSample();
@@ -1728,7 +1747,7 @@ void __cdecl Load_snd_alias_list_ptr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varsnd_alias_list_ptr)
     {
-        value = (uint32_t)*varsnd_alias_list_ptr;
+        value = DB_GetDisk32PointerToken(*varsnd_alias_list_ptr);
         if (value == -1 || value == -2)
         {
             *varsnd_alias_list_ptr = (snd_alias_list_t*)AllocLoad_FxElemVisStateSample();
@@ -2158,7 +2177,7 @@ void __cdecl Load_GfxImagePtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varGfxImagePtr)
     {
-        value = (uint32_t)*varGfxImagePtr;
+        value = DB_GetDisk32PointerToken(*varGfxImagePtr);
         if (value == -1 || value == -2)
         {
             *varGfxImagePtr = (GfxImage *)AllocLoad_FxElemVisStateSample();
@@ -2331,8 +2350,9 @@ void __cdecl Load_MaterialArgumentDef(bool atStreamStart)
         {
             if (varMaterialArgumentDef->codeSampler == -1)
             {
-                varMaterialArgumentDef->codeSampler = (MaterialTextureSource)(uint32_t)AllocLoad_FxElemVisStateSample();
-                varfloat = (float *)varMaterialArgumentDef->codeSampler;
+                varMaterialArgumentDef->literalConst =
+                    reinterpret_cast<const float *>(AllocLoad_FxElemVisStateSample());
+                varfloat = const_cast<float *>(varMaterialArgumentDef->literalConst);
                 Load_floatArray(1, 4);
             }
             else
@@ -2563,7 +2583,7 @@ void __cdecl Load_MaterialTechniqueSetPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varMaterialTechniqueSetPtr)
     {
-        value = (uint32_t)*varMaterialTechniqueSetPtr;
+        value = DB_GetDisk32PointerToken(*varMaterialTechniqueSetPtr);
         if (value == -1 || value == -2)
         {
             *varMaterialTechniqueSetPtr = (MaterialTechniqueSet *)AllocLoad_FxElemVisStateSample();
@@ -2641,26 +2661,27 @@ void __cdecl Load_MaterialHandle(bool atStreamStart)
     uint32_t value; // [esp+4h] [ebp-8h]
 
     Load_Stream(atStreamStart, (uint8_t *)varMaterialHandle, 4);
+    auto *const slot = varMaterialHandle;
     DB_PushStreamPos(0);
-    if (*varMaterialHandle)
+    if (*slot)
     {
-        value = (uint32_t)*varMaterialHandle;
+        value = DB_GetDisk32PointerToken(*slot);
         if (value == -1 || value == -2)
         {
-            *varMaterialHandle = (Material *)AllocLoad_FxElemVisStateSample();
-            varMaterial = *varMaterialHandle;
+            *slot = (Material *)AllocLoad_FxElemVisStateSample();
+            varMaterial = *slot;
             if (value == -2)
                 inserted = DB_InsertPointer();
             else
                 inserted = 0;
             Load_Material(1);
-            Load_MaterialAsset((XAssetHeader *)varMaterialHandle);
+            Load_MaterialAsset((XAssetHeader *)slot);
             if (inserted)
-                *inserted = *varMaterialHandle;
+                *inserted = *slot;
         }
         else
         {
-            DB_ConvertOffsetToAlias((uint32_t *)varMaterialHandle);
+            DB_ConvertOffsetToAlias((uint32_t *)slot);
         }
     }
     DB_PopStreamPos();
@@ -2789,7 +2810,7 @@ void __cdecl Load_GfxLightDefPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varGfxLightDefPtr)
     {
-        value = (uint32_t)*varGfxLightDefPtr;
+        value = DB_GetDisk32PointerToken(*varGfxLightDefPtr);
         if (value == -1 || value == -2)
         {
             *varGfxLightDefPtr = (GfxLightDef *)AllocLoad_FxElemVisStateSample();
@@ -2954,7 +2975,7 @@ void __cdecl Load_PhysPresetPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varPhysPresetPtr)
     {
-        value = (uint32_t)*varPhysPresetPtr;
+        value = DB_GetDisk32PointerToken(*varPhysPresetPtr);
         if (value == -1 || value == -2)
         {
             *varPhysPresetPtr = (PhysPreset *)AllocLoad_FxElemVisStateSample();
@@ -3280,26 +3301,27 @@ void __cdecl Load_XModelPtr(bool atStreamStart)
     uint32_t value; // [esp+4h] [ebp-8h]
 
     Load_Stream(atStreamStart, (uint8_t *)varXModelPtr, 4);
+    auto *const slot = varXModelPtr;
     DB_PushStreamPos(0);
-    if (*varXModelPtr)
+    if (*slot)
     {
-        value = (uint32_t)*varXModelPtr;
+        value = DB_GetDisk32PointerToken(*slot);
         if (value == -1 || value == -2)
         {
-            *varXModelPtr = (XModel *)AllocLoad_FxElemVisStateSample();
-            varXModel = *varXModelPtr;
+            *slot = (XModel *)AllocLoad_FxElemVisStateSample();
+            varXModel = *slot;
             if (value == -2)
                 inserted = DB_InsertPointer();
             else
                 inserted = 0;
             Load_XModel(1);
-            Load_XModelAsset((XAssetHeader *)varXModelPtr);
+            Load_XModelAsset((XAssetHeader *)slot);
             if (inserted)
-                *inserted = *varXModelPtr;
+                *inserted = *slot;
         }
         else
         {
-            DB_ConvertOffsetToAlias((uint32_t *)varXModelPtr);
+            DB_ConvertOffsetToAlias((uint32_t *)slot);
         }
     }
     DB_PopStreamPos();
@@ -3687,26 +3709,27 @@ void __cdecl Load_GameWorldSpPtr(bool atStreamStart)
     uint32_t value; // [esp+4h] [ebp-8h]
 
     Load_Stream(atStreamStart, (uint8_t *)varGameWorldSpPtr, 4);
+    auto *const slot = varGameWorldSpPtr;
     DB_PushStreamPos(0);
-    if (*varGameWorldSpPtr)
+    if (*slot)
     {
-        value = (uint32_t)*varGameWorldSpPtr;
+        value = DB_GetDisk32PointerToken(*slot);
         if (value == -1 || value == -2)
         {
-            *varGameWorldSpPtr = (GameWorldSp *)AllocLoad_FxElemVisStateSample();
-            varGameWorldSp = *varGameWorldSpPtr;
+            *slot = (GameWorldSp *)AllocLoad_FxElemVisStateSample();
+            varGameWorldSp = *slot;
             if (value == -2)
                 inserted = DB_InsertPointer();
             else
                 inserted = 0;
             Load_GameWorldSp(1);
-            Load_GameWorldSpAsset((XAssetHeader *)varGameWorldSpPtr);
+            Load_GameWorldSpAsset((XAssetHeader *)slot);
             if (inserted)
-                *inserted = *varGameWorldSpPtr;
+                *inserted = *slot;
         }
         else
         {
-            DB_ConvertOffsetToAlias((uint32_t *)varGameWorldSpPtr);
+            DB_ConvertOffsetToAlias((uint32_t *)slot);
         }
     }
     DB_PopStreamPos();
@@ -3721,7 +3744,7 @@ void __cdecl Load_GameWorldMpPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varGameWorldMpPtr)
     {
-        value = (uint32_t)*varGameWorldMpPtr;
+        value = DB_GetDisk32PointerToken(*varGameWorldMpPtr);
         if (value == -1 || value == -2)
         {
             *varGameWorldMpPtr = (GameWorldMp *)AllocLoad_FxElemVisStateSample();
@@ -3786,7 +3809,7 @@ void __cdecl Load_FxEffectDefHandle(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varFxEffectDefHandle)
     {
-        value = (uint32_t)*varFxEffectDefHandle;
+        value = DB_GetDisk32PointerToken(*varFxEffectDefHandle);
         if (value == -1 || value == -2)
         {
             *varFxEffectDefHandle = (const FxEffectDef *)AllocLoad_FxElemVisStateSample();
@@ -4238,7 +4261,7 @@ void __cdecl Load_MapEntsPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varMapEntsPtr)
     {
-        value = (uint32_t)*varMapEntsPtr;
+        value = DB_GetDisk32PointerToken(*varMapEntsPtr);
         if (value == -1 || value == -2)
         {
             *varMapEntsPtr = (MapEnts *)AllocLoad_FxElemVisStateSample();
@@ -4709,7 +4732,7 @@ void __cdecl Load_clipMap_ptr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varclipMap_ptr)
     {
-        value = (uint32_t)*varclipMap_ptr;
+        value = DB_GetDisk32PointerToken(*varclipMap_ptr);
         if (value == -1 || value == -2)
         {
             *varclipMap_ptr = (clipMap_t *)AllocLoad_FxElemVisStateSample();
@@ -4834,7 +4857,7 @@ void __cdecl Load_ComWorldPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varComWorldPtr)
     {
-        value = (uint32_t)*varComWorldPtr;
+        value = DB_GetDisk32PointerToken(*varComWorldPtr);
         if (value == -1 || value == -2)
         {
             *varComWorldPtr = (ComWorld *)AllocLoad_FxElemVisStateSample();
@@ -5216,7 +5239,7 @@ void __cdecl Load_menuDef_ptr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varmenuDef_ptr)
     {
-        value = (uint32_t)*varmenuDef_ptr;
+        value = DB_GetDisk32PointerToken(*varmenuDef_ptr);
         if (value == -1 || value == -2)
         {
             *varmenuDef_ptr = (menuDef_t *)AllocLoad_FxElemVisStateSample();
@@ -5277,7 +5300,7 @@ void __cdecl Load_MenuListPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varMenuListPtr)
     {
-        value = (uint32_t)*varMenuListPtr;
+        value = DB_GetDisk32PointerToken(*varMenuListPtr);
         if (value == -1 || value == -2)
         {
             *varMenuListPtr = (MenuList *)AllocLoad_FxElemVisStateSample();
@@ -5442,7 +5465,7 @@ void __cdecl Load_LocalizeEntryPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varLocalizeEntryPtr)
     {
-        value = (uint32_t)*varLocalizeEntryPtr;
+        value = DB_GetDisk32PointerToken(*varLocalizeEntryPtr);
         if (value == -1 || value == -2)
         {
             *varLocalizeEntryPtr = (LocalizeEntry *)AllocLoad_FxElemVisStateSample();
@@ -5521,7 +5544,7 @@ void __cdecl Load_FxImpactTablePtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varFxImpactTablePtr)
     {
-        value = (uint32_t)*varFxImpactTablePtr;
+        value = DB_GetDisk32PointerToken(*varFxImpactTablePtr);
         if (value == -1 || value == -2)
         {
             *varFxImpactTablePtr = (FxImpactTable *)AllocLoad_FxElemVisStateSample();
@@ -5848,26 +5871,27 @@ void __cdecl Load_WeaponDefPtr(bool atStreamStart)
     uint32_t value; // [esp+4h] [ebp-8h]
 
     Load_Stream(atStreamStart, (uint8_t *)varWeaponDefPtr, 4);
+    auto *const slot = varWeaponDefPtr;
     DB_PushStreamPos(0);
-    if (*varWeaponDefPtr)
+    if (*slot)
     {
-        value = (uint32_t)*varWeaponDefPtr;
+        value = DB_GetDisk32PointerToken(*slot);
         if (value == -1 || value == -2)
         {
-            *varWeaponDefPtr = (WeaponDef *)AllocLoad_FxElemVisStateSample();
-            varWeaponDef = *varWeaponDefPtr;
+            *slot = (WeaponDef *)AllocLoad_FxElemVisStateSample();
+            varWeaponDef = *slot;
             if (value == -2)
                 inserted = DB_InsertPointer();
             else
                 inserted = 0;
             Load_WeaponDef(1);
-            Load_WeaponDefAsset((XAssetHeader *)varWeaponDefPtr);
+            Load_WeaponDefAsset((XAssetHeader *)slot);
             if (inserted)
-                *inserted = *varWeaponDefPtr;
+                *inserted = *slot;
         }
         else
         {
-            DB_ConvertOffsetToAlias((uint32_t *)varWeaponDefPtr);
+            DB_ConvertOffsetToAlias((uint32_t *)slot);
         }
     }
     DB_PopStreamPos();
@@ -6067,26 +6091,27 @@ void __cdecl Load_RawFilePtr(bool atStreamStart)
     uint32_t value; // [esp+4h] [ebp-8h]
 
     Load_Stream(atStreamStart, (uint8_t *)varRawFilePtr, 4);
+    auto *const slot = varRawFilePtr;
     DB_PushStreamPos(0);
-    if (*varRawFilePtr)
+    if (*slot)
     {
-        value = (uint32_t)*varRawFilePtr;
+        value = DB_GetDisk32PointerToken(*slot);
         if (value == -1 || value == -2)
         {
-            *varRawFilePtr = (RawFile *)AllocLoad_FxElemVisStateSample();
-            varRawFile = *varRawFilePtr;
+            *slot = (RawFile *)AllocLoad_FxElemVisStateSample();
+            varRawFile = *slot;
             if (value == -2)
                 inserted = DB_InsertPointer();
             else
                 inserted = 0;
             Load_RawFile(1);
-            Load_RawFileAsset((XAssetHeader *)varRawFilePtr);
+            Load_RawFileAsset((XAssetHeader *)slot);
             if (inserted)
-                *inserted = *varRawFilePtr;
+                *inserted = *slot;
         }
         else
         {
-            DB_ConvertOffsetToAlias((uint32_t *)varRawFilePtr);
+            DB_ConvertOffsetToAlias((uint32_t *)slot);
         }
     }
     DB_PopStreamPos();
@@ -6971,7 +6996,7 @@ void __cdecl Load_GfxWorldPtr(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varGfxWorldPtr)
     {
-        value = (uint32_t)*varGfxWorldPtr;
+        value = DB_GetDisk32PointerToken(*varGfxWorldPtr);
         if (value == -1 || value == -2)
         {
             *varGfxWorldPtr = (GfxWorld *)AllocLoad_FxElemVisStateSample();
@@ -7109,7 +7134,7 @@ void __cdecl Load_FontHandle(bool atStreamStart)
     DB_PushStreamPos(0);
     if (*varFontHandle)
     {
-        value = (uint32_t)*varFontHandle;
+        value = DB_GetDisk32PointerToken(*varFontHandle);
         if (value == -1 || value == -2)
         {
             *varFontHandle = (Font_s *)AllocLoad_FxElemVisStateSample();
@@ -7149,8 +7174,152 @@ void __cdecl Mark_FontHandle()
     }
 }
 
+#if defined(_M_X64)
+static DBAliasKind DB_XAssetHeaderAliasKind(int32_t type)
+{
+    switch (type)
+    {
+    case ASSET_TYPE_PHYSPRESET: return DBAliasKind::PhysPreset;
+    case ASSET_TYPE_XANIMPARTS: return DBAliasKind::XAnimParts;
+    case ASSET_TYPE_XMODEL: return DBAliasKind::XModel;
+    case ASSET_TYPE_MATERIAL: return DBAliasKind::Material;
+    case ASSET_TYPE_TECHNIQUE_SET: return DBAliasKind::MaterialTechniqueSet;
+    case ASSET_TYPE_IMAGE: return DBAliasKind::GfxImage;
+    case ASSET_TYPE_SOUND: return DBAliasKind::SndAliasList;
+    case ASSET_TYPE_SOUND_CURVE: return DBAliasKind::SndCurve;
+    case ASSET_TYPE_LOADED_SOUND: return DBAliasKind::LoadedSound;
+    case ASSET_TYPE_CLIPMAP:
+    case ASSET_TYPE_CLIPMAP_PVS: return DBAliasKind::ClipMap;
+    case ASSET_TYPE_COMWORLD: return DBAliasKind::ComWorld;
+    case ASSET_TYPE_GAMEWORLD_SP: return DBAliasKind::GameWorldSp;
+    case ASSET_TYPE_GAMEWORLD_MP: return DBAliasKind::GameWorldMp;
+    case ASSET_TYPE_MAP_ENTS: return DBAliasKind::MapEnts;
+    case ASSET_TYPE_GFXWORLD: return DBAliasKind::GfxWorld;
+    case ASSET_TYPE_LIGHT_DEF: return DBAliasKind::GfxLightDef;
+    case ASSET_TYPE_FONT: return DBAliasKind::Font;
+    case ASSET_TYPE_MENULIST: return DBAliasKind::MenuList;
+    case ASSET_TYPE_MENU: return DBAliasKind::MenuDef;
+    case ASSET_TYPE_LOCALIZE_ENTRY: return DBAliasKind::LocalizeEntry;
+    case ASSET_TYPE_WEAPON: return DBAliasKind::WeaponDef;
+    case ASSET_TYPE_FX: return DBAliasKind::FxEffectDef;
+    case ASSET_TYPE_IMPACT_FX: return DBAliasKind::FxImpactTable;
+    case ASSET_TYPE_RAWFILE: return DBAliasKind::RawFile;
+    default: return DBAliasKind::Invalid;
+    }
+}
+
+// A retail zone can name an earlier top-level asset through that asset's
+// header slot in the XAsset record array (block 4), as it names a -2 alias
+// slot: the 32-bit loader reads the pooled pointer back out of the slot.
+bool DB_AdmitNativeXAsset(void *, int32_t type) noexcept
+{
+    return DB_XAssetHeaderAliasKind(type) != DBAliasKind::Invalid ||
+        type == ASSET_TYPE_STRINGTABLE || type == ASSET_TYPE_SNDDRIVER_GLOBALS;
+}
+
+void __cdecl DB_RecordXAssetHeaderSlot(const void *slot, int32_t type, const void *asset)
+{
+    const DBAliasKind kind = DB_XAssetHeaderAliasKind(type);
+    if (kind != DBAliasKind::Invalid && asset)
+        DB_RecordPointerSlot(slot, kind, asset);
+}
+
+#endif
+
 void __cdecl Load_XAssetHeader(bool atStreamStart)
 {
+#if defined(_M_X64)
+    switch (varXAsset->type)
+    {
+    case ASSET_TYPE_PHYSPRESET:
+        DB_LoadPhysPresetPtrDisk32(atStreamStart, reinterpret_cast<PhysPreset **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_XANIMPARTS:
+        DB_LoadXAnimPartsPtrDisk32(atStreamStart, reinterpret_cast<XAnimParts **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_XMODEL:
+        DB_LoadXModelPtrDisk32(atStreamStart, reinterpret_cast<XModel **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_MATERIAL:
+        DB_LoadMaterialPtrDisk32(atStreamStart, reinterpret_cast<Material **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_TECHNIQUE_SET:
+        DB_LoadMaterialTechniqueSetPtrDisk32(atStreamStart, reinterpret_cast<MaterialTechniqueSet **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_IMAGE:
+        DB_LoadGfxImagePtrDisk32(atStreamStart, reinterpret_cast<GfxImage **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_SOUND:
+        DB_LoadSndAliasListPtrDisk32(atStreamStart, reinterpret_cast<snd_alias_list_t **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_SOUND_CURVE:
+        DB_LoadSndCurvePtrDisk32(atStreamStart, reinterpret_cast<SndCurve **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_LOADED_SOUND:
+        DB_LoadLoadedSoundPtrDisk32(atStreamStart, reinterpret_cast<LoadedSound **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_CLIPMAP:
+    case ASSET_TYPE_CLIPMAP_PVS:
+        DB_LoadClipMapPtrDisk32(atStreamStart, reinterpret_cast<clipMap_t **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_COMWORLD:
+        DB_LoadComWorldPtrDisk32(atStreamStart, reinterpret_cast<ComWorld **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_GAMEWORLD_SP:
+        DB_LoadGameWorldSpPtrDisk32(atStreamStart, &varXAssetHeader->gameWorldSp);
+        return;
+    case ASSET_TYPE_GAMEWORLD_MP:
+        DB_LoadGameWorldMpPtrDisk32(atStreamStart, reinterpret_cast<GameWorldMp **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_MAP_ENTS:
+        DB_LoadMapEntsPtrDisk32(atStreamStart, reinterpret_cast<MapEnts **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_GFXWORLD:
+        DB_LoadGfxWorldPtrDisk32(atStreamStart, reinterpret_cast<GfxWorld **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_LIGHT_DEF:
+        DB_LoadGfxLightDefPtrDisk32(atStreamStart, reinterpret_cast<GfxLightDef **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_FONT:
+        DB_LoadFontPtrDisk32(atStreamStart, reinterpret_cast<Font_s **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_MENULIST:
+        DB_LoadMenuListPtrDisk32(atStreamStart, reinterpret_cast<MenuList **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_MENU:
+        DB_LoadMenuDefPtrDisk32(atStreamStart, reinterpret_cast<menuDef_t **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_LOCALIZE_ENTRY:
+        DB_LoadLocalizeEntryPtrDisk32(atStreamStart, reinterpret_cast<LocalizeEntry **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_WEAPON:
+        DB_LoadWeaponDefPtrDisk32(atStreamStart, reinterpret_cast<WeaponDef **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_FX:
+        DB_LoadFxEffectDefHandleDisk32(atStreamStart, reinterpret_cast<const FxEffectDef **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_IMPACT_FX:
+        DB_LoadFxImpactTablePtrDisk32(atStreamStart, reinterpret_cast<FxImpactTable **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_RAWFILE:
+        DB_LoadRawFilePtrDisk32(atStreamStart, reinterpret_cast<RawFile **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_STRINGTABLE:
+        DB_LoadStringTablePtrDisk32(atStreamStart, reinterpret_cast<StringTable **>(varXAssetHeader));
+        return;
+    case ASSET_TYPE_SNDDRIVER_GLOBALS:
+        // Retail PC lists this entry with a stale linker address and no payload.
+        // An inline token declares a record, so it must fail closed.
+        if (reinterpret_cast<uintptr_t>(varXAssetHeader->data) == disk32::kInline ||
+            reinterpret_cast<uintptr_t>(varXAssetHeader->data) == disk32::kSharedInline)
+            Com_Error(ERR_DROP, "Native IW3 loader cannot consume an inline SndDriverGlobals");
+        varXAssetHeader->data = nullptr;
+        return;
+    default:
+        Com_Error(ERR_DROP, "Native IW3 loader has no converter for asset family %s (%u)",
+            DB_GetXAssetTypeName(varXAsset->type), static_cast<unsigned>(varXAsset->type));
+    }
+#else
     switch (varXAsset->type)
     {
     case ASSET_TYPE_PHYSPRESET:
@@ -7255,6 +7424,7 @@ void __cdecl Load_XAssetHeader(bool atStreamStart)
         Load_StringTablePtr(atStreamStart);
         break;
     }
+#endif
 }
 
 void __cdecl Load_XAsset(bool atStreamStart)

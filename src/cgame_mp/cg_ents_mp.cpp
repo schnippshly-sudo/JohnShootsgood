@@ -4,6 +4,7 @@
 
 #include <universal/q_shared.h>
 #include "cg_local_mp.h"
+#include "cg_sound_configstring.h"
 
 #include <aim_assist/aim_assist.h>
 
@@ -16,6 +17,7 @@
 #include <script/scr_const.h>
 
 #include <physics/phys_local.h>
+#include <cgame/cg_phys_obj_id.h>
 
 #include <ragdoll/ragdoll.h>
 
@@ -28,9 +30,19 @@
 #include <xanim/dobj_utils.h>
 #include <script/scr_memorytree.h>
 #include <game_mp/g_public_mp.h>
+#include <game_mp/g_main_mp.h>
+#include <game_mp/g_utils_mp.h>
 #include <gfx_d3d/r_t4_preview.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_native_draw.h>
+#include <gfx_d3d/t5_gameplay_session.h>
+#include <gfx_d3d/t5_gameplay_world.h>
+#include <qcommon/t5_world_dispatch.h>
+#endif
 #include <client/client.h>
 #include <universal/profile.h>
+#include <cstdlib>
+#include <cstring>
 
 float g_entMoveTolVec[3] = { 16.0f, 16.0f, 16.0f };
 
@@ -41,13 +53,81 @@ static bool CG_IsCrewExpendableTraceEntity(unsigned entityNum)
         || entityNum == 2029 || entityNum == 2030 || entityNum == 2031 || entityNum == 2814;
 }
 
+static bool CG_CampaignServerAnimMatchesSnapshot(const cg_s *cgameGlob)
+{
+    return cgameGlob->snap && cgameGlob->nextSnap
+        && cgameGlob->nextSnap->serverTime == level.time
+        && cgameGlob->snap->serverTime == level.previousTime
+        && cgameGlob->nextSnap->serverTime > cgameGlob->snap->serverTime;
+}
+
+static bool CG_CampaignCanSeedAnimAtRenderTime(const cg_s *cgameGlob)
+{
+    // The first listen-server frame can expose one snapshot at the exact
+    // render time before the normal previous/current snapshot bracket exists.
+    // Seed from the server's previous tick only in this narrow startup case;
+    // ordinary out-of-bracket frames must wait for a coherent handoff.
+    return com_sv_running && com_sv_running->current.enabled
+        && cgameGlob->snap && cgameGlob->nextSnap
+        && cgameGlob->snap->serverTime == cgameGlob->nextSnap->serverTime
+        && cgameGlob->snap->serverTime == cgameGlob->time
+        && level.time == cgameGlob->time
+        && level.previousTime < level.time;
+}
+
+static bool CG_CampaignGetServerAnimRenderElapsed(const cg_s *cgameGlob, int *elapsed)
+{
+    if (CG_CampaignServerAnimMatchesSnapshot(cgameGlob))
+    {
+        const int span = cgameGlob->nextSnap->serverTime - cgameGlob->snap->serverTime;
+        *elapsed = cgameGlob->time - cgameGlob->snap->serverTime;
+        if (*elapsed < 0)
+            *elapsed = 0;
+        else if (*elapsed > span)
+            *elapsed = span;
+        return true;
+    }
+
+    if (CG_CampaignCanSeedAnimAtRenderTime(cgameGlob))
+    {
+        *elapsed = level.time - level.previousTime;
+        return true;
+    }
+    return false;
+}
+
 // The listen-server actor tree is authoritative, but the client DObj must
 // advance between snapshots at render-frame time. Track the last server
 // snapshot copied so we do not replace the client tree on every render.
-static int s_t4ActorAnimSyncServerTime[MAX_GENTITIES];
-static bool s_t4ActorAnimSyncValid[MAX_GENTITIES];
-static int s_campaignScriptModelAnimSyncServerTime[MAX_GENTITIES];
-static bool s_campaignScriptModelAnimSyncValid[MAX_GENTITIES];
+// Each local CGame owns a distinct client DObj/animation tree for the same
+// authoritative world entity. Track server-tree transfers per view so client
+// 0 cannot suppress the corresponding update to client 1 at the same snapshot.
+static int s_t4ActorAnimSyncServerTime[MAX_LOCAL_CLIENTS][MAX_GENTITIES];
+static bool s_t4ActorAnimSyncValid[MAX_LOCAL_CLIENTS][MAX_GENTITIES];
+struct T4ActorAimAnimClientState
+{
+    DObj_s *obj;
+    uint32_t packedIndices[3];
+    uint32_t state;
+    float pitch;
+    bool active;
+    bool valid;
+};
+static T4ActorAimAnimClientState s_t4ActorAimAnimState[MAX_LOCAL_CLIENTS][MAX_GENTITIES]{};
+static int s_campaignScriptModelAnimSyncServerTime[MAX_LOCAL_CLIENTS][MAX_GENTITIES];
+static bool s_campaignScriptModelAnimSyncValid[MAX_LOCAL_CLIENTS][MAX_GENTITIES];
+
+void __cdecl CG_ResetCampaignEntityAnimSync(int32_t localClientNum)
+{
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
+    memset(s_t4ActorAnimSyncServerTime[localClientNum], 0, sizeof(s_t4ActorAnimSyncServerTime[localClientNum]));
+    memset(s_t4ActorAnimSyncValid[localClientNum], 0, sizeof(s_t4ActorAnimSyncValid[localClientNum]));
+    memset(s_t4ActorAimAnimState[localClientNum], 0, sizeof(s_t4ActorAimAnimState[localClientNum]));
+    memset(s_campaignScriptModelAnimSyncServerTime[localClientNum], 0,
+        sizeof(s_campaignScriptModelAnimSyncServerTime[localClientNum]));
+    memset(s_campaignScriptModelAnimSyncValid[localClientNum], 0,
+        sizeof(s_campaignScriptModelAnimSyncValid[localClientNum]));
+}
 
 void __cdecl CG_Player_PreControllers(DObj_s *obj, centity_s *cent)
 {
@@ -138,9 +218,13 @@ void __cdecl CG_mg42_PreControllers(DObj_s *obj, centity_s *cent)
     v3 = floor(v4);
     v2 = (v17 - v3) * 360.0f;
     cent->pose.turret.barrelPitch = v2 * v16 + v15;
+    cent->pose.turret.barrelSpinAngle = LerpAngle(
+        cent->currentState.u.turret.barrelSpinAngle,
+        cent->nextState.lerp.u.turret.barrelSpinAngle, frameInterpolation);
     DObjGetBoneIndex(obj, scr_const.tag_aim, &cent->pose.turret.tag_aim);
     DObjGetBoneIndex(obj, scr_const.tag_aim_animated, &cent->pose.turret.tag_aim_animated);
     DObjGetBoneIndex(obj, scr_const.tag_flash, &cent->pose.turret.tag_flash);
+    DObjGetBoneIndex(obj, scr_const.tag_barrel, &cent->pose.turret.tag_barrel);
     if (!DObjGetTree(obj))
         return;
     if ((cgameGlob->predictedPlayerState.eFlags & 0x300) != 0
@@ -755,6 +839,9 @@ int32_t __cdecl CG_AddPacketEntities(int32_t localClientNum)
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
     R_T4Preview_BeginDynamicModels();
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(JSG_T5IsGameplayWorld()) R_T5BeginDynamicBrushes();
+#endif
 
     cgameGlob->rumbleScale = 0.0;
     if ((cgameGlob->predictedPlayerState.eFlags & 0x300) != 0)
@@ -823,7 +910,7 @@ int32_t __cdecl CG_DObjGetWorldBoneMatrix(
 
     ConvertQuatToMat(mat, tagMat);
 
-    iassert(pose->localClientNum >= 0 && pose->localClientNum < 2);
+    iassert(pose->localClientNum >= 0 && pose->localClientNum < MAX_LOCAL_CLIENTS);
     Vec3Add(mat->trans, CG_GetLocalClientGlobals(pose->localClientNum)->refdef.viewOffset, origin);
     return 1;
 }
@@ -862,7 +949,7 @@ int32_t __cdecl CG_DObjGetWorldTagMatrix(
 
     ConvertQuatToMat(mat, tagMat);
 
-    iassert(pose->localClientNum >= 0 && pose->localClientNum < 2);
+    iassert(pose->localClientNum >= 0 && pose->localClientNum < MAX_LOCAL_CLIENTS);
     Vec3Add(mat->trans, CG_GetLocalClientGlobals(pose->localClientNum)->refdef.viewOffset, origin);
     return 1;
 }
@@ -971,6 +1058,7 @@ void __cdecl CG_CalcEntityLerpPositions(int32_t localClientNum, centity_s *cent)
         if (CG_IsRagdollTrajectory(&cent->currentState.pos))
             CG_CalcEntityRagdollPositions(localClientNum, cent);
     }
+
 }
 
 void __cdecl CG_InterpolateEntityPosition(cg_s *cgameGlob, centity_s *cent)
@@ -1111,7 +1199,7 @@ void __cdecl CG_CalcEntityPhysicsPositions(int32_t localClientNum, centity_s *ce
             }
             else
             {
-                CG_UpdatePhysicsPose(cent);
+                CG_UpdatePhysicsPose(localClientNum, cent);
             }
         }
     }
@@ -1122,7 +1210,7 @@ void __cdecl CG_CreatePhysicsObject(int32_t localClientNum, centity_s *cent)
     const char *v2; // eax
     const char *Name; // eax
     float velocity[3]; // [esp+1Ch] [ebp-44h] BYREF
-    int32_t physObjId; // [esp+28h] [ebp-38h]
+    dxBody *physObjId; // [esp+28h] [ebp-38h]
     DObj_s *obj; // [esp+2Ch] [ebp-34h]
     PhysPreset *physPreset; // [esp+30h] [ebp-30h]
     float quat[4]; // [esp+34h] [ebp-2Ch] BYREF
@@ -1144,7 +1232,7 @@ void __cdecl CG_CreatePhysicsObject(int32_t localClientNum, centity_s *cent)
     if (physPreset)
     {
         Sys_EnterCriticalSection(CRITSECT_PHYSICS);
-        physObjId = (int)Phys_ObjCreate(PHYS_WORLD_FX, position, quat, velocity, physPreset);
+        physObjId = Phys_ObjCreate(PHYS_WORLD_FX, position, quat, velocity, physPreset);
         if (physObjId)
         {
             DObjPhysicsSetCollisionFromXModel(obj, PHYS_WORLD_FX, (dxBody *)physObjId);
@@ -1159,8 +1247,15 @@ void __cdecl CG_CreatePhysicsObject(int32_t localClientNum, centity_s *cent)
                 direction,
                 speed,
                 physPreset->bulletForceScale);
+            if (!CG_CPosePhysObjId_Assign(localClientNum, cent, physObjId))
+            {
+                cent->pose.physObjId = -1;
+                Phys_ObjDestroy(PHYS_WORLD_FX, physObjId);
+                Com_PrintWarning(CON_CHANNEL_ERROR,
+                    "Failed to bind physics object for entity %u to its native sidecar.\n",
+                    cent->nextState.number);
+            }
             Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
-            cent->pose.physObjId = physObjId;
         }
         else
         {
@@ -1178,19 +1273,21 @@ void __cdecl CG_CreatePhysicsObject(int32_t localClientNum, centity_s *cent)
     }
 }
 
-void __cdecl CG_UpdatePhysicsPose(centity_s *cent)
+void __cdecl CG_UpdatePhysicsPose(int32_t localClientNum, centity_s *cent)
 {
     float quat[4]; // [esp+0h] [ebp-10h] BYREF
+    dxBody *physObjId;
 
-    if (!cent->pose.physObjId || cent->pose.physObjId == -1)
+    Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+    physObjId = CG_CPosePhysObjId_GetBody(localClientNum, cent);
+    if (!physObjId)
         MyAssertHandler(
             ".\\cgame_mp\\cg_ents_mp.cpp",
             1281,
             0,
             "%s",
             "cent->pose.physObjId != PHYS_OBJ_ID_NULL && cent->pose.physObjId != PHYS_OBJ_ID_DEAD");
-    Sys_EnterCriticalSection(CRITSECT_PHYSICS);
-    Phys_ObjGetInterpolatedState(PHYS_WORLD_FX, (dxBody *)cent->pose.physObjId, cent->pose.origin, quat);
+    Phys_ObjGetInterpolatedState(PHYS_WORLD_FX, physObjId, cent->pose.origin, quat);
     Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
     UnitQuatToAngles(quat, cent->pose.angles);
 }
@@ -1287,8 +1384,11 @@ DObj_s *__cdecl CG_PreProcess_GetDObj(int32_t localClientNum, int32_t entIndex, 
         {
             if (CG_IsEntityLinked(localClientNum, cent->nextState.number))
                 CG_UnlinkEntity(localClientNum, cent->nextState.number);
-            Phys_ObjDestroy(PHYS_WORLD_FX, (dxBody *)cent->pose.physObjId);
-            cent->pose.physObjId = 0;
+            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+            dxBody *physObjId = CG_CPosePhysObjId_TakeBody(localClientNum, cent);
+            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+            if (physObjId)
+                Phys_ObjDestroy(PHYS_WORLD_FX, physObjId);
         }
         FX_MarkEntDetachAll(localClientNum, entIndex);
         CG_SafeDObjFree(localClientNum, entIndex);
@@ -1300,7 +1400,7 @@ DObj_s *__cdecl CG_PreProcess_GetDObj(int32_t localClientNum, int32_t entIndex, 
             MyAssertHandler(".\\cgame_mp\\cg_ents_mp.cpp", 1568, 0, "%s", "!cent->tree");
         anims = CG_GetAnimations(localClientNum, entIndex, entType);
         if (anims)
-            Tree = XAnimCreateTree(anims, (void *(__cdecl *)(int))CG_AllocAnimTree);
+            Tree = XAnimCreateTree(anims, CG_AllocAnimTree);
         else
             Tree = 0;
         animTree = Tree;
@@ -1334,6 +1434,11 @@ XAnim_s *__cdecl CG_GetAnimations(int32_t localClientNum, uint32_t entIndex, int
     {
         centa = CG_GetEntity(localClientNum, entIndex);
         return CG_GetHelicopterAnims(centa);
+    }
+    else if (entType == ET_T4_ACTOR || entType == ET_T4_ACTOR_CORPSE)
+    {
+        cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+        return cgameGlob->bgs.generic_human.tree.anims;
     }
     else
     {
@@ -1384,14 +1489,14 @@ XAnim_s *__cdecl CG_GetHelicopterAnims(centity_s *cent)
     return pAnims;
 }
 
-char *__cdecl CG_AllocAnimTree(int32_t size)
+void *__cdecl CG_AllocAnimTree(int32_t size)
 {
-    return (char*)MT_Alloc(size, MT_TYPE_SMALL_ANIM_TREE);
+    return MT_Alloc(size, MT_TYPE_SMALL_ANIM_TREE);
 }
 
 void __cdecl CG_DObjCalcBone(const cpose_t *pose, DObj_s *obj, int32_t boneIndex)
 {
-    int32_t partBits[4]; // [esp+0h] [ebp-10h] BYREF
+    int32_t partBits[DOBJ_MAX_PART_BITS];
 
     iassert(obj);
     iassert(pose);
@@ -1487,7 +1592,7 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
         serverObj = Com_GetServerDObj(entnum);
     if (!serverObj)
     {
-        s_t4ActorAnimSyncValid[entnum] = false;
+        s_t4ActorAnimSyncValid[localClientNum][entnum] = false;
         cgs_t *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
         return CG_PreProcess_GetDObj(localClientNum, entnum, state.eType, cgs->gameModels[state.index.xmodel]);
     }
@@ -1495,11 +1600,32 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
     XModel *model = DObjGetModel(serverObj, 0);
     XAnimTree_s *serverTree = DObjGetTree(serverObj);
     DObj_s *obj = Com_GetClientDObj(entnum, localClientNum);
-    const bool rebuildClientDObj = !obj || Com_ServerDObjDirty(entnum)
-        || !CG_CheckDObjInfoMatches(localClientNum, entnum, state.eType, model);
+    const bool sameActorModel = obj && CG_CheckDObjInfoMatches(localClientNum, entnum, state.eType, model);
+    const bool serverDObjDirty = Com_ServerDObjDirty(entnum);
+    const bool rebuildClientDObj = !sameActorModel || serverDObjDirty;
+    const bool wasAnimSyncValid = s_t4ActorAnimSyncValid[localClientNum][entnum];
+    const bool campaignHasHumanActors = DB_IsIW3CampaignSession()
+        || (DB_IsT4CoopSession() && DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS));
+    const bool retainClientTree = rebuildClientDObj && campaignHasHumanActors
+        && sameActorModel && serverTree && cent->tree && cent->tree->anims == serverTree->anims
+        && wasAnimSyncValid;
+    const bool serverMatchesSnapshot = CG_CampaignServerAnimMatchesSnapshot(cgameGlob);
+    const bool canSeedAtRenderTime = !serverMatchesSnapshot
+        && CG_CampaignCanSeedAnimAtRenderTime(cgameGlob);
+    const bool canSeedAtSnapshotEndpoint = !serverMatchesSnapshot && !canSeedAtRenderTime
+        && !sameActorModel && !wasAnimSyncValid && serverTree && serverTree->children
+        && cgameGlob->snap && cgameGlob->nextSnap
+        && cgameGlob->nextSnap->serverTime > cgameGlob->snap->serverTime
+        && cgameGlob->nextSnap->serverTime == level.time;
+    bool transferredServerTree = false;
     if (rebuildClientDObj)
     {
         FX_MarkEntDetachAll(localClientNum, entnum);
+        // A model-list change can arrive ahead of the matching animation
+        // snapshot. Keep the already advanced client tree through the rebuild.
+        XAnimTree_s *retainedTree = retainClientTree ? cent->tree : nullptr;
+        if (retainedTree)
+            cent->tree = nullptr;
         CG_SafeDObjFree(localClientNum, entnum);
         obj = Com_DObjCloneToBuffer(entnum, localClientNum);
         Com_DObjCloneFromBuffer(entnum, localClientNum);
@@ -1507,7 +1633,8 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
         CG_SetDObjInfo(localClientNum, entnum, state.eType, model);
         if (serverTree)
         {
-            cent->tree = XAnimCreateTree(serverTree->anims, (void *(__cdecl *)(int))CG_AllocAnimTree);
+            cent->tree = retainedTree ? retainedTree
+                : XAnimCreateTree(serverTree->anims, (void *(__cdecl *)(int))CG_AllocAnimTree);
             DObjSetTree(obj, cent->tree);
         }
     }
@@ -1519,23 +1646,58 @@ static DObj_s *CG_T4ActorDObj(int localClientNum, centity_s *cent)
             DObjSetTree(obj, cent->tree);
         }
 
-        if (rebuildClientDObj || !s_t4ActorAnimSyncValid[entnum])
+        if (((rebuildClientDObj && !retainClientTree) || !s_t4ActorAnimSyncValid[localClientNum][entnum])
+            && (serverMatchesSnapshot || canSeedAtRenderTime || canSeedAtSnapshotEndpoint))
         {
-            // Clone only when constructing the client tree. Re-cloning this
-            // every render frame reset clip time to the server's last tick,
-            // producing the visible stop-motion cadence.
-            XAnimCloneClientAnimTree(serverTree, cent->tree);
-            CG_DObjUpdateInfo(cgameGlob, obj, false);
-            s_t4ActorAnimSyncValid[entnum] = true;
-            s_t4ActorAnimSyncServerTime[entnum] = serverSnapshotTime;
+            int elapsed = 0;
+            if (!canSeedAtSnapshotEndpoint)
+                CG_CampaignGetServerAnimRenderElapsed(cgameGlob, &elapsed);
+            DObjTransfer(serverObj, obj, 0.0f);
+            DObjUpdateClientInfo(obj, elapsed * 0.001f, false);
+            if (canSeedAtSnapshotEndpoint)
+                s_t4ActorAnimSyncValid[localClientNum][entnum] = false;
+            else
+            {
+                s_t4ActorAnimSyncValid[localClientNum][entnum] = true;
+                s_t4ActorAnimSyncServerTime[localClientNum][entnum] = serverSnapshotTime;
+            }
+            transferredServerTree = true;
         }
+        else if (rebuildClientDObj && !retainClientTree)
+            s_t4ActorAnimSyncValid[localClientNum][entnum] = false;
     }
     else
-        s_t4ActorAnimSyncValid[entnum] = false;
+        s_t4ActorAnimSyncValid[localClientNum][entnum] = false;
+
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignRideTrace")
+        && entnum >= 2021 && entnum <= 2027 && cgameGlob->snap && cgameGlob->nextSnap
+        && cgameGlob->nextSnap->serverTime - cgameGlob->snap->serverTime > 250)
+    {
+        static int loggedGapTime[MAX_GENTITIES]{};
+        if (loggedGapTime[entnum] != cgameGlob->time)
+        {
+            loggedGapTime[entnum] = cgameGlob->time;
+            XAnimTree_s *clientTree = obj ? DObjGetTree(obj) : nullptr;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Cargoship actor tree gap: t=%d ent=%u snap=%d..%d server=%d..%d sameModel=%d dirty=%d rebuild=%d retain=%d syncBefore=%d syncAfter=%d serverMatch=%d renderSeed=%d endpointSeed=%d transfer=%d serverDObj=%p serverTree=%p serverRoot=%u serverInfo=%d clientDObj=%p clientTree=%p clientRoot=%u clientInfo=%d.\n",
+                cgameGlob->time, entnum, cgameGlob->snap->serverTime, cgameGlob->nextSnap->serverTime,
+                level.previousTime, level.time, sameActorModel, serverDObjDirty, rebuildClientDObj,
+                retainClientTree, wasAnimSyncValid, s_t4ActorAnimSyncValid[localClientNum][entnum],
+                serverMatchesSnapshot, canSeedAtRenderTime, canSeedAtSnapshotEndpoint,
+                transferredServerTree,
+                static_cast<const void *>(serverObj), static_cast<const void *>(serverTree),
+                serverTree ? static_cast<unsigned>(serverTree->children) : 0u,
+                serverTree ? serverTree->info_usage : 0,
+                static_cast<const void *>(obj), static_cast<const void *>(clientTree),
+                clientTree ? static_cast<unsigned>(clientTree->children) : 0u,
+                clientTree ? clientTree->info_usage : 0);
+            Com_FlushLogFile(true);
+        }
+    }
     return obj;
 }
 
-static DObj_s *CG_CampaignScriptModelDObj(int localClientNum, centity_s *cent, XModel *fallbackModel)
+DObj_s *CG_CampaignScriptModelDObj(int localClientNum, centity_s *cent, XModel *fallbackModel)
 {
     const entityState_s &state = cent->nextState;
     const unsigned int entnum = state.number;
@@ -1548,14 +1710,14 @@ static DObj_s *CG_CampaignScriptModelDObj(int localClientNum, centity_s *cent, X
         : nullptr;
     if (!serverObj)
     {
-        s_campaignScriptModelAnimSyncValid[entnum] = false;
+        s_campaignScriptModelAnimSyncValid[localClientNum][entnum] = false;
         return CG_PreProcess_GetDObj(localClientNum, entnum, state.eType, fallbackModel);
     }
 
     XModel *model = DObjGetModel(serverObj, 0);
     if (!model)
     {
-        s_campaignScriptModelAnimSyncValid[entnum] = false;
+        s_campaignScriptModelAnimSyncValid[localClientNum][entnum] = false;
         return nullptr;
     }
     XAnimTree_s *serverTree = DObjGetTree(serverObj);
@@ -1577,6 +1739,9 @@ static DObj_s *CG_CampaignScriptModelDObj(int localClientNum, centity_s *cent, X
         }
     }
 
+    const bool serverMatchesSnapshot = CG_CampaignServerAnimMatchesSnapshot(cgameGlob);
+    const bool canSeedAtRenderTime = !serverMatchesSnapshot
+        && CG_CampaignCanSeedAnimAtRenderTime(cgameGlob);
     if (serverTree)
     {
         if (!cent->tree)
@@ -1584,44 +1749,315 @@ static DObj_s *CG_CampaignScriptModelDObj(int localClientNum, centity_s *cent, X
             cent->tree = XAnimCreateTree(serverTree->anims, (void *(__cdecl *)(int))CG_AllocAnimTree);
             DObjSetTree(obj, cent->tree);
         }
-        if (rebuildClientDObj || !s_campaignScriptModelAnimSyncValid[entnum])
+        if ((rebuildClientDObj || !s_campaignScriptModelAnimSyncValid[localClientNum][entnum])
+            && (serverMatchesSnapshot || canSeedAtRenderTime))
         {
-            XAnimCloneClientAnimTree(serverTree, cent->tree);
-            CG_DObjUpdateInfo(cgameGlob, obj, false);
-            s_campaignScriptModelAnimSyncValid[entnum] = true;
-            s_campaignScriptModelAnimSyncServerTime[entnum] = serverSnapshotTime;
+            int elapsed = 0;
+            CG_CampaignGetServerAnimRenderElapsed(cgameGlob, &elapsed);
+            DObjTransfer(serverObj, obj, 0.0f);
+            DObjUpdateClientInfo(obj, elapsed * 0.001f, false);
+            s_campaignScriptModelAnimSyncValid[localClientNum][entnum] = true;
+            s_campaignScriptModelAnimSyncServerTime[localClientNum][entnum] = serverSnapshotTime;
         }
+        else if (rebuildClientDObj)
+            s_campaignScriptModelAnimSyncValid[localClientNum][entnum] = false;
     }
     else
-        s_campaignScriptModelAnimSyncValid[entnum] = false;
+        s_campaignScriptModelAnimSyncValid[localClientNum][entnum] = false;
 
-    if (serverTree && s_campaignScriptModelAnimSyncValid[entnum]
-        && s_campaignScriptModelAnimSyncServerTime[entnum] != serverSnapshotTime)
+    if (serverTree && CG_CampaignServerAnimMatchesSnapshot(cgameGlob)
+        && s_campaignScriptModelAnimSyncValid[localClientNum][entnum]
+        && s_campaignScriptModelAnimSyncServerTime[localClientNum][entnum] != serverSnapshotTime)
     {
         DObjTransfer(serverObj, obj, 0.0f);
-        s_campaignScriptModelAnimSyncServerTime[entnum] = serverSnapshotTime;
+        // The helicopter tag tree and passenger actor trees use the same
+        // snapshot-to-render offset after this handoff, including at the
+        // 50 ms server boundary. DObjTransfer starts from the server's
+        // previous-tick state, so advance only by renderTime - snapTime.
+        int elapsed = 0;
+        if (CG_CampaignGetServerAnimRenderElapsed(cgameGlob, &elapsed))
+            DObjUpdateClientInfo(obj, elapsed * 0.001f, false);
+        s_campaignScriptModelAnimSyncServerTime[localClientNum][entnum] = serverSnapshotTime;
+        if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        {
+            static int lastTraceTime[MAX_LOCAL_CLIENTS] = { -1000, -1000, -1000, -1000 };
+            const int now = Sys_Milliseconds();
+            if (now - lastTraceTime[localClientNum] >= 1000)
+            {
+                lastTraceTime[localClientNum] = now;
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 script-model animation state applied: localClient=%d ent=%u snapshot=%d previousSnapshot=%d serverTick=%d previousServerTick=%d serverDObj=%p clientDObj=%p.\n",
+                    localClientNum, entnum, serverSnapshotTime,
+                    cgameGlob->snap ? cgameGlob->snap->serverTime : -1,
+                    level.time, level.previousTime, serverObj, obj);
+            }
+        }
     }
     return obj;
 }
 
-void __cdecl CG_T4ActorSyncAnimTree(const cg_s *cgameGlob, centity_s *cent)
+static bool CG_CampaignResolveLinkedEntityTag(
+    int localClientNum,
+    gentity_s *serverEnt,
+    unsigned int tagName,
+    float (*tagAxis)[3],
+    float *tagOrigin,
+    unsigned int depth)
+{
+    if (!serverEnt || depth >= 8 || serverEnt->s.number < 0 || serverEnt->s.number >= MAX_GENTITIES)
+        return false;
+
+    const bool iw4TagDiagnostics = depth == 0 && DB_IsIW4CampaignSession()
+        && Dvar_GetBool("iw4_campaignPlayerDiagnostics");
+    static unsigned int iw4TagFailureSamples = 0;
+
+    cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    centity_s *cent = CG_GetEntity(localClientNum, serverEnt->s.number);
+    const bool hasSnapshotState = cent->nextValid;
+    const LerpEntityState savedCurrentState = cent->currentState;
+    const entityState_s savedNextState = cent->nextState;
+    const cpose_t savedPose = cent->pose;
+
+    if (!hasSnapshotState)
+    {
+        cent->currentState = serverEnt->s.lerp;
+        cent->nextState = serverEnt->s;
+        cent->pose.localClientNum = localClientNum;
+        cent->pose.eTypeUnion = serverEnt->s.eType;
+        Vec3Copy(serverEnt->r.currentOrigin, cent->pose.origin);
+        Vec3Copy(serverEnt->r.currentAngles, cent->pose.angles);
+    }
+
+    if (serverEnt->tagInfo)
+    {
+        float parentAxis[4][3];
+        if (!CG_CampaignResolveLinkedEntityTag(localClientNum, serverEnt->tagInfo->parent,
+                serverEnt->tagInfo->name, parentAxis, parentAxis[3], depth + 1))
+        {
+            if (iw4TagDiagnostics && iw4TagFailureSamples < 12)
+            {
+                ++iw4TagFailureSamples;
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW4 campaign linked-view tag failure %u: reason=linked parent tag unresolved entity=%d class='%s' tag='%s' snapshot=%d parent=%d parentTag='%s'.\n",
+                    iw4TagFailureSamples, serverEnt->s.number,
+                    serverEnt->classname ? SL_ConvertToString(serverEnt->classname) : "<none>",
+                    tagName ? SL_ConvertToString(tagName) : "<none>", hasSnapshotState,
+                    serverEnt->tagInfo->parent ? serverEnt->tagInfo->parent->s.number : ENTITYNUM_NONE,
+                    serverEnt->tagInfo->name ? SL_ConvertToString(serverEnt->tagInfo->name) : "<none>");
+            }
+            if (!hasSnapshotState)
+            {
+                cent->currentState = savedCurrentState;
+                cent->nextState = savedNextState;
+            }
+            cent->pose = savedPose;
+            return false;
+        }
+
+        float worldAxis[4][3];
+        MatrixMultiply43(serverEnt->tagInfo->axis, parentAxis, worldAxis);
+        Vec3Copy(worldAxis[3], cent->pose.origin);
+        AxisToAngles(*(const mat3x3 *)worldAxis, cent->pose.angles);
+    }
+    else if (!hasSnapshotState)
+    {
+        // A root entity must have a client snapshot pose. Hidden intermediate
+        // camera models are supported through their linked visible ancestor.
+        cent->currentState = savedCurrentState;
+        cent->nextState = savedNextState;
+        cent->pose = savedPose;
+        return false;
+    }
+
+    DObj_s *obj = Com_GetClientDObj(serverEnt->s.number, localClientNum);
+    if (serverEnt->s.eType == ET_SCRIPTMOVER)
+    {
+        const cgs_t *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
+        XModel *model = cgs->gameModels[serverEnt->s.index.brushmodel];
+        if (!hasSnapshotState && obj)
+            CG_DObjUpdateInfo(cgameGlob, obj, true);
+        obj = CG_CampaignScriptModelDObj(localClientNum, cent, model);
+    }
+
+    bool found = obj && CG_DObjGetWorldTagMatrix(&cent->pose, obj, tagName, tagAxis, tagOrigin);
+#if defined(KISAK_UNIFIED_RUNTIME)
+    // Campaign-only script models can be server-owned and intentionally have
+    // no client DObj in the snapshot. The listen-server campaign still has the
+    // authoritative animated DObj, so use its native world-tag query rather
+    // than silently dropping the authored linked camera when the client copy
+    // is absent.
+    if (!found && DB_IsIW4CampaignSession()
+        && com_sv_running && com_sv_running->current.enabled)
+    {
+        mat4x3 serverTag{};
+        if (G_DObjGetWorldTagMatrix(serverEnt, tagName, serverTag))
+        {
+            std::memcpy(tagAxis, serverTag, sizeof(float) * 9);
+            Vec3Copy(serverTag[3], tagOrigin);
+            found = true;
+
+            static unsigned int iw4ServerTagFallbackSamples = 0;
+            if (iw4ServerTagFallbackSamples < 16
+                && Dvar_GetBool("iw4_campaignPlayerDiagnostics"))
+            {
+                ++iw4ServerTagFallbackSamples;
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW4 campaign linked-view tag used server DObj: sample=%u entity=%u tag='%s' origin=[%.2f %.2f %.2f] angles=[%.2f %.2f %.2f].\n",
+                    iw4ServerTagFallbackSamples, serverEnt->s.number,
+                    tagName ? SL_ConvertToString(tagName) : "<none>",
+                    tagOrigin[0], tagOrigin[1], tagOrigin[2],
+                    cent->pose.angles[0], cent->pose.angles[1], cent->pose.angles[2]);
+            }
+        }
+    }
+#endif
+    if (!found && iw4TagDiagnostics && iw4TagFailureSamples < 12)
+    {
+        ++iw4TagFailureSamples;
+        unsigned __int8 boneIndex = 0xFF;
+        const int hasBone = obj ? DObjGetBoneIndex(obj, tagName, &boneIndex) : 0;
+        XModel *firstModel = obj && obj->numModels ? DObjGetModel(obj, 0) : nullptr;
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW4 campaign linked-view tag failure %u: reason=tag matrix unavailable entity=%d eType=%d class='%s' tag='%s' snapshot=%d brushModel=%u DObj=%p models=%u bones=%u boneFound=%d boneIndex=%u model='%s' origin=[%.2f %.2f %.2f] angles=[%.2f %.2f %.2f].\n",
+            iw4TagFailureSamples, serverEnt->s.number, serverEnt->s.eType,
+            serverEnt->classname ? SL_ConvertToString(serverEnt->classname) : "<none>",
+            tagName ? SL_ConvertToString(tagName) : "<none>", hasSnapshotState,
+            serverEnt->s.index.brushmodel, obj, obj ? obj->numModels : 0,
+            obj ? obj->numBones : 0, hasBone, boneIndex,
+            firstModel && firstModel->name ? firstModel->name : "<none>",
+            cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2],
+            cent->pose.angles[0], cent->pose.angles[1], cent->pose.angles[2]);
+    }
+    if (!hasSnapshotState)
+    {
+        cent->currentState = savedCurrentState;
+        cent->nextState = savedNextState;
+    }
+    cent->pose = savedPose;
+    return found;
+}
+
+bool __cdecl CG_CampaignGetLinkedPlayerViewTag(
+    int32_t localClientNum,
+    int32_t playerNum,
+    float (*tagAxis)[3],
+    float *tagOrigin)
+{
+    const bool iw4Session = DB_IsIW4CampaignSession();
+    const bool iw4TagDiagnostics = iw4Session
+        && Dvar_GetBool("iw4_campaignPlayerDiagnostics");
+    static unsigned int iw4PlayerLinkFailureSamples = 0;
+    if (!(DB_IsIW3CampaignSession() || iw4Session)
+        || !com_sv_running || !com_sv_running->current.enabled
+        || playerNum < 0 || playerNum >= MAX_CLIENTS || !g_entities[playerNum].client)
+    {
+        if (iw4TagDiagnostics && iw4PlayerLinkFailureSamples < 12)
+        {
+            ++iw4PlayerLinkFailureSamples;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW4 campaign linked-view tag unavailable %u: reason=server/player state invalid player=%d serverRunning=%d inRange=%d hasClient=%d.\n",
+                iw4PlayerLinkFailureSamples, playerNum,
+                com_sv_running && com_sv_running->current.enabled,
+                playerNum >= 0 && playerNum < MAX_CLIENTS,
+                playerNum >= 0 && playerNum < MAX_CLIENTS && g_entities[playerNum].client);
+        }
+        return false;
+    }
+
+    if (!g_entities[playerNum].tagInfo)
+    {
+        if (iw4TagDiagnostics && iw4PlayerLinkFailureSamples < 12)
+        {
+            ++iw4PlayerLinkFailureSamples;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW4 campaign linked-view tag unavailable %u: reason=player has no server tag link player=%d pmType=%d origin=[%.2f %.2f %.2f].\n",
+                iw4PlayerLinkFailureSamples, playerNum,
+                g_entities[playerNum].client->ps.pm_type,
+                g_entities[playerNum].r.currentOrigin[0],
+                g_entities[playerNum].r.currentOrigin[1],
+                g_entities[playerNum].r.currentOrigin[2]);
+        }
+        return false;
+    }
+
+    const tagInfo_s *playerLink = g_entities[playerNum].tagInfo;
+    if (!playerLink->parent || playerLink->name != scr_const.tag_player)
+    {
+        if (iw4TagDiagnostics && iw4PlayerLinkFailureSamples < 12)
+        {
+            ++iw4PlayerLinkFailureSamples;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW4 campaign linked-view tag unavailable %u: reason=unexpected player link player=%d parent=%d tag='%s'.\n",
+                iw4PlayerLinkFailureSamples, playerNum,
+                playerLink->parent ? playerLink->parent->s.number : ENTITYNUM_NONE,
+                playerLink->name ? SL_ConvertToString(playerLink->name) : "<none>");
+        }
+        return false;
+    }
+    const bool clientTagFound = CG_CampaignResolveLinkedEntityTag(localClientNum,
+        playerLink->parent, playerLink->name, tagAxis, tagOrigin, 0);
+    if (clientTagFound)
+        return true;
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+    // In the unified listen-server campaign the player link itself already
+    // owns the resolved bone index. Use the same native link-axis calculation
+    // as server movement instead of requiring a client DObj for a hidden
+    // script_model that is not otherwise submitted to the renderer.
+    if (iw4Session && com_sv_running && com_sv_running->current.enabled)
+    {
+        float serverTagAxis[4][3];
+        G_CalcTagParentAxis(&g_entities[playerNum], serverTagAxis);
+        std::memcpy(tagAxis, serverTagAxis, sizeof(float) * 9);
+        Vec3Copy(serverTagAxis[3], tagOrigin);
+
+        static unsigned int iw4LinkedTagAxisFallbackSamples = 0;
+        if (iw4LinkedTagAxisFallbackSamples < 16
+            && Dvar_GetBool("iw4_campaignPlayerDiagnostics"))
+        {
+            ++iw4LinkedTagAxisFallbackSamples;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW4 campaign linked-view tag used active player link index: sample=%u player=%d parent=%d tag='%s' index=%d origin=[%.2f %.2f %.2f].\n",
+                iw4LinkedTagAxisFallbackSamples, playerNum, playerLink->parent->s.number,
+                SL_ConvertToString(playerLink->name), playerLink->index,
+                tagOrigin[0], tagOrigin[1], tagOrigin[2]);
+        }
+        return true;
+    }
+#endif
+
+    return false;
+}
+
+bool __cdecl CG_T4ActorSyncAnimTree(const cg_s *cgameGlob, centity_s *cent)
 {
     const entityState_s &state = cent->nextState;
     const unsigned int entnum = state.number;
     if (state.eType != ET_T4_ACTOR && state.eType != ET_T4_ACTOR_CORPSE)
-        return;
+        return false;
 
     const int serverSnapshotTime = cgameGlob->nextSnap
         ? cgameGlob->nextSnap->serverTime
         : cgameGlob->time;
-    if (s_t4ActorAnimSyncValid[entnum]
-        && s_t4ActorAnimSyncServerTime[entnum] == serverSnapshotTime)
-        return;
+    const int localClientNum = cgameGlob->localClientNum;
+    // The listen server may already have advanced its mutable DObj tree beyond
+    // this client's latest snapshot. Copying that live tree on every snapshot
+    // change mixes a newer animation phase with interpolated entity transforms.
+    // Transfer at exact previous/current snapshot brackets, or at the narrow
+    // exact-time startup seed above. The transfer starts at the server's
+    // previous tick and is advanced to the same cgame render timestamp as the
+    // helicopter script-model tree; between handoffs the client tree advances
+    // at render-frame time.
+    int elapsed = 0;
+    if (!CG_CampaignGetServerAnimRenderElapsed(cgameGlob, &elapsed))
+        return false;
+    if (s_t4ActorAnimSyncValid[localClientNum][entnum]
+        && s_t4ActorAnimSyncServerTime[localClientNum][entnum] == serverSnapshotTime)
+        return false;
 
-    if (!s_t4ActorAnimSyncValid[entnum]
-        || !com_sv_running
+    if (!com_sv_running
         || !com_sv_running->current.enabled)
-        return;
+        return false;
 
     const DObj_s *serverObj = Com_GetServerDObj(entnum);
     DObj_s *clientObj = Com_GetClientDObj(entnum, cent->pose.localClientNum);
@@ -1629,16 +2065,186 @@ void __cdecl CG_T4ActorSyncAnimTree(const cg_s *cgameGlob, centity_s *cent)
     XAnimTree_s *serverTree = serverObj ? DObjGetTree(serverObj) : nullptr;
     if (!serverTree || !clientTree || serverTree->anims != clientTree->anims)
     {
-        s_t4ActorAnimSyncValid[entnum] = false;
-        return;
+        s_t4ActorAnimSyncValid[localClientNum][entnum] = false;
+        return false;
     }
 
-    // MP advances the client tree by the full frametime immediately after this
-    // transfer in CG_UpdateEntInfo. SP passes only frametime - animFrametime
-    // here because its later DObj update consumes animFrametime; MP has no
-    // split animation delta, so the transfer's residual delta is zero.
+    // DObjTransfer uses the server tree's previous-tick animation state. Use
+    // that same time base for the first handoff and every resumed handoff;
+    // cloning the current server phase here and then advancing from snap time
+    // would apply the snapshot-to-render offset twice at startup/resync.
     DObjTransfer(serverObj, clientObj, 0.0f);
-    s_t4ActorAnimSyncServerTime[entnum] = serverSnapshotTime;
+    DObjUpdateClientInfo(clientObj, elapsed * 0.001f, true);
+    s_t4ActorAnimSyncValid[localClientNum][entnum] = true;
+    s_t4ActorAnimSyncServerTime[localClientNum][entnum] = serverSnapshotTime;
+    if (Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+    {
+            static int lastTraceTime[MAX_LOCAL_CLIENTS] = { -1000, -1000, -1000, -1000 };
+        const int now = Sys_Milliseconds();
+        if (now - lastTraceTime[localClientNum] >= 1000)
+        {
+            lastTraceTime[localClientNum] = now;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 actor animation state applied: localClient=%d ent=%u snapshot=%d serverDObj=%p clientDObj=%p.\n",
+                localClientNum, entnum, serverSnapshotTime, serverObj, clientObj);
+        }
+    }
+    return true;
+}
+
+static void CG_CampaignPlaceLinkedActor(int localClientNum, centity_s *actor)
+{
+    if (!DB_IsIW3CampaignSession())
+        return;
+
+    const auto &current = actor->currentState;
+    const auto &next = actor->nextState.lerp;
+    const uint32_t link = current.u.actor.campaignLinkTag;
+    if (!(link & IW3_CAMPAIGN_ACTOR_LINK) || current.pos.trType != TR_INTERPOLATE)
+        return;
+
+    const unsigned parentNum = (link >> 8) & 0xFFFu;
+    if (parentNum >= MAX_GENTITIES)
+        return;
+    centity_s *parent = CG_GetEntity(localClientNum, parentNum);
+    if (!parent->nextValid || parent->nextState.eType != ET_SCRIPTMOVER)
+        return;
+
+    // Packet order can put the actor before the mover. Prepare the same
+    // trajectory and client-owned animation that the mover submission uses.
+    const cgs_t *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
+    CG_CalcEntityLerpPositions(localClientNum, parent);
+    DObj_s *obj = CG_CampaignScriptModelDObj(localClientNum, parent,
+        cgs->gameModels[parent->nextState.index.brushmodel]);
+    const unsigned tagIndex = link & 0xFFu;
+    float tag[4][3];
+    if (!obj || tagIndex >= obj->numBones
+        || !CG_DObjGetWorldBoneMatrix(&parent->pose, obj, tagIndex, tag, tag[3]))
+        return;
+
+    const bool sameLink = next.u.actor.campaignLinkTag == link;
+    const float fraction = CG_GetLocalClientGlobals(localClientNum)->frameInterpolation;
+    float offset[3];
+    Vec3Copy(current.pos.trDelta, offset);
+    if (sameLink)
+        Vec3Lerp(current.pos.trDelta, next.pos.trDelta, fraction, offset);
+    MatrixTransformVector43(offset, tag, actor->pose.origin);
+
+    // G_SetFixedLink(ent, 1) uses the composed forward vector for yaw.
+    // Keep pitch and roll from the actor's normal snapshot pose.
+    if (current.apos.trType == TR_INTERPOLATE)
+    {
+        float forward[3];
+        Vec3Copy(current.apos.trDelta, forward);
+        if (sameLink && next.apos.trType == TR_INTERPOLATE)
+            Vec3Lerp(current.apos.trDelta, next.apos.trDelta, fraction, forward);
+        float worldForward[3];
+        MatrixTransformVector(forward, *reinterpret_cast<const mat3x3 *>(tag), worldForward);
+        actor->pose.angles[YAW] = vectoyaw(worldForward);
+    }
+}
+
+static uint16_t CG_T4ActorAimAnimIndex(const LerpEntityStateT4Actor &state, unsigned int index)
+{
+    const uint32_t packed = state.aimAnimIndicesPacked[index / 2];
+    return static_cast<uint16_t>((packed >> ((index & 1) * 16)) & 0xFFFFu);
+}
+
+static void CG_T4ActorSetAimWeights(
+    DObj_s *obj, const uint16_t *indices, float low, float level, float high, bool complete)
+{
+    const float weights[3] = { low, level, high };
+    for (unsigned int i = 0; i < 3; ++i)
+    {
+        if (complete)
+            XAnimSetCompleteGoalWeight(obj, indices[i], weights[i], 0.1f, 1.0f, 0, 0, 0);
+        else
+            XAnimSetGoalWeight(obj, indices[i], weights[i], 0.1f, 1.0f, 0, 0, 0);
+    }
+}
+
+static void CG_T4ActorApplyAimAnimState(int localClientNum, centity_s *cent, DObj_s *obj)
+{
+    if (!obj || !cent || cent->nextState.eType != ET_T4_ACTOR || !DB_IsT4CoopSession())
+        return;
+
+    const unsigned int entnum = cent->nextState.number;
+    T4ActorAimAnimClientState &applied = s_t4ActorAimAnimState[localClientNum][entnum];
+    const LerpEntityStateT4Actor &network = cent->nextState.lerp.u.actor;
+    const bool active = (network.aimAnimState & 1u) != 0;
+    const bool changed = !applied.valid || applied.obj != obj || applied.active != active
+        || applied.state != network.aimAnimState
+        || applied.pitch != network.aimPitch
+        || memcmp(applied.packedIndices, network.aimAnimIndicesPacked, sizeof(applied.packedIndices)) != 0;
+    if (!changed)
+        return;
+
+    XAnimTree_s *tree = DObjGetTree(obj);
+    XAnim_s *anims = tree ? XAnimGetAnims(tree) : nullptr;
+    if (!anims)
+        return;
+
+    uint16_t newIndices[6];
+    for (unsigned int i = 0; i < ARRAY_COUNT(newIndices); ++i)
+        newIndices[i] = CG_T4ActorAimAnimIndex(network, i);
+
+    const auto clearAppliedAimWeights = [&]()
+    {
+        if (!applied.valid || applied.obj != obj || !applied.active)
+            return;
+
+        uint16_t oldIndices[6];
+        for (unsigned int i = 0; i < ARRAY_COUNT(oldIndices); ++i)
+            oldIndices[i] = static_cast<uint16_t>(
+                (applied.packedIndices[i / 2] >> ((i & 1) * 16)) & 0xFFFFu);
+        for (unsigned int i = 0; i < 3; ++i)
+        {
+            if (oldIndices[i] < anims->size)
+                XAnimSetCompleteGoalWeight(obj, oldIndices[i], 0.0f, 0.1f, 1.0f, 0, 0, 0);
+            if (oldIndices[i + 3] < anims->size)
+                XAnimSetGoalWeight(obj, oldIndices[i + 3], 0.0f, 0.1f, 1.0f, 0, 0, 0);
+        }
+    };
+
+    if (active)
+    {
+        for (unsigned int i = 0; i < ARRAY_COUNT(newIndices); ++i)
+        {
+            if (newIndices[i] >= anims->size)
+            {
+                clearAppliedAimWeights();
+                Com_PrintWarning(CON_CHANNEL_ANIM,
+                    "T4 actor %u aim animation index %u exceeds generic_human tree size %u.\n",
+                    entnum, newIndices[i], anims->size);
+                applied.obj = obj;
+                memcpy(applied.packedIndices, network.aimAnimIndicesPacked, sizeof(applied.packedIndices));
+                applied.state = network.aimAnimState;
+                applied.pitch = network.aimPitch;
+                applied.active = active;
+                applied.valid = true;
+                return;
+            }
+        }
+    }
+
+    clearAppliedAimWeights();
+
+    if (active)
+    {
+        const float aimPitch = CLAMP(network.aimPitch, -1.0f, 1.0f);
+        const float lowWeight = aimPitch > 0.0f ? aimPitch : 0.0f;
+        const float highWeight = aimPitch < 0.0f ? -aimPitch : 0.0f;
+        const float levelWeight = 1.0f - (aimPitch < 0.0f ? -aimPitch : aimPitch);
+        CG_T4ActorSetAimWeights(obj, newIndices, lowWeight, levelWeight, highWeight, true);
+        CG_T4ActorSetAimWeights(obj, newIndices + 3, lowWeight, levelWeight, highWeight, false);
+    }
+
+    applied.obj = obj;
+    memcpy(applied.packedIndices, network.aimAnimIndicesPacked, sizeof(applied.packedIndices));
+    applied.state = network.aimAnimState;
+    applied.pitch = network.aimPitch;
+    applied.active = active;
+    applied.valid = true;
 }
 
 static void CG_T4Actor(int localClientNum, centity_s *cent)
@@ -1646,6 +2252,25 @@ static void CG_T4Actor(int localClientNum, centity_s *cent)
     if (cent->nextState.lerp.eFlags & 0x20)
         return;
     DObj_s *obj = CG_T4ActorDObj(localClientNum, cent);
+    if (Dvar_GetInt("developer") && DB_IsIW3CampaignSession())
+    {
+        static bool capacityActorLogged[4]{};
+        const unsigned actorIndex = cent->nextState.lerp.u.actor.actorNum;
+        int marker = actorIndex == 32 ? 0 : actorIndex == 64 ? 1 : actorIndex == 96 ? 2 : actorIndex == 127 ? 3 : -1;
+        if (marker >= 0 && !capacityActorLogged[marker])
+        {
+            capacityActorLogged[marker] = true;
+            XAnimTree_s *clientTree = obj ? DObjGetTree(obj) : nullptr;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "Capacity client actor: index=%u entity=%u model=%u DObj=%d tree=%d treeInfo=%d snapshot=%d.\n",
+                actorIndex, cent->nextState.number, cent->nextState.index.xmodel, obj != nullptr,
+                clientTree != nullptr, clientTree ? clientTree->info_usage : 0,
+                CG_GetLocalClientGlobals(localClientNum)->nextSnap
+                    ? CG_GetLocalClientGlobals(localClientNum)->nextSnap->serverTime
+                    : CG_GetLocalClientGlobals(localClientNum)->time);
+            Com_FlushLogFile(true);
+        }
+    }
     if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
         && CG_IsCrewExpendableTraceEntity(cent->nextState.number))
     {
@@ -1663,29 +2288,93 @@ static void CG_T4Actor(int localClientNum, centity_s *cent)
     }
     if (!obj)
         return;
+    CG_T4ActorApplyAimAnimState(localClientNum, cent, obj);
 
     for (int i = 0; i < obj->numModels; ++i)
     {
         XModel *model = DObjGetModel(obj, i);
-        if (!DB_T4OatIsSkeletalXModel(model))
-            continue;
         std::string error;
-        if (!DB_T4OatPrepareSkeletalXModelMaterials(model, error))
+        const bool t4Model = DB_T4OatIsSkeletalXModel(model);
+        const bool iw4Model = DB_IW4OatIsSkeletalXModel(model);
+        if (t4Model && !DB_T4OatPrepareSkeletalXModelMaterials(model, error))
+            return;
+        if (iw4Model && !DB_IW4OatPrepareSkeletalXModelMaterials(model, error))
             return;
     }
+    CG_CampaignPlaceLinkedActor(localClientNum, cent);
     float lightingOrigin[3];
     CG_LockLightingOrigin(cent, lightingOrigin);
-    R_AddDObjToScene(obj, &cent->pose, cent->nextState.number, 0, lightingOrigin, 0.0f);
+    const unsigned renderFlags = DB_IsIW3CampaignSession() && (cent->nextState.lerp.eFlags & 0x80) ? 8u : 0u;
+    R_AddDObjToScene(obj, &cent->pose, cent->nextState.number, renderFlags, lightingOrigin, 0.0f);
 }
 
+static void CG_CampaignPlaceFixedLink(int localClientNum, centity_s *child, unsigned depth = 0)
+{
+    const auto type = child->nextState.eType;
+    if (depth >= 8 || (type != ET_SCRIPTMOVER && type != ET_MG42))
+        return;
+    const auto &current = child->currentState;
+    const auto &next = child->nextState.lerp;
+    const auto marker = static_cast<uint32_t>(current.u.anonymous.data[6]);
+    if (current.pos.trType != TR_INTERPOLATE || current.apos.trType != TR_INTERPOLATE
+        || (marker & IW3_CAMPAIGN_LINK_TAG_SIGNATURE_MASK) != IW3_CAMPAIGN_LINK_TAG_SIGNATURE)
+        return;
+    const unsigned parentNum = (marker >> 8) & 0x7FFu;
+    auto *parent = CG_GetEntity(localClientNum, parentNum);
+    if (parent == child || !parent->nextValid)
+        return;
+
+    DObj_s *obj = nullptr;
+    if (parent->nextState.eType == ET_SCRIPTMOVER)
+    {
+        CG_CalcEntityLerpPositions(localClientNum, parent);
+        CG_CampaignPlaceFixedLink(localClientNum, parent, depth + 1);
+        const auto *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
+        obj = CG_CampaignScriptModelDObj(localClientNum, parent,
+            cgs->gameModels[parent->nextState.index.brushmodel]);
+    }
+    else if (parent->nextState.eType == ET_T4_ACTOR)
+    {
+        CG_CalcEntityLerpPositions(localClientNum, parent);
+        obj = CG_T4ActorDObj(localClientNum, parent);
+        CG_CampaignPlaceLinkedActor(localClientNum, parent);
+    }
+    if (!obj)
+        return;
+
+    const unsigned bone = marker & 0xFFu;
+    mat4x3 tag;
+    if (bone >= obj->numBones || !CG_DObjGetWorldBoneMatrix(&parent->pose, obj, bone, tag, tag[3]))
+        return;
+
+    mat4x3 local, world;
+    float angles[3];
+    Vec3Copy(current.pos.trDelta, local[3]);
+    Vec3Copy(current.apos.trDelta, angles);
+    if (static_cast<uint32_t>(next.u.anonymous.data[6]) == marker
+        && next.pos.trType == TR_INTERPOLATE && next.apos.trType == TR_INTERPOLATE)
+    {
+        const float fraction = CG_GetLocalClientGlobals(localClientNum)->frameInterpolation;
+        Vec3Lerp(current.pos.trDelta, next.pos.trDelta, fraction, local[3]);
+        for (unsigned i = 0; i < 3; ++i)
+            angles[i] += fraction * AngleNormalize180(next.apos.trDelta[i] - angles[i]);
+    }
+    AnglesToAxis(angles, *reinterpret_cast<mat3x3 *>(local));
+    MatrixMultiply43(local, tag, world);
+    Vec3Copy(world[3], child->pose.origin);
+    AxisToAngles(*reinterpret_cast<const mat3x3 *>(world), child->pose.angles);
+}
 void __cdecl CG_ProcessEntity(int32_t localClientNum, centity_s *cent)
 {
+    if (DB_IsIW3CampaignSession())
+        CG_CampaignPlaceFixedLink(localClientNum, cent);
     CG_EntityEffects(localClientNum, cent);
     if (cent->nextState.eType != cent->pose.eTypeUnion)
         CG_UpdatePoseUnion(localClientNum, cent);
     switch (cent->nextState.eType)
     {
     case ET_GENERAL:
+    case ET_VEHICLE_CORPSE:
         CG_General(localClientNum, cent);
         break;
     case ET_T4_ACTOR:
@@ -1725,9 +2414,39 @@ void __cdecl CG_ProcessEntity(int32_t localClientNum, centity_s *cent)
         break;
     case ET_HELICOPTER:
     case ET_VEHICLE:
+    {
         CG_VehProcessEntity(localClientNum, cent);
+        const char *abramsModelName = cent->nextState.eType == ET_VEHICLE
+            ? CL_GetConfigString(localClientNum, cent->nextState.un2.hintString + CS_MODELS)
+            : nullptr;
+        if (abramsModelName && !I_stricmp(abramsModelName, "vehicle_m1a1_abrams")
+            && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+        {
+                static int lastAbramsPoseLog[MAX_LOCAL_CLIENTS] = { -1, -1, -1, -1 };
+            const int now = Sys_Milliseconds();
+            if (now - lastAbramsPoseLog[localClientNum] >= 1000)
+            {
+                lastAbramsPoseLog[localClientNum] = now;
+                const cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+                DObj_s *clientDObj = Com_GetClientDObj(cent->nextState.number, localClientNum);
+                Com_Printf(CON_CHANNEL_CLIENT,
+                    "IW3 split Abrams submitted world pose: ent=%d localClient=%d time=%d frameTime=%d snap=%d nextSnap=%d lerp=%.4f origin=[%.3f %.3f %.3f] angles=[%.3f %.3f %.3f] vehiclePitch=%.3f roll=%.3f gunPitch=%.3f gunYaw=%.3f steer=%.3f materialTime=%d predictiveSkinState=%u clientDObj=%p clientTree=%p clientModels=%u.\n",
+                    cent->nextState.number, localClientNum, cgameGlob->time, cgameGlob->frametime,
+                    cgameGlob->snap ? cgameGlob->snap->serverTime : -1,
+                    cgameGlob->nextSnap ? cgameGlob->nextSnap->serverTime : -1,
+                    cgameGlob->frameInterpolation,
+                    cent->pose.origin[0], cent->pose.origin[1], cent->pose.origin[2],
+                    cent->pose.angles[0], cent->pose.angles[1], cent->pose.angles[2],
+                    static_cast<float>(cent->pose.vehicle.pitch), static_cast<float>(cent->pose.vehicle.roll),
+                    static_cast<float>(cent->pose.vehicle.barrelPitch), static_cast<float>(cent->pose.vehicle.yaw),
+                    static_cast<float>(cent->pose.vehicle.steerYaw), cent->nextState.lerp.u.vehicle.materialTime,
+                    cent->pose.cullIn, clientDObj, clientDObj ? DObjGetTree(clientDObj) : nullptr,
+                    clientDObj ? DObjGetNumModels(clientDObj) : 0u);
+            }
+        }
         CG_CompassUpdateVehicleInfo(localClientNum, cent->nextState.number);
         break;
+    }
     case ET_PLANE:
         CG_CompassUpdateVehicleInfo(localClientNum, cent->nextState.number);
     $LN6_8:
@@ -1851,7 +2570,7 @@ void __cdecl CG_AddEntityLoopSound(int32_t localClientNum, const centity_s *cent
             Vec3Avg(mins, maxs, midpoint);
         }
         Vec3Add(cent->pose.origin, midpoint, origin);
-        ConfigString = CL_GetConfigString(localClientNum, cent->nextState.loopSound + CS_SOUNDALIASES);
+        ConfigString = CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(cent->nextState.loopSound));
         CG_PlaySoundAliasByName(localClientNum, cent->nextState.number, origin, ConfigString);
     }
     else
@@ -1859,7 +2578,7 @@ void __cdecl CG_AddEntityLoopSound(int32_t localClientNum, const centity_s *cent
         CG_PlaySoundAliasByName(localClientNum,
             cent->nextState.number, 
             cent->pose.origin, 
-            CL_GetConfigString(localClientNum, cent->nextState.loopSound + CS_SOUNDALIASES)
+            CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(cent->nextState.loopSound))
         );
     }
 }
@@ -1916,7 +2635,7 @@ void __cdecl CG_Missile(int32_t localClientNum, centity_s *cent)
         {
             if (cent->nextState.weapon >= BG_GetNumWeapons())
                 cent->nextState.weapon = 0;
-            if (localClientNum < 0 || localClientNum >= 2)
+            if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                     1095,
@@ -1960,6 +2679,23 @@ void __cdecl CG_ScriptMover(int32_t localClientNum, centity_s *cent)
     cgs_t *cgs;
 
     s1 = &cent->nextState;
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(JSG_T5IsGameplayWorld() && s1->solid==0xFFFFFF)
+    {
+        const auto world=T5GameplaySession::Snapshot();
+        // Native collision-only inline models have no graphics surfaces.
+        if(world && world->HasDrawableBrush(s1->index.brushmodel) && !(s1->lerp.eFlags&0x20))
+        {
+            T5DynamicBrush brush{};
+            brush.entity=s1->number; brush.model=s1->index.brushmodel;
+            memcpy(brush.origin,cent->pose.origin,sizeof(brush.origin));
+            AnglesToAxis(cent->pose.angles,brush.axis);
+            if(!R_T5QueueDynamicBrush(brush))
+                Com_PrintWarning(CON_CHANNEL_GFX,"T5 brush entity %u model %u could not be submitted.\n",brush.entity,brush.model);
+        }
+        return;
+    }
+#endif
     if (DB_IsT4WorldSession())
     {
         static uint16_t loggedEntities[256]{};
@@ -2076,12 +2812,12 @@ void __cdecl CG_SoundBlend(int32_t localClientNum, centity_s *cent)
     {
         if (cent->nextState.eventParms[1])
         {
-            CL_GetConfigString(localClientNum, cent->nextState.eventParms[0] + CS_SOUNDALIASES);
+            CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(cent->nextState.eventParms[0]));
             if (CG_ShouldPlaySoundOnLocalClient())
             {
-                ConfigString = CL_GetConfigString(localClientNum, cent->nextState.eventParms[0] + CS_SOUNDALIASES);
+                ConfigString = CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(cent->nextState.eventParms[0]));
                 alias0 = CL_PickSoundAlias(ConfigString);
-                alias1 = CL_PickSoundAlias(CL_GetConfigString(localClientNum, cent->nextState.eventParms[1] + CS_SOUNDALIASES));
+                alias1 = CL_PickSoundAlias(CL_GetConfigString(localClientNum, CG_SoundAliasConfigString(cent->nextState.eventParms[1])));
                 if (alias0)
                 {
                     if (alias1)
@@ -2133,15 +2869,22 @@ FxEffect *__cdecl CG_StartFx(int32_t localClientNum, centity_s *cent, int32_t st
 
     AnglesToAxis(cent->nextState.lerp.apos.trBase, axis);
     fxId = cent->nextState.un1.scale;
-    if (fxId < 1 || fxId > 99)
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    const bool campaignEffects = DB_IsIW3CampaignSession()
+        || DB_IsIW4CampaignSession() || DB_IsT4CoopSession();
+    const int maxFxId = campaignEffects ? CS_EFFECT_INDEX_COUNT - 1 : 99;
+#else
+    const int maxFxId = 99;
+#endif
+    if (fxId < 1 || fxId > maxFxId)
         MyAssertHandler(
             ".\\cgame_mp\\cg_ents_mp.cpp",
             1024,
             0,
-            "fxId not in [1, MAX_EFFECT_NAMES - 1]\n\t%i not in [%i, %i]",
+            "fxId not in [1, maxFxId]\n\t%i not in [%i, %i]",
             fxId,
             1,
-            99);
+            maxFxId);
     cgs = CG_GetLocalClientStaticGlobals(localClientNum);
     fxDef = cgs->fxs[fxId];
     iassert(fxDef);

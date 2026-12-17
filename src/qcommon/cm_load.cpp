@@ -6,9 +6,14 @@
 #include <win32/win_local.h>
 #include "com_bsp.h"
 #include <gfx_d3d/rb_backend.h>
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_gameplay_session.h>
+#include <gfx_d3d/t5_gameplay_world.h>
+#endif
 #if defined(KISAK_MP) || defined(KISAK_SP)
 #include <database/db_t4_oat_adapter.h>
 #include <database/db_t4_collision.h>
+#include <database/db_iw4_collision.h>
 #endif
 #ifdef KISAK_MP
 #include <game_mp/iw3_campaign_coop.h>
@@ -48,19 +53,32 @@ void __cdecl CM_LoadMap(const char *name, int *checksum)
         Com_Error(ERR_DROP, "CM_LoadMap: NULL name");
 #if defined(KISAK_MP) || defined(KISAK_SP)
     const bool t4WorldSession = DB_IsT4WorldSession(name);
+    const bool iw4WorldSession = DB_IsIW4WorldSession(name);
     const bool reusingT4Collision = t4WorldSession && DB_T4OatNativeCollisionThreadDataInitialized();
+    const bool reusingIW4Collision = iw4WorldSession && DB_IW4OatNativeCollisionThreadDataInitialized();
+#endif
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    const auto t5World=T5GameplaySession::Snapshot();
+    const bool reusingT5Collision=t5World && t5World->GameplayClipMap() &&
+        cm.isInUse && cm.nodes==t5World->GameplayClipMap()->nodes;
 #endif
     CM_LoadMapData(name);
 #if defined(KISAK_MP) || defined(KISAK_SP)
     // The server and its local client share this map-scoped clipMap and trace
     // thread scratch. Reinitializing it from the client map callback would
     // allocate duplicate partition stamps and invalidate live trace contexts.
-    if (!reusingT4Collision)
+    if (!reusingT4Collision && !reusingIW4Collision
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        && !reusingT5Collision
+#endif
+        )
 #endif
     CM_InitAllThreadData();
 #if defined(KISAK_MP) || defined(KISAK_SP)
     if (t4WorldSession)
         DB_T4OatMarkNativeCollisionThreadDataInitialized();
+    if (iw4WorldSession)
+        DB_IW4OatMarkNativeCollisionThreadDataInitialized();
 #endif
     cm.isInUse = 1;
     *checksum = cm.checksum;
@@ -84,6 +102,13 @@ void __cdecl CM_InitThreadData(uint32_t threadContext)
 
 void __cdecl CM_LoadMapData(const char *name)
 {
+#if defined(KISAK_MP) || defined(KISAK_SP)
+    if (DB_IsIW2WorldSession(name))
+    {
+        CM_LoadMapData_LoadObj(name);
+        return;
+    }
+#endif
     if (IsFastFileLoad())
         CM_LoadMapData_FastFile(name);
     else
@@ -92,12 +117,30 @@ void __cdecl CM_LoadMapData(const char *name)
 
 void __cdecl CM_LoadMapData_FastFile(const char *name)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(const auto world=T5GameplaySession::Snapshot())
+    {
+        if(I_stricmp(name,world->Config().worldName.c_str()))
+            Com_Error(ERR_DROP,"T5 clipmap identity mismatch: %s",name);
+        const auto *view=world->GameplayClipMap();
+        if(!view) Com_Error(ERR_DROP,"T5 spatial metadata is unavailable");
+        cm=*view;
+        return;
+    }
+#endif
 #if defined(KISAK_MP) || defined(KISAK_SP)
     if (DB_IsT4WorldSession(name))
     {
         std::string error;
         if (!DB_T4OatInstallNativeCollision(error))
             Com_Error(ERR_DROP, "CM_LoadMapData: T4 map collision setup failed: %s", error.c_str());
+        return;
+    }
+    if (DB_IsIW4WorldSession(name))
+    {
+        std::string error;
+        if (!DB_IW4OatInstallNativeCollision(error))
+            Com_Error(ERR_DROP, "CM_LoadMapData: IW4 map collision setup failed: %s", error.c_str());
         return;
     }
 #endif
@@ -108,6 +151,17 @@ void __cdecl CM_LoadMapData_FastFile(const char *name)
     if (DB_FindXAssetHeader(ASSET_TYPE_CLIPMAP, name).clipMap != &cm)
         MyAssertHandler("c:\\trees\\cod3\\cod3src\\src\\qcommon\\cm_load.cpp", 133, 0, "%s", "clipMap == &cm");
 #endif
+    // IW2 collision is a runtime-only extension after the native IW3
+    // clipMap_t prefix. CoD4 fastfiles only deserialize that prefix, so the
+    // extension can otherwise retain stale/uninitialized values and make
+    // trace/physics code interpret IW3 partitions as IW2 triangle records.
+    cm.iw2EdgeCount = 0;
+    cm.iw2Edges = nullptr;
+    cm.iw2TriangleCount = 0;
+    cm.iw2Triangles = nullptr;
+    cm.iw2PhysicsVerts = nullptr;
+    cm.iw2PhysicsIndices = nullptr;
+    cm.iw2Collision = 0;
 }
 
 void __cdecl CM_Shutdown()
@@ -115,10 +169,11 @@ void __cdecl CM_Shutdown()
     const char *savedName; // [esp+0h] [ebp-4h]
 
     savedName = cm.name;
-    Com_Memset((uint32_t *)&cm, 0, 284);
+    Com_Memset((uint32_t *)&cm, 0, sizeof(clipMap_t));
     cm.name = savedName;
 #if defined(KISAK_MP) || defined(KISAK_SP)
     DB_T4OatNotifyNativeClipMapShutdown();
+    DB_IW4OatNotifyNativeClipMapShutdown();
 #endif
     iassert( !cm.isInUse );
 }

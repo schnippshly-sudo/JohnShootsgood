@@ -7,6 +7,8 @@
 #include <DynEntity/DynEntity_client.h>
 #include <game/game_public.h>
 #include <universal/profile.h>
+#include <cmath>
+#include <string>
 
 struct DiskCollBorder // sizeof=0x1C
 {
@@ -70,6 +72,32 @@ struct dbrushside_t // sizeof=0x8
     dbrushside_t_u u;
     int materialNum;
 };
+
+struct DiskIW2CollisionTriangle // sizeof=0x48
+{
+    float plane[4];
+    float svec[4];
+    float tvec[4];
+    int32_t verts[3];
+    int32_t edges[3];
+};
+static_assert(sizeof(DiskIW2CollisionTriangle) == 0x48);
+
+struct DiskIW2CollisionVertex // sizeof=0x10
+{
+    float unused;
+    float xyz[3];
+};
+static_assert(sizeof(DiskIW2CollisionVertex) == 0x10);
+
+struct DiskIW2CollisionEdge // sizeof=0x38
+{
+    float discriminant;
+    float origin[3];
+    float axis[3][3];
+    float discNormalDist;
+};
+static_assert(sizeof(DiskIW2CollisionEdge) == 0x38);
 
 void __cdecl CM_InitStaticModel(cStaticModel_s *staticModel, float *origin, float *angles, float scale)
 {
@@ -218,7 +246,10 @@ void __cdecl CM_LoadStaticModels()
     const char *token; // [esp+CCh] [ebp-50h]
     float scale; // [esp+D0h] [ebp-4Ch]
     char value[68]; // [esp+D4h] [ebp-48h] BYREF
+    const bool iw2Bsp = Com_IsIW2Bsp();
 
+    if (iw2Bsp)
+        Com_BeginParseSession("IW2 static models");
     ptr = Com_EntityString(0);
     iassert( ptr );
     cm.numStaticModels = 0;
@@ -339,6 +370,8 @@ void __cdecl CM_LoadStaticModels()
         }
         ProfLoad_End();
     }
+    if (iw2Bsp)
+        Com_EndParseSession();
 }
 
 void __cdecl CM_LoadMapFromBsp(const char *name, bool usePvs)
@@ -357,6 +390,7 @@ void __cdecl CM_LoadMapFromBsp(const char *name, bool usePvs)
     CMod_LoadNodes();
     CMod_LoadLeafSurfaces();
     CMod_LoadCollisionVerts();
+    CMod_LoadCollisionEdges();
     CMod_LoadCollisionTriangles();
     CMod_LoadCollisionEdgeWalkable();
     CMod_LoadCollisionBorders();
@@ -384,12 +418,14 @@ void __cdecl CM_LoadMapData_LoadObj(const char *name)
         }
         {
             PROFLOAD_SCOPED("Load static model collision");
-            CM_LoadStaticModels();
+            if (!Com_IsIW2Bsp())
+                CM_LoadStaticModels();
         }
         {
             PROFLOAD_SCOPED("Load dynamic entities");
 #ifdef KISAK_MP
-            DynEnt_LoadEntities();
+            if (!Com_IsIW2Bsp())
+                DynEnt_LoadEntities();
 #else
             iassert(0);
 #endif
@@ -485,13 +521,17 @@ void CMod_LoadMaterials()
     cm.materials = (dmaterial_t *)(CM_Hunk_Alloc(72 * (count + 1), "CMod_LoadMaterials", 25) + 72);
     cm.numMaterials = count;
     Com_Memcpy(cm.materials->material, in->material, 72 * count);
-    for (matIndex = 0; matIndex < cm.numMaterials; ++matIndex)
-        cm.materials[matIndex].contentFlags &= 0xDFFFFFFB;
+    // CoD2 collision AABB trees filter directly against the original IW2
+    // material contents. The IW3 compatibility mask is only for IW3 BSPs.
+    if (!Com_IsIW2Bsp())
+    {
+        for (matIndex = 0; matIndex < cm.numMaterials; ++matIndex)
+            cm.materials[matIndex].contentFlags &= 0xDFFFFFFB;
+    }
 }
 
 void CMod_LoadNodes()
 {
-    cNode_t *result; // eax
     int j; // [esp+0h] [ebp-1Ch]
     cNode_t *out; // [esp+4h] [ebp-18h]
     char *in; // [esp+Ch] [ebp-10h] // KISAKTODO: assign struct type (idk what it is)
@@ -502,13 +542,15 @@ void CMod_LoadNodes()
     in = Com_GetBspLump(LUMP_NODES, 0x24u, &count);
     if (!count)
         Com_Error(ERR_DROP, "Map has no nodes");
-    cm.nodes = (cNode_t*)CM_Hunk_Alloc(8 * count, "CMod_LoadNodes", 25);
-    result = (cNode_t*)count;
+    cm.nodes = (cNode_t*)CM_Hunk_Alloc(sizeof(*cm.nodes) * count, "CMod_LoadNodes", 25);
     cm.numNodes = count;
     out = cm.nodes;
     for (nodeIter = 0; nodeIter < count; ++nodeIter)
     {
-        out->plane = &cm.planes[*(_DWORD *)in];
+        const uint32_t planeIndex = *reinterpret_cast<const uint32_t *>(in);
+        if (planeIndex >= (uint32_t)cm.planeCount)
+            Com_Error(ERR_DROP, "CMod_LoadNodes: invalid plane index %u", planeIndex);
+        out->plane = &cm.planes[planeIndex];
         for (j = 0; j < 2; ++j)
         {
             child = *(_DWORD *)&in[4 * j + 4];
@@ -537,10 +579,62 @@ void CMod_LoadCollisionVerts()
     char *in; // [esp+8h] [ebp-8h]
     uint32_t count; // [esp+Ch] [ebp-4h] BYREF
 
+    if (Com_IsIW2Bsp())
+    {
+        const DiskIW2CollisionVertex *iw2Verts = (const DiskIW2CollisionVertex *)Com_GetBspLump(
+            LUMP_COLLISIONVERTS, sizeof(DiskIW2CollisionVertex), &count);
+        cm.verts = (float(*)[3])CM_Hunk_Alloc(3 * count * sizeof(float), "CMod_LoadCollisionVerts/IW2", 28);
+        cm.vertCount = count;
+        for (uint32_t vertex = 0; vertex < count; ++vertex)
+        {
+            cm.verts[vertex][0] = LittleFloat(iw2Verts[vertex].xyz[0]);
+            cm.verts[vertex][1] = LittleFloat(iw2Verts[vertex].xyz[1]);
+            cm.verts[vertex][2] = LittleFloat(iw2Verts[vertex].xyz[2]);
+        }
+        return;
+    }
+
     in = Com_GetBspLump(LUMP_COLLISIONVERTS, 0xCu, &count);
     cm.verts = (float(*)[3])CM_Hunk_Alloc(12 * count, "CMod_LoadCollisionVerts", 28);
     cm.vertCount = count;
     Com_Memcpy(cm.verts, in, 12 * count);
+}
+
+void CMod_LoadCollisionEdges()
+{
+    if (!Com_IsIW2Bsp())
+    {
+        cm.iw2EdgeCount = 0;
+        cm.iw2Edges = nullptr;
+        return;
+    }
+
+    uint32_t count = 0;
+    const DiskIW2CollisionEdge *in = (const DiskIW2CollisionEdge *)Com_GetBspLump(
+        // IW2 raw lump 30 is edge frames; the normalized IW3 slot used here
+        // for its equivalent is named COLLISIONEDGEWALKABLE.
+        LUMP_COLLISIONEDGEWALKABLE, sizeof(DiskIW2CollisionEdge), &count);
+    cm.iw2Edges = (CollisionEdgeIW2 *)CM_Hunk_Alloc(
+        sizeof(*cm.iw2Edges) * count, "CMod_LoadCollisionEdges", 28);
+    cm.iw2EdgeCount = count;
+
+    for (uint32_t edge = 0; edge < count; ++edge)
+    {
+        CollisionEdgeIW2 &out = cm.iw2Edges[edge];
+        for (int component = 0; component < 3; ++component)
+        {
+            out.origin[component] = LittleFloat(in[edge].origin[component]);
+            for (int axis = 0; axis < 3; ++axis)
+                out.axis[axis][component] = LittleFloat(in[edge].axis[axis][component]);
+        }
+
+        const float discNormalDist = LittleFloat(in[edge].discNormalDist);
+        if (discNormalDist == 0.0f || !std::isfinite(discNormalDist))
+            Com_Error(ERR_DROP, "IW2 collision edge %u has invalid normal scale", edge);
+        const float inverseNormalScale = 1.0f / discNormalDist;
+        for (int component = 0; component < 3; ++component)
+            out.axis[2][component] *= inverseNormalScale;
+    }
 }
 
 void CMod_LoadCollisionTriangles()
@@ -548,6 +642,103 @@ void CMod_LoadCollisionTriangles()
     char *in; // [esp+8h] [ebp-8h]
     uint32_t count; // [esp+Ch] [ebp-4h] BYREF
 
+    if (Com_IsIW2Bsp())
+    {
+        const DiskIW2CollisionTriangle *iw2Triangles =
+            (const DiskIW2CollisionTriangle *)Com_GetBspLump(
+                LUMP_COLLISIONTRIS, sizeof(DiskIW2CollisionTriangle), &count);
+        cm.iw2Collision = 1;
+        cm.iw2TriangleCount = count;
+        cm.iw2Triangles = (CollisionTriangleIW2 *)CM_Hunk_Alloc(
+            sizeof(*cm.iw2Triangles) * count, "CMod_LoadCollisionTriangles/IW2", 28);
+        if (count > UINT16_MAX / 3)
+            Com_Error(ERR_DROP, "IW2 collision triangle count %u exceeds physics index range", count);
+        cm.iw2PhysicsVerts = (float(*)[3])CM_Hunk_Alloc(
+            3 * count * sizeof(*cm.iw2PhysicsVerts), "CMod_LoadCollisionTriangles/IW2PhysicsVerts", 28);
+        cm.iw2PhysicsIndices = (uint16_t *)CM_Hunk_Alloc(
+            3 * count * sizeof(*cm.iw2PhysicsIndices), "CMod_LoadCollisionTriangles/IW2PhysicsIndices", 28);
+        cm.triCount = count;
+        cm.triIndices = (unsigned short *)CM_Hunk_Alloc(
+            3 * count * sizeof(*cm.triIndices), "CMod_LoadCollisionTriangles", 28);
+        for (uint32_t tri = 0; tri < count; ++tri)
+        {
+            CollisionTriangleIW2 &nativeTriangle = cm.iw2Triangles[tri];
+            for (int component = 0; component < 4; ++component)
+            {
+                nativeTriangle.plane[component] = LittleFloat(iw2Triangles[tri].plane[component]);
+                nativeTriangle.svec[component] = LittleFloat(iw2Triangles[tri].svec[component]);
+                nativeTriangle.tvec[component] = LittleFloat(iw2Triangles[tri].tvec[component]);
+            }
+
+            // PhysGeom's triangle-list API accepts vertices and uint16
+            // indices, not CoD2's plane/s/t records. Reconstruct the same
+            // three face corners from those authored equations for that API;
+            // all CM traces below continue to use the untouched native record.
+            float crossST[3], crossTN[3], crossNS[3];
+            Vec3Cross(nativeTriangle.svec, nativeTriangle.tvec, crossST);
+            Vec3Cross(nativeTriangle.tvec, nativeTriangle.plane, crossTN);
+            Vec3Cross(nativeTriangle.plane, nativeTriangle.svec, crossNS);
+            const float determinant = Vec3Dot(nativeTriangle.plane, crossST);
+            if (fabsf(determinant) <= 1.0e-8f || !std::isfinite(determinant))
+                Com_Error(ERR_DROP, "IW2 collision triangle %u has singular plane/s/t basis", tri);
+            const float inverseDeterminant = 1.0f / determinant;
+            const float barycentric[3][2] = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
+            for (int corner = 0; corner < 3; ++corner)
+            {
+                const float rhsS = nativeTriangle.svec[3] + barycentric[corner][0];
+                const float rhsT = nativeTriangle.tvec[3] + barycentric[corner][1];
+                float *point = cm.iw2PhysicsVerts[3 * tri + corner];
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    point[axis] = (nativeTriangle.plane[3] * crossST[axis]
+                        + rhsS * crossTN[axis] + rhsT * crossNS[axis]) * inverseDeterminant;
+                }
+                cm.iw2PhysicsIndices[3 * tri + corner] = (uint16_t)(3 * tri + corner);
+            }
+            int32_t replacementVertex = -1;
+            for (uint32_t corner = 0; corner < 3; ++corner)
+            {
+                const int32_t vertexIndex = LittleLong(iw2Triangles[tri].verts[corner]);
+                nativeTriangle.verts[corner] = vertexIndex;
+                nativeTriangle.edges[corner] = LittleLong(iw2Triangles[tri].edges[corner]);
+                if (vertexIndex < -1 || vertexIndex >= (int32_t)cm.vertCount)
+                    Com_Error(ERR_DROP, "IW2 collision triangle %u has invalid vertex %d", tri, vertexIndex);
+                if (nativeTriangle.edges[corner] < -1 || nativeTriangle.edges[corner] >= cm.iw2EdgeCount)
+                    Com_Error(ERR_DROP, "IW2 collision triangle %u has invalid edge %d", tri, nativeTriangle.edges[corner]);
+                if (vertexIndex >= 0 && vertexIndex < (int32_t)cm.vertCount
+                    && vertexIndex <= UINT16_MAX && replacementVertex < 0)
+                    replacementVertex = vertexIndex;
+            }
+            if (replacementVertex < 0)
+                replacementVertex = 0;
+
+            for (uint32_t corner = 0; corner < 3; ++corner)
+            {
+                int32_t vertexIndex = nativeTriangle.verts[corner];
+                if (vertexIndex == -1)
+                {
+                    // CoD2 stores -1 for absent triangle corners and its
+                    // collision code skips those vertex tests. IW3's compact
+                    // collision triangle stores only vertex indices, so map
+                    // the missing corner onto an existing corner to keep the
+                    // converted triangle degenerate and memory-safe.
+                    vertexIndex = replacementVertex;
+                }
+                else if (vertexIndex < 0 || vertexIndex >= (int32_t)cm.vertCount
+                    || vertexIndex > UINT16_MAX)
+                    Com_Error(ERR_DROP, "IW2 collision triangle %u has invalid vertex %d",
+                        tri, vertexIndex);
+                cm.triIndices[3 * tri + corner] = (uint16_t)vertexIndex;
+            }
+        }
+        return;
+    }
+
+    cm.iw2Collision = 0;
+    cm.iw2TriangleCount = 0;
+    cm.iw2Triangles = nullptr;
+    cm.iw2PhysicsVerts = nullptr;
+    cm.iw2PhysicsIndices = nullptr;
     in = Com_GetBspLump(LUMP_COLLISIONTRIS, 2u, &count);
     cm.triIndices = (unsigned short*)CM_Hunk_Alloc(2 * count, "CMod_LoadCollisionTriangles", 28);
     cm.triCount = count / 3;
@@ -558,6 +749,14 @@ void CMod_LoadCollisionEdgeWalkable()
 {
     char *in; // [esp+0h] [ebp-8h]
     uint32_t count; // [esp+4h] [ebp-4h] BYREF
+
+    if (Com_IsIW2Bsp())
+    {
+        count = (3 * cm.triCount + 7) >> 3;
+        cm.triEdgeIsWalkable = (uint8_t *)CM_Hunk_Alloc(count, "CMod_LoadCollisionEdgeWalkable", 28);
+        Com_Memset(cm.triEdgeIsWalkable, 0, count);
+        return;
+    }
 
     in = Com_GetBspLump(LUMP_COLLISIONEDGEWALKABLE, 1u, &count);
     cm.triEdgeIsWalkable = CM_Hunk_Alloc(count, "CMod_LoadCollisionEdgeWalkable", 28);
@@ -653,6 +852,137 @@ bool __cdecl MapEnts_CanPurgeEntity(
     return !I_stricmp(classname, "light") && !HasKeyCallback(userData, "pl#");
 }
 
+static bool IW2_ReadEntityToken(char **cursor, char **token, size_t *tokenLength)
+{
+    char *p = *cursor;
+    while (*p && (unsigned char)*p <= ' ')
+        ++p;
+    if (!*p)
+    {
+        *cursor = p;
+        return false;
+    }
+    if (*p == '{' || *p == '}')
+    {
+        *token = p;
+        *tokenLength = 1;
+        *cursor = p + 1;
+        return true;
+    }
+    if (*p != '"')
+        return false;
+    *token = ++p;
+    while (*p && *p != '"')
+    {
+        if (*p == '\\' && p[1])
+            ++p;
+        ++p;
+    }
+    if (*p != '"')
+        return false;
+    *tokenLength = p - *token;
+    *cursor = p + 1;
+    return true;
+}
+
+static int IW2_SanitizeUnsupportedEntities(char *entityString, int entityStringChars)
+{
+    char *cursor = entityString;
+    char *entityBegin;
+    char *entityEnd;
+    char *key;
+    char *value;
+    size_t keyLength;
+    size_t valueLength;
+    bool unsupported;
+    while (IW2_ReadEntityToken(&cursor, &key, &keyLength))
+    {
+        if (keyLength != 1 || *key != '{')
+            continue;
+        entityBegin = key;
+        unsupported = false;
+        while (IW2_ReadEntityToken(&cursor, &key, &keyLength))
+        {
+            if (keyLength == 1 && *key == '}')
+                break;
+            if (!IW2_ReadEntityToken(&cursor, &value, &valueLength))
+                return entityStringChars;
+            if (keyLength == sizeof("classname") - 1 && !memcmp(key, "classname", keyLength))
+            {
+                unsupported = (valueLength == sizeof("misc_mg42") - 1 && !memcmp(value, "misc_mg42", valueLength))
+                    || (valueLength == sizeof("misc_turret") - 1 && !memcmp(value, "misc_turret", valueLength))
+                    || (valueLength == sizeof("script_brushmodel") - 1 && !memcmp(value, "script_brushmodel", valueLength));
+            }
+        }
+        entityEnd = cursor;
+        if (unsupported)
+        {
+            const size_t removedChars = entityEnd - entityBegin;
+            memmove(entityBegin, entityEnd, strlen(entityEnd) + 1);
+            entityStringChars -= (int)removedChars;
+            cursor = entityBegin;
+        }
+    }
+    return entityStringChars;
+}
+
+static int IW2_AppendTdmStartEntities(char *entityString, size_t capacity, int entityStringChars)
+{
+    char *cursor = entityString;
+    char *entityBegin;
+    char *entityEnd;
+    char *key;
+    char *value;
+    size_t keyLength;
+    size_t valueLength;
+    const size_t originalEnd = strlen(entityString);
+    size_t writeOffset = originalEnd;
+
+    while (IW2_ReadEntityToken(&cursor, &key, &keyLength))
+    {
+        if (keyLength != 1 || *key != '{')
+            continue;
+        entityBegin = key;
+        char *classValue = nullptr;
+        size_t classValueLength = 0;
+        while (IW2_ReadEntityToken(&cursor, &key, &keyLength))
+        {
+            if (keyLength == 1 && *key == '}')
+                break;
+            if (!IW2_ReadEntityToken(&cursor, &value, &valueLength))
+                return entityStringChars;
+            if (keyLength == sizeof("classname") - 1 && !memcmp(key, "classname", keyLength)
+                && valueLength == sizeof("mp_tdm_spawn") - 1 && !memcmp(value, "mp_tdm_spawn", valueLength))
+            {
+                classValue = value;
+                classValueLength = valueLength;
+            }
+        }
+        entityEnd = cursor;
+        if (!classValue)
+            continue;
+
+        const size_t entityLength = entityEnd - entityBegin;
+        for (const char *teamStartClass : { "mp_tdm_spawn_allies_start", "mp_tdm_spawn_axis_start" })
+        {
+            const size_t classLength = strlen(teamStartClass);
+            const size_t cloneLength = entityLength + classLength - classValueLength;
+            if (writeOffset + cloneLength + 1 > capacity)
+                return entityStringChars;
+
+            std::string clone(entityBegin, entityEnd);
+            const size_t classOffset = classValue - entityBegin;
+            clone.replace(classOffset, classValueLength, teamStartClass);
+            memcpy(entityString + writeOffset, clone.data(), clone.size());
+            writeOffset += clone.size();
+            entityString[writeOffset++] = '\n';
+        }
+    }
+
+    entityString[writeOffset] = '\0';
+    return static_cast<int>(writeOffset + 1);
+}
+
 MapEnts *__cdecl MapEnts_GetFromString(char *name, const char *entityString, int numEntityChars)
 {
     MapEnts *mapEnts; // [esp+10h] [ebp-A2Ch]
@@ -664,13 +994,24 @@ MapEnts *__cdecl MapEnts_GetFromString(char *name, const char *entityString, int
     const char *begin; // [esp+A38h] [ebp-4h]
     char *entityStringa; // [esp+A48h] [ebp+Ch]
 
-    mapEnts = (MapEnts*)CM_Hunk_Alloc(0xCu, "CMod_LoadEntityString", 30);
+    mapEnts = (MapEnts*)CM_Hunk_Alloc(sizeof(*mapEnts), "CMod_LoadEntityString", 30);
     nameLen = strlen(name);
     mapEnts->name = (const char*)CM_Hunk_Alloc(nameLen + 1, "CMod_LoadEntityString", 30);
     memcpy((void*)mapEnts->name, name, nameLen + 1);
     entityStringa = Com_EntityString(&numEntityChars);
-    mapEnts->entityString = (char*)CM_Hunk_Alloc(numEntityChars, "CMod_LoadEntityString", 30);
+    if (numEntityChars <= 0)
+        Com_Error(ERR_DROP, "Map entity lump is empty");
+    const size_t entityCapacity = (size_t)numEntityChars * 4 + 1;
+    mapEnts->entityString = (char*)CM_Hunk_Alloc(entityCapacity, "CMod_LoadEntityString", 30);
     mapEnts->numEntityChars = 0;
+    if (Com_IsIW2Bsp())
+    {
+        memcpy(mapEnts->entityString, entityStringa, numEntityChars);
+        mapEnts->entityString[numEntityChars] = 0;
+        mapEnts->numEntityChars = IW2_SanitizeUnsupportedEntities(mapEnts->entityString, numEntityChars + 1);
+        mapEnts->numEntityChars = IW2_AppendTdmStartEntities(mapEnts->entityString, entityCapacity, mapEnts->numEntityChars);
+        return mapEnts;
+    }
     G_SetEntityParsePoint(entityStringa);
     while (1)
     {
@@ -718,6 +1059,10 @@ MapEnts *CMod_LoadEntityString()
 
     result = MapEnts_VirtualLoad(cm.name);
     cm.mapEnts = result;
+    if (Com_IsIW2Bsp())
+    {
+        G_ResetEntityParsePoint();
+    }
     return result;
 }
 
@@ -804,7 +1149,7 @@ void __cdecl CMod_LoadBrushRelated(uint32_t version, bool usePvs)
     CMod_LoadSubmodels();
     user = Hunk_UserCreate(0x400000, "CMod_LoadBrushRelated", 1, 0, 26);
     TempMemoryReset(user);
-    cm.leafbrushNodes = (cLeafBrushNode_s*)(TempMalloc(0) - 20);
+    cm.leafbrushNodes = (cLeafBrushNode_s*)(TempMalloc(0) - sizeof(*cm.leafbrushNodes));
     if (version > 0xE)
         CMod_LoadLeafBrushNodes();
     else
@@ -812,10 +1157,10 @@ void __cdecl CMod_LoadBrushRelated(uint32_t version, bool usePvs)
     CMod_LoadSubmodelBrushNodes();
     CM_InitBoxHull();
     ++cm.leafbrushNodes;
-    leafbrushNodesCount = (TempMalloc(0) - (char*)cm.leafbrushNodes) / 20;
+    leafbrushNodesCount = static_cast<int>((TempMalloc(0) - (char*)cm.leafbrushNodes) / sizeof(*cm.leafbrushNodes));
     cm.leafbrushNodesCount = leafbrushNodesCount + 1;
-    leafbrushNodes = (cLeafBrushNode_s*)CM_Hunk_Alloc(20 * (leafbrushNodesCount + 1), "CMod_LoadBrushRelated", 26);
-    memcpy(&leafbrushNodes[1].axis, &cm.leafbrushNodes->axis, 20 * leafbrushNodesCount);
+    leafbrushNodes = (cLeafBrushNode_s*)CM_Hunk_Alloc(sizeof(*leafbrushNodes) * (leafbrushNodesCount + 1), "CMod_LoadBrushRelated", 26);
+    memcpy(&leafbrushNodes[1].axis, &cm.leafbrushNodes->axis, sizeof(*leafbrushNodes) * leafbrushNodesCount);
     cm.leafbrushNodes = leafbrushNodes;
     Hunk_UserDestroy(user);
 }
@@ -979,7 +1324,7 @@ void __cdecl CMod_PartionLeafBrushes(uint16_t *leafBrushes, int numLeafBrushes, 
     }
 }
 
-uint32_t __cdecl CM_Hunk_AllocateTempMemoryHigh(int size, const char *name)
+void* __cdecl CM_Hunk_AllocateTempMemoryHigh(int size, const char *name)
 {
     return Hunk_AllocateTempMemoryHigh(size, name);
 }
@@ -1150,7 +1495,7 @@ cLeafBrushNode_s *__cdecl CMod_AllocLeafBrushNode()
 {
     cLeafBrushNode_s *result; // eax
 
-    result = (cLeafBrushNode_s*)TempMalloc(0x14u);
+    result = (cLeafBrushNode_s*)TempMalloc(sizeof(*result));
     result->axis = 0;
     result->leafBrushCount = 0;
     result->contents = 0;
@@ -1266,6 +1611,72 @@ void CMod_LoadBrushes()
     uint32_t sideIter; // [esp+5Ch] [ebp-Ch]
     uint32_t sidesCount; // [esp+60h] [ebp-8h] BYREF
     uint32_t brushIter; // [esp+64h] [ebp-4h]
+
+    if (Com_IsIW2Bsp())
+    {
+        inBrush = (const dbrush_t *)Com_GetBspLump(LUMP_BRUSHES, sizeof(dbrush_t), &brushCount);
+        inSides = (const dbrushside_t *)Com_GetBspLump(LUMP_BRUSHSIDES, sizeof(dbrushside_t), &sidesCount);
+        const uint64_t axialSideCount = 6ull * brushCount;
+        if (axialSideCount > sidesCount || brushCount > UINT16_MAX)
+            Com_Error(ERR_DROP, "IW2 map brush and side counts are invalid");
+
+        const uint32_t nonAxialSideCount = sidesCount - (uint32_t)axialSideCount;
+        uint32_t remainingNonAxialSides = nonAxialSideCount;
+        cm.brushEdges = nullptr;
+        cm.numBrushEdges = 0;
+        cm.brushsides = nonAxialSideCount
+            ? (cbrushside_t *)CM_Hunk_Alloc(sizeof(*cm.brushsides) * nonAxialSideCount, "CMod_LoadBrushSides", 26)
+            : nullptr;
+        cm.numBrushSides = nonAxialSideCount;
+        cm.brushes = (cbrush_t *)CM_Hunk_Alloc(sizeof(*cm.brushes) * (brushCount + 1), "CMod_LoadBrushes", 26);
+        cm.numBrushes = (uint16_t)brushCount;
+        outBrush = cm.brushes;
+        outSides = cm.brushsides;
+
+        for (uint32_t brush = 0; brush < brushCount; ++brush, ++inBrush, ++outBrush)
+        {
+            const int sideCount = (int16_t)inBrush->numSides - 6;
+            const uint32_t material = (uint16_t)inBrush->materialNum;
+            if (sideCount < 0 || (uint32_t)sideCount > remainingNonAxialSides
+                || material >= cm.numMaterials)
+                Com_Error(ERR_DROP, "IW2 map brush %u has invalid side or material data", brush);
+            remainingNonAxialSides -= (uint32_t)sideCount;
+
+            outBrush->numsides = sideCount;
+            outBrush->sides = sideCount ? outSides : nullptr;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                for (int side = 0; side < 2; ++side, ++inSides)
+                {
+                    const uint32_t sideMaterial = (uint32_t)inSides->materialNum;
+                    if (sideMaterial >= cm.numMaterials)
+                        Com_Error(ERR_DROP, "IW2 map brush %u has invalid axial material", brush);
+                    outBrush->axialMaterialNum[side][axis] = (int16_t)sideMaterial;
+                    outBrush->edgeCount[side][axis] = 0;
+                    outBrush->firstAdjacentSideOffsets[side][axis] = 0;
+                    if (side)
+                        outBrush->maxs[axis] = inSides->u.bound;
+                    else
+                        outBrush->mins[axis] = inSides->u.bound;
+                }
+            }
+            for (int side = 0; side < sideCount; ++side, ++inSides, ++outSides)
+            {
+                const uint32_t plane = (uint32_t)inSides->u.planeNum;
+                const uint32_t sideMaterial = (uint32_t)inSides->materialNum;
+                if (plane >= cm.planeCount || sideMaterial >= cm.numMaterials)
+                    Com_Error(ERR_DROP, "IW2 map brush %u has invalid side data", brush);
+                outSides->plane = &cm.planes[plane];
+                outSides->materialNum = sideMaterial;
+                outSides->edgeCount = 0;
+                outSides->firstAdjacentSideOffset = 0;
+            }
+            outBrush->contents = cm.materials[material].contentFlags & 0xDFFFFFFB;
+        }
+        if (remainingNonAxialSides != 0)
+            Com_Error(ERR_DROP, "IW2 map brush side data has an invalid remainder");
+        return;
+    }
 
     inBrush = (const dbrush_t*)Com_GetBspLump(LUMP_BRUSHES, 4u, &brushCount);
     inSides = (const dbrushside_t*)Com_GetBspLump(LUMP_BRUSHSIDES, 8u, &sidesCount);

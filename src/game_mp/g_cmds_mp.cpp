@@ -9,6 +9,7 @@
 #include "g_utils_mp.h"
 #include <script/scr_vm.h>
 #include <database/db_t4_oat_adapter.h>
+#include <qcommon/t5_world_dispatch.h>
 
 
 void __cdecl SendScoreboard(gentity_s *ent)
@@ -1143,10 +1144,14 @@ void __cdecl Cmd_MenuResponse_f(gentity_s *pEnt)
     char szResponse[1028]; // [esp+80Ch] [ebp-408h] BYREF
 
     iMenuIndex = -1;
+    const bool traceIw4MenuResponse = DB_IsIW4WorldSession() || JSG_T5IsGameplayWorld();
     if (SV_Cmd_Argc() == 4)
     {
         SV_Cmd_ArgvBuffer(1, szServerId, 1024);
         v1 = atoi(szServerId);
+        if (traceIw4MenuResponse)
+            Com_Printf(CON_CHANNEL_SERVER, "Local script response received: client=%d serverId=%d expected=%d menuIndex=%d response='%s'.\n",
+                pEnt ? pEnt->s.number : -1, v1, Dvar_GetInt("sv_serverId"), atoi(SV_Cmd_Argv(2)), SV_Cmd_Argv(3));
         if (v1 != Dvar_GetInt("sv_serverId"))
             return;
         SV_Cmd_ArgvBuffer(2, szMenuName, 1024);
@@ -1162,6 +1167,9 @@ void __cdecl Cmd_MenuResponse_f(gentity_s *pEnt)
     }
     Scr_AddString(szResponse);
     Scr_AddString(szMenuName);
+    if (traceIw4MenuResponse)
+        Com_Printf(CON_CHANNEL_SERVER, "Local script response notified: client=%d menu='%s' response='%s'.\n",
+            pEnt ? pEnt->s.number : -1, szMenuName, szResponse);
     Scr_Notify(pEnt, scr_const.menuresponse, 2u);
 }
 

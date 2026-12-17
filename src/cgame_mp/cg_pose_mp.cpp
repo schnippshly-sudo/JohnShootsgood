@@ -40,16 +40,12 @@ void CG_VehPoseControllers(const cpose_t *pose, const DObj_s *obj, int32_t *part
     const DObjAnimMat *mtx; // [esp+80h] [ebp-150h]
     uint32_t boneIndex; // [esp+84h] [ebp-14Ch]
     const XModel *i; // [esp+88h] [ebp-148h]
-    const DObjAnimMat *boneMtxList; // [esp+8Ch] [ebp-144h]
-    uint32_t boneCount; // [esp+90h] [ebp-140h]
-    XModel *model; // [esp+94h] [ebp-13Ch]
     float invAxis[16]; // [esp+98h] [ebp-138h]
     float4 axisW; // [esp+D8h] [ebp-F8h]
     float v35; // [esp+E8h] [ebp-E8h]
     float4 axisZ; // [esp+ECh] [ebp-E4h]
     float v37; // [esp+FCh] [ebp-D4h]
     float axis[16]; // [esp+100h] [ebp-D0h]
-    float *p_tempAxis_24; // [esp+140h] [ebp-90h]
     float v40[9]; // [esp+144h] [ebp-8Ch] BYREF
     float tempAxis_24; // [esp+168h] [ebp-68h] BYREF
     float tempAxis_28; // [esp+16Ch] [ebp-64h]
@@ -100,7 +96,6 @@ void CG_VehPoseControllers(const cpose_t *pose, const DObj_s *obj, int32_t *part
     DObjSetLocalTag((DObj_s*)obj, partBits, pose->vehicle.tag_barrel, vec3_origin, bodyAngles);
     tempAxis_40 = pose->vehicle.time;
     AnglesToAxis(pose->angles, (float(*)[3])v40);
-    p_tempAxis_24 = &tempAxis_24;
     //LODWORD(axis[15]) = pose->origin;
     tempAxis_24 = pose->origin[0];
     tempAxis_28 = pose->origin[1];
@@ -122,20 +117,14 @@ void CG_VehPoseControllers(const cpose_t *pose, const DObj_s *obj, int32_t *part
     axis[10] = tempAxis_28;
     axis[11] = tempAxis_32;
     axis[12] = 1.0;
-    axisZ.u[1] = (uint32_t)&v40[6];
-    axisZ.u[1] = v40[5];
     axisW.v[2] = v40[6];
     axisW.v[3] = v40[7];
     v35 = v40[8];
     axisZ.v[0] = 0.0;
-    axisW.u[1] = (uint32_t) & tempAxis_24;
     invAxis[13] = tempAxis_24;
     invAxis[14] = tempAxis_28;
     invAxis[15] = tempAxis_32;
     axisW.v[0] = 0.0;
-    boneMtxList = (const DObjAnimMat *)LODWORD(v40[0]);
-    boneCount = LODWORD(v40[3]);
-    model = (XModel*)LODWORD(v40[6]);
     invAxis[0] = 1.0;
     invAxis[1] = v40[1];
     invAxis[2] = v40[4];
@@ -153,11 +142,10 @@ void CG_VehPoseControllers(const cpose_t *pose, const DObj_s *obj, int32_t *part
         trans.u[3] = pose->vehicle.wheelBoneIndex[j];
         if (trans.u[3] < 0xFE && DObjSetRotTransIndex((DObj_s*)obj, partBits, trans.u[3]))
         {
-            trans.u[2] = (uint32_t)&mtx[trans.u[3]];
-            trans.u[1] = trans.u[2] + 16;
-            wheelPos.v[1] = *(float*)(trans.u[2] + 16);
-            wheelPos.v[2] = *(float*)(trans.u[2] + 20);
-            wheelPos.v[3] = *(float*)(trans.u[2] + 24);
+            const DObjAnimMat &wheelMat = mtx[trans.u[3]];
+            wheelPos.v[1] = wheelMat.trans[0];
+            wheelPos.v[2] = wheelMat.trans[1];
+            wheelPos.v[3] = wheelMat.trans[2];
             trans.v[0] = 0.0;
             v17 = wheelPos.v[1] * axisZ.v[2] + wheelPos.v[2] * axis[1] + wheelPos.v[3] * axis[5] + axis[9];
             v18 = wheelPos.v[1] * axisZ.v[3] + wheelPos.v[2] * axis[2] + wheelPos.v[3] * axis[6] + axis[10];
@@ -187,9 +175,9 @@ void CG_VehPoseControllers(const cpose_t *pose, const DObj_s *obj, int32_t *part
             v21 = v21 - invAxis[13];
             v22 = v22 - invAxis[14];
             v23 = v23 - invAxis[15];
-            v5 = v21 * *(float*)&boneMtxList + v22 * invAxis[1] + v23 * invAxis[5];
-            v6 = v21 * *(float*)&boneCount + v22 * invAxis[2] + v23 * invAxis[6];
-            v7 = v21 * *(float*)&model + v22 * invAxis[3] + v23 * invAxis[7];
+            v5 = v21 * v40[0] + v22 * invAxis[1] + v23 * invAxis[5];
+            v6 = v21 * v40[3] + v22 * invAxis[2] + v23 * invAxis[6];
+            v7 = v21 * v40[6] + v22 * invAxis[3] + v23 * invAxis[7];
             v8 = v21 * invAxis[0] + v22 * invAxis[4] + v23 * invAxis[8];
             v21 = v5 - wheelPos.v[1];
             v22 = v6 - wheelPos.v[2];
@@ -209,7 +197,7 @@ void CG_VehPoseControllers(const cpose_t *pose, const DObj_s *obj, int32_t *part
 
 void __cdecl CG_DoControllers(const cpose_t *pose, const DObj_s *obj, int32_t *partBits)
 {
-    int32_t setPartBits[4]; // [esp+34h] [ebp-10h] BYREF
+    int32_t setPartBits[DOBJ_MAX_PART_BITS];
 
     PROF_SCOPED("CG_DoControllers");
 
@@ -264,6 +252,10 @@ void __cdecl CG_mg42_DoControllers(const cpose_t *pose, const DObj_s *obj, int32
     angles[0] = pose->turret.barrelPitch;
     angles[1] = 0.0;
     DObjSetControlTagAngles((DObj_s *)obj, partBits, pose->turret.tag_flash, angles);
+    angles[0] = 0.0f;
+    angles[1] = 0.0f;
+    angles[2] = pose->turret.barrelSpinAngle;
+    DObjSetControlTagAngles((DObj_s *)obj, partBits, pose->turret.tag_barrel, angles);
 }
 
 void __cdecl CG_DoBaseOriginController(const cpose_t *pose, const DObj_s *obj, int32_t *setPartBits)
@@ -301,7 +293,10 @@ notSet:
         AnglesToQuat(pose->angles, baseQuat);
         memset(partBits, 0, sizeof(partBits));
         partBits[3] = 0x80000000;
-        cgameGlob = CG_GetLocalClientGlobals(R_GetLocalClientNum());
+        // The renderer's scene client selector is shared with its backend and
+        // can refer to a different view while split-screen work overlaps.
+        // Pose ownership is stable and selects the matching per-client origin.
+        cgameGlob = CG_GetLocalClientGlobals(pose->localClientNum);
         viewOffset[0] = cgameGlob->refdef.viewOffset[0];
         viewOffset[1] = cgameGlob->refdef.viewOffset[1];
         viewOffset[2] = cgameGlob->refdef.viewOffset[2];

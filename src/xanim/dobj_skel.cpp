@@ -12,13 +12,13 @@ void __cdecl DObjCalcSkel(const DObj_s *obj, int *partBits)
     const unsigned __int8 *duplicateParts; // [esp+60h] [ebp-58h]
     uint32_t boneIndex; // [esp+64h] [ebp-54h]
     uint32_t boneIndexa; // [esp+64h] [ebp-54h]
-    int controlPartBits[4]; // [esp+68h] [ebp-50h] BYREF
+    int controlPartBits[DOBJ_MAX_PART_BITS];
     int numModels; // [esp+78h] [ebp-40h]
     XModel *model; // [esp+7Ch] [ebp-3Ch]
     uint32_t modelParent; // [esp+80h] [ebp-38h]
     DSkel *skel; // [esp+84h] [ebp-34h]
-    int calcPartBits[4]; // [esp+88h] [ebp-30h] BYREF
-    int ignorePartBits[4]; // [esp+98h] [ebp-20h] BYREF
+    int calcPartBits[DOBJ_MAX_PART_BITS];
+    int ignorePartBits[DOBJ_MAX_PART_BITS];
     int i; // [esp+A8h] [ebp-10h]
     XModel **models; // [esp+ACh] [ebp-Ch]
     bool bFinished; // [esp+B3h] [ebp-5h]
@@ -30,7 +30,7 @@ void __cdecl DObjCalcSkel(const DObj_s *obj, int *partBits)
     skel = (DSkel *)&obj->skel;
     iassert(skel);
     bFinished = 1;
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < DOBJ_MAX_PART_BITS; ++i)
     {
         ignorePartBits[i] = skel->partBits.skel[i] | ~partBits[i];
         if (ignorePartBits[i] != -1)
@@ -45,7 +45,7 @@ void __cdecl DObjCalcSkel(const DObj_s *obj, int *partBits)
     DObjCalcAnim(obj, partBits);
     iassert(obj->duplicateParts);
     savedDuplicatePartBits = (const int *)SL_ConvertToString(obj->duplicateParts);
-    duplicateParts = (const unsigned __int8 *)(savedDuplicatePartBits + 4);
+    duplicateParts = (const unsigned __int8 *)(savedDuplicatePartBits + DOBJ_MAX_PART_BITS);
     GetControlAndDuplicatePartBits(obj, partBits, ignorePartBits, savedDuplicatePartBits, calcPartBits, controlPartBits);
     numModels = obj->numModels;
     boneIndex = 0;
@@ -100,7 +100,7 @@ void __cdecl GetControlAndDuplicatePartBits(
     skel = (DSkel *)&obj->skel;
     if (obj == (const DObj_s *)-20)
         MyAssertHandler(".\\xanim\\dobj_skel.cpp", 86, 0, "%s", "skel");
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < DOBJ_MAX_PART_BITS; ++i)
     {
         skel->partBits.skel[i] |= partBits[i];
         controlPartBits[i] = skel->partBits.control[i];
@@ -406,13 +406,13 @@ void __cdecl DObjCalcBaseSkel(const DObj_s *obj, DObjAnimMat *mat, int *partBits
     const unsigned __int8 *modelParents; // [esp+10h] [ebp-8Ch]
     const unsigned __int8 *duplicateParts; // [esp+14h] [ebp-88h]
     uint32_t boneIndex; // [esp+18h] [ebp-84h]
-    int controlPartBits[4]; // [esp+1Ch] [ebp-80h] BYREF
+    int controlPartBits[DOBJ_MAX_PART_BITS];
     int numModels; // [esp+2Ch] [ebp-70h]
     XModel *model; // [esp+30h] [ebp-6Ch]
     uint32_t modelParent; // [esp+34h] [ebp-68h]
     DSkel skel; // [esp+38h] [ebp-64h] BYREF
-    int calcPartBits[4]; // [esp+70h] [ebp-2Ch] BYREF
-    int ignorePartBits[4]; // [esp+80h] [ebp-1Ch] BYREF
+    int calcPartBits[DOBJ_MAX_PART_BITS];
+    int ignorePartBits[DOBJ_MAX_PART_BITS];
     int i; // [esp+90h] [ebp-Ch]
     XModel **models; // [esp+94h] [ebp-8h]
     const int *savedDuplicatePartBits; // [esp+98h] [ebp-4h]
@@ -423,7 +423,7 @@ void __cdecl DObjCalcBaseSkel(const DObj_s *obj, DObjAnimMat *mat, int *partBits
         MyAssertHandler(".\\xanim\\dobj_skel.cpp", 532, 0, "%s", "mat");
     skel.mat = mat;
     skel.timeStamp = 0;
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < DOBJ_MAX_PART_BITS; ++i)
     {
         skel.partBits.skel[i] = partBits[i];
         skel.partBits.anim[i] = skel.partBits.skel[i];
@@ -434,7 +434,7 @@ void __cdecl DObjCalcBaseSkel(const DObj_s *obj, DObjAnimMat *mat, int *partBits
     if (!obj->duplicateParts)
         MyAssertHandler(".\\xanim\\dobj_skel.cpp", 546, 0, "%s", "obj->duplicateParts");
     savedDuplicatePartBits = (const int *)SL_ConvertToString(obj->duplicateParts);
-    duplicateParts = (const unsigned __int8 *)(savedDuplicatePartBits + 4);
+    duplicateParts = (const unsigned __int8 *)(savedDuplicatePartBits + DOBJ_MAX_PART_BITS);
     DObjGetBaseControlAndDuplicatePartBits(
         obj,
         partBits,
@@ -522,7 +522,7 @@ void __cdecl DObjGetBaseControlAndDuplicatePartBits(
 {
     int i; // [esp+4h] [ebp-4h]
 
-    for (i = 0; i < 4; ++i)
+    for (i = 0; i < DOBJ_MAX_PART_BITS; ++i)
     {
         controlPartBits[i] = 0;
         calcPartBits[i] = ~(savedDuplicatePartBits[i] | ignorePartBits[i]);

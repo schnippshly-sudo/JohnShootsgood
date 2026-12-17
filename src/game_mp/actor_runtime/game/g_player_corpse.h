@@ -1,9 +1,9 @@
 #pragma once
 #include <cstddef>
 #include <xanim/xanim.h>
-// WaW actor-corpses use a 0x5E0-byte slot in actor-specific script data.
-// Keep this actor-only view distinct from MP's differently sized player
-// corpseInfo_t.
+// This actor-only runtime record keeps the historical 0x5E0-byte Win32
+// payload reservation. Its native tree pointer shifts the reserved tail on
+// x64; it remains distinct from MP's player corpseInfo_t.
 struct actorCorpseInfo_t
 {
     XAnimTree_s *tree;
@@ -13,5 +13,5 @@ struct actorCorpseInfo_t
     bool falling;
     unsigned char padding[3];
 };
-static_assert(offsetof(actorCorpseInfo_t, falling) == 0x5DC);
-static_assert(sizeof(actorCorpseInfo_t) == 0x5E0);
+static_assert(offsetof(actorCorpseInfo_t, falling) == (sizeof(void *) == 8 ? 0x5E0 : 0x5DC));
+static_assert(sizeof(actorCorpseInfo_t) == (sizeof(void *) == 8 ? 0x5E8 : 0x5E0));

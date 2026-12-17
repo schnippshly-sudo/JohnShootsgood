@@ -6,57 +6,44 @@
 
 void *(__cdecl *physAlloc)(int);
 
-cspField_t physPresetFields[10] =
+struct PhysPresetLite
 {
-  { "mass", 0, CSPFT_FLOAT },
-  { "bounce", 4, CSPFT_FLOAT },
-  { "friction", 8, CSPFT_FLOAT },
-  { "isFrictionInfinity", 12, CSPFT_QBOOLEAN },
-  { "bulletForceScale", 16, CSPFT_FLOAT },
-  { "explosiveForceScale", 20, CSPFT_FLOAT },
-  { "sndAliasPrefix", 24, CSPFT_STRING },
-  { "piecesSpreadFraction", 28, CSPFT_FLOAT },
-  { "piecesUpwardVelocity", 32, CSPFT_FLOAT },
-  { "tempDefaultToCylinder", 36, CSPFT_QBOOLEAN }
-}; // idb
-
-struct PhysPresetLite // LWSS add custom struct to adhere to the above field offfsets
-{
-    float mass;   // 0
-    float bounce; // 4
-    float friction; // 8
-    int isFrictionInfinity; // 12
-    float bulletForceScale; // 16
-    float explosiveForceScale; // 20
-    const char *sndAliasPrefix; // 24
-    float piecesSpreadFraction; // 28
-    float piecesUpwardVelocity; // 32
-    bool tempDefaultToCylinder; // 36
+    float mass;
+    float bounce;
+    float friction;
+    int isFrictionInfinity;
+    float bulletForceScale;
+    float explosiveForceScale;
+    const char *sndAliasPrefix;
+    float piecesSpreadFraction;
+    float piecesUpwardVelocity;
+    int tempDefaultToCylinder;
 };
 
+cspField_t physPresetFields[10] =
+{
+  { "mass", offsetof(PhysPresetLite, mass), CSPFT_FLOAT },
+  { "bounce", offsetof(PhysPresetLite, bounce), CSPFT_FLOAT },
+  { "friction", offsetof(PhysPresetLite, friction), CSPFT_FLOAT },
+  { "isFrictionInfinity", offsetof(PhysPresetLite, isFrictionInfinity), CSPFT_QBOOLEAN },
+  { "bulletForceScale", offsetof(PhysPresetLite, bulletForceScale), CSPFT_FLOAT },
+  { "explosiveForceScale", offsetof(PhysPresetLite, explosiveForceScale), CSPFT_FLOAT },
+  { "sndAliasPrefix", offsetof(PhysPresetLite, sndAliasPrefix), CSPFT_STRING },
+  { "piecesSpreadFraction", offsetof(PhysPresetLite, piecesSpreadFraction), CSPFT_FLOAT },
+  { "piecesUpwardVelocity", offsetof(PhysPresetLite, piecesUpwardVelocity), CSPFT_FLOAT },
+  { "tempDefaultToCylinder", offsetof(PhysPresetLite, tempDefaultToCylinder), CSPFT_QBOOLEAN }
+};
 void __cdecl PhysPreset_Strcpy(uint8_t *member, const char *keyValue)
 {
-    char v2; // [esp+3h] [ebp-25h]
-    char *v3; // [esp+8h] [ebp-20h]
-    const char *v4; // [esp+Ch] [ebp-1Ch]
-    char *buf; // [esp+20h] [ebp-8h]
-
+    const char *value = "";
     if (*keyValue)
     {
-        buf = (char *)physAlloc(strlen(keyValue) + 1);
-        v4 = keyValue;
-        v3 = buf;
-        do
-        {
-            v2 = *v4;
-            *v3++ = *v4++;
-        } while (v2);
-        *(_DWORD *)member = (_DWORD)buf;
+        const size_t bytes = strlen(keyValue) + 1;
+        auto *storage = static_cast<char *>(physAlloc(static_cast<int>(bytes)));
+        memcpy(storage, keyValue, bytes);
+        value = storage;
     }
-    else
-    {
-        *(_DWORD *)member = (_DWORD)"";
-    }
+    memcpy(member, &value, sizeof(value));
 }
 
 PhysPreset *__cdecl PhysPresetLoadFile(const char *name, void *(__cdecl *Alloc)(int))
@@ -95,8 +82,6 @@ PhysPreset *__cdecl PhysPresetLoadFile(const char *name, void *(__cdecl *Alloc)(
                         physAlloc = Alloc;
                         if (ParseConfigStringToStruct((unsigned char*)&pStruct, physPresetFields, 10, buffer, 0, 0, PhysPreset_Strcpy))
                         {
-                            iassert(sizeof(PhysPreset) == 44);
-
                             physPreset = (PhysPreset *)Alloc(sizeof(PhysPreset));
 
                             iassert(physPreset);
@@ -114,7 +99,7 @@ PhysPreset *__cdecl PhysPresetLoadFile(const char *name, void *(__cdecl *Alloc)(
                             physPreset->sndAliasPrefix = pStruct.sndAliasPrefix;
                             physPreset->piecesSpreadFraction = pStruct.piecesSpreadFraction;
                             physPreset->piecesUpwardVelocity = pStruct.piecesUpwardVelocity;
-                            physPreset->tempDefaultToCylinder = pStruct.tempDefaultToCylinder;
+                            physPreset->tempDefaultToCylinder = pStruct.tempDefaultToCylinder != 0;
                             return physPreset;
                         }
                         else

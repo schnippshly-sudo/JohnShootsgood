@@ -11,6 +11,11 @@ struct XModel;
 
 #define NULL_VERTEX_BUFFER 0
 
+// Four times the original 144K-vertex per-frame skin cache. The cache and
+// its history normals must use the same vertex capacity.
+constexpr uint32_t R_SKIN_CACHE_VERTICES = 4 * 147456;
+constexpr uint32_t R_SKIN_CACHE_BYTES = R_SKIN_CACHE_VERTICES * 32;
+
 struct srfTriangles_t // sizeof=0x10
 {                                       // ...
     int vertexLayerData;
@@ -243,7 +248,7 @@ struct GfxImage // sizeof=0x24
     bool delayLoadPixels;
     const char* name;
 };
-static_assert(sizeof(GfxImage) == 36);
+static_assert(sizeof(GfxImage) == (sizeof(void *) == 8 ? 48 : 36));
 
 struct GfxCodeMatrices // sizeof=0x800
 {                                       // ...
@@ -266,7 +271,7 @@ struct GfxBuffers // sizeof=0x2400A0
     IDirect3DVertexBuffer9* particleCloudVertexBuffer; // ...
     IDirect3DIndexBuffer9* particleCloudIndexBuffer; // ...
     int dynamicBufferFrame;             // ...
-    GfxPackedVertexNormal skinnedCacheNormals[2][147456]; // ...
+    GfxPackedVertexNormal skinnedCacheNormals[2][R_SKIN_CACHE_VERTICES];
     GfxPackedVertexNormal* skinnedCacheNormalsAddr; // ...
     GfxPackedVertexNormal* oldSkinnedCacheNormalsAddr; // ...
     uint32_t skinnedCacheNormalsFrameCount; // ...
@@ -395,7 +400,7 @@ struct GfxWorldDpvsStatic // sizeof=0x68
     uint32_t* surfaceCastsSunShadow; // ...
     volatile int usageCount;
 };
-static_assert(sizeof(GfxWorldDpvsStatic) == 0x68);
+static_assert(sizeof(GfxWorldDpvsStatic) == (sizeof(void *) == 8 ? 0xA8 : 0x68));
 
 using EntVisData = byte *[3];
 
@@ -672,7 +677,7 @@ struct GfxPixelShaderLoadDef // sizeof=0x8
     uint16_t programSize;
     uint16_t loadForRenderer;
 };
-static_assert(sizeof(GfxPixelShaderLoadDef) == 8);
+static_assert(sizeof(GfxPixelShaderLoadDef) == (sizeof(void *) == 8 ? 16 : 8));
 
 struct GfxDepthOfField // sizeof=0x20
 {                                       // ...

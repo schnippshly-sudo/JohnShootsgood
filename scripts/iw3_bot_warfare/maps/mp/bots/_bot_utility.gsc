@@ -1730,6 +1730,76 @@ readWpsFromFile( mapname )
 	return waypoints;
 }
 
+// IW2 Bot Warfare's mbotwp records preserve each edge's authored traversal
+// data. Keep every valid edge, map native movement codes to the shared IW3
+// route types, and retain the source fields for capability aware behavior.
+readToujaneIw2Waypoints()
+{
+	waypoints = [];
+	filename = "mp_toujane_tdm.wp";
+	if ( !BotBuiltinFileExists( filename ) )
+		return waypoints;
+
+	f = BotBuiltinFileOpen( filename, "read" );
+	if ( f < 1 )
+		return waypoints;
+	header = BotBuiltinReadLine( f );
+	if ( !isdefined( header ) || header != "mbotwp" )
+	{
+		BotBuiltinFileClose( f );
+		BotBuiltinPrintConsole( "Toujane IW2 waypoint file has an invalid header." );
+		return waypoints;
+	}
+
+	while ( true )
+	{
+		line = BotBuiltinReadLine( f );
+		if ( !isdefined( line ) )
+			break;
+
+		tokens = strtok( line, " " );
+		if ( tokens.size < 6 )
+			continue;
+		waypoint = spawnstruct();
+		waypoint.origin = ( float_old( tokens[ 0 ] ), float_old( tokens[ 1 ] ), float_old( tokens[ 2 ] ) );
+		waypoint.iw2Type = tokens[ 3 ];
+		waypoint.iw2Stance = int( tokens[ 4 ] );
+		childCount = int( tokens[ 5 ] );
+		if ( childCount < 0 || childCount > 16 || tokens.size < 6 + childCount )
+			continue;
+
+		waypoint.children = [];
+		for ( childIndex = 0; childIndex < childCount; childIndex++ )
+			waypoint.children[ childIndex ] = int( tokens[ 6 + childIndex ] );
+
+		if ( waypoint.iw2Type == "l" || waypoint.iw2Type == "m"
+			|| waypoint.iw2Type == "f" || waypoint.iw2Type == "j" )
+			waypoint.type = "climb";
+		else if ( waypoint.iw2Type == "c" )
+		{
+			waypoint.type = "crouch";
+			if ( waypoint.children.size > 1 )
+			{
+				firstChild = waypoint.children[ 0 ];
+				waypoint.children = [];
+				waypoint.children[ 0 ] = firstChild;
+			}
+		}
+		else if ( waypoint.iw2Type == "g" )
+			waypoint.type = "grenade";
+		else
+			waypoint.type = "stand";
+
+		angleIndex = 6 + childCount;
+		if ( tokens.size >= angleIndex + 2 )
+			waypoint.iw2Angles = ( float_old( tokens[ angleIndex ] ), float_old( tokens[ angleIndex + 1 ] ), 0 );
+		waypoints[ waypoints.size ] = waypoint;
+	}
+	BotBuiltinFileClose( f );
+
+	return waypoints;
+}
+
 /*
 	Loads the waypoints. Populating everything needed for the waypoints.
 */
@@ -1746,7 +1816,12 @@ load_waypoints()
 		level.waypoints = [];
 	}
 	
-	wps = readWpsFromFile( mapname );
+	if ( mapname == "mp_toujane" )
+		wps = readToujaneIw2Waypoints();
+	else
+		wps = [];
+	if ( !wps.size )
+		wps = readWpsFromFile( mapname );
 	
 	if ( wps.size )
 	{

@@ -12,6 +12,7 @@
 #include "r_dvars.h"
 #include <xanim/dobj_utils.h>
 #include "r_dobj_skin.h"
+#include "r_model_surface_stream.h"
 #include "r_utils.h"
 #include <cgame/cg_local.h>
 #include "r_model_pose.h"
@@ -47,7 +48,7 @@ const int boxVerts[24][3] =
 void __cdecl TRACK_r_model()
 {
     track_static_alloc_internal((void *)boxVerts, 288, "boxVerts", 18);
-    track_static_alloc_internal(&gfxBuf, 2359456, "gfxBuf", 18);
+    track_static_alloc_internal(&gfxBuf, sizeof(gfxBuf), "gfxBuf", 18);
 }
 
 void __cdecl R_UnlockSkinnedCache()
@@ -72,12 +73,19 @@ static bool __cdecl R_ModelSort(XModel *model1, XModel *model2)
     return MemUsage < XModelGetMemUsage(model2);
 }
 
+struct RModelListContext
+{
+    XModel **models;
+    int count;
+    int capacity;
+    bool overflow;
+};
+
 void __cdecl R_ModelList_f()
 {
     const char *Name; // eax
     const char *v1; // [esp+Ch] [ebp-212Ch]
     const char *fmt; // [esp+10h] [ebp-2128h]
-    int inData; // [esp+108h] [ebp-2030h] BYREF
     XModel *v4[2050]; // [esp+10Ch] [ebp-202Ch] BYREF
     XModel *model; // [esp+2114h] [ebp-24h]
     int v6; // [esp+2118h] [ebp-20h]
@@ -86,13 +94,17 @@ void __cdecl R_ModelList_f()
     int MemoryUsage; // [esp+2124h] [ebp-14h]
     int MemUsage; // [esp+2128h] [ebp-10h]
     int i; // [esp+212Ch] [ebp-Ch]
+    int inData;
+    int modelCount;
     float v12; // [esp+2130h] [ebp-8h]
-    int modelCount; // [esp+2134h] [ebp-4h] BYREF
+    RModelListContext listContext;
 
     v7 = 0;
     v6 = 0;
-    inData = 0;
-    DB_EnumXAssets(ASSET_TYPE_XMODEL, (void(__cdecl *)(XAssetHeader, void *))R_GetModelList, &inData, 1);
+    listContext = { v4, 0, (int)ARRAY_COUNT(v4), false };
+    DB_EnumXAssets(ASSET_TYPE_XMODEL, R_GetModelList, &listContext, 1);
+    iassert(!listContext.overflow);
+    inData = listContext.count;
     //std::_Sort<XModel **, int, bool(__cdecl *)(XModel *&, XModel *&)>(v4, &v4[inData], (4 * inData) >> 2, R_ModelSort);
     std::sort(&v4[0], &v4[inData], R_ModelSort);
     Com_Printf(CON_CHANNEL_GFX, "---------------------------\n");
@@ -142,10 +154,15 @@ void __cdecl R_ModelList_f()
     Com_Printf(CON_CHANNEL_GFX, "Related commands: meminfo, imagelist, gfx_world, gfx_model, cg_drawfps, com_statmon, tempmeminfo\n");
 }
 
-void __cdecl R_GetModelList(XAssetHeader header, XAssetHeader *data)
+void __cdecl R_GetModelList(XAssetHeader header, void *data)
 {
-    //iassert( modelList->count < ARRAY_COUNT( modelList->sorted ) ); // KISAKTODO
-    data[(int)data->xmodelPieces++ + 1] = header;
+    RModelListContext *context = (RModelListContext *)data;
+    if (context->count >= context->capacity)
+    {
+        context->overflow = true;
+        return;
+    }
+    context->models[context->count++] = header.model;
 }
 
 XModel *__cdecl R_RegisterModel(const char *name)
@@ -168,7 +185,7 @@ void __cdecl R_XModelDebugBoxes(const DObj_s *obj, int *partBits)
 {
     DObjAnimMat *boneMatrix; // [esp+0h] [ebp-250h]
     uint32_t boxEdge; // [esp+4h] [ebp-24Ch]
-    XBoneInfo *boneInfoArray[128]; // [esp+8h] [ebp-248h] BYREF
+    XBoneInfo *boneInfoArray[DOBJ_MAX_PARTS]; // [esp+8h] [ebp-248h] BYREF
     int boneIndex; // [esp+208h] [ebp-48h]
     int boneCount; // [esp+20Ch] [ebp-44h]
     float start[3]; // [esp+210h] [ebp-40h] BYREF
@@ -281,8 +298,10 @@ int __cdecl R_SkinXModel(
     uint32_t startSurfPos; // [esp+2Ch] [ebp-E58h]
     XSurface* xsurf; // [esp+38h] [ebp-E4Ch]
     int surfaceIndex; // [esp+40h] [ebp-E44h]
-    uint16_t* surfPos; // [esp+44h] [ebp-E40h]
-    uint8_t surfBuf[3580]; // [esp+48h] [ebp-E3Ch] BYREF
+    constexpr uint32_t kMaxModelSurfaces = 150;
+    alignas(GfxModelRigidSurface)
+        uint8_t surfBuf[kMaxModelSurfaces * sizeof(GfxModelRigidSurface)]{};
+    uint32_t surfBytes = 0;
     uint32_t hidePartBits[4]; // [esp+E4Ch] [ebp-38h] BYREF
     //XSurface* surfaces; // [esp+E5Ch] [ebp-28h]
     XSurface* surfaces; // [esp+E60h] [ebp-24h] BYREF
@@ -317,7 +336,12 @@ int __cdecl R_SkinXModel(
     if (obj)
         DObjGetHidePartBits(obj, hidePartBits);
 
-    surfPos = (uint16_t*)surfBuf;
+    if (surfaceCount <= 0 || static_cast<uint32_t>(surfaceCount) > kMaxModelSurfaces)
+    {
+        R_WarnOncePerFrame(R_WARN_MAX_SCENE_SURFS_SIZE);
+        return 0;
+    }
+
     for (surfaceIndex = 0; surfaceIndex < surfaceCount; ++surfaceIndex)
     {
         xsurf = surfaces + surfaceIndex;
@@ -327,31 +351,62 @@ int __cdecl R_SkinXModel(
             | xsurf->partBits[1] & hidePartBits[1]
             | xsurf->partBits[0] & hidePartBits[0])
         {
-            *(_DWORD*)surfPos = -3;
-            surfPos += 2;
+            uint32_t recordOffset = 0;
+            uint32_t nextSurfBytes = 0;
+            if (!gfx::model_surface_stream::TryPlanRecord(
+                    surfBytes,
+                    sizeof(GfxModelHiddenSurface),
+                    alignof(GfxModelRigidSurface),
+                    sizeof(surfBuf),
+                    &recordOffset,
+                    &nextSurfBytes))
+            {
+                R_WarnOncePerFrame(R_WARN_MAX_SCENE_SURFS_SIZE);
+                return 0;
+            }
+            const int32_t hiddenTag = -3;
+            memcpy(&surfBuf[recordOffset], &hiddenTag, sizeof(hiddenTag));
+            surfBytes = nextSurfBytes;
         }
         else
         {
-            if (!xsurf->deformed && IsFastFileLoad())
-                startSurfPos = -2;
-            else
-                startSurfPos = -1;
-            *(_DWORD*)surfPos = startSurfPos;
-            // @Correctness
-            *((_DWORD*)surfPos + 1) = (_DWORD)xsurf;
-            surfPos[7] = gfxEntIndex;
-            surfPos[8] = 0;
-            qmemcpy(surfPos + 12, placement, 0x1Cu);
-            *((float*)surfPos + 13) = val;
-            surfPos += 28;
+            uint32_t recordOffset = 0;
+            uint32_t nextSurfBytes = 0;
+            if (!gfx::model_surface_stream::TryPlanRecord(
+                    surfBytes,
+                    sizeof(GfxModelRigidSurface),
+                    alignof(GfxModelRigidSurface),
+                    sizeof(surfBuf),
+                    &recordOffset,
+                    &nextSurfBytes))
+            {
+                R_WarnOncePerFrame(R_WARN_MAX_SCENE_SURFS_SIZE);
+                return 0;
+            }
+
+            GfxModelRigidSurface *const rigidSurf =
+                reinterpret_cast<GfxModelRigidSurface *>(&surfBuf[recordOffset]);
+            memset(rigidSurf, 0, sizeof(*rigidSurf));
+            rigidSurf->surf.skinnedCachedOffset =
+                (!xsurf->deformed && IsFastFileLoad()) ? -2 : -1;
+            rigidSurf->surf.xsurf = xsurf;
+            rigidSurf->surf.info.gfxEntIndex = gfxEntIndex;
+            rigidSurf->placement.base = *placement;
+            rigidSurf->placement.scale = val;
+            surfBytes = nextSurfBytes;
         }
     }
-    startSurfPos = InterlockedExchangeAdd(&frontEndDataOut->surfPos, (char*)surfPos - (char*)surfBuf);
-    if ((char*)surfPos - (char*)surfBuf + startSurfPos <= 0x20000)
+
+    if (gfx::model_surface_stream::TryReserveAligned(
+            &frontEndDataOut->surfPos,
+            surfBytes,
+            sizeof(frontEndDataOut->surfsBuffer),
+            alignof(GfxModelRigidSurface),
+            &startSurfPos))
     {
         iassert(!(startSurfPos & 3));
         modelInfo->surfId = startSurfPos >> 2;
-        memcpy(&frontEndDataOut->surfsBuffer[startSurfPos], surfBuf, (char*)surfPos - (char*)surfBuf);
+        memcpy(&frontEndDataOut->surfsBuffer[startSurfPos], surfBuf, surfBytes);
         modelInfo->lod = lodForDist;
         return 1;
     }
@@ -412,7 +467,7 @@ void __cdecl R_LockSkinnedCache()
         PROF_SCOPED("LockSkinnedCache");
 
         gfxBuf.skinnedCacheLockAddr = (unsigned char *)R_LockVertexBuffer(vb, 0, 0, 0x2000);
-        if (((uint32_t)gfxBuf.skinnedCacheLockAddr & 0xF) != 0)
+        if ((reinterpret_cast<uintptr_t>(gfxBuf.skinnedCacheLockAddr) & 0xF) != 0)
         {
             R_UnlockVertexBuffer(vb);
             gfxBuf.skinnedCacheLockAddr = 0;

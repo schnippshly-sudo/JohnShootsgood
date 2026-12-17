@@ -5,6 +5,7 @@
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
 #include <client_mp/client_mp.h>
+#include <database/db_t4_oat_adapter.h>
 #elif KISAK_SP
 #include "cg_main.h"
 #include <client/cl_input.h>
@@ -14,16 +15,46 @@
 void __cdecl CG_Respawn(int32_t localClientNum)
 {
     cg_s *cgameGlob;
+    uint32_t selectedWeaponBeforeRespawn;
+    uint32_t snapshotWeapon;
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 #ifdef KISAK_MP
     iassert(cgameGlob->snap);
 
+    // A fast server map_restart reinitializes the client from a snapshot whose
+    // authoritative weapon may still be zero. The authored switchToWeapon
+    // request is delivered through a reliable client command and normally
+    // lives in weaponSelect until CL_FinishMove sends it back in a usercmd.
+    // Preserve that legitimate selection across the restart respawn when the
+    // restarted snapshot still owns it. Initial map loads and ordinary deaths
+    // continue to use the authoritative snapshot weapon.
+    selectedWeaponBeforeRespawn = cgameGlob->weaponSelect;
+    snapshotWeapon = cgameGlob->snap->ps.weapon;
+
     memcpy(
         (uint8_t*)&cgameGlob->predictedPlayerState,
         (uint8_t*)&cgameGlob->snap->ps,
         sizeof(cgameGlob->predictedPlayerState));
-    cgameGlob->weaponSelect = cgameGlob->predictedPlayerState.weapon;
+    cgameGlob->weaponSelect = snapshotWeapon;
+    if (DB_IsIW3CampaignSession() && cgameGlob->mapRestart
+        && selectedWeaponBeforeRespawn > 0
+        && selectedWeaponBeforeRespawn < BG_GetNumWeapons()
+        && Com_BitCheckAssert(cgameGlob->predictedPlayerState.weapons, selectedWeaponBeforeRespawn, 16))
+    {
+        cgameGlob->weaponSelect = selectedWeaponBeforeRespawn;
+    }
+    if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+    {
+        Com_Printf(CON_CHANNEL_CLIENT,
+            "IW3 campaign respawn weapon selection: localClient=%d mapRestart=%d previousSelect=%u "
+            "snapshotWeapon=%u selected=%u selectedOwned=%d.\n",
+            localClientNum, cgameGlob->mapRestart, selectedWeaponBeforeRespawn, snapshotWeapon,
+            cgameGlob->weaponSelect,
+            cgameGlob->weaponSelect > 0
+                ? Com_BitCheckAssert(cgameGlob->predictedPlayerState.weapons, cgameGlob->weaponSelect, 16)
+                : 0);
+    }
     cgameGlob->weaponSelectTime = cgameGlob->time;
     cgameGlob->equippedOffHand = cgameGlob->predictedPlayerState.offHandIndex;
     cgameGlob->cursorHintIcon = HINT_NONE;

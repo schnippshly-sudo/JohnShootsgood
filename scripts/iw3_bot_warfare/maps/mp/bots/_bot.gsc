@@ -281,6 +281,20 @@ campaign_init()
 {
 	level.bw_version = "2.3.0-campaign";
 	level.bots = [];
+	// The upstream weapon-change watcher uses this table from MP init().
+	level.bots_fullautoguns = [];
+	level.bots_fullautoguns[ "rpd" ] = true;
+	level.bots_fullautoguns[ "m60e4" ] = true;
+	level.bots_fullautoguns[ "saw" ] = true;
+	level.bots_fullautoguns[ "ak74u" ] = true;
+	level.bots_fullautoguns[ "mp5" ] = true;
+	level.bots_fullautoguns[ "p90" ] = true;
+	level.bots_fullautoguns[ "skorpion" ] = true;
+	level.bots_fullautoguns[ "uzi" ] = true;
+	level.bots_fullautoguns[ "g36c" ] = true;
+	level.bots_fullautoguns[ "m4" ] = true;
+	level.bots_fullautoguns[ "ak47" ] = true;
+	level.bots_fullautoguns[ "mp44" ] = true;
 	// Supply only the combat state consumed by the reused upstream aim and
 	// weapon routines. Competitive lifecycle and waypoint setup remain skipped.
 	level.gameended = false;
@@ -1064,7 +1078,7 @@ addBots_loop()
 	{
 		amount = fillAmount + bots;
 	}
-	
+
 	if ( amount < fillAmount )
 	{
 		setdvar( "bots_manage_add", fillAmount - amount );

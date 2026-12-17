@@ -10,6 +10,7 @@
 #include <qcommon/qcommon.h>
 #include <universal/com_memory.h>
 #include <math.h>
+#include <limits.h>
 
 // alGlob is declared extern in snd_local.h; its one definition lives in snd_driver.cpp
 // (KISAK_SOUND branch), matching where milesGlob's Miles-side definition already lives.
@@ -99,6 +100,7 @@ char __cdecl MSS_Init()
     g_snd.max_2D_channels = 8;
     g_snd.max_3D_channels = 32;
     g_snd.max_stream_channels = 13;
+    g_snd.first_stream_channel = g_snd.max_2D_channels + g_snd.max_3D_channels;
     g_snd.playback_rate = hertz + hertz / 2;
     if (g_snd.playback_rate >= 0xAC44)
         g_snd.playback_rate = 0x7FFFFFFF;
@@ -109,11 +111,11 @@ char __cdecl MSS_Init()
     return 1;
 }
 
-// Unlike Miles (which splits 40 pre-allocated 2D/3D "sample" handles from lazily-opened
-// stream handles), OpenAL sources are uniform - allocate all 53 up front.
+// OpenAL sources are uniform. Keep the largest supported T4 PC MP layout available;
+// the active IW3/T4 partitions are selected after the world sound globals load.
 void MSS_InitChannels()
 {
-    int totalChannels = g_snd.max_2D_channels + g_snd.max_3D_channels + g_snd.max_stream_channels;
+    int totalChannels = SND_MAX_CHANNELS;
     alGenSources(totalChannels, alGlob.source);
     for (int i = 0; i < totalChannels; ++i)
     {
@@ -128,6 +130,220 @@ void MSS_InitChannels()
         alFilteri(alGlob.sendFilter[i], AL_FILTER_TYPE, AL_FILTER_LOWPASS);
 
     g_snd.ambient_track = SND_TRACK_AMBIENT_PRIMARY_0;
+}
+
+static void SND_CinematicReleaseProcessed(AlCinematicTrack *track)
+{
+    ALint processed = 0;
+    alGetSourcei(track->source, AL_BUFFERS_PROCESSED, &processed);
+    while (processed-- > 0 && track->head != track->tail)
+    {
+        ALuint buffer = 0;
+        alSourceUnqueueBuffers(track->source, 1, &buffer);
+        const uint32_t slot = track->head % SND_CINEMATIC_BUFFER_COUNT;
+        if (buffer != track->buffers[slot])
+        {
+            Com_PrintError(CON_CHANNEL_SOUND, "OpenAL returned an out-of-order cinematic buffer\n");
+            track->active = false;
+            return;
+        }
+        track->completedFrames += track->bufferFrames[slot];
+        track->bufferFrames[slot] = 0;
+        ++track->head;
+    }
+}
+
+bool __cdecl SND_CinematicOpen(int sampleRate)
+{
+    if (!alGlob.context || alcGetCurrentContext() != alGlob.context || sampleRate <= 0)
+    {
+        Com_PrintError(CON_CHANNEL_SOUND, "Cinematic audio requires the active OpenAL context and a valid sample rate\n");
+        return false;
+    }
+
+    const ALenum pendingError = alGetError();
+    if (pendingError != AL_NO_ERROR)
+        Com_PrintWarning(CON_CHANNEL_SOUND,
+            "Clearing pending OpenAL error 0x%x before opening cinematic audio.\n",
+            pendingError);
+
+    SND_CinematicClose();
+    const ALenum closeError = alGetError();
+    if (closeError != AL_NO_ERROR)
+    {
+        Com_PrintError(CON_CHANNEL_SOUND,
+            "OpenAL failed to close the previous cinematic audio sources (error 0x%x).\n",
+            closeError);
+        SND_CinematicClose();
+        (void)alGetError();
+        return false;
+    }
+
+    alGlob.cinematicSampleRate = sampleRate;
+    for (int i = 0; i < SND_CINEMATIC_TRACK_COUNT; ++i)
+    {
+        AlCinematicTrack *track = &alGlob.cinematicTracks[i];
+        alGenSources(1, &track->source);
+        if (!track->source)
+        {
+            Com_PrintError(CON_CHANNEL_SOUND, "OpenAL could not allocate cinematic source %i\n", i);
+            SND_CinematicClose();
+            return false;
+        }
+        alSourcei(track->source, AL_SOURCE_RELATIVE, AL_TRUE);
+        alSource3f(track->source, AL_POSITION, 0.0f, 0.0f, 0.0f);
+        alSourcef(track->source, AL_PITCH, 1.0f);
+        alSourcef(track->source, AL_GAIN, 1.0f);
+        alGenBuffers(SND_CINEMATIC_BUFFER_COUNT, track->buffers);
+        while (track->bufferCount < SND_CINEMATIC_BUFFER_COUNT
+            && track->buffers[track->bufferCount])
+            ++track->bufferCount;
+        if (!track->source || track->bufferCount != SND_CINEMATIC_BUFFER_COUNT)
+        {
+            Com_PrintError(CON_CHANNEL_SOUND, "OpenAL could not allocate cinematic audio track %i\n", i);
+            SND_CinematicClose();
+            return false;
+        }
+    }
+    const ALenum openError = alGetError();
+    if (openError != AL_NO_ERROR)
+    {
+        Com_PrintError(CON_CHANNEL_SOUND,
+            "OpenAL failed to initialize Bink cinematic audio sources (error 0x%x).\n",
+            openError);
+        SND_CinematicClose();
+        (void)alGetError();
+        return false;
+    }
+    return true;
+}
+
+void __cdecl SND_CinematicClose()
+{
+    if (!alGlob.context || alcGetCurrentContext() != alGlob.context)
+        return;
+
+    for (int i = 0; i < SND_CINEMATIC_TRACK_COUNT; ++i)
+    {
+        AlCinematicTrack *track = &alGlob.cinematicTracks[i];
+        if (track->source)
+        {
+            alSourceStop(track->source);
+            ALint queued = 0;
+            alGetSourcei(track->source, AL_BUFFERS_QUEUED, &queued);
+            while (queued-- > 0)
+            {
+                ALuint buffer = 0;
+                alSourceUnqueueBuffers(track->source, 1, &buffer);
+            }
+            alDeleteSources(1, &track->source);
+        }
+        if (track->bufferCount)
+            alDeleteBuffers(static_cast<ALsizei>(track->bufferCount), track->buffers);
+        memset(track, 0, sizeof(*track));
+    }
+    alGlob.cinematicSampleRate = 0;
+}
+
+bool __cdecl SND_CinematicQueue(int trackIndex, const int16_t *stereoSamples, uint32_t frames)
+{
+    if (!stereoSamples || !frames || trackIndex < 0 || trackIndex >= SND_CINEMATIC_TRACK_COUNT
+        || !alGlob.context || alcGetCurrentContext() != alGlob.context
+        || frames > static_cast<uint32_t>(INT_MAX / (2 * static_cast<int>(sizeof(int16_t)))))
+        return false;
+
+    AlCinematicTrack *track = &alGlob.cinematicTracks[trackIndex];
+    if (!track->source || track->bufferCount != SND_CINEMATIC_BUFFER_COUNT)
+        return false;
+
+    SND_CinematicReleaseProcessed(track);
+    if (track->tail - track->head >= SND_CINEMATIC_BUFFER_COUNT)
+        return false;
+
+    const uint32_t slot = track->tail % SND_CINEMATIC_BUFFER_COUNT;
+    const ALuint buffer = track->buffers[slot];
+    const ALsizei bytes = static_cast<ALsizei>(frames * 2u * sizeof(int16_t));
+    alBufferData(buffer, AL_FORMAT_STEREO16, stereoSamples, bytes, alGlob.cinematicSampleRate);
+    if (alGetError() != AL_NO_ERROR)
+        return false;
+    alSourceQueueBuffers(track->source, 1, &buffer);
+    if (alGetError() != AL_NO_ERROR)
+        return false;
+    track->bufferFrames[slot] = frames;
+    ++track->tail;
+    track->active = true;
+    return alGetError() == AL_NO_ERROR;
+}
+
+void __cdecl SND_CinematicPlay()
+{
+    if (!alGlob.context || alcGetCurrentContext() != alGlob.context)
+        return;
+    for (int i = 0; i < SND_CINEMATIC_TRACK_COUNT; ++i)
+    {
+        AlCinematicTrack *track = &alGlob.cinematicTracks[i];
+        if (!track->active || !track->source || track->head == track->tail)
+            continue;
+        ALint state = 0;
+        alGetSourcei(track->source, AL_SOURCE_STATE, &state);
+        if (state != AL_PLAYING)
+            alSourcePlay(track->source);
+    }
+}
+
+void __cdecl SND_CinematicSetGain(int trackIndex, float gain)
+{
+    if (trackIndex < 0 || trackIndex >= SND_CINEMATIC_TRACK_COUNT || !alGlob.context
+        || alcGetCurrentContext() != alGlob.context)
+        return;
+    const ALuint source = alGlob.cinematicTracks[trackIndex].source;
+    if (source)
+        alSourcef(source, AL_GAIN, gain < 0.0f ? 0.0f : gain);
+}
+
+void __cdecl SND_CinematicPause(bool paused)
+{
+    if (!alGlob.context || alcGetCurrentContext() != alGlob.context)
+        return;
+    for (int i = 0; i < SND_CINEMATIC_TRACK_COUNT; ++i)
+    {
+        const ALuint source = alGlob.cinematicTracks[i].source;
+        if (!source || !alGlob.cinematicTracks[i].active)
+            continue;
+        if (paused)
+            alSourcePause(source);
+        else
+        {
+            ALint queued = 0;
+            alGetSourcei(source, AL_BUFFERS_QUEUED, &queued);
+            if (queued <= 0)
+                continue;
+            ALint state = 0;
+            alGetSourcei(source, AL_SOURCE_STATE, &state);
+            if (state != AL_PLAYING)
+                alSourcePlay(source);
+        }
+    }
+}
+
+bool __cdecl SND_CinematicTrackActive(int trackIndex)
+{
+    return trackIndex >= 0 && trackIndex < SND_CINEMATIC_TRACK_COUNT
+        && alGlob.cinematicTracks[trackIndex].active;
+}
+
+uint64_t __cdecl SND_CinematicElapsedFrames(int trackIndex)
+{
+    if (trackIndex < 0 || trackIndex >= SND_CINEMATIC_TRACK_COUNT
+        || !alGlob.context || alcGetCurrentContext() != alGlob.context)
+        return 0;
+    AlCinematicTrack *track = &alGlob.cinematicTracks[trackIndex];
+    if (!track->active || !track->source)
+        return 0;
+    SND_CinematicReleaseProcessed(track);
+    ALint offset = 0;
+    alGetSourcei(track->source, AL_SAMPLE_OFFSET, &offset);
+    return track->completedFrames + (offset > 0 ? static_cast<uint32_t>(offset) : 0u);
 }
 
 // Mirrors MSS_InitEq. Only the shared EQ *data* (alGlob.eq[][]) gets initialized here -
@@ -176,7 +392,8 @@ void MSS_ShutdownCleanup()
 {
     if (alGlob.context)
     {
-        int totalChannels = g_snd.max_2D_channels + g_snd.max_3D_channels + g_snd.max_stream_channels;
+        SND_CinematicClose();
+        int totalChannels = SND_MAX_CHANNELS;
         if (totalChannels > 0)
         {
             alDeleteSources(totalChannels, alGlob.source);
@@ -305,7 +522,7 @@ int __cdecl MSS_DigitalFormatType(int waveFormat, int bits, int channels)
 uint8_t *__cdecl MSS_Alloc(uint32_t bytes, uint32_t rate)
 {
     if (IsFastFileLoad())
-        return (uint8_t *)((int(__cdecl *)(uint32_t, uint32_t))MSS_Alloc_FastFile)(bytes, rate);
+        return reinterpret_cast<uint8_t *>(MSS_Alloc_FastFile(bytes));
     else
         return MSS_Alloc_LoadObj(bytes, rate);
 }

@@ -1,4 +1,5 @@
 #include "actor_badplace.h"
+#include "actor_navigation.h"
 #include <universal/assertive.h>
 #include "pathnode.h"
 #include "../game_mp/actor_mp.h"
@@ -30,6 +31,34 @@ badplace_t g_badplaces[256];
 _pendedBadPlace gPendendBadPlaces[256];
 int gPendedBadPlaceCount;
 static bool s_badPlacesEnabled = true;
+
+void __cdecl Path_LogActiveBadPlacesDiagnostic()
+{
+    static int lastDiagnosticTime = -10000;
+    if (level.time - lastDiagnosticTime < 1000)
+        return;
+    lastDiagnosticTime = level.time;
+
+    char message[512];
+    int activeCount = 0;
+    for (int i = 0; i < 256; ++i)
+    {
+        const badplace_t *place = &g_badplaces[i];
+        if (!place->type)
+            continue;
+        ++activeCount;
+        const char *name = place->name
+            ? SL_ConvertToString(place->name, SCRIPTINSTANCE_SERVER)
+            : "<unnamed>";
+        Com_sprintf(message, sizeof(message),
+            "IW3 campaign active bad place: slot=%d name=%s type=%u teams=0x%x endtime=%d remaining=%d.\n",
+            i, name, place->type, place->teamflags, place->endtime,
+            place->endtime > 0 ? place->endtime - level.time : -1);
+        IW3Campaign_WritePathDiagnostic(message);
+    }
+    if (!activeCount)
+        IW3Campaign_WritePathDiagnostic("IW3 campaign active bad places: none.\n");
+}
 
 void __cdecl Path_SetBadPlacesEnabled(bool enabled)
 {

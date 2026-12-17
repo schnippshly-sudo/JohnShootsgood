@@ -46,7 +46,7 @@ struct GfxAssets // sizeof=0x4
     IDirect3DQuery9 *pixelCountQuery;   // ...
 };
 
-#define MAX_TOTAL_ENT_COUNT 0x1000
+#define MAX_TOTAL_ENT_COUNT (GFX_MAX_CLIENT_VIEWS * MAX_GENTITIES)
 
 struct GfxConfiguration // sizeof=0x30
 {                                       // ...
@@ -201,6 +201,8 @@ struct VertUsage // sizeof=0x8
     int index;
     VertUsage *next;
 };
+static_assert(offsetof(VertUsage, next) == sizeof(void *));
+static_assert(sizeof(VertUsage) == 2 * sizeof(void *));
 
 struct MaterialUsage // sizeof=0xC
 {                                       // ...

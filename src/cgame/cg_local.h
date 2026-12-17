@@ -372,8 +372,10 @@ void __cdecl CalculateWeaponPosition_ToWorldPosition(const cg_s *cgameGlob, floa
 void __cdecl CalculateWeaponPosition_SaveOffsetMovement(cg_s *cgameGlob, float *origin);
 void __cdecl CalculateWeaponPostion_PositionToADS(cg_s *cgameGlob, playerState_s *ps);
 void __cdecl CG_NextWeapon_f();
+void __cdecl CG_NextWeaponForLocalClient(int localClientNum);
 bool __cdecl WeaponCycleAllowed(cg_s *cgameGlob);
 void __cdecl CG_PrevWeapon_f();
+void __cdecl CG_PrevWeaponForLocalClient(int localClientNum);
 void __cdecl CG_OutOfAmmoChange(int32_t localClientNum);
 char __cdecl VerifyPlayerAltModeWeapon(int32_t localClientNum, const WeaponDef *weapDef);
 char __cdecl CycleWeapPrimary(int32_t localClientNum, int32_t cycleForward, int32_t bIgnoreEmpty);
@@ -702,6 +704,15 @@ void __cdecl CG_VisionSetsUpdate(int32_t localClientNum);
 void CG_T4SetLastStandVision(int32_t localClientNum, const char *name, int duration);
 void CG_T4ResetLastStandVision();
 #endif
+#ifdef KISAK_MP
+void CG_IW4CampaignSetNakedVisionForPlayer(int32_t localClientNum, const char *name, int duration);
+void CG_IW4CampaignSetPainVision(int32_t localClientNum, const char *name, int duration);
+void CG_IW4CampaignResetPainVision();
+void CG_IW4CampaignVisionSetConfigString_Pain(int32_t localClientNum);
+void CG_IW4CampaignSetThermalVision(int32_t localClientNum, const char *name, int duration);
+void CG_IW4CampaignResetThermalVision();
+void CG_IW4CampaignVisionSetConfigString_Thermal(int32_t localClientNum);
+#endif
 void __cdecl UpdateVarsLerp(
     int32_t time,
     const visionSetVars_t *from,
@@ -849,6 +860,7 @@ void __cdecl CG_PlayBoltedEffect(
     uint32_t dobjHandle,
     uint32_t boneName);
 void __cdecl CG_EntityEvent(int32_t localClientNum, centity_s *cent, int32_t event);
+void __cdecl CG_EntityEventCameraShake(int32_t localClientNum, centity_s *cent, int32_t event);
 void __cdecl CG_Obituary(int32_t localClientNum, const entityState_s *ent);
 void __cdecl CG_ItemPickup(int32_t localClientNum, int32_t weapIndex);
 void __cdecl CG_EquipmentSound(int32_t localClientNum, int32_t entNum, bool isPlayerView, EquipmentSound_t type);
@@ -1025,6 +1037,12 @@ double __cdecl CG_FadeCompass(int32_t localClientNum, int32_t displayStartTime, 
 void __cdecl CG_CompassDrawPlayerBack(
     int32_t localClientNum,
     CompassType compassType,
+    const rectDef_s *parentRect,
+    const rectDef_s *rect,
+    Material *material,
+    float *color);
+void __cdecl CG_CompassDrawCampaignFace(
+    int32_t localClientNum,
     const rectDef_s *parentRect,
     const rectDef_s *rect,
     Material *material,
@@ -1217,11 +1235,21 @@ struct CameraShakeSet // sizeof=0x94
     float phase;
 };
 
+struct CameraShakeDiagnostic
+{
+    int32_t activeCount;
+    int32_t remainingMs;
+    float strength;
+    float nearestDistance;
+    float nearestRadius;
+};
+
 void __cdecl TRACK_cg_camerashake();
 void __cdecl CG_StartShakeCamera(int32_t localClientNum, float p, int32_t duration, float *src, float radius);
 int32_t __cdecl CG_UpdateCameraShake(const cg_s *cgameGlob, CameraShake *shake);
 void __cdecl CG_ShakeCamera(int32_t localClientNum);
 void __cdecl CG_ClearCameraShakes(int32_t localClientNum);
+void CG_GetCameraShakeDiagnostic(int32_t localClientNum, CameraShakeDiagnostic *diagnostic);
 #ifdef KISAK_SP
 void CG_ArchiveCameraShake(int localClientNum, struct MemoryFile *memFile);
 #endif

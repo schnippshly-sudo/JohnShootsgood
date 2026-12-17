@@ -1,0 +1,8 @@
+// CoD4 retail MP Killhouse SAS player models used by the F.N.G. campaign map.
+>game,IW3
+
+xmodel,body_mp_sas_urban_assault
+xmodel,body_mp_sas_urban_recon
+xmodel,body_mp_sas_urban_sniper
+xmodel,body_mp_sas_urban_specops
+xmodel,body_mp_sas_urban_support

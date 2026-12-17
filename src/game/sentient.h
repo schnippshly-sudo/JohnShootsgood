@@ -13,7 +13,7 @@
 struct pathnode_t;
 
 #ifdef KISAK_MP
-#define MAX_SENTIENTS 64
+#define MAX_SENTIENTS 256
 #define SENTIENT_TEAM_DEAD 3
 #endif
 
@@ -91,7 +91,7 @@ struct sentient_s
 };
 
 #ifdef KISAK_MP
-static_assert(sizeof(sentient_s) == 0x90, "MP sentients must match the actor runtime layout");
+static_assert(sizeof(sentient_s) == (sizeof(void *) == 8 ? 0xB0 : 0x90), "MP sentients must match the actor runtime layout");
 #endif
 
 struct sentient_sort_t

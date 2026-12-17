@@ -2,10 +2,24 @@
 #include <universal/surfaceflags.h>
 #include "qcommon.h"
 #include "threads.h"
+#include <database/db_t4_oat_adapter.h>
+#include "t5_world_dispatch.h"
 
 #include <xanim/xanim.h>
 #include <game/game_public.h>
 #include <universal/profile.h>
+
+static thread_local bool s_iw4PositionProbe = false;
+
+void CM_IW4DiagnosticPositionProbe(const float *origin, const float *mins, const float *maxs, int mask)
+{
+    trace_t trace{};
+    s_iw4PositionProbe = true;
+    CM_BoxTrace(&trace, origin, origin, mins, maxs, 0, mask);
+    s_iw4PositionProbe = false;
+    Com_Printf(CON_CHANNEL_SERVER, "IW4 world position probe mask=0x%x origin=[%.2f %.2f %.2f] startsolid=%d allsolid=%d contents=0x%x fraction=%.3f.\n",
+        mask, origin[0], origin[1], origin[2], trace.startsolid, trace.allsolid, trace.contents, trace.fraction);
+}
 
 uint16_t __cdecl Trace_GetEntityHitId(const trace_t *trace)
 {
@@ -135,6 +149,9 @@ void __cdecl CM_Trace(
     uint32_t model,
     int brushmask)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(JSG_T5TraceWorld(*results,start,end,mins,maxs,model,brushmask)) return;
+#endif
     cmodel_t *cmod; // [esp+78h] [ebp-ECh]
     traceWork_t tw; // [esp+7Ch] [ebp-E8h] BYREF
     float offset[3]; // [esp+12Ch] [ebp-38h]
@@ -448,6 +465,19 @@ void __cdecl CM_TestBoxInBrush(const traceWork_t *tw, cbrush_t *brush, trace_t *
             --i;
             ++side;
         }
+        if (s_iw4PositionProbe)
+        {
+            Com_Printf(CON_CHANNEL_SERVER, "IW4 blocking world brush index=%lld contents=0x%x bounds=[%.2f %.2f %.2f]..[%.2f %.2f %.2f] sides=%u.\n",
+                static_cast<long long>(brush - cm.brushes), brush->contents,
+                brush->mins[0], brush->mins[1], brush->mins[2], brush->maxs[0], brush->maxs[1], brush->maxs[2], brush->numsides);
+            for (unsigned sideIndex = 0; sideIndex < brush->numsides; ++sideIndex)
+            {
+                const auto &side = brush->sides[sideIndex];
+                Com_Printf(CON_CHANNEL_SERVER, "  brush side %u normal=[%.4f %.4f %.4f] dist=%.3f material='%s'.\n",
+                    sideIndex, side.plane->normal[0], side.plane->normal[1], side.plane->normal[2], side.plane->dist,
+                    cm.materials[side.materialNum].material);
+            }
+        }
         trace->startsolid = 1;
         trace->allsolid = 1;
         trace->fraction = 0.0;
@@ -673,6 +703,19 @@ void __cdecl CM_TraceThroughLeafBrushNode_r(
                 for (k = 0; k < node->leafBrushCount; ++k)
                 {
                     brushnum = brushes[k];
+                    if (DB_IsIW4WorldSession() && brushnum >= cm.numBrushes)
+                    {
+                        static bool reportedInvalidIW4LeafBrush = false;
+                        if (!reportedInvalidIW4LeafBrush)
+                        {
+                            Com_PrintError(CON_CHANNEL_SERVER,
+                                "IW4 collision trace skipped invalid leaf-brush reference: node=%lld item=%d brush=%u brushCount=%u leafBrushCount=%d contents=0x%08X.\n",
+                                static_cast<long long>(node - cm.leafbrushNodes), k, brushnum, cm.numBrushes,
+                                node->leafBrushCount, static_cast<unsigned int>(node->contents));
+                            reportedInvalidIW4LeafBrush = true;
+                        }
+                        continue;
+                    }
                     if ((tw->contents & cm.brushes[brushnum].contents) != 0)
                         CM_TraceThroughBrush(tw, &cm.brushes[brushnum], trace);
                 }
@@ -1007,6 +1050,7 @@ void __cdecl CM_TraceThroughBrush(const traceWork_t *tw, cbrush_t *brush, trace_
             trace->allsolid = 1;
             trace->fraction = 0.0;
             trace->surfaceFlags = SURF_NONE;
+
         }
     }
 }
@@ -1599,6 +1643,14 @@ int __cdecl CM_BoxSightTrace(
     uint32_t model,
     int brushmask)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    trace_t native{};
+    native.fraction=1;
+    if(JSG_T5TraceWorld(native,start,end,mins,maxs,model,brushmask))
+        // Native brush identities are not IW3 brush indices. A nonzero
+        // result reports obstruction; the next query rechecks the native map.
+        return native.startsolid || native.allsolid || native.fraction<1 ? 1 : 0;
+#endif
     double v9; // st7
     double v10; // st7
     float v12; // [esp+14h] [ebp-13Ch]

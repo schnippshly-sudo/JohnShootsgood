@@ -933,7 +933,7 @@ void __cdecl Com_LoadSoundAliasFile(const char *loadspec, const char *loadspecCu
                                 loadspecCurGame,
                                 sourceFile,
                                 (char *)token,
-                                (snd_alias_members_t)(int)ptr[i + 1],
+                                (snd_alias_members_t)(uintptr_t)ptr[i + 1],
                                 isFieldSet,
                                 &alias);
                         if (++i == iColCount)
@@ -978,7 +978,7 @@ void __cdecl Com_LoadSoundAliasFile(const char *loadspec, const char *loadspecCu
                         {
                             if (!I_stricmp(g_pszSndAliasKeyNames[i], token))
                             {
-                                ptr[iColCount + 1] = (const char *)i;
+                                ptr[iColCount + 1] = (const char *)(uintptr_t)i;
                                 if (i == 1)
                                 {
                                     bHasName = 1;
@@ -1413,7 +1413,7 @@ void __cdecl Com_AddLoadedSoundFile(SoundFile *soundFile, char *fileName)
     else
     {
         soundFile->exists = 0;
-        soundFile->u.loadSnd = (LoadedSound*)CM_Hunk_Alloc(0x2Cu, "_loaded", 15);
+        soundFile->u.loadSnd = (LoadedSound*)CM_Hunk_Alloc(sizeof(LoadedSound), "_loaded", 15);
         soundFile->u.loadSnd->name = fileName;
     }
 }
@@ -1775,7 +1775,7 @@ void Com_InitSoundDevGuiGraphs_LoadObj()
             g_sa.curveDevGraphs[i].knots = g_sa.volumeFalloffCurves[i].knots;
             g_sa.curveDevGraphs[i].knotCount = &g_sa.volumeFalloffCurves[i].knotCount;
             g_sa.curveDevGraphs[i].eventCallback = Com_VolumeFalloffCurveGraphEventCallback;
-            g_sa.curveDevGraphs[i].data = (void*)i;
+            g_sa.curveDevGraphs[i].data = (void*)(uintptr_t)i;
             g_sa.curveDevGraphs[i].disableEditingEndPoints = 1;
             DevGui_AddGraph(devguiPath, &g_sa.curveDevGraphs[i]);
         }

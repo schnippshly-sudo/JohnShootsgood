@@ -3,11 +3,14 @@
 #endif
 
 #include <universal/q_shared.h>
+#include <qcommon/t5_script_namespace.h>
+#include <universal/com_sndalias.h>
 #include "g_public_mp.h"
 #include <bgame/bg_local.h>
 #include <client/client.h>
 
 #include <script/scr_vm.h>
+#include <script/scr_parser.h>
 #include <script/scr_stringlist.h>
 #include <server/sv_game.h>
 #include <server/sv_world.h>
@@ -17,8 +20,10 @@
 #include <qcommon/cmd.h>
 #include "g_utils_mp.h"
 #include <xanim/dobj.h>
+#include <xanim/xmodel.h>
 #include <database/db_t4_oat_adapter.h>
 #if defined(KISAK_T4_ACTOR_RUNTIME)
+#include "actor_runtime/game/actor.h"
 #include "actor_runtime/game/actor_navigation.h"
 #include "actor_runtime/game/pathnode.h"
 #include "actor_runtime/game/sentient.h"
@@ -30,6 +35,18 @@
 #include <unordered_map>
 #include <cmath>
 #include <cstring>
+#include <limits>
+
+extern bool IW3Campaign_FindCompanionSpawn(gentity_s *leader, float *out);
+
+static void PlayerCmd_campaignCanSpawnCompanion(scr_entref_t entref)
+{
+    float origin[3];
+    const bool valid = !entref.classnum && entref.entnum < MAX_GENTITIES
+        && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && IW3Campaign_FindCompanionSpawn(&g_entities[entref.entnum], origin);
+    Scr_AddInt(valid ? 1 : 0);
+}
 
 namespace
 {
@@ -64,6 +81,422 @@ namespace
         return true;
     }
 
+    void __cdecl Campaign_SetBlurForPlayer(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("SetBlurForPlayer requires a player entity");
+            return;
+        }
+        if (Scr_GetNumParam() != 2)
+        {
+            Scr_Error("USAGE: <player> SetBlurForPlayer( <blur radius>, <duration seconds> )");
+            return;
+        }
+
+        const float radius = Scr_GetFloat(0);
+        const float durationSeconds = Scr_GetFloat(1);
+        if (!std::isfinite(radius) || radius < 0.0f)
+        {
+            Scr_ParamError(0, "blur radius must be finite and nonnegative");
+            return;
+        }
+        const float durationMillisecondsFloat = durationSeconds * 1000.0f;
+        if (!std::isfinite(durationSeconds) || !std::isfinite(durationMillisecondsFloat)
+            || durationMillisecondsFloat < static_cast<float>((std::numeric_limits<int>::min)())
+            || durationMillisecondsFloat >= static_cast<float>((std::numeric_limits<int>::max)()))
+        {
+            Scr_ParamError(1, "duration must be finite and within millisecond range");
+            return;
+        }
+
+        const int durationMilliseconds = static_cast<int>(durationMillisecondsFloat);
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE,
+            va("scr_blur %i %.6g 0 1", durationMilliseconds, radius));
+    }
+
+#ifdef KISAK_UNIFIED_RUNTIME
+    bool IW4Campaign_ValidatePlayer(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("IW4 campaign player method requires a player entity");
+            return false;
+        }
+        return true;
+    }
+
+    void __cdecl IW4Campaign_SetWaterSheeting(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref))
+            return;
+        if (Scr_GetNumParam() != 2)
+        {
+            Scr_Error("USAGE: <player> SetWaterSheeting( <mode>, <duration seconds> )");
+            return;
+        }
+
+        const int mode = Scr_GetInt(0);
+        const float durationSeconds = Scr_GetFloat(1);
+        if (!std::isfinite(durationSeconds) || durationSeconds < 0.0f
+            || durationSeconds > static_cast<float>((std::numeric_limits<int>::max)()) / 1000.0f)
+        {
+            Scr_ParamError(1, "duration must be finite, nonnegative, and within millisecond range");
+            return;
+        }
+
+        const int durationMilliseconds = static_cast<int>(durationSeconds * 1000.0f + 0.5f);
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE,
+            va("scr_watersheeting %i %i", mode, durationMilliseconds));
+    }
+
+    void __cdecl IW4Campaign_VisionSetNakedForPlayer(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref))
+            return;
+
+        const uint32_t numParams = Scr_GetNumParam();
+        if (numParams < 1 || numParams > 2)
+        {
+            Scr_Error("USAGE: <player> VisionSetNakedForPlayer( <visionset name>, <transition seconds> )");
+            return;
+        }
+
+        const char *name = Scr_GetString(0);
+        if (!name || !*name || std::strlen(name) >= 64)
+        {
+            Scr_ParamError(0, "vision set name must contain 1 to 63 characters");
+            return;
+        }
+        for (const char *character = name; *character; ++character)
+        {
+            if (!((*character >= 'a' && *character <= 'z')
+                || (*character >= 'A' && *character <= 'Z')
+                || (*character >= '0' && *character <= '9') || *character == '_'))
+            {
+                Scr_ParamError(0, "vision set name contains an invalid character");
+                return;
+            }
+        }
+
+        const float seconds = numParams == 2 ? Scr_GetFloat(1) : 1.0f;
+        if (!std::isfinite(seconds) || seconds < 0.0f || seconds > 3600.0f)
+        {
+            Scr_ParamError(1, "vision transition must be between 0 and 3600 seconds");
+            return;
+        }
+
+        const int durationMilliseconds = static_cast<int>(seconds * 1000.0f + 0.5f);
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE,
+            va("iw4visionsetnaked %s %i", name, durationMilliseconds));
+    }
+
+    void IW4Campaign_SetDualWieldWeaponChain(gclient_s *client, uint32_t weaponIndex, bool enabled)
+    {
+        if (!client || !weaponIndex || weaponIndex >= ARRAY_COUNT(client->ps.weaponmodels))
+            return;
+
+        uint32_t remaining = BG_GetNumWeapons();
+        while (weaponIndex && weaponIndex < ARRAY_COUNT(client->ps.weaponmodels) && remaining--)
+        {
+            if (enabled && Com_BitCheckAssert(client->ps.weapons, weaponIndex, 16))
+                Com_BitSetAssert(client->campaignDualWieldWeapons, weaponIndex, 16);
+            else
+                Com_BitClearAssert(client->campaignDualWieldWeapons, weaponIndex, 16);
+
+            const WeaponDef *weaponDef = BG_GetWeaponDef(weaponIndex);
+            if (!weaponDef)
+                break;
+            weaponIndex = weaponDef->altWeaponIndex;
+        }
+    }
+
+    void __cdecl IW4Campaign_IsDualWielding(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> isDualWielding()");
+            return;
+        }
+
+        const gclient_s *client = g_entities[entref.entnum].client;
+        const playerState_s &ps = client->ps;
+        const uint32_t weaponIndex = ps.weapon;
+        const bool dualWielding = weaponIndex > 0
+            && weaponIndex < ARRAY_COUNT(ps.weaponmodels)
+            && Com_BitCheckAssert(ps.weapons, weaponIndex, 16)
+            && Com_BitCheckAssert(client->campaignDualWieldWeapons, weaponIndex, 16);
+        Scr_AddInt(dualWielding ? 1 : 0);
+    }
+
+    void __cdecl IW4Campaign_GetPlayerWeaponModel(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> GetPlayerWeaponModel()");
+            return;
+        }
+
+        const playerState_s &ps = g_entities[entref.entnum].client->ps;
+        const uint32_t weaponIndex = ps.weapon;
+        if (!weaponIndex || (ps.eFlags & EF_TURRET_ACTIVE)
+            || weaponIndex >= BG_GetNumWeapons()
+            || weaponIndex >= ARRAY_COUNT(ps.weaponmodels)
+            || !Com_BitCheckAssert(ps.weapons, weaponIndex, 16))
+        {
+            Scr_AddUndefined();
+            return;
+        }
+
+        const WeaponDef *weaponDef = BG_GetWeaponDef(weaponIndex);
+        const uint32_t modelIndex = ps.weaponmodels[weaponIndex];
+        if (!weaponDef || modelIndex >= ARRAY_COUNT(weaponDef->worldModel)
+            || !weaponDef->worldModel[modelIndex])
+        {
+            Scr_AddUndefined();
+            return;
+        }
+
+        Scr_AddString(XModelGetName(weaponDef->worldModel[modelIndex]));
+    }
+
+    void __cdecl IW4Campaign_GetPlayerKnifeModel(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> GetPlayerKnifeModel()");
+            return;
+        }
+
+        const playerState_s &ps = g_entities[entref.entnum].client->ps;
+        const uint32_t weaponIndex = ps.weapon;
+        if (!weaponIndex || (ps.eFlags & EF_TURRET_ACTIVE)
+            || weaponIndex >= BG_GetNumWeapons()
+            || weaponIndex >= ARRAY_COUNT(ps.weaponmodels)
+            || !Com_BitCheckAssert(ps.weapons, weaponIndex, 16))
+        {
+            Scr_AddUndefined();
+            return;
+        }
+
+        clientInfo_t animationInfo{};
+        animationInfo.clientNum = static_cast<int32_t>(entref.entnum);
+        if (!BG_IsKnifeMeleeAnim(&animationInfo, ps.torsoAnim))
+        {
+            Scr_AddUndefined();
+            return;
+        }
+
+        const WeaponDef *weaponDef = BG_GetWeaponDef(weaponIndex);
+        if (!weaponDef || !weaponDef->worldKnifeModel)
+        {
+            Scr_AddUndefined();
+            return;
+        }
+
+        Scr_AddString(XModelGetName(weaponDef->worldKnifeModel));
+    }
+
+    bool IW4Campaign_IsOwnedPrimaryWeapon(const gclient_s *client, uint32_t weaponIndex)
+    {
+        if (!client || !weaponIndex || weaponIndex >= BG_GetNumWeapons()
+            || weaponIndex >= ARRAY_COUNT(client->ps.weaponmodels)
+            || !Com_BitCheckAssert(client->ps.weapons, weaponIndex, 16))
+            return false;
+
+        const WeaponDef *weaponDef = BG_GetWeaponDef(weaponIndex);
+        return weaponDef && weaponDef->inventoryType == WEAPINVENTORY_PRIMARY;
+    }
+
+    uint32_t IW4Campaign_FindPrimaryForHeldWeapon(const gclient_s *client, uint32_t heldWeapon)
+    {
+        if (!client || !heldWeapon)
+            return 0;
+
+        const uint32_t weaponCount = std::min<uint32_t>(BG_GetNumWeapons(), ARRAY_COUNT(client->ps.weaponmodels));
+        for (uint32_t primary = 1; primary < weaponCount; ++primary)
+        {
+            if (!IW4Campaign_IsOwnedPrimaryWeapon(client, primary))
+                continue;
+
+            uint32_t candidate = primary;
+            uint32_t remaining = weaponCount;
+            while (candidate && candidate < weaponCount && remaining--)
+            {
+                if (candidate == heldWeapon)
+                    return primary;
+
+                const WeaponDef *weaponDef = BG_GetWeaponDef(candidate);
+                if (!weaponDef)
+                    break;
+                candidate = weaponDef->altWeaponIndex;
+            }
+        }
+        return 0;
+    }
+
+    void __cdecl IW4Campaign_GetCurrentPrimaryWeapon(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> GetCurrentPrimaryWeapon()");
+            return;
+        }
+
+        const gentity_s *player = &g_entities[entref.entnum];
+        const gclient_s *client = player->client;
+        if (!ClientPlaying(const_cast<gentity_s *>(player)))
+        {
+            Scr_AddString("none");
+            return;
+        }
+
+        uint32_t primary = 0;
+        if (IW4Campaign_IsOwnedPrimaryWeapon(client, client->ps.weapon))
+            primary = client->ps.weapon;
+        else
+            primary = IW4Campaign_FindPrimaryForHeldWeapon(client, client->ps.weapon);
+
+        if (!primary && IW4Campaign_IsOwnedPrimaryWeapon(client, client->lastWeapon))
+            primary = client->lastWeapon;
+        if (!primary)
+            primary = IW4Campaign_FindPrimaryForHeldWeapon(client, client->lastWeapon);
+
+        if (!primary)
+        {
+            const uint32_t weaponCount = std::min<uint32_t>(BG_GetNumWeapons(), ARRAY_COUNT(client->ps.weaponmodels));
+            for (uint32_t weaponIndex = 1; weaponIndex < weaponCount; ++weaponIndex)
+            {
+                if (IW4Campaign_IsOwnedPrimaryWeapon(client, weaponIndex))
+                {
+                    primary = weaponIndex;
+                    break;
+                }
+            }
+        }
+
+        Scr_AddString(primary ? BG_GetWeaponDef(primary)->szInternalName : "none");
+    }
+
+    void __cdecl IW4Campaign_SetOffhandPrimaryClass(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 1)
+        {
+            Scr_Error("USAGE: <player> SetOffhandPrimaryClass( <class or weapon> )");
+            return;
+        }
+
+        const char *className = Scr_GetString(0);
+        uint32_t classValue = OFFHAND_CLASS_NONE;
+        if (!I_stricmp(className, "frag"))
+            classValue = 1;
+        else if (!I_stricmp(className, "smoke"))
+            classValue = 2;
+        else if (!I_stricmp(className, "flash"))
+            classValue = 3;
+        else if (!I_stricmp(className, "throwingknife"))
+            classValue = 4;
+        else if (!I_stricmp(className, "other"))
+            classValue = 5;
+        else if (I_stricmp(className, "none"))
+        {
+            // IW4 also accepts a weapon script name and stores that weapon's
+            // offhand class. Match the existing weapon registry without
+            // forcing an unrelated asset registration from this setter.
+            const uint32_t weaponIndex = BG_FindWeaponIndexForName(className);
+            if (weaponIndex)
+                classValue = BG_GetWeaponDef(weaponIndex)->offhandClass;
+        }
+
+        g_entities[entref.entnum].client->campaignOffhandPrimaryClass = classValue;
+    }
+
+    void __cdecl IW4Campaign_IsUsingTurret(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> IsUsingTurret()");
+            return;
+        }
+
+        const playerState_s &ps = g_entities[entref.entnum].client->ps;
+        Scr_AddInt((ps.eFlags & EF_TURRET_ACTIVE) != 0);
+    }
+
+    void __cdecl IW4Campaign_EnableDeathShield(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 1)
+        {
+            Scr_Error("USAGE: <player> enableDeathShield( <enabled> )");
+            return;
+        }
+
+        G_SetIW4CampaignDeathShield(entref.entnum, Scr_GetInt(0) != 0);
+    }
+
+    // Retail Steam IW4 SP's desktop method table points both stream-origin
+    // methods at a one-instruction RET handler; the console streaming policy
+    // is not present in this PC executable.
+    void __cdecl IW4Campaign_StreamOriginNoOp(scr_entref_t)
+    {
+    }
+
+    void __cdecl IW4Campaign_DisableWeaponSwitch(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> disableWeaponSwitch()");
+            return;
+        }
+
+        g_entities[entref.entnum].client->ps.pm_flags |= PMF_SCRIPT_NO_WEAPON_SWITCH;
+    }
+
+    void __cdecl IW4Campaign_EnableWeaponSwitch(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> enableWeaponSwitch()");
+            return;
+        }
+
+        g_entities[entref.entnum].client->ps.pm_flags &= ~PMF_SCRIPT_NO_WEAPON_SWITCH;
+    }
+
+    void __cdecl IW4Campaign_DisableUsability(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> disableUsability()");
+            return;
+        }
+
+        g_entities[entref.entnum].client->ps.pm_flags |= PMF_SCRIPT_NO_USABILITY;
+    }
+
+    void __cdecl IW4Campaign_EnableUsability(scr_entref_t entref)
+    {
+        if (!IW4Campaign_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> enableUsability()");
+            return;
+        }
+
+        g_entities[entref.entnum].client->ps.pm_flags &= ~PMF_SCRIPT_NO_USABILITY;
+    }
+#endif
+
     void __cdecl T4_GetScoreMultiplier(scr_entref_t entref)
     {
         if (!T4_ValidatePlayer(entref)) return;
@@ -75,6 +508,91 @@ namespace
         if (!T4_ValidatePlayer(entref)) return;
         s_t4ScoreMultiplier[entref.entnum] = Scr_GetInt(0);
         s_t4ScoreMultiplierSet[entref.entnum] = true;
+    }
+
+    void __cdecl Campaign_GetNormalizedMovement(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("getNormalizedMovement requires a player entity");
+            return;
+        }
+        if (entref.entnum >= svsHeader.maxclients)
+        {
+            Scr_ObjectError("getNormalizedMovement requires an active server client");
+            return;
+        }
+
+        const usercmd_s &cmd = svs.clients[entref.entnum].lastUsercmd;
+        const float movement[3] = {
+            static_cast<float>(static_cast<int8_t>(cmd.forwardmove)) * (1.0f / 127.0f),
+            static_cast<float>(static_cast<int8_t>(cmd.rightmove)) * (1.0f / 127.0f),
+            0.0f
+        };
+        Scr_AddVector(movement);
+    }
+
+    void __cdecl T4_IsLookingAt(scr_entref_t entref)
+    {
+        if (!T4_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 1)
+        {
+            Scr_Error("USAGE: <player> islookingat( <entity> )");
+            return;
+        }
+
+        const gentity_s *target = Scr_GetEntity(0);
+        Scr_AddBool(g_entities[entref.entnum].client->ps.cursorHintEntIndex == target->s.number);
+    }
+
+    void __cdecl T4_StopUsingTurret(scr_entref_t entref)
+    {
+        if (!T4_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> stopusingturret()");
+            return;
+        }
+
+        gentity_s &player = g_entities[entref.entnum];
+        playerState_s &ps = player.client->ps;
+        const int turretEntNum = ps.viewlocked_entNum;
+        if ((ps.eFlags & 0x300u) == 0 || ps.viewlocked == PLAYERVIEWLOCK_NONE
+            || turretEntNum < 0 || turretEntNum >= ENTITYNUM_NONE)
+            return;
+
+        gentity_s &turret = g_entities[turretEntNum];
+        if (turret.s.eType != ET_MG42 || !turret.pTurretInfo
+            || !turret.r.ownerNum.isDefined() || turret.r.ownerNum.ent() != &player)
+            return;
+
+        // T4's method exits only the turret the player currently owns. Reuse
+        // MP's teardown so stance, view lock, and owner state stay consistent.
+        G_ClientStopUsingTurret(&turret);
+    }
+
+    void __cdecl T4_DisableWeaponCycling(scr_entref_t entref)
+    {
+        if (!T4_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> disableweaponcycling()");
+            return;
+        }
+
+        g_entities[entref.entnum].client->ps.pm_flags |= PMF_SCRIPT_NO_WEAPON_CYCLING;
+    }
+
+    void __cdecl T4_EnableWeaponCycling(scr_entref_t entref)
+    {
+        if (!T4_ValidatePlayer(entref)) return;
+        if (Scr_GetNumParam() != 0)
+        {
+            Scr_Error("USAGE: <player> enableweaponcycling()");
+            return;
+        }
+
+        g_entities[entref.entnum].client->ps.pm_flags &= ~PMF_SCRIPT_NO_WEAPON_CYCLING;
     }
 
     void __cdecl T4_GetStat(scr_entref_t entref)
@@ -131,6 +649,75 @@ namespace
         client.ps.stats[STAT_HEALTH] = ent.health;
         // Movement returns to PM_NORMAL in ClientThink. The WaW-specific
         // recovery animation and replicated revival state remain to be added.
+    }
+
+    void __cdecl IW3Campaign_RevivePlayer(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("iw3campaignreviveplayer requires a campaign player target");
+            return;
+        }
+        if (!Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        {
+            Scr_ObjectError("iw3campaignreviveplayer is only available in CoD4 campaign co-op");
+            return;
+        }
+        if (Scr_GetNumParam() != 1)
+        {
+            Scr_Error("USAGE: <downed player> iw3campaignreviveplayer( <reviver> )");
+            return;
+        }
+
+        gentity_s &target = g_entities[entref.entnum];
+        gentity_s *reviver = Scr_GetEntity(0);
+        if (!reviver || !reviver->client || reviver == &target
+            || target.client->sess.connected != CON_CONNECTED
+            || reviver->client->sess.connected != CON_CONNECTED
+            || target.client->sess.sessionState != SESS_STATE_PLAYING
+            || reviver->client->sess.sessionState != SESS_STATE_PLAYING
+            || !target.client->lastStand || reviver->client->lastStand)
+            return;
+
+        const uint32_t useButtons = BUTTON_USE | BUTTON_USE_RELOAD;
+        if (((reviver->client->buttons | reviver->client->buttonsSinceLastFrame) & useButtons) == 0)
+            return;
+        if (target.client->sess.cs.team != reviver->client->sess.cs.team)
+            return;
+
+        const dvar_s *distanceDvar = Dvar_FindVar("iw3_campaign_coop_revive_distance");
+        const float maxDistance = distanceDvar ? distanceDvar->current.value : 96.0f;
+        const float dx = target.r.currentOrigin[0] - reviver->r.currentOrigin[0];
+        const float dy = target.r.currentOrigin[1] - reviver->r.currentOrigin[1];
+        const float dz = target.r.currentOrigin[2] - reviver->r.currentOrigin[2];
+        if (dx * dx + dy * dy + dz * dz > maxDistance * maxDistance)
+            return;
+
+        if (target.client->sess.maxHealth <= 0)
+            return;
+        const dvar_s *healthDvar = Dvar_FindVar("iw3_campaign_coop_revive_health");
+        const float healthFraction = healthDvar ? healthDvar->current.value : 0.5f;
+        const int restoredHealth = std::clamp(
+            static_cast<int>(target.client->sess.maxHealth * healthFraction + 0.5f),
+            1, target.client->sess.maxHealth);
+
+        target.client->lastStand = 0;
+        target.client->lastStandTime = 0;
+        target.client->ps.pm_type = PM_NORMAL;
+        target.client->ps.damageTimer = 0;
+        target.client->ps.damageDuration = 0;
+        target.client->ps.damageCount = 0;
+        target.client->damage_blood = 0;
+        target.client->damage_fromWorld = 0;
+        target.health = restoredHealth;
+        target.maxHealth = target.client->sess.maxHealth;
+        target.client->ps.stats[STAT_HEALTH] = restoredHealth;
+        target.client->ps.stats[STAT_MAX_HEALTH] = target.client->sess.maxHealth;
+        if (g_debugDamage->current.enabled)
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 campaign revive: reviver=%d target=%d health=%d/%d distance=%.1f\n",
+                reviver->s.number, target.s.number, restoredHealth,
+                target.client->sess.maxHealth, std::sqrt(dx * dx + dy * dy + dz * dz));
     }
 
     void __cdecl T4_StartRevive(scr_entref_t entref)
@@ -278,6 +865,26 @@ namespace
             return;
         }
 
+        const char *channelName = Scr_GetString(0);
+        if (SND_GetEntChannelFromName(channelName) < 0)
+        {
+            Scr_ParamError(0, "Unknown EQ channel name");
+            return;
+        }
+
+        const int eqIndex = Scr_GetInt(1);
+        if (eqIndex < 0 || eqIndex > 1)
+        {
+            Scr_ParamError(1, "eqIndex must be between 0 and 1");
+            return;
+        }
+        const int band = Scr_GetInt(2);
+        if (band < 0 || band > 2)
+        {
+            Scr_ParamError(2, "EQ band must be between 0 and 2");
+            return;
+        }
+
         const char *typeName = Scr_GetString(3);
         SND_EQTYPE eqType = SND_EQTYPE_INVALID;
         if (!I_stricmp(typeName, "lowpass")) eqType = SND_EQTYPE_LOWPASS;
@@ -291,9 +898,110 @@ namespace
             return;
         }
 
+        const float gain = Scr_GetFloat(4);
+        const float frequency = Scr_GetFloat(5);
+        const float q = Scr_GetFloat(6);
+        if (!std::isfinite(gain))
+        {
+            Scr_ParamError(4, "EQ gain must be finite");
+            return;
+        }
+        if (!std::isfinite(frequency) || frequency < 0.0f || frequency > 20000.0f)
+        {
+            Scr_ParamError(5, "EQ frequency must be between 0 and 20000 Hz");
+            return;
+        }
+        if (!std::isfinite(q) || q <= 0.0f)
+        {
+            Scr_ParamError(6, "EQ Q must be finite and greater than zero");
+            return;
+        }
+
         SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE,
-            va("eq \"%s\" %i %i %i %g %g %g", Scr_GetString(0), Scr_GetInt(1),
-                Scr_GetInt(2), static_cast<int>(eqType), Scr_GetFloat(4), Scr_GetFloat(5), Scr_GetFloat(6)));
+            va("eq \"%s\" %i %i %i %g %g %g", channelName, eqIndex,
+                band, static_cast<int>(eqType), gain, frequency, q));
+    }
+
+    void __cdecl IW3Campaign_SetEQBands(scr_entref_t entref)
+    {
+        if (!Player_GetScriptState(entref))
+            return;
+        if (Scr_GetNumParam() != 14)
+        {
+            Scr_Error("seteqbands requires channel, index, and three type/gain/frequency/Q tuples");
+            return;
+        }
+
+        const char *channelName = Scr_GetString(0);
+        if (SND_GetEntChannelFromName(channelName) < 0)
+        {
+            Scr_ParamError(0, "Unknown EQ channel name");
+            return;
+        }
+
+        const int eqIndex = Scr_GetInt(1);
+        if (eqIndex < 0 || eqIndex > 1)
+        {
+            Scr_ParamError(1, "eqIndex must be between 0 and 1");
+            return;
+        }
+
+        struct EqBand
+        {
+            SND_EQTYPE type;
+            float gain;
+            float frequency;
+            float q;
+        } bands[3]{};
+
+        for (int band = 0; band < 3; ++band)
+        {
+            const int param = 2 + band * 4;
+            const char *typeName = Scr_GetString(param);
+            SND_EQTYPE type = SND_EQTYPE_INVALID;
+            if (!I_stricmp(typeName, "lowpass")) type = SND_EQTYPE_LOWPASS;
+            else if (!I_stricmp(typeName, "highpass")) type = SND_EQTYPE_HIGHPASS;
+            else if (!I_stricmp(typeName, "lowshelf")) type = SND_EQTYPE_LOWSHELF;
+            else if (!I_stricmp(typeName, "highshelf")) type = SND_EQTYPE_HIGHSHELF;
+            else if (!I_stricmp(typeName, "bell")) type = SND_EQTYPE_BELL;
+            if (type == SND_EQTYPE_INVALID)
+            {
+                Scr_ParamError(param, "Unknown EQ filter type");
+                return;
+            }
+
+            const float gain = Scr_GetFloat(param + 1);
+            const float frequency = Scr_GetFloat(param + 2);
+            const float q = Scr_GetFloat(param + 3);
+            if (!std::isfinite(gain))
+            {
+                Scr_ParamError(param + 1, "EQ gain must be finite");
+                return;
+            }
+            if (!std::isfinite(frequency) || frequency < 0.0f || frequency > 20000.0f)
+            {
+                Scr_ParamError(param + 2, "EQ frequency must be between 0 and 20000 Hz");
+                return;
+            }
+            if (!std::isfinite(q) || q <= 0.0f)
+            {
+                Scr_ParamError(param + 3, "EQ Q must be finite and greater than zero");
+                return;
+            }
+
+            bands[band] = { type, gain, frequency, q };
+        }
+
+        // MW2 submits all three filter bands together. The shared campaign EQ
+        // path stores each band independently, so send the validated tuple set
+        // through the same client command used by seteq.
+        for (int band = 0; band < 3; ++band)
+        {
+            const EqBand &filter = bands[band];
+            SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE,
+                va("eq \"%s\" %i %i %i %g %g %g", channelName, eqIndex, band,
+                    static_cast<int>(filter.type), filter.gain, filter.frequency, filter.q));
+        }
     }
 
     void __cdecl IW3Campaign_DeactivateEQ(scr_entref_t entref)
@@ -308,6 +1016,25 @@ namespace
         }
 
         const int eqIndex = Scr_GetInt(0);
+        if (eqIndex < 0 || eqIndex > 1)
+        {
+            Scr_ParamError(0, "eqIndex must be between 0 and 1");
+            return;
+        }
+        if (count >= 2 && SND_GetEntChannelFromName(Scr_GetString(1)) < 0)
+        {
+            Scr_ParamError(1, "Unknown EQ channel name");
+            return;
+        }
+        if (count == 3)
+        {
+            const int band = Scr_GetInt(2);
+            if (band < 0 || band > 2)
+            {
+                Scr_ParamError(2, "EQ band must be between 0 and 2");
+                return;
+            }
+        }
         if (count == 1)
             SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE, va("deactivateeq %i", eqIndex));
         else if (count == 2)
@@ -323,14 +1050,72 @@ namespace
         Scr_Error("WaW berserker gameplay is not implemented in the co-op runtime");
     }
 
-    void __cdecl T4_UnsupportedHealthShield(scr_entref_t)
+    void __cdecl T4_SetBlur(scr_entref_t entref)
     {
-        Scr_Error("WaW health-shield damage behavior is not implemented in the co-op runtime");
+        Campaign_SetBlurForPlayer(entref);
     }
 
-    void __cdecl T4_UnsupportedAllowMelee(scr_entref_t)
+    void __cdecl T4_SetDoubleVision(scr_entref_t entref)
     {
-        Scr_Error("WaW allowmelee is not implemented for co-op player prediction");
+        if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("SetDoubleVision requires a co-op player entity");
+            return;
+        }
+        if (Scr_GetNumParam() != 2)
+        {
+            Scr_Error("USAGE: <player> SetDoubleVision( <amount>, <duration seconds> )");
+            return;
+        }
+
+        const float amount = Scr_GetFloat(0);
+        const float durationSeconds = Scr_GetFloat(1);
+        if (!std::isfinite(amount) || amount < 0.0f)
+        {
+            Scr_ParamError(0, "double-vision amount must be finite and nonnegative");
+            return;
+        }
+        if (!std::isfinite(durationSeconds) || durationSeconds < 0.0f
+            || durationSeconds > static_cast<float>((std::numeric_limits<int>::max)()) / 1000.0f)
+        {
+            Scr_ParamError(1, "duration must be finite, nonnegative, and within millisecond range");
+            return;
+        }
+
+        // The Xbox SP handler sends command 0x34 with duration in milliseconds
+        // and the target amount. Preserve that client contract for the native
+        // AMD64 view effect.
+        const int durationMilliseconds = static_cast<int>(durationSeconds * 1000.0f);
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE,
+            va("%c %i %g", 0x34, durationMilliseconds, amount));
+    }
+
+    void __cdecl T4_StartCameraTween(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("StartCameraTween requires a co-op player entity");
+            return;
+        }
+        if (Scr_GetNumParam() != 1)
+        {
+            Scr_Error("USAGE: <player> StartCameraTween( <duration seconds> )");
+            return;
+        }
+
+        const float durationSeconds = Scr_GetFloat(0);
+        if (!std::isfinite(durationSeconds) || durationSeconds < 0.0f
+            || durationSeconds > static_cast<float>((std::numeric_limits<int>::max)()) / 1000.0f)
+        {
+            Scr_ParamError(0, "duration must be finite, nonnegative, and within millisecond range");
+            return;
+        }
+
+        // The Xbox SP handler stores this duration in camera state so the
+        // viewpoint can blend across the subsequent link or unlink transition.
+        const int durationMilliseconds = static_cast<int>(durationSeconds * 1000.0f + 0.5f);
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE,
+            va("%c %i", 0x35, durationMilliseconds));
     }
 
     void __cdecl IW3Campaign_AllowMelee(scr_entref_t entref)
@@ -449,10 +1234,14 @@ namespace
         }
 
         gclient_s *client = g_entities[entref.entnum].client;
-        if (Scr_GetInt(0))
-            client->ps.otherFlags |= 1u;
-        else
-            client->ps.otherFlags &= ~1u;
+        const bool enabled = Scr_GetInt(0) != 0;
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        {
+            G_SetIW3CampaignHealthShield(entref.entnum, enabled);
+            return;
+        }
+        if (enabled) client->ps.otherFlags |= 1u;
+        else client->ps.otherFlags &= ~1u;
     }
 
     void __cdecl IW3Campaign_NotifyOnCommand(scr_entref_t entref)
@@ -497,6 +1286,33 @@ namespace
             BG_AddPredictableEventToPlayerstate(EV_STOP_WEAPON_SOUND, state, ps);
         PM_ResetWeaponState(ps);
         SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE, "t4viewmodel 0");
+    }
+
+    void __cdecl IW3Campaign_HideViewModel(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("hideViewModel requires a campaign player");
+            return;
+        }
+
+        playerState_s *ps = &g_entities[entref.entnum].client->ps;
+        const weaponstate_t state = ps->weaponstate;
+        if (state == WEAPON_RELOADING || state == WEAPON_RELOAD_START || state == WEAPON_RELOAD_END
+            || state == WEAPON_RELOAD_START_INTERUPT || state == WEAPON_RELOADING_INTERUPT)
+            BG_AddPredictableEventToPlayerstate(EV_STOP_WEAPON_SOUND, state, ps);
+        PM_ResetWeaponState(ps);
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE, "hideViewModel");
+    }
+
+    void __cdecl IW3Campaign_ShowViewModel(scr_entref_t entref)
+    {
+        if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+        {
+            Scr_ObjectError("showViewModel requires a campaign player");
+            return;
+        }
+        SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE, "showViewModel");
     }
 
     void __cdecl T4_UnsupportedArcadeLeaderboard(scr_entref_t)
@@ -610,6 +1426,11 @@ void __cdecl PlayerCmd_giveWeapon(scr_entref_t entref)
     int32_t weaponIndex; // [esp+54h] [ebp-Ch]
     WeaponDef *weapDef; // [esp+58h] [ebp-8h]
     playerState_s *ps; // [esp+5Ch] [ebp-4h]
+    int32_t parameterCount;
+#ifdef KISAK_UNIFIED_RUNTIME
+    const bool iw4Campaign = DB_IsIW4CampaignSession();
+    bool dualWield = false;
+#endif
 
     if (entref.classnum)
     {
@@ -628,23 +1449,56 @@ void __cdecl PlayerCmd_giveWeapon(scr_entref_t entref)
 
     weaponName = Scr_GetString(0);
     weaponIndex = G_GetWeaponIndexForName(weaponName);
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (iw4Campaign)
+        Scr_VerifyWeaponIndex(weaponIndex, weaponName);
+#endif
 
     iassert(pSelf->client);
     ps = &pSelf->client->ps;
     iassert(ps);
     hadWeapon = Com_BitCheckAssert(ps->weapons, weaponIndex, 16);
-    if (Scr_GetNumParam() == 2)
+    parameterCount = Scr_GetNumParam();
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (iw4Campaign)
+    {
+        if (parameterCount > 3)
+        {
+            Scr_Error("USAGE: <player> giveWeapon( <weapon>, [modelIndex], [dualWield] )");
+            return;
+        }
+        dualWield = parameterCount >= 3 && Scr_GetInt(2) != 0;
+    }
+#endif
+    if (parameterCount == 2
+#ifdef KISAK_UNIFIED_RUNTIME
+        || (iw4Campaign && parameterCount >= 2)
+#endif
+        )
     {
         weapDef = BG_GetWeaponDef(weaponIndex);
-        weaponModel = Scr_GetInt(1);
-        if ((uint32_t)weaponModel >= 0x100)
+#ifdef KISAK_UNIFIED_RUNTIME
+        if (iw4Campaign)
         {
-            weaponModel = 0;
-            wasGivenWeapon = G_GivePlayerWeapon(&pSelf->client->ps, weaponIndex, 0);
-            goto LABEL_20;
+            const int32_t requestedModel = Scr_GetInt(1);
+            weaponModel = requestedModel >= 0
+                && requestedModel < ARRAY_COUNT(weapDef->gunXModel)
+                && weapDef->gunXModel[requestedModel]
+                ? static_cast<byte>(requestedModel) : 0;
         }
-        if (!weapDef->gunXModel[weaponModel])
-            weaponModel = 0;
+        else
+#endif
+        {
+            weaponModel = static_cast<byte>(Scr_GetInt(1));
+            if ((uint32_t)weaponModel >= 0x100)
+            {
+                weaponModel = 0;
+                wasGivenWeapon = G_GivePlayerWeapon(&pSelf->client->ps, weaponIndex, 0);
+                goto LABEL_20;
+            }
+            if (!weapDef->gunXModel[weaponModel])
+                weaponModel = 0;
+        }
     }
     else
     {
@@ -652,6 +1506,10 @@ void __cdecl PlayerCmd_giveWeapon(scr_entref_t entref)
     }
     wasGivenWeapon = G_GivePlayerWeapon(&pSelf->client->ps, weaponIndex, weaponModel);
 LABEL_20:
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (iw4Campaign)
+        IW4Campaign_SetDualWieldWeaponChain(pSelf->client, weaponIndex, dualWield);
+#endif
     if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
     {
         const bool ownsWeapon = weaponIndex > 0 && weaponIndex < 256
@@ -781,6 +1639,10 @@ void __cdecl PlayerCmd_takeWeapon(scr_entref_t entref)
     pszWeaponName = Scr_GetString(0);
     iWeaponIndex = G_GetWeaponIndexForName(pszWeaponName);
     BG_TakePlayerWeapon(&pSelf->client->ps, iWeaponIndex, 1);
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (DB_IsIW4CampaignSession())
+        IW4Campaign_SetDualWieldWeaponChain(pSelf->client, iWeaponIndex, false);
+#endif
 }
 
 void __cdecl PlayerCmd_takeAllWeapons(scr_entref_t entref)
@@ -808,6 +1670,11 @@ void __cdecl PlayerCmd_takeAllWeapons(scr_entref_t entref)
     pSelf->client->ps.weapon = 0;
     for (weapIndex = 1; weapIndex < BG_GetNumWeapons(); ++weapIndex)
         BG_TakePlayerWeapon(&pSelf->client->ps, weapIndex, 1);
+#ifdef KISAK_UNIFIED_RUNTIME
+    if (DB_IsIW4CampaignSession())
+        memset(pSelf->client->campaignDualWieldWeapons, 0,
+            sizeof(pSelf->client->campaignDualWieldWeapons));
+#endif
 }
 
 void __cdecl PlayerCmd_getCurrentWeapon(scr_entref_t entref)
@@ -1385,10 +2252,17 @@ namespace
 
     bool BotCommand_IsBot(int clientNum)
     {
-        return clientNum >= 0 && clientNum < sv_maxclients->current.integer
-            && svs.clients
-            && svs.clients[clientNum].bIsTestClient
-            && svs.clients[clientNum].header.netchan.remoteAddress.type == NA_BOT;
+        if (clientNum < 0 || clientNum >= sv_maxclients->current.integer || !svs.clients
+            || !svs.clients[clientNum].bIsTestClient)
+            return false;
+
+        // The campaign adapter may query the test client during ClientBegin,
+        // before the MP netchan's address type is reliable. In campaign mode,
+        // bIsTestClient is the authoritative bot classification; retain the
+        // stricter NA_BOT requirement for ordinary MP sessions.
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+            return true;
+        return svs.clients[clientNum].header.netchan.remoteAddress.type == NA_BOT;
     }
 }
 
@@ -1437,6 +2311,62 @@ void __cdecl PlayerCmd_botmovement(scr_entref_t entref)
     SV_BotSetUsercmdMovement(player->s.number, Scr_GetInt(0), Scr_GetInt(1));
 }
 
+void __cdecl PlayerCmd_campaignbotmode(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    Scr_AddBool(player && SV_IsCampaignPlayerBotModeEnabled(player->s.number));
+}
+
+void __cdecl PlayerCmd_campaignbotleader(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    Scr_AddInt(player ? SV_GetCampaignPlayerBotLeader(player->s.number) : -1);
+}
+
+void __cdecl PlayerCmd_campaignbotcanmove(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    Scr_AddBool(player && SV_CanCampaignPlayerBotMove(player->s.number));
+}
+
+void __cdecl PlayerCmd_campaignactorstate(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || Scr_GetNumParam() != 1)
+        return;
+
+    gentity_s *actorEntity = Scr_GetEntity(0);
+    actor_s *actor = actorEntity ? actorEntity->actor : nullptr;
+    if (!actor || !actor->ent)
+    {
+        Com_Printf(CON_CHANNEL_SERVER, "Campaign actor snapshot: entity=%d actor=unavailable.\n",
+            actorEntity ? actorEntity->s.number : -1);
+        return;
+    }
+
+    gentity_s *target = actor->sentient && actor->sentient->targetEnt.isDefined()
+        ? actor->sentient->targetEnt.ent() : nullptr;
+    Com_Printf(CON_CHANNEL_SERVER,
+        "Campaign actor snapshot: entity=%d origin=[%.1f %.1f %.1f] health=%d pathNodes=%u "
+        "codeGoal=[%.1f %.1f %.1f] codeGoalNode=%d scriptGoal=[%.1f %.1f %.1f] "
+        "scriptGoalNode=%d scriptGoalEntity=%d stateLevel=%u state=%d substate=%d "
+        "scriptState=%u lastScriptState=%u animMode=%d moveMode=%d safeToChangeScript=%d "
+        "target=%d targetHealth=%d targetOrigin=[%.1f %.1f %.1f] targetClass=%s.\n",
+        actor->ent->s.number, actor->ent->r.currentOrigin[0], actor->ent->r.currentOrigin[1],
+        actor->ent->r.currentOrigin[2], actor->ent->health, actor->Path.wPathLen,
+        actor->codeGoal.pos[0], actor->codeGoal.pos[1], actor->codeGoal.pos[2], actor->codeGoal.node != nullptr,
+        actor->scriptGoal.pos[0], actor->scriptGoal.pos[1], actor->scriptGoal.pos[2], actor->scriptGoal.node != nullptr,
+        actor->scriptGoalEnt.isDefined() ? 1 : 0, actor->stateLevel,
+        static_cast<int>(actor->eState[actor->stateLevel]), static_cast<int>(actor->eSubState[actor->stateLevel]),
+        actor->scriptState, actor->lastScriptState, static_cast<int>(actor->eAnimMode),
+        static_cast<int>(actor->moveMode), actor->safeToChangeScript ? 1 : 0,
+        target ? target->s.number : -1, target ? target->health : 0,
+        target ? target->r.currentOrigin[0] : 0.0f, target ? target->r.currentOrigin[1] : 0.0f,
+        target ? target->r.currentOrigin[2] : 0.0f,
+        target && target->classname ? SL_ConvertToString(target->classname, SCRIPTINSTANCE_SERVER) : "<none>");
+}
+
 void __cdecl PlayerCmd_campaignpathfind(scr_entref_t entref)
 {
     gentity_s *player = BotCommand_GetPlayer(entref);
@@ -1445,15 +2375,16 @@ void __cdecl PlayerCmd_campaignpathfind(scr_entref_t entref)
         Scr_MakeArray();
         return;
     }
-    if (Scr_GetNumParam() != 1)
+    if (Scr_GetNumParam() < 1 || Scr_GetNumParam() > 2)
     {
-        Scr_Error("campaignpathfind requires one destination vector");
+        Scr_Error("campaignpathfind requires a destination vector and optional trigger entity");
         return;
     }
 
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     float goal[3];
     Scr_GetVector(0, goal);
+    gentity_s *goalTrigger = Scr_GetNumParam() == 2 ? Scr_GetEntity(1) : nullptr;
 
     // Keep this path private to the Bot Warfare player. Path_FindPath uses the
     // live authored campaign graph and its current dynamic-link state; it does
@@ -1461,7 +2392,220 @@ void __cdecl PlayerCmd_campaignpathfind(scr_entref_t entref)
     path_t route;
     Path_Begin(&route);
     route.eTeam = TEAM_ALLIES;
-    const bool found = Path_FindPath(&route, TEAM_ALLIES, player->r.currentOrigin, goal, true) != 0;
+    bool found = Path_FindPath(&route, TEAM_ALLIES, player->r.currentOrigin, goal, true) != 0
+        && route.wPathLen > 0;
+    const auto hasWalkableNodeFloor = [player](const pathnode_t *node)
+    {
+        if (!node)
+            return false;
+        const float traceStart[3] = {
+            node->constant.vOrigin[0], node->constant.vOrigin[1], node->constant.vOrigin[2] + 256.0f
+        };
+        const float traceEnd[3] = {
+            node->constant.vOrigin[0], node->constant.vOrigin[1], node->constant.vOrigin[2] - 512.0f
+        };
+        trace_t floorTrace{};
+        G_TraceCapsule(&floorTrace, traceStart, player->r.mins, player->r.maxs,
+            traceEnd, player->s.number, MASK_PLAYERSOLID);
+        const float groundOriginZ = traceStart[2]
+            + (traceEnd[2] - traceStart[2]) * floorTrace.fraction;
+        return floorTrace.fraction < 1.0f && floorTrace.normal[2] >= 0.65f
+            && fabsf(node->constant.vOrigin[2] - groundOriginZ) <= 64.0f;
+    };
+    bool usedApproachNode = false;
+    bool usedIntermediateNode = false;
+    bool usedDirectTriggerApproach = false;
+    int safeApproachCandidates = 0;
+    float approachOrigin[3]{};
+    float directTriggerApproach[3]{};
+    if (!found)
+    {
+        // Campaign objective triggers can sit just outside the authored
+        // player graph. Route to a nearby reachable allied node, then let the
+        // existing movement controller make the short final approach to the
+        // real trigger. Keep the height check so a nearby node on another
+        // floor is never selected as a shortcut.
+        pathsort_t candidates[64]{};
+        int candidateCount = 0;
+        Path_NearestNode(goal, candidates, -2, 768.0f, &candidateCount, 64,
+            NEAREST_NODE_DO_HEIGHT_CHECK);
+        safeApproachCandidates = candidateCount;
+        for (int i = 0; i < candidateCount; ++i)
+        {
+            pathnode_t *candidate = candidates[i].node;
+            if (!candidate)
+                continue;
+            const float horizontalX = candidate->constant.vOrigin[0] - goal[0];
+            const float horizontalY = candidate->constant.vOrigin[1] - goal[1];
+            const float vertical = candidate->constant.vOrigin[2] - goal[2];
+            // The node search can return a reachable node on a lower street
+            // level even with the engine's height-check flag. A route ending
+            // more than 64 units below the grounded objective sent P1 below
+            // the authored trigger floor on teams_split_up. Keep the fallback
+            // inside the trigger's near horizontal area and on its floor.
+            if (fabsf(vertical) > 64.0f
+                || horizontalX * horizontalX + horizontalY * horizontalY > 280.0f * 280.0f)
+                continue;
+            if (!hasWalkableNodeFloor(candidate))
+                continue;
+            Path_Begin(&route);
+            route.eTeam = TEAM_ALLIES;
+            if (!Path_FindPath(&route, TEAM_ALLIES, player->r.currentOrigin,
+                    candidate->constant.vOrigin, true) || route.wPathLen <= 0)
+                continue;
+            found = true;
+            usedApproachNode = true;
+            Vec3Copy(candidate->constant.vOrigin, approachOrigin);
+            break;
+        }
+    }
+
+    if ((!found || route.wPathLen <= 0) && goalTrigger
+        && goalTrigger->r.absmin[0] < goalTrigger->r.absmax[0]
+        && goalTrigger->r.absmin[1] < goalTrigger->r.absmax[1]
+        && goalTrigger->r.absmin[2] < goalTrigger->r.absmax[2])
+    {
+        const float fromGoalX = goal[0] - player->r.currentOrigin[0];
+        const float fromGoalY = goal[1] - player->r.currentOrigin[1];
+        const float horizontalGap = sqrtf(fromGoalX * fromGoalX + fromGoalY * fromGoalY);
+        if (horizontalGap > 32.0f && horizontalGap <= 320.0f
+            && fabsf(goal[2] - player->r.currentOrigin[2]) <= 64.0f)
+        {
+            static constexpr float offsets[] = { 0.0f, 32.0f, 64.0f, 96.0f };
+            for (float radius : offsets)
+            {
+                const int directionCount = radius == 0.0f ? 1 : 8;
+                for (int direction = 0; direction < directionCount; ++direction)
+                {
+                    constexpr float pi = 3.14159265358979323846f;
+                    const float angle = 2.0f * pi * static_cast<float>(direction) / 8.0f;
+                    const float candidateX = goal[0] + cosf(angle) * radius;
+                    const float candidateY = goal[1] + sinf(angle) * radius;
+                    const float playerMinX = fabsf(player->r.mins[0]);
+                    const float playerMaxX = fabsf(player->r.maxs[0]);
+                    const float playerMinY = fabsf(player->r.mins[1]);
+                    const float playerMaxY = fabsf(player->r.maxs[1]);
+                    const float playerMarginX = playerMinX > playerMaxX ? playerMinX : playerMaxX;
+                    const float playerMarginY = playerMinY > playerMaxY ? playerMinY : playerMaxY;
+                    if (candidateX < goalTrigger->r.absmin[0] + playerMarginX
+                        || candidateX > goalTrigger->r.absmax[0] - playerMarginX
+                        || candidateY < goalTrigger->r.absmin[1] + playerMarginY
+                        || candidateY > goalTrigger->r.absmax[1] - playerMarginY)
+                        continue;
+
+                    const float traceStart[3] = { candidateX, candidateY, goal[2] + 256.0f };
+                    const float traceEnd[3] = { candidateX, candidateY, goal[2] - 512.0f };
+                    trace_t floorTrace{};
+                    G_TraceCapsule(&floorTrace, traceStart, player->r.mins, player->r.maxs,
+                        traceEnd, player->s.number, MASK_PLAYERSOLID);
+                    const float floorOriginZ = traceStart[2]
+                        + (traceEnd[2] - traceStart[2]) * floorTrace.fraction;
+                    if (floorTrace.fraction >= 1.0f || floorTrace.normal[2] < 0.65f
+                        || fabsf(floorOriginZ - goal[2]) > 64.0f)
+                        continue;
+
+                    const float candidate[3] = { candidateX, candidateY, floorOriginZ };
+                    const float candidateXFromPlayer = candidateX - player->r.currentOrigin[0];
+                    const float candidateYFromPlayer = candidateY - player->r.currentOrigin[1];
+                    const float progress = (fromGoalX * candidateXFromPlayer + fromGoalY * candidateYFromPlayer)
+                        / horizontalGap;
+                    const float candidateToGoalX = candidateX - goal[0];
+                    const float candidateToGoalY = candidateY - goal[1];
+                    const float candidateToGoal = sqrtf(candidateToGoalX * candidateToGoalX
+                        + candidateToGoalY * candidateToGoalY);
+                    if (progress < 16.0f || candidateToGoal + 16.0f >= horizontalGap)
+                        continue;
+
+                    trace_t approachTrace{};
+                    G_TraceCapsule(&approachTrace, player->r.currentOrigin, player->r.mins, player->r.maxs,
+                        candidate, player->s.number, MASK_PLAYERSOLID);
+                    if (approachTrace.fraction < 1.0f)
+                        continue;
+
+                    Vec3Copy(candidate, directTriggerApproach);
+                    Vec3Copy(candidate, approachOrigin);
+                    found = true;
+                    usedDirectTriggerApproach = true;
+                    break;
+                }
+                if (usedDirectTriggerApproach)
+                    break;
+            }
+        }
+    }
+
+    if (!found)
+    {
+        // Some War Pig stages are separated in the authored AI graph by a
+        // dynamic path connection which only becomes available after an
+        // earlier trigger. Do not hold the bot at a zero-point destination:
+        // walk the target corridor in bounded 512-unit steps and route to the
+        // furthest same-floor node that is currently reachable. The controller
+        // will query again after reaching that intermediate node.
+        float dx = goal[0] - player->r.currentOrigin[0];
+        float dy = goal[1] - player->r.currentOrigin[1];
+        const float horizontalLength = sqrtf(dx * dx + dy * dy);
+        if (horizontalLength > 512.0f)
+        {
+            dx /= horizontalLength;
+            dy /= horizontalLength;
+            for (float distanceFromGoal = 0.0f; distanceFromGoal < horizontalLength;
+                distanceFromGoal += 512.0f)
+            {
+                const float sample[3] = {
+                    goal[0] - dx * distanceFromGoal,
+                    goal[1] - dy * distanceFromGoal,
+                    goal[2]
+                };
+                pathsort_t corridorCandidates[32]{};
+                int corridorCandidateCount = 0;
+                Path_NearestNode(sample, corridorCandidates, -2, 320.0f,
+                    &corridorCandidateCount, 32, NEAREST_NODE_DO_HEIGHT_CHECK);
+                const float corridorProgress = horizontalLength - distanceFromGoal - 64.0f;
+                const float requiredProgress = corridorProgress > 96.0f ? corridorProgress : 96.0f;
+                for (int i = 0; i < corridorCandidateCount; ++i)
+                {
+                    pathnode_t *candidate = corridorCandidates[i].node;
+                    if (!candidate)
+                        continue;
+                    const float fromPlayerX = candidate->constant.vOrigin[0] - player->r.currentOrigin[0];
+                    const float fromPlayerY = candidate->constant.vOrigin[1] - player->r.currentOrigin[1];
+                    const float progress = fromPlayerX * dx + fromPlayerY * dy;
+                    const float toSampleX = candidate->constant.vOrigin[0] - sample[0];
+                    const float toSampleY = candidate->constant.vOrigin[1] - sample[1];
+                    if (progress < requiredProgress
+                        || toSampleX * toSampleX + toSampleY * toSampleY > 256.0f * 256.0f)
+                        continue;
+                    if (!hasWalkableNodeFloor(candidate))
+                        continue;
+                    Path_Begin(&route);
+                    route.eTeam = TEAM_ALLIES;
+                    if (!Path_FindPath(&route, TEAM_ALLIES, player->r.currentOrigin,
+                            candidate->constant.vOrigin, true) || route.wPathLen <= 0)
+                        continue;
+                    found = true;
+                    usedIntermediateNode = true;
+                    Vec3Copy(candidate->constant.vOrigin, approachOrigin);
+                    break;
+                }
+                if (found)
+                    break;
+            }
+        }
+    }
+
+    if (!found)
+    {
+        static int lastSafeApproachFailureTime = -10000;
+        if (level.time - lastSafeApproachFailureTime >= 5000)
+        {
+            lastSafeApproachFailureTime = level.time;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 campaign path has no reachable same-floor approach: slot=%d start=[%.1f %.1f %.1f] goal=[%.1f %.1f %.1f] nearby_nodes=%d.\n",
+                player->s.number, player->r.currentOrigin[0], player->r.currentOrigin[1],
+                player->r.currentOrigin[2], goal[0], goal[1], goal[2], safeApproachCandidates);
+        }
+    }
 
     static bool reportedPathDiagnostic = false;
     if (!reportedPathDiagnostic)
@@ -1488,25 +2632,462 @@ void __cdecl PlayerCmd_campaignpathfind(scr_entref_t entref)
             }
         }
         Com_Printf(CON_CHANNEL_SERVER,
-            "IW3 campaign companion path check: nodes=%u start_nearest=%s goal_nearest=%s route=%s points=%u authored_link_nodes=%u active_links=%u\n",
+            "IW3 campaign player path check: nodes=%u start_nearest=%s goal_nearest=%s route=%s points=%u approach_node=%d authored_link_nodes=%u active_links=%u\n",
             g_path.actualNodeCount, startNode ? "yes" : "no", goalNode ? "yes" : "no",
-            found ? "yes" : "no", route.wPathLen, linkedNodes, activeLinks);
+            found ? "yes" : "no", route.wPathLen, usedApproachNode ? 1 : 0, linkedNodes, activeLinks);
         reportedPathDiagnostic = true;
     }
 
     Scr_MakeArray();
-    if (!found || route.wPathLen <= 0)
+    if (!found || (route.wPathLen <= 0 && !usedDirectTriggerApproach))
         return;
 
     const int pointCount = std::min<int>(route.wPathLen, 32);
-    for (int point = 0; point < pointCount; ++point)
+    bool usedObstacleDetour = false;
+    float obstacleDetour[3]{};
+    if (route.wPathLen > 0)
+    {
+        // A* can return a valid graph route whose first authored waypoint is
+        // hidden behind a local wall, vehicle, or other collision. Bot
+        // Warfare's move-to controller then keeps pushing at that edge and
+        // its random mantle recovery can repeat forever. Before returning the
+        // route, look for one short, walkable capsule-clear step around the
+        // blocked edge. The bot still follows the graph immediately after
+        // this step; this does not bypass collision or any authored trigger.
+        const float *firstWaypoint = route.pts[route.wPathLen - 1].vOrigPoint;
+        trace_t firstEdgeTrace{};
+        G_TraceCapsule(&firstEdgeTrace, player->r.currentOrigin, player->r.mins,
+            player->r.maxs, firstWaypoint, player->s.number,
+            MASK_PLAYERSOLID);
+        const char *goalTriggerName = goalTrigger ? SL_ConvertToString(goalTrigger->targetname) : nullptr;
+        if (goalTriggerName && !I_stricmp(goalTriggerName, "door_block_trigger"))
+        {
+            static int lastDoorRouteTraceTime = -10000;
+            if (level.time - lastDoorRouteTraceTime >= 5000)
+            {
+                lastDoorRouteTraceTime = level.time;
+                const float *secondWaypoint = route.wPathLen > 1
+                    ? route.pts[route.wPathLen - 2].vOrigPoint : firstWaypoint;
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW3 campaign door route trace: slot=%d start=[%.1f %.1f %.1f] first=[%.1f %.1f %.1f] second=[%.1f %.1f %.1f] points=%u fraction=%.3f hitType=%d hitId=%u contents=0x%x startsolid=%d allsolid=%d.\n",
+                    player->s.number, player->r.currentOrigin[0], player->r.currentOrigin[1], player->r.currentOrigin[2],
+                    firstWaypoint[0], firstWaypoint[1], firstWaypoint[2], secondWaypoint[0], secondWaypoint[1],
+                    secondWaypoint[2], route.wPathLen, firstEdgeTrace.fraction, firstEdgeTrace.hitType,
+                    firstEdgeTrace.hitId, firstEdgeTrace.contents, firstEdgeTrace.startsolid, firstEdgeTrace.allsolid);
+            }
+        }
+        if (firstEdgeTrace.fraction < 1.0f)
+        {
+            const float goalDx = goal[0] - player->r.currentOrigin[0];
+            const float goalDy = goal[1] - player->r.currentOrigin[1];
+            const float goalLength = sqrtf(goalDx * goalDx + goalDy * goalDy);
+            if (goalLength > 1.0f)
+            {
+                const float forwardX = goalDx / goalLength;
+                const float forwardY = goalDy / goalLength;
+                float bestProgress = 16.0f;
+                static constexpr float pi = 3.14159265358979323846f;
+                static constexpr float radii[] = { 32.0f, 64.0f, 96.0f, 128.0f, 160.0f };
+                for (float radius : radii)
+                {
+                    for (int direction = 0; direction < 16; ++direction)
+                    {
+                        const float angle = 2.0f * pi * static_cast<float>(direction) / 16.0f;
+                        const float candidateX = player->r.currentOrigin[0] + cosf(angle) * radius;
+                        const float candidateY = player->r.currentOrigin[1] + sinf(angle) * radius;
+                        const float progress = (candidateX - player->r.currentOrigin[0]) * forwardX
+                            + (candidateY - player->r.currentOrigin[1]) * forwardY;
+                        if (progress <= bestProgress)
+                            continue;
+
+                        const float traceStart[3] = {
+                            candidateX, candidateY, player->r.currentOrigin[2] + 128.0f
+                        };
+                        const float traceEnd[3] = {
+                            candidateX, candidateY, player->r.currentOrigin[2] - 256.0f
+                        };
+                        trace_t floorTrace{};
+                        G_TraceCapsule(&floorTrace, traceStart, player->r.mins, player->r.maxs,
+                            traceEnd, player->s.number, MASK_PLAYERSOLID);
+                        const float candidateZ = traceStart[2]
+                            + (traceEnd[2] - traceStart[2]) * floorTrace.fraction;
+                        if (floorTrace.fraction >= 1.0f || floorTrace.normal[2] < 0.65f
+                            || fabsf(candidateZ - player->r.currentOrigin[2]) > 64.0f
+                            || fabsf(candidateZ - goal[2]) > 96.0f)
+                            continue;
+
+                        const float candidate[3] = { candidateX, candidateY, candidateZ };
+                        trace_t detourTrace{};
+                        G_TraceCapsule(&detourTrace, player->r.currentOrigin, player->r.mins,
+                            player->r.maxs, candidate, player->s.number, MASK_PLAYERSOLID);
+                        if (detourTrace.fraction < 1.0f)
+                            continue;
+
+                        Vec3Copy(candidate, obstacleDetour);
+                        bestProgress = progress;
+                        usedObstacleDetour = true;
+                    }
+                }
+            }
+        }
+    }
+    if (usedObstacleDetour)
+    {
+        Scr_AddVector(obstacleDetour);
+        Scr_AddArray();
+        static int lastObstacleDetourReportTime = -10000;
+        if (level.time - lastObstacleDetourReportTime >= 3000)
+        {
+            lastObstacleDetourReportTime = level.time;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 campaign path fallback: slot=%d kind=obstacle_detour point=[%.1f %.1f %.1f] first_waypoint=[%.1f %.1f %.1f].\n",
+                player->s.number, obstacleDetour[0], obstacleDetour[1], obstacleDetour[2],
+                route.pts[route.wPathLen - 1].vOrigPoint[0],
+                route.pts[route.wPathLen - 1].vOrigPoint[1],
+                route.pts[route.wPathLen - 1].vOrigPoint[2]);
+        }
+    }
+    // Actor paths are stored destination first (pts[0]); player route
+    // execution consumes points in travel order, from the start toward it.
+    for (int point = pointCount - 1; point >= 0; --point)
     {
         Scr_AddVector(route.pts[point].vOrigPoint);
         Scr_AddArray();
     }
+    if (usedDirectTriggerApproach)
+    {
+        Scr_AddVector(directTriggerApproach);
+        Scr_AddArray();
+        static int lastDirectTriggerApproachReportTime = -10000;
+        if (level.time - lastDirectTriggerApproachReportTime >= 5000)
+        {
+            lastDirectTriggerApproachReportTime = level.time;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 campaign path fallback: slot=%d kind=direct_trigger candidate=[%.1f %.1f %.1f] goal=[%.1f %.1f %.1f].\n",
+                player->s.number, directTriggerApproach[0], directTriggerApproach[1],
+                directTriggerApproach[2], goal[0], goal[1], goal[2]);
+        }
+    }
+    if (!usedApproachNode && !usedIntermediateNode && !usedDirectTriggerApproach && route.wPathLen > 0)
+    {
+        // Path_FindPath may succeed to the nearest graph node without ending
+        // at a non-node authored trigger. Keep its valid graph route, then
+        // finish the short same-floor gap to the trigger instead of stopping
+        // silently at the last node.
+        const float endpointX = route.pts[0].vOrigPoint[0] - goal[0];
+        const float endpointY = route.pts[0].vOrigPoint[1] - goal[1];
+        const float endpointZ = route.pts[0].vOrigPoint[2] - goal[2];
+        const float horizontalEndpointDistance = sqrtf(endpointX * endpointX + endpointY * endpointY);
+        if (horizontalEndpointDistance > 64.0f && horizontalEndpointDistance <= 280.0f
+            && fabsf(endpointZ) <= 64.0f)
+        {
+            Scr_AddVector(goal);
+            Scr_AddArray();
+            static int lastDirectFinalApproachReportTime = -10000;
+            if (level.time - lastDirectFinalApproachReportTime >= 5000)
+            {
+                lastDirectFinalApproachReportTime = level.time;
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "IW3 campaign path fallback: slot=%d kind=direct_final endpoint=[%.1f %.1f %.1f] goal=[%.1f %.1f %.1f] gap=%.1f.\n",
+                    player->s.number, route.pts[0].vOrigPoint[0], route.pts[0].vOrigPoint[1],
+                    route.pts[0].vOrigPoint[2], goal[0], goal[1], goal[2], horizontalEndpointDistance);
+            }
+        }
+    }
+    if (usedApproachNode || usedIntermediateNode)
+    {
+        const float dx = goal[0] - approachOrigin[0];
+        const float dy = goal[1] - approachOrigin[1];
+        const float dz = goal[2] - approachOrigin[2];
+        const float remainingDistance = sqrtf(dx * dx + dy * dy + dz * dz);
+        // Only append the authored trigger itself when this is the final
+        // local approach. A corridor node is intentionally a temporary goal;
+        // routing the long straight remainder would recreate the same failure.
+        if (usedApproachNode && remainingDistance > 64.0f)
+        {
+            Scr_AddVector(goal);
+            Scr_AddArray();
+        }
+        static int lastApproachReportTime = -10000;
+        if (level.time - lastApproachReportTime >= 5000)
+        {
+            lastApproachReportTime = level.time;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW3 campaign path fallback: slot=%d kind=%s goal=[%.1f %.1f %.1f] reachable_node=[%.1f %.1f %.1f] remaining=%.1f\n",
+                player->s.number, usedApproachNode ? "trigger" : "corridor",
+                goal[0], goal[1], goal[2], approachOrigin[0], approachOrigin[1],
+                approachOrigin[2], remainingDistance);
+        }
+    }
 #else
     Scr_MakeArray();
 #endif
+}
+
+void __cdecl PlayerCmd_campaigntriggerapproach(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || Scr_GetNumParam() != 1)
+    {
+        Scr_AddVector(player ? player->r.currentOrigin : vec3_origin);
+        return;
+    }
+
+    gentity_s *trigger = Scr_GetEntity(0);
+    if (!trigger || trigger->r.absmin[0] >= trigger->r.absmax[0]
+        || trigger->r.absmin[1] >= trigger->r.absmax[1]
+        || trigger->r.absmin[2] >= trigger->r.absmax[2])
+    {
+        Scr_AddVector(player->r.currentOrigin);
+        return;
+    }
+
+    // Trigger origins can be misleading: War Pig's split-up trigger spans an
+    // underpass while a ground trace at its center lands on the upper street.
+    // Trigger AABBs can be broad bounds around a non-box brush. Aim at the
+    // authored brush center in XY, while retaining the player's current
+    // walkable elevation inside the trigger's vertical span. A corner point
+    // inside the AABB did not produce the map's waittill("trigger") event.
+    float approach[3] = {
+        (trigger->r.absmin[0] + trigger->r.absmax[0]) * 0.5f,
+        (trigger->r.absmin[1] + trigger->r.absmax[1]) * 0.5f,
+        player->r.currentOrigin[2]
+    };
+    const float minimumZ = trigger->r.absmin[2] + 24.0f;
+    const float maximumZ = trigger->r.absmax[2] - 24.0f;
+    approach[2] = std::clamp(approach[2], minimumZ, maximumZ);
+    static int lastApproachReportTime = -10000;
+    if (level.time - lastApproachReportTime >= 5000)
+    {
+        lastApproachReportTime = level.time;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 campaign trigger approach: slot=%d trigger=%d player=[%.1f %.1f %.1f] bounds=[%.1f %.1f %.1f]-[%.1f %.1f %.1f] destination=[%.1f %.1f %.1f].\n",
+            player->s.number, trigger->s.number,
+            player->r.currentOrigin[0], player->r.currentOrigin[1], player->r.currentOrigin[2],
+            trigger->r.absmin[0], trigger->r.absmin[1], trigger->r.absmin[2],
+            trigger->r.absmax[0], trigger->r.absmax[1], trigger->r.absmax[2],
+            approach[0], approach[1], approach[2]);
+    }
+    Scr_AddVector(approach);
+}
+
+void __cdecl PlayerCmd_campaignparticipantavoidance(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player || !player->client || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || player->s.number < 0 || player->s.number >= MAX_CLIENTS || Scr_GetNumParam() != 1)
+    {
+        Scr_AddUndefined();
+        return;
+    }
+
+    float routeGoal[3];
+    Scr_GetVector(0, routeGoal);
+    const float routeX = routeGoal[0] - player->r.currentOrigin[0];
+    const float routeY = routeGoal[1] - player->r.currentOrigin[1];
+    const float routeLength = sqrtf(routeX * routeX + routeY * routeY);
+    float routeDirX = routeLength > 1.0f ? routeX / routeLength : 0.0f;
+    float routeDirY = routeLength > 1.0f ? routeY / routeLength : 0.0f;
+
+    gentity_s *blocker = nullptr;
+    float blockerDistanceSq = 96.0f * 96.0f;
+    for (int slot = 0; slot < player->s.number; ++slot)
+    {
+        gentity_s *candidate = &g_entities[slot];
+        if (!candidate->r.inuse || !candidate->client || candidate->client->sess.sessionState != SESS_STATE_PLAYING)
+            continue;
+        const float dx = candidate->r.currentOrigin[0] - player->r.currentOrigin[0];
+        const float dy = candidate->r.currentOrigin[1] - player->r.currentOrigin[1];
+        const float dz = candidate->r.currentOrigin[2] - player->r.currentOrigin[2];
+        const float distanceSq = dx * dx + dy * dy + dz * dz;
+        if (distanceSq >= blockerDistanceSq || fabsf(dz) > 72.0f)
+            continue;
+
+        // Only yield when the higher-priority participant is actually in
+        // this bot's immediate travel corridor. This avoids followers
+        // scattering simply because teammates are standing nearby.
+        const float forward = dx * routeDirX + dy * routeDirY;
+        const float lateral = fabsf(dx * routeDirY - dy * routeDirX);
+        if (routeLength > 1.0f && (forward < -32.0f || forward > 112.0f || lateral > 64.0f))
+            continue;
+        blockerDistanceSq = distanceSq;
+        blocker = candidate;
+    }
+    if (!blocker)
+    {
+        Scr_AddUndefined();
+        return;
+    }
+
+    // Choose a short, walkable sidestep away from the blocking teammate.
+    // The trace ignores participant bodies only for selecting the sidestep;
+    // world, player clip, glass, and vehicle collision remain authoritative.
+    const float awayX = player->r.currentOrigin[0] - blocker->r.currentOrigin[0];
+    const float awayY = player->r.currentOrigin[1] - blocker->r.currentOrigin[1];
+    const float awayLength = sqrtf(awayX * awayX + awayY * awayY);
+    if (awayLength > 1.0f)
+    {
+        routeDirX = awayX / awayLength;
+        routeDirY = awayY / awayLength;
+    }
+    else
+    {
+        routeDirX = -routeDirX;
+        routeDirY = -routeDirY;
+    }
+
+    float bestPoint[3]{};
+    float bestScore = -FLT_MAX;
+    constexpr int traceMask = MASK_PLAYERSOLID & ~CONTENTS_PLAYER;
+    for (int direction = 0; direction < 16; ++direction)
+    {
+        constexpr float pi = 3.14159265358979323846f;
+        const float angle = 2.0f * pi * static_cast<float>(direction) / 16.0f;
+        const float candidateX = player->r.currentOrigin[0] + cosf(angle) * 112.0f;
+        const float candidateY = player->r.currentOrigin[1] + sinf(angle) * 112.0f;
+        const float candidateZ = player->r.currentOrigin[2];
+        const float score = (candidateX - player->r.currentOrigin[0]) * routeDirX
+            + (candidateY - player->r.currentOrigin[1]) * routeDirY;
+        if (score < bestScore)
+            continue;
+
+        const float traceStart[3] = { player->r.currentOrigin[0], player->r.currentOrigin[1], player->r.currentOrigin[2] };
+        const float candidate[3] = { candidateX, candidateY, candidateZ };
+        trace_t trace{};
+        G_TraceCapsule(&trace, traceStart, player->r.mins, player->r.maxs,
+            candidate, player->s.number, traceMask);
+        if (trace.fraction < 1.0f || trace.startsolid || trace.allsolid)
+            continue;
+
+        const float blockerX = candidateX - blocker->r.currentOrigin[0];
+        const float blockerY = candidateY - blocker->r.currentOrigin[1];
+        if (blockerX * blockerX + blockerY * blockerY < 96.0f * 96.0f)
+            continue;
+        bestScore = score;
+        Vec3Copy(candidate, bestPoint);
+    }
+    if (bestScore == -FLT_MAX)
+    {
+        Scr_AddUndefined();
+        return;
+    }
+
+    static int lastRightOfWayReportTime = -10000;
+    if (level.time - lastRightOfWayReportTime >= 2000)
+    {
+        lastRightOfWayReportTime = level.time;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 campaign participant right-of-way: yieldingSlot=%d blockerSlot=%d destination=[%.1f %.1f %.1f].\n",
+            player->s.number, blocker->s.number, bestPoint[0], bestPoint[1], bestPoint[2]);
+    }
+    Scr_AddVector(bestPoint);
+}
+
+void __cdecl PlayerCmd_campaignactoravoidance(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player || !player->client || !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        || Scr_GetNumParam() != 0)
+    {
+        Scr_AddUndefined();
+        return;
+    }
+
+    actor_s *blocker = nullptr;
+    float blockerForward = FLT_MAX;
+    float blockerSide = 0.0f;
+    float blockerDirX = 0.0f;
+    float blockerDirY = 0.0f;
+    for (int entityIndex = level.maxclients; entityIndex < level.num_entities; ++entityIndex)
+    {
+        gentity_s *candidate = &g_entities[entityIndex];
+        actor_s *actor = candidate->actor;
+        if (!candidate->r.inuse || !actor || !actor->inuse || !actor->Physics.bIsAlive)
+            continue;
+
+        const float dirX = actor->Path.wPathLen > 0
+            ? actor->Path.lookaheadDir[0] : actor->codeGoal.pos[0] - candidate->r.currentOrigin[0];
+        const float dirY = actor->Path.wPathLen > 0
+            ? actor->Path.lookaheadDir[1] : actor->codeGoal.pos[1] - candidate->r.currentOrigin[1];
+        const float dirLength = sqrtf(dirX * dirX + dirY * dirY);
+        if (dirLength < 0.5f)
+            continue;
+        const float normalizedX = dirX / dirLength;
+        const float normalizedY = dirY / dirLength;
+        const float relativeX = player->r.currentOrigin[0] - candidate->r.currentOrigin[0];
+        const float relativeY = player->r.currentOrigin[1] - candidate->r.currentOrigin[1];
+        const float deltaZ = player->r.currentOrigin[2] - candidate->r.currentOrigin[2];
+        const float forward = relativeX * normalizedX + relativeY * normalizedY;
+        const float lateral = relativeX * normalizedY - relativeY * normalizedX;
+        if (fabsf(deltaZ) > 72.0f || forward < -24.0f || forward > 128.0f
+            || fabsf(lateral) > 72.0f || forward >= blockerForward)
+            continue;
+
+        blocker = actor;
+        blockerForward = forward;
+        blockerSide = lateral;
+        blockerDirX = normalizedX;
+        blockerDirY = normalizedY;
+    }
+    if (!blocker || !blocker->ent)
+    {
+        Scr_AddUndefined();
+        return;
+    }
+
+    constexpr int traceMask = MASK_PLAYERSOLID & ~CONTENTS_PLAYER;
+    const float preferredSide = blockerSide < 0.0f ? -1.0f : 1.0f;
+    float destination[3]{};
+    bool foundClearDestination = false;
+
+    // A single preferred sidestep often points through a wall when a player
+    // waits in a narrow campaign doorway. Try both sides at two usable offsets
+    // before deciding that the actor has no safe right-of-way route.
+    for (int attempt = 0; attempt < 5 && !foundClearDestination; ++attempt)
+    {
+        float directionX = 0.0f;
+        float directionY = 0.0f;
+        float distance = 128.0f;
+        if (attempt < 4)
+        {
+            const float side = preferredSide * (attempt % 2 == 0 ? 1.0f : -1.0f);
+            directionX = -blockerDirY * side;
+            directionY = blockerDirX * side;
+            distance = attempt < 2 ? 128.0f : 96.0f;
+        }
+        else
+        {
+            // If both lateral exits are blocked, yield behind the actor's
+            // movement corridor rather than leave the player stationary in it.
+            directionX = -blockerDirX;
+            directionY = -blockerDirY;
+            distance = 96.0f;
+        }
+
+        destination[0] = player->r.currentOrigin[0] + directionX * distance;
+        destination[1] = player->r.currentOrigin[1] + directionY * distance;
+        destination[2] = player->r.currentOrigin[2];
+        trace_t trace{};
+        G_TraceCapsule(&trace, player->r.currentOrigin, player->r.mins, player->r.maxs,
+            destination, player->s.number, traceMask);
+        foundClearDestination = trace.fraction >= 1.0f && !trace.startsolid && !trace.allsolid;
+    }
+    if (!foundClearDestination)
+    {
+        Scr_AddUndefined();
+        return;
+    }
+
+    static int lastActorRightOfWayReportTime = -10000;
+    if (level.time - lastActorRightOfWayReportTime >= 2000)
+    {
+        lastActorRightOfWayReportTime = level.time;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW3 campaign actor right-of-way: yieldingSlot=%d actor=%d destination=[%.1f %.1f %.1f].\n",
+            player->s.number, blocker->ent->s.number, destination[0], destination[1], destination[2]);
+    }
+    Scr_AddVector(destination);
 }
 
 void __cdecl PlayerCmd_campaignenemy(scr_entref_t entref)
@@ -1990,9 +3571,16 @@ void __cdecl PlayerCmd_SetViewmodel(scr_entref_t entref)
             "modelIndex == (modelNameIndex_t) modelIndex");
     pSelf->client->sess.viewmodelIndex = modelIndex;
     if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics"))
+    {
+        const XModel *resolvedModel = modelIndex > 0 ? G_GetModel(modelIndex) : nullptr;
         Com_Printf(CON_CHANNEL_SERVER,
-            "IW3 intro loadout setviewmodel: player %u requested '%s' model index %d; playerState viewmodel %u.\n",
-            entref.entnum, modelName, modelIndex, pSelf->client->ps.viewmodelIndex);
+            "IW3 intro loadout setviewmodel: player %u requested '%s' index %d; server model '%s' ptr %p bones %u roots %u; playerState viewmodel %u.\n",
+            entref.entnum, modelName, modelIndex,
+            resolvedModel && resolvedModel->name ? resolvedModel->name : "<null>",
+            resolvedModel, resolvedModel ? resolvedModel->numBones : 0,
+            resolvedModel ? resolvedModel->numRootBones : 0,
+            pSelf->client->ps.viewmodelIndex);
+    }
 }
 
 void __cdecl PlayerCmd_GetViewmodel(scr_entref_t entref)
@@ -2385,6 +3973,11 @@ void __cdecl PlayerCmd_finishPlayerDamage(scr_entref_t entref)
                     DamageNotify(scr_const.damage, pSelf, attacker, dir,
                         const_cast<float *>(point), damage, mod, dflags,
                         static_cast<uint32_t>(t4ModelIndex), floatValue);
+                    // A damage notify can synchronously finish the death or
+                    // remove the entity before the native callback resumes.
+                    if (!pSelf->r.inuse || !pSelf->client
+                        || pSelf->handler == ENT_HANDLER_CLIENT_DEAD)
+                        return;
                 }
                 else
                 {
@@ -2392,8 +3985,6 @@ void __cdecl PlayerCmd_finishPlayerDamage(scr_entref_t entref)
                     Scr_AddInt(damage);
                     Scr_Notify(pSelf, scr_const.damage, 2u);
                 }
-                if (!entityHandlers[pSelf->handler].die)
-                    Com_Printf(CON_CHANNEL_ERROR, "No die handler for player entity type %i", pSelf->handler);
                 if (pSelf->health > 0)
                 {
                     pain = entityHandlers[pSelf->handler].pain;
@@ -2419,6 +4010,8 @@ void __cdecl PlayerCmd_finishPlayerDamage(scr_entref_t entref)
                 die = entityHandlers[pSelf->handler].die;
                 if (die)
                     die(pSelf, inflictor, attacker, damage, mod, iWeapon, localdir, hitLoc, psTimeOffset);
+                else if (pSelf->handler != ENT_HANDLER_CLIENT_DEAD)
+                    Com_PrintError(CON_CHANNEL_ERROR, "No die handler for player handler %i\n", pSelf->handler);
                 if (pSelf->r.inuse)
                     goto LABEL_93;
             }
@@ -2488,7 +4081,8 @@ void __cdecl PlayerCmd_OpenMenu(scr_entref_t entref)
     }
     if (pSelf->client->sess.connected == CON_CONNECTED)
     {
-        iMenuIndex = GScr_GetScriptMenuIndex(Scr_GetString(0));
+        const char *menuName = Scr_GetString(0);
+        iMenuIndex = GScr_GetScriptMenuIndex(menuName);
         if (iMenuIndex >= 0x20)
             MyAssertHandler(
                 ".\\game_mp\\g_client_script_cmd_mp.cpp",
@@ -2498,6 +4092,10 @@ void __cdecl PlayerCmd_OpenMenu(scr_entref_t entref)
                 "(iMenuIndex >= 0) && (iMenuIndex < MAX_SCRIPT_MENUS)");
         _snprintf(svcmd, 0x40u, "%c %i", 116, iMenuIndex);
         svcmd[63] = 0;
+        if (DB_IsIW4WorldSession())
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 script menu: player %u requested menu '%s' (index %u, connection state %d).\n",
+                entref.entnum, menuName, iMenuIndex, pSelf->client->sess.connected);
         SV_GameSendServerCommand(entref.entnum, SV_CMD_RELIABLE, svcmd);
         Scr_AddInt(1);
     }
@@ -3543,7 +5141,7 @@ void __cdecl ScrCmd_PlayLocalSound(scr_entref_t entref)
 {
     const char *pszSoundName; // [esp+4h] [ebp-4Ch]
     char svcmd[64]; // [esp+8h] [ebp-48h] BYREF
-    uint8_t soundIndex; // [esp+4Fh] [ebp-1h]
+    uint16_t soundIndex;
 
     if (entref.classnum)
     {
@@ -3558,8 +5156,29 @@ void __cdecl ScrCmd_PlayLocalSound(scr_entref_t entref)
         }
     }
     pszSoundName = Scr_GetString(0);
+    if (DB_IsIW3CampaignSession() && !Com_FindSoundAlias(pszSoundName))
+    {
+        Scr_ParamError(0, va("unknown sound alias '%s'", pszSoundName));
+        return;
+    }
     soundIndex = G_SoundAliasIndex((char*)pszSoundName);
-    _snprintf(svcmd, 0x40u, "%c %i", 115, soundIndex);
+    // SP campaign radio scripts wait for the optional local-sound completion
+    // notify. Carry the player entity to the client so it can report the
+    // actual playback length through the existing sound-wait machinery.
+    if (DB_IsIW3CampaignSession() && Scr_GetNumParam() >= 2)
+    {
+        if (Scr_GetNumParam() > 3)
+        {
+            Scr_Error("playlocalsound accepts a sound, notify, and optional stoppable flag");
+            return;
+        }
+        const unsigned int notify = Scr_GetConstString(1);
+        const int stoppable = Scr_GetNumParam() == 3 ? Scr_GetInt(2) : 0;
+        G_RegisterSoundWait(&g_entities[entref.entnum], soundIndex, notify, stoppable);
+        _snprintf(svcmd, 0x40u, "%c %i %i", 115, soundIndex, entref.entnum);
+    }
+    else
+        _snprintf(svcmd, 0x40u, "%c %i", 115, soundIndex);
     svcmd[63] = 0;
     SV_GameSendServerCommand(entref.entnum, SV_CMD_CAN_IGNORE, svcmd);
 }
@@ -3568,7 +5187,7 @@ void __cdecl ScrCmd_StopLocalSound(scr_entref_t entref)
 {
     const char *pszSoundName; // [esp+4h] [ebp-4Ch]
     char svcmd[64]; // [esp+8h] [ebp-48h] BYREF
-    uint8_t soundIndex; // [esp+4Fh] [ebp-1h]
+    uint16_t soundIndex;
 
     if (entref.classnum)
     {
@@ -4189,6 +5808,46 @@ void __cdecl PlayerCmd_GetWeaponsListPrimaries(scr_entref_t entref)
     }
 }
 
+void __cdecl PlayerCmd_GetWeaponsListOffhands(scr_entref_t entref)
+{
+    const char *v1; // eax
+    gentity_s *pSelf; // [esp+8h] [ebp-Ch]
+    uint32_t weapCount; // [esp+Ch] [ebp-8h]
+    uint32_t idx; // [esp+10h] [ebp-4h]
+
+    if (entref.classnum)
+    {
+        Scr_ObjectError("not an entity");
+        pSelf = 0;
+    }
+    else
+    {
+        if (entref.entnum >= MAX_GENTITIES)
+            MyAssertHandler(".\\game_mp\\g_client_script_cmd_mp.cpp", 2271, 0, "%s", "entref.entnum < MAX_GENTITIES");
+        pSelf = &g_entities[entref.entnum];
+        if (!pSelf->client)
+        {
+            v1 = va("entity %i is not a player", entref.entnum);
+            Scr_ObjectError(v1);
+        }
+    }
+
+    weapCount = BG_GetNumWeapons();
+    Scr_MakeArray();
+    for (idx = 1; idx < weapCount; ++idx)
+    {
+        if (Com_BitCheckAssert(pSelf->client->ps.weapons, idx, 16))
+        {
+            WeaponDef *weaponDef = BG_GetWeaponDef(idx);
+            if (weaponDef->inventoryType == WEAPINVENTORY_OFFHAND)
+            {
+                Scr_AddString((char *)weaponDef->szInternalName);
+                Scr_AddArray();
+            }
+        }
+    }
+}
+
 void __cdecl PlayerCmd_SetPerk(scr_entref_t entref)
 {
     gentity_s *pSelf; // [esp+0h] [ebp-Ch]
@@ -4479,7 +6138,7 @@ void __cdecl PlayerCmd_SetRank(scr_entref_t entref)
     }
 }
 
-const BuiltinMethodDef methods[90] =
+const BuiltinMethodDef methods[] =
 {
   { "giveweapon", &PlayerCmd_giveWeapon, 0 },
   { "takeweapon", &PlayerCmd_takeWeapon, 0 },
@@ -4509,6 +6168,7 @@ const BuiltinMethodDef methods[90] =
   },
   { "playerads", &PlayerCmd_playerADS, 0 },
   { "isonground", &PlayerCmd_isOnGround, 0 },
+  { "campaigncanspawncompanion", &PlayerCmd_campaignCanSpawnCompanion, 0 },
   { "pingplayer", &PlayerCmd_pingPlayer, 0 },
   { "setviewmodel", &PlayerCmd_SetViewmodel, 0 },
   { "getviewmodel", &PlayerCmd_GetViewmodel, 0 },
@@ -4571,7 +6231,14 @@ const BuiltinMethodDef methods[90] =
   { "botaction", &PlayerCmd_botaction, 0 },
   { "botstop", &PlayerCmd_botstop, 0 },
   { "botmovement", &PlayerCmd_botmovement, 0 },
+  { "campaignbotmode", &PlayerCmd_campaignbotmode, 0 },
+  { "campaignbotleader", &PlayerCmd_campaignbotleader, 0 },
+  { "campaignbotcanmove", &PlayerCmd_campaignbotcanmove, 0 },
+  { "campaignactorstate", &PlayerCmd_campaignactorstate, 0 },
   { "campaignpathfind", &PlayerCmd_campaignpathfind, 0 },
+  { "campaigntriggerapproach", &PlayerCmd_campaigntriggerapproach, 0 },
+  { "campaignparticipantavoidance", &PlayerCmd_campaignparticipantavoidance, 0 },
+  { "campaignactoravoidance", &PlayerCmd_campaignactoravoidance, 0 },
   { "campaignenemy", &PlayerCmd_campaignenemy, 0 },
   { "ishost", &PlayerCmd_ishost, 0 },
   { "isbot", &PlayerCmd_isbot, 0 }
@@ -4592,7 +6259,145 @@ void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
 
     const bool iw3Campaign = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
     const bool t4Coop = DB_IsT4CoopSession();
+#ifdef KISAK_UNIFIED_RUNTIME
+    const bool iw4Campaign = DB_IsIW4CampaignSession();
+    if (iw4Campaign && !I_stricmp(*pName, "setvelocity"))
+        return IW3Campaign_SetVelocity;
+    if (iw4Campaign && !I_stricmp(*pName, "visionsetnakedforplayer"))
+        return IW4Campaign_VisionSetNakedForPlayer;
+    if (iw4Campaign && !I_stricmp(*pName, "giveachievement"))
+        return +[](scr_entref_t entref) {
+            if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+            {
+                Scr_ObjectError("giveAchievement requires a campaign player");
+                return;
+            }
+            if (Scr_GetNumParam() != 1)
+            {
+                Scr_ParamError(0, "giveachievement [name]");
+                return;
+            }
+            // The CoD4 PC server's matching GiveAchievement builtin also
+            // consumes the authored name with its platform award call disabled.
+            // Keep MW2 scripts' control flow compatible without claiming or
+            // fabricating a platform achievement in JSG.
+            (void)Scr_GetString(0);
+        };
+    if (iw4Campaign && !I_stricmp(*pName, "mountvehicle"))
+        return +[](scr_entref_t entref) {
+            if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+            {
+                Scr_ObjectError("mountVehicle requires a campaign player");
+                return;
+            }
+            gentity_s *vehicle = Scr_GetEntity(0);
+            if (!vehicle || !vehicle->scr_vehicle)
+            {
+                Scr_ObjectError("mountVehicle requires a script vehicle");
+                return;
+            }
+            LinkPlayerToVehicle(vehicle, &g_entities[entref.entnum]);
+        };
+    if (iw4Campaign && !I_stricmp(*pName, "dismountvehicle"))
+        return +[](scr_entref_t entref) {
+            if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+            {
+                Scr_ObjectError("dismountVehicle requires a campaign player");
+                return;
+            }
+            gentity_s *player = &g_entities[entref.entnum];
+            if ((player->client->ps.pm_flags & PMF_VEHICLE_ATTACHED) == 0)
+                return;
+            if (!player->r.ownerNum.isDefined())
+            {
+                Scr_ObjectError("dismountVehicle player has no owning vehicle");
+                return;
+            }
+            gentity_s *vehicle = player->r.ownerNum.ent();
+            if (!vehicle || !vehicle->scr_vehicle)
+            {
+                Scr_ObjectError("dismountVehicle player is not linked to a script vehicle");
+                return;
+            }
+            G_VehUnlinkPlayer(vehicle, player);
+        };
+    if (iw4Campaign && !I_stricmp(*pName, "getplayerviewheight"))
+        return PlayerCmd_GetPlayerViewHeight;
+    if (iw4Campaign && !I_stricmp(*pName, "getcurrentweaponclipammo"))
+        return PlayerCmd_GetCurrentWeaponClipAmmo;
+    if (iw4Campaign && !I_stricmp(*pName, "getplayerweaponmodel"))
+        return IW4Campaign_GetPlayerWeaponModel;
+    if (iw4Campaign && !I_stricmp(*pName, "getplayerknifemodel"))
+        return IW4Campaign_GetPlayerKnifeModel;
+    if (iw4Campaign && !I_stricmp(*pName, "getcurrentprimaryweapon"))
+        return IW4Campaign_GetCurrentPrimaryWeapon;
+    if (iw4Campaign && !I_stricmp(*pName, "setoffhandprimaryclass"))
+        return IW4Campaign_SetOffhandPrimaryClass;
+    if (iw4Campaign && !I_stricmp(*pName, "isusingturret"))
+        return IW4Campaign_IsUsingTurret;
+    if (iw4Campaign && !I_stricmp(*pName, "getweaponslistall"))
+        return PlayerCmd_GetWeaponsList;
+    if (iw4Campaign && !I_stricmp(*pName, "getweaponslistoffhands"))
+        return PlayerCmd_GetWeaponsListOffhands;
+    if (iw4Campaign && !I_stricmp(*pName, "setwatersheeting"))
+        return IW4Campaign_SetWaterSheeting;
+    if (iw4Campaign && !I_stricmp(*pName, "enabledeathshield"))
+        return IW4Campaign_EnableDeathShield;
+    if (iw4Campaign && !I_stricmp(*pName, "isdualwielding"))
+        return IW4Campaign_IsDualWielding;
+    if (iw4Campaign && !I_stricmp(*pName, "notifyonplayercommand"))
+        return IW3Campaign_NotifyOnCommand;
+    if (iw4Campaign && !strcmp(*pName, "setblurforplayer"))
+        return Campaign_SetBlurForPlayer;
+    if (iw4Campaign && (!strcmp(*pName, "playersetstreamorigin")
+        || !strcmp(*pName, "playerclearstreamorigin")))
+        return IW4Campaign_StreamOriginNoOp;
+    if (iw4Campaign && !strcmp(*pName, "disableweaponswitch"))
+        return IW4Campaign_DisableWeaponSwitch;
+    if (iw4Campaign && !strcmp(*pName, "enableweaponswitch"))
+        return IW4Campaign_EnableWeaponSwitch;
+    // Native T5 script compilation may reference the player usability
+    // methods. The shared player-use path already honors this flag.
+    if ((iw4Campaign || T5NativeScript::compileDepth) && !strcmp(*pName, "disableusability"))
+        return IW4Campaign_DisableUsability;
+    if ((iw4Campaign || T5NativeScript::compileDepth) && !strcmp(*pName, "enableusability"))
+        return IW4Campaign_EnableUsability;
+#endif
     const bool humanActorSession = DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS);
+    bool campaignEqSession = iw3Campaign;
+#ifdef KISAK_UNIFIED_RUNTIME
+    campaignEqSession = campaignEqSession || iw4Campaign;
+    if (iw4Campaign && !I_stricmp(*pName, "getnormalizedmovement"))
+        return Campaign_GetNormalizedMovement;
+#endif
+    if (campaignEqSession)
+    {
+        if (!I_stricmp(*pName, "seteq")) return IW3Campaign_SetEQ;
+        if (!I_stricmp(*pName, "seteqbands")) return IW3Campaign_SetEQBands;
+        if (!I_stricmp(*pName, "deactivateeq")) return IW3Campaign_DeactivateEQ;
+        if (!I_stricmp(*pName, "seteqlerp")) return IW3Campaign_SetEQLerp;
+    }
+    if ((iw3Campaign || t4Coop || humanActorSession)
+        && !strcmp(*pName, "getnormalizedmovement"))
+        return Campaign_GetNormalizedMovement;
+    if (iw3Campaign && !strcmp(*pName, "iw3campaignsetreviveusepriority"))
+    {
+        *pName = "iw3campaignsetreviveusepriority";
+        return [](scr_entref_t ref)
+        {
+            if (ref.classnum || ref.entnum >= MAX_CLIENTS || !g_entities[ref.entnum].client)
+            {
+                Scr_ObjectError("iw3campaignsetreviveusepriority requires a campaign player");
+                return;
+            }
+            IW3Campaign_SetReviveUsePriority(ref.entnum, Scr_GetInt(0) != 0);
+        };
+    }
+    if (iw3Campaign && !strcmp(*pName, "iw3campaignreviveplayer"))
+    {
+        *pName = "iw3campaignreviveplayer";
+        return IW3Campaign_RevivePlayer;
+    }
     if (iw3Campaign || t4Coop || humanActorSession)
     {
         for (const auto &method : coopPlayerMethods)
@@ -4604,11 +6409,49 @@ void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
             }
         }
     }
+    // MW2 SP exposes these script controls on player entities as well. The
+    // handler uses the same player-state bit that the shared turret-use path
+    // checks, so retain it for the IW4 campaign session without enabling the
+    // other CoD4-only player methods below.
+    bool turretDismountCampaign = iw3Campaign;
+#ifdef KISAK_UNIFIED_RUNTIME
+    turretDismountCampaign = turretDismountCampaign || iw4Campaign;
+#endif
+    if (turretDismountCampaign
+        && (!strcmp(*pName, "disableturretdismount") || !strcmp(*pName, "enableturretdismount")))
+    {
+        const bool disable = !strcmp(*pName, "disableturretdismount");
+        return disable
+            ? +[](scr_entref_t entref) {
+                if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+                {
+                    Scr_ObjectError("disableTurretDismount requires a campaign player");
+                    return;
+                }
+                g_entities[entref.entnum].client->ps.weapFlags |= 0x800u;
+            }
+            : +[](scr_entref_t entref) {
+                if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+                {
+                    Scr_ObjectError("enableTurretDismount requires a campaign player");
+                    return;
+                }
+                g_entities[entref.entnum].client->ps.weapFlags &= ~0x800u;
+            };
+    }
     if (iw3Campaign)
     {
-        if (!strcmp(*pName, "seteq")) return IW3Campaign_SetEQ;
-        if (!strcmp(*pName, "deactivateeq")) return IW3Campaign_DeactivateEQ;
-        if (!strcmp(*pName, "seteqlerp")) return IW3Campaign_SetEQLerp;
+        if (!strcmp(*pName, "nightvisionforceoff"))
+            return +[](scr_entref_t entref) {
+                if (entref.classnum || entref.entnum >= MAX_CLIENTS || !g_entities[entref.entnum].client)
+                {
+                    Scr_ObjectError("nightVisionForceOff requires a campaign player");
+                    return;
+                }
+                g_entities[entref.entnum].client->ps.weapFlags &= ~0x40u;
+            };
+        if (!strcmp(*pName, "hideviewmodel")) return IW3Campaign_HideViewModel;
+        if (!strcmp(*pName, "showviewmodel")) return IW3Campaign_ShowViewModel;
         if (!strcmp(*pName, "getcurrentweaponclipammo")) return PlayerCmd_GetCurrentWeaponClipAmmo;
         if (!strcmp(*pName, "getplayerviewheight")) return PlayerCmd_GetPlayerViewHeight;
         if (!strcmp(*pName, "allowmelee")) return IW3Campaign_AllowMelee;
@@ -4628,11 +6471,11 @@ void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
     }
     if (humanActorSession)
     {
-        if (!strcmp(*pName, "allowmelee")) return IW3Campaign_AllowMelee;
-        if (!strcmp(*pName, "allowstand")) return IW3Campaign_AllowStand;
-        if (!strcmp(*pName, "allowcrouch")) return IW3Campaign_AllowCrouch;
-        if (!strcmp(*pName, "allowprone")) return IW3Campaign_AllowProne;
-        if (!strcmp(*pName, "enablehealthshield")) return IW3Campaign_EnableHealthShield;
+        if (!I_stricmp(*pName, "allowmelee")) return IW3Campaign_AllowMelee;
+        if (!I_stricmp(*pName, "allowstand")) return IW3Campaign_AllowStand;
+        if (!I_stricmp(*pName, "allowcrouch")) return IW3Campaign_AllowCrouch;
+        if (!I_stricmp(*pName, "allowprone")) return IW3Campaign_AllowProne;
+        if (!I_stricmp(*pName, "enablehealthshield")) return IW3Campaign_EnableHealthShield;
         if (!I_stricmp(*pName, "notifyoncommand")) return IW3Campaign_NotifyOnCommand;
     }
     if (humanActorSession
@@ -4640,6 +6483,11 @@ void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
         return T4_UnsupportedArcadeLeaderboard;
     if (t4Coop)
     {
+        if (!strcmp(*pName, "stopusingturret")) return T4_StopUsingTurret;
+        if (!strcmp(*pName, "disableweaponcycling")) return T4_DisableWeaponCycling;
+        if (!strcmp(*pName, "enableweaponcycling")) return T4_EnableWeaponCycling;
+        if (!strcmp(*pName, "islookingat")) return T4_IsLookingAt;
+        if (!strcmp(*pName, "startcameratween")) return T4_StartCameraTween;
         if (!strcmp(*pName, "getscoremultiplier")) return T4_GetScoreMultiplier;
         if (!strcmp(*pName, "setscoremultiplier")) return T4_SetScoreMultiplier;
         if (!strcmp(*pName, "getstat")) return T4_GetStat;
@@ -4651,11 +6499,22 @@ void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
         if (!strcmp(*pName, "visionsetlaststand")) return T4_VisionSetLastStand;
         if (!strcmp(*pName, "showviewmodel")) return T4_ShowViewModel;
         if (!strcmp(*pName, "hideviewmodel")) return T4_HideViewModel;
-        if (!strcmp(*pName, "enablehealthshield")) return T4_UnsupportedHealthShield;
-        if (!strcmp(*pName, "allowmelee")) return T4_UnsupportedAllowMelee;
-        if (!strcmp(*pName, "allowprone") || !strcmp(*pName, "allowcrouch")
-            || !strcmp(*pName, "allowstand") || !strcmp(*pName, "allowlean"))
-            return T4_UnsupportedStancePermission;
+        // T4's native enablehealthshield toggles invulnerableEnabled. The MP
+        // player-state adapter maps that state to otherFlags bit 0, which
+        // G_DamageClient already honors for T4 co-op and IW3 campaign players.
+        if (!strcmp(*pName, "enablehealthshield")) return IW3Campaign_EnableHealthShield;
+        // The retail T4 SP handler toggles a different pm_flags bit than
+        // CoD4. This unified runtime uses its own replicated no-melee flag,
+        // which PM_Weapon_CheckForMelee checks on both client prediction and
+        // the authoritative server. Share that runtime-facing adapter so the
+        // script method affects actual player input instead of only server UI.
+        if (!strcmp(*pName, "allowmelee")) return IW3Campaign_AllowMelee;
+        if (!strcmp(*pName, "allowcrouch")) return IW3Campaign_AllowCrouch;
+        if (!strcmp(*pName, "allowprone")) return IW3Campaign_AllowProne;
+        if (!strcmp(*pName, "allowstand")) return IW3Campaign_AllowStand;
+        if (!strcmp(*pName, "allowlean")) return IW3Campaign_AllowLean;
+        if (!strcmp(*pName, "setblur")) return T4_SetBlur;
+        if (!strcmp(*pName, "setdoublevision")) return T4_SetDoubleVision;
         if (!strcmp(*pName, "giveachievement")) return T4_UnsupportedAchievement;
         if (!strcmp(*pName, "uploadscore") || !strcmp(*pName, "getcurrentarcadehighscore"))
             return T4_UnsupportedArcadeLeaderboard;
@@ -4675,5 +6534,20 @@ void(__cdecl *__cdecl Player_GetMethod(const char **pName))(scr_entref_t)
         }
     }
     return 0;
+}
+
+void __cdecl IW4Campaign_NotifyOnCommandGlobal()
+{
+    if (!DB_IsIW4CampaignSession())
+    {
+        Scr_Error("NotifyOnCommand is only available to the IW4 campaign provider");
+        return;
+    }
+    if (Scr_GetNumParam() != 2)
+    {
+        Scr_Error("USAGE: NotifyOnCommand( <notify>, <command> )");
+        return;
+    }
+    Cmd_RegisterNotification(Scr_GetString(1), Scr_GetString(0));
 }
 

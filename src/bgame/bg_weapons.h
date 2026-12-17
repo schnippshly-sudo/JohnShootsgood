@@ -288,6 +288,7 @@ struct WeaponDef *__cdecl BG_LoadWeaponDef_LoadObj(const char *name);
 
 inline void __cdecl SetConfigString(char **ppszConfigString, const char *pszKeyValue)
 {
+    const size_t valueLength = strlen(pszKeyValue);
     char v2; // [esp+3h] [ebp-21h]
     char *v3; // [esp+8h] [ebp-1Ch]
     const char *v4; // [esp+Ch] [ebp-18h]
@@ -295,7 +296,9 @@ inline void __cdecl SetConfigString(char **ppszConfigString, const char *pszKeyV
 
     if (*pszKeyValue)
     {
-        buf = (char *)Hunk_AllocLowAlign(strlen(pszKeyValue) + 1, 1, "SetConfigString", 9);
+        if (valueLength >= UINT32_MAX)
+            Com_Error(ERR_DROP, "SetConfigString: config string is too long");
+        buf = (char *)Hunk_AllocLowAlign(static_cast<uint32_t>(valueLength + 1), 1, "SetConfigString", 9);
         v4 = pszKeyValue;
         v3 = buf;
         do

@@ -89,6 +89,47 @@ void __cdecl ProfLoad_Deactivate()
 {
     iassert( mapLoadProfile.isLoading == true );
     mapLoadProfile.ticksFinish = __rdtsc();
+
+    // A fatal error can unwind map loading without returning through every
+    // ProfLoad_End call. Close the still-open tree at one timestamp before
+    // calculating self time; otherwise a zero-total parent has completed
+    // children subtracted from it as an unsigned value and prints a huge
+    // impossible duration.
+    for (MapProfileEntry *entry = mapLoadProfile.currentEntry; entry; entry = entry->parent)
+    {
+        if (entry->ticksStart)
+        {
+            const unsigned __int64 elapsed = mapLoadProfile.ticksFinish - entry->ticksStart;
+            entry->ticksTotal += elapsed;
+            if (!entry->parent)
+                mapLoadProfile.ticksProfiled += elapsed;
+            entry->ticksStart = 0;
+        }
+    }
+    mapLoadProfile.currentEntry = nullptr;
+
+    for (int type = 0; type < 3; ++type)
+    {
+        MapProfileElement &globalElement = mapLoadProfile.elements[type];
+        if (globalElement.ticksStart)
+        {
+            globalElement.ticksTotal += mapLoadProfile.ticksFinish - globalElement.ticksStart;
+            globalElement.ticksStart = 0;
+        }
+    }
+    for (int entryIndex = 0; entryIndex < mapLoadProfile.profileEntryCount; ++entryIndex)
+    {
+        MapProfileEntry &entry = mapLoadProfile.profileEntries[entryIndex];
+        for (int type = 0; type < 3; ++type)
+        {
+            MapProfileElement &element = entry.elements[type];
+            if (element.ticksStart)
+            {
+                element.ticksTotal += mapLoadProfile.ticksFinish - element.ticksStart;
+                element.ticksStart = 0;
+            }
+        }
+    }
     mapLoadProfile.isLoading = 0;
     ProfLoad_Print();
 }
@@ -167,9 +208,19 @@ void  ProfLoad_CalculateSelfTicks()
         parentEntry = entrya->parent;
         if (parentEntry)
         {
-            parentEntry->ticksSelf -= entrya->ticksTotal;
+            // Keep a failed or otherwise incomplete profile from turning an
+            // impossible parent/child relationship into uint64 underflow.
+            if (parentEntry->ticksSelf >= entrya->ticksTotal)
+                parentEntry->ticksSelf -= entrya->ticksTotal;
+            else
+                parentEntry->ticksSelf = 0;
             for (elemIndexa = 0; elemIndexa < 3; ++elemIndexa)
-                parentEntry->elements[elemIndexa].ticksSelf -= entrya->elements[elemIndexa].ticksTotal;
+            {
+                if (parentEntry->elements[elemIndexa].ticksSelf >= entrya->elements[elemIndexa].ticksTotal)
+                    parentEntry->elements[elemIndexa].ticksSelf -= entrya->elements[elemIndexa].ticksTotal;
+                else
+                    parentEntry->elements[elemIndexa].ticksSelf = 0;
+            }
         }
     }
 }

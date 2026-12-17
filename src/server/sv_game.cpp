@@ -14,13 +14,17 @@
 #ifdef KISAK_MP
 #include <qcommon/session_roster.h>
 #include <game_mp/g_main_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include <game_mp/g_public_mp.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <server_mp/t5_local_visibility.h>
+#endif
 #elif KISAK_SP
 #include <game/game_public.h>
 #endif
 
 #ifdef KISAK_MP
-#define SKEL_MEMORY_SIZE 0x40000
+#define SKEL_MEMORY_SIZE 0x100000
 #elif KISAK_SP
 #define SKEL_MEMORY_SIZE 0x80000
 #endif
@@ -378,7 +382,7 @@ void __cdecl SV_XModelDebugBoxes(gentity_s *ent)
     float v11; // [esp+50h] [ebp-2C4h]
     DObjAnimMat *boneMatrix; // [esp+54h] [ebp-2C0h]
     uint32_t j; // [esp+58h] [ebp-2BCh]
-    XBoneInfo *boneInfoArray[128]; // [esp+5Ch] [ebp-2B8h] BYREF
+    XBoneInfo *boneInfoArray[DOBJ_MAX_PARTS]; // [esp+5Ch] [ebp-2B8h] BYREF
     int numBones; // [esp+260h] [ebp-B4h]
     DObj_s *obj; // [esp+264h] [ebp-B0h]
     float start[3]; // [esp+268h] [ebp-ACh] BYREF
@@ -399,7 +403,7 @@ void __cdecl SV_XModelDebugBoxes(gentity_s *ent)
     if (!obj)
         MyAssertHandler(".\\server\\sv_game.cpp", 869, 0, "%s", "obj");
     numBones = DObjNumBones(obj);
-    if (numBones > 128)
+    if (numBones > DOBJ_MAX_PARTS)
         MyAssertHandler(".\\server\\sv_game.cpp", 872, 0, "%s", "numBones <= DOBJ_MAX_PARTS");
     DObjGetBoneInfo(obj, boneInfoArray);
     boneMatrix = DObjGetRotTransArray(obj);
@@ -729,11 +733,20 @@ bool __cdecl SV_inSnapshot(const float *origin, int iEntityNum)
         return 0;
     if ((ent->r.svFlags & 0x18) != 0)
         return 1;
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // This API has no recipient number. In the single-client policy it
+    // answers spatial inclusion after the existing linked and flag checks.
+    if(SV_T5LocalVisibilityActive()) return true;
+#endif
     svEnt = SV_SvEntityForGentity(ent);
     leafnum = CM_PointLeafnum(origin);
+    clientcluster = CM_LeafCluster(leafnum);
+    // Match the snapshot builder when a campaign clip map has no usable PVS.
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
+        && (!cm.visibility || clientcluster < 0 || clientcluster >= cm.numClusters))
+        return true;
     if (!svEnt->numClusters)
         return 0;
-    clientcluster = CM_LeafCluster(leafnum);
     bitvector = CM_ClusterPVS(clientcluster);
     l = 0;
     for (i = 0; i < svEnt->numClusters; ++i)
@@ -833,7 +846,7 @@ void __cdecl SV_SetGametype()
     if (com_sv_running->current.enabled && G_GetSavePersist())
         I_strncpyz(gametype, sv.gametype, 64);
     else
-        I_strncpyz(gametype, (char *)sv_gametype->current.integer, 64);
+        I_strncpyz(gametype, sv_gametype->current.string, 64);
     for (s = gametype; *s; ++s)
         *s = tolower(*s);
     if (!Scr_IsValidGameType(gametype))

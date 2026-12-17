@@ -12,6 +12,7 @@
 #include <cgame/cg_local.h>
 #include <universal/com_files.h>
 #include <game_mp/iw3_campaign_coop.h>
+#include <array>
 
 netFieldOrderInfo_t orderInfo;
 
@@ -98,7 +99,7 @@ const NetField eventEntityStateFields[59] =
 
 const NetField playerEntityStateFields[59] =
 {
-  { NETF(eType), 8, 1u },
+  { NETF(eType), 8, 0u },
   { NETF(lerp.pos.trBase[0]), -92, 2u },
   { NETF(lerp.pos.trBase[1]), -91, 2u },
   { NETF(lerp.u.player.movementDir), -8, 0u },
@@ -148,7 +149,11 @@ const NetField playerEntityStateFields[59] =
   { NETF(attackerEntityNum), 10, 1u },
   { NETF(lerp.apos.trTime), 32, 1u },
   { NETF(lerp.apos.trDuration), 32, 1u },
+#ifdef KISAK_UNIFIED_RUNTIME
+  { NETF(lerp.u.player.jsgCharacter), 1, 0u },
+#else
   { NETF(lerp.u.anonymous.data[2]), 32, 1u },
+#endif
   { NETF(lerp.u.anonymous.data[3]), 32, 1u },
   { NETF(lerp.u.anonymous.data[4]), 32, 1u },
   { NETF(lerp.u.anonymous.data[5]), 32, 1u },
@@ -161,7 +166,7 @@ const NetField playerEntityStateFields[59] =
 
 const NetField corpseEntityStateFields[59] =
 {
-  { NETF(eType), 8, 1u },
+  { NETF(eType), 8, 0u },
   { NETF(lerp.eFlags), -98, 0u },
   { NETF(lerp.pos.trTime), -97, 0u },
   { NETF(lerp.pos.trBase[0]), -92, 0u },
@@ -192,7 +197,8 @@ const NetField corpseEntityStateFields[59] =
   { NETF(weapon), 7, 1u },
   { NETF(weaponModel), 4, 1u },
   { NETF(eventParms[3]), -93, 1u },
-  { NETF(solid), 24, 1u },
+  // A recycled corpse slot may carry a different packed collision solid.
+  { NETF(solid), 24, 0u },
   { NETF(lerp.pos.trDuration), 32, 1u },
   { NETF(fWaistPitch), 0, 1u },
   { NETF(eventParm), -93, 1u },
@@ -285,7 +291,7 @@ const NetField itemEntityStateFields[59] =
 }; // idb
 const NetField soundBlendEntityStateFields[59] =
 {
-  { NETF(eType), 8, 1u },
+  { NETF(eType), 8, 0u },
   { NETF(lerp.pos.trTime), -97, 0u },
   { NETF(lerp.pos.trBase[0]), -92, 0u },
   { NETF(lerp.pos.trBase[1]), -91, 0u },
@@ -345,7 +351,7 @@ const NetField soundBlendEntityStateFields[59] =
   { NETF(partBits[2]), 32, 1u },
   { NETF(partBits[3]), 32, 1u }
 };
-const NetField scriptMoverStateFields[59] =
+const NetField scriptMoverStateFields[60] =
 {
   { NETF(eType), 8, 0u },
   { NETF(lerp.pos.trBase[0]), -92, 0u },
@@ -405,11 +411,12 @@ const NetField scriptMoverStateFields[59] =
   { NETF(lerp.u.anonymous.data[4]), 32, 0u },
   { NETF(lerp.u.anonymous.data[5]), 32, 0u },
   { NETF(partBits[2]), 32, 0u },
-  { NETF(partBits[3]), 32, 0u }
+  { NETF(partBits[3]), 32, 0u },
+  { NETF(lerp.u.anonymous.data[6]), 32, 0u }
 }; // idb
 const NetField loopFxEntityStateFields[59] =
 {
-  { NETF(eType), 8, 1u },
+  { NETF(eType), 8, 0u },
   { NETF(lerp.pos.trTime), -97, 0u },
   { NETF(lerp.pos.trBase[0]), -92, 0u },
   { NETF(lerp.pos.trBase[1]), -91, 0u },
@@ -876,7 +883,7 @@ const NetFieldList s_netFieldList[18] =
   { &itemEntityStateFields[0], 59u },
   { &missileEntityStateFields[0], 59u },
   { &entityStateFields[0], 59u },
-  { &scriptMoverStateFields[0], 59u },
+  { &scriptMoverStateFields[0], 60u },
   { &soundBlendEntityStateFields[0], 59u },
   { &fxStateFields[0], 59u },
   { &loopFxEntityStateFields[0], 59u },
@@ -902,13 +909,106 @@ void __cdecl TRACK_msg()
     track_static_alloc_internal((void *)itemEntityStateFields, 944, "itemEntityStateFields", 9);
     track_static_alloc_internal((void *)playerStateFields, 2256, "playerStateFields", 9);
     track_static_alloc_internal((void *)fxStateFields, 944, "fxStateFields", 9);
-    track_static_alloc_internal((void *)scriptMoverStateFields, 944, "scriptMoverStateFields", 9);
+    track_static_alloc_internal((void *)scriptMoverStateFields, 960, "scriptMoverStateFields", 9);
     track_static_alloc_internal((void *)msg_hData, 1024, "msg_hData", 9);
 }
 
 const NetFieldList *__cdecl MSG_GetStateFieldListForEntityType(int eType)
 {
     int v2; // [esp+0h] [ebp-4h]
+
+    // IW3 and MP temporary events reuse the same anonymous union fields for
+    // different event payloads. In particular, a slot can transition from a
+    // physics-jolt payload (whose data[3] is the Z impulse) to EV_PLAY_FX
+    // (whose data[3] is zero). MP marks this word NEVER_CHANGES because its
+    // stock event set does not use it; that hint is false for campaign events.
+    // Keep normal equality comparison and delta serialization, changing only
+    // the metadata for data[3] on actual campaign temp events.
+    if (DB_IsIW3CampaignSession() && eType > ET_EVENTS && eType < ET_EVENTS + EV_MAX_EVENTS)
+    {
+        static const std::array<NetField, 59> campaignEventFields = []
+        {
+            std::array<NetField, 59> fields{};
+            std::copy(std::begin(eventEntityStateFields), std::end(eventEntityStateFields), fields.begin());
+            for (NetField &field : fields)
+            {
+                if (!strcmp(field.name, "lerp.u.anonymous.data[3]"))
+                {
+                    field.changeHints = 0;
+                    break;
+                }
+            }
+            return fields;
+        }();
+        static const NetFieldList campaignEventList{
+            campaignEventFields.data(), static_cast<uint32_t>(campaignEventFields.size()) };
+        return &campaignEventList;
+    }
+
+    if (eType == ET_MG42 && DB_IsIW3CampaignSession())
+    {
+        static const auto fields = []
+        {
+            std::array<NetField, std::size(entityStateFields) + 1> result{};
+            std::copy(std::begin(entityStateFields), std::end(entityStateFields), result.begin());
+            result.back() = { NETF(lerp.u.anonymous.data[6]), 32, 0u };
+            return result;
+        }();
+        static const NetFieldList list{ fields.data(), static_cast<uint32_t>(fields.size()) };
+        return &list;
+    }
+    if (eType == ET_MG42 && DB_IsIW4CampaignSession())
+    {
+        static const auto fields = []
+        {
+            std::array<NetField, std::size(entityStateFields) + 1> result{};
+            std::copy(std::begin(entityStateFields), std::end(entityStateFields), result.begin());
+            result.back() = { NETF(lerp.u.turret.barrelSpinAngle), 0, 0u };
+            return result;
+        }();
+        static const NetFieldList list{ fields.data(), static_cast<uint32_t>(fields.size()) };
+        return &list;
+    }
+    if (eType == ET_T4_ACTOR && DB_IsIW3CampaignSession())
+    {
+        static const auto fields = []
+        {
+            std::array<NetField, std::size(entityStateFields) + 1> result{};
+            std::copy(std::begin(entityStateFields), std::end(entityStateFields), result.begin());
+            result.back() = { NETF(lerp.u.actor.campaignLinkTag), 32, 0u };
+            return result;
+        }();
+        static const NetFieldList list{ fields.data(), static_cast<uint32_t>(fields.size()) };
+        return &list;
+    }
+    if (eType == ET_T4_ACTOR && DB_IsT4CoopSession())
+    {
+        static const auto fields = []
+        {
+            std::array<NetField, std::size(entityStateFields) + 4> result{};
+            std::copy(std::begin(entityStateFields), std::end(entityStateFields), result.begin());
+            // Only the copied engine fields are initialized here. The four
+            // T4 animation fields are appended below; ranging over `result`
+            // also visits their zero-initialized names and crashes strcmp
+            // during the first actor snapshot.
+            for (size_t i = 0; i < std::size(entityStateFields); ++i)
+            {
+                NetField &field = result[i];
+                if (!strcmp(field.name, "lerp.u.anonymous.data[6]"))
+                {
+                    field = { NETF(lerp.u.actor.aimAnimState), 32, 0u };
+                    break;
+                }
+            }
+            result[std::size(entityStateFields) + 0] = { NETF(lerp.u.actor.aimAnimIndicesPacked[0]), 32, 0u };
+            result[std::size(entityStateFields) + 1] = { NETF(lerp.u.actor.aimAnimIndicesPacked[1]), 32, 0u };
+            result[std::size(entityStateFields) + 2] = { NETF(lerp.u.actor.aimAnimIndicesPacked[2]), 32, 0u };
+            result[std::size(entityStateFields) + 3] = { NETF(lerp.u.actor.aimPitch), 0, 0u };
+            return result;
+        }();
+        static const NetFieldList list{ fields.data(), static_cast<uint32_t>(fields.size()) };
+        return &list;
+    }
 
     if (BG_IsT4ActorEntityType(eType))
         v2 = ET_GENERAL;
@@ -917,6 +1017,33 @@ const NetFieldList *__cdecl MSG_GetStateFieldListForEntityType(int eType)
     else
         v2 = eType;
     return &s_netFieldList[v2];
+}
+
+const NetField *__cdecl MSG_GetArchivedEntityFieldList(bool t4Coop, uint32_t *numFields)
+{
+    iassert(numFields);
+    if (!t4Coop)
+    {
+        *numFields = static_cast<uint32_t>(std::size(archivedEntityFields));
+        return archivedEntityFields;
+    }
+
+    static const std::array<NetField, std::size(archivedEntityFields) + 4> fields = []
+    {
+        std::array<NetField, std::size(archivedEntityFields) + 4> result{};
+        std::copy(std::begin(archivedEntityFields), std::end(archivedEntityFields), result.begin());
+        result[std::size(archivedEntityFields) + 0] = {
+            NETF_BASE(archivedEntity_s, s.lerp.u.actor.aimAnimIndicesPacked[0]), 32, 0u };
+        result[std::size(archivedEntityFields) + 1] = {
+            NETF_BASE(archivedEntity_s, s.lerp.u.actor.aimAnimIndicesPacked[1]), 32, 0u };
+        result[std::size(archivedEntityFields) + 2] = {
+            NETF_BASE(archivedEntity_s, s.lerp.u.actor.aimAnimIndicesPacked[2]), 32, 0u };
+        result[std::size(archivedEntityFields) + 3] = {
+            NETF_BASE(archivedEntity_s, s.lerp.u.actor.aimPitch), 0, 0u };
+        return result;
+    }();
+    *numFields = static_cast<uint32_t>(fields.size());
+    return fields.data();
 }
 
 void __cdecl MSG_WriteReliableCommandToBuffer(const char *pszCommand, char *pszBuffer, int iBufferSize)
@@ -1272,11 +1399,14 @@ void __cdecl MSG_WriteEventNum(int clientNum, msg_t *msg, uint8_t eventNum)
     SV_PacketDataIsUnknown(clientNum, msg);
 }
 
-void __cdecl MSG_WriteEventParam(int clientNum, msg_t *msg, uint8_t eventParam)
+void __cdecl MSG_WriteEventParam(int clientNum, msg_t *msg, uint32_t eventParam)
 {
     iassert( !msg->readOnly );
     SV_PacketDataIsData(clientNum, msg);
-    MSG_WriteByte(msg, eventParam);
+    if (DB_IsIW4CampaignSession())
+        MSG_WriteBits(msg, eventParam & 0x1FFu, 9);
+    else
+        MSG_WriteByte(msg, eventParam);
     SV_PacketDataIsUnknown(clientNum, msg);
 }
 
@@ -1628,7 +1758,7 @@ int __cdecl MSG_WriteEntityDelta(
         if (sv_debugPacketContents->current.enabled)
             Com_Printf(CON_CHANNEL_SYSTEM, "Writing byte for how many fields changed (%i)\n", lc);
         SV_PacketDataIsLastFieldChanged(snapInfo->clientNum, msg);
-        MSG_WriteLastChangedField(msg, lc, numFields);
+        MSG_WriteLastChangedField(msg, lc, DB_IsT4CoopSession() ? 64u : numFields);
         ia = 0;
         fielda = stateFields;
         while (ia < lc)
@@ -1697,10 +1827,14 @@ void __cdecl MSG_WriteDeltaField(
 
     iassert( !msg->readOnly );
     entityNumberField = MSG_IsSessionEntityNumberField(field);
-    if (entityNumberField || (DB_IsIW3CampaignSession() && !strcmp(field->name, "weapFlags")))
+    const bool extendedLoopSound = DB_IsIW4CampaignSession() && field->bits == 8
+        && (!strcmp(field->name, "loopSound") || !strcmp(field->name, "s.loopSound"));
+    if (entityNumberField || extendedLoopSound || (DB_IsIW3CampaignSession() && !strcmp(field->name, "weapFlags")))
     {
         adjustedField = *field;
-        if (!strcmp(field->name, "weapFlags"))
+        if (extendedLoopSound)
+            adjustedField.bits = 9;
+        else if (!strcmp(field->name, "weapFlags"))
             adjustedField.bits = 12; // IW3 SP player-state wire width
         else if (Com_CurrentEntityIndexBits() == 12)
             adjustedField.bits = 12;
@@ -1733,11 +1867,29 @@ void __cdecl MSG_WriteDeltaField(
         if (field->changeHints == 1 && (!snapInfo->fromBaseline || fieldNum))
         {
             EntityTypeString = SV_GetEntityTypeString(snapInfo->packetEntityType);
-            Com_PrintError(
-                CON_CHANNEL_SERVER,
-                "Field %s changed for eType %s when we thought it never would\n",
-                field->name,
-                EntityTypeString);
+            if (snapInfo->packetEntityType == ANALYZE_DATATYPE_ENTITYTYPE_TEMPENTITY)
+            {
+                const entityState_s *entity = reinterpret_cast<const entityState_s *>(to);
+                Com_PrintError(
+                    CON_CHANNEL_SERVER,
+                    "Field %s changed for eType %s when we thought it never would (entityStateType=%d event=%d entity=%d eventParm=%d data3=0x%08x before=0x%08x after=0x%08x)\n",
+                    field->name,
+                    EntityTypeString,
+                    entity->eType,
+                    entity->eType - ET_EVENTS,
+                    entity->number,
+                    entity->eventParm,
+                    entity->lerp.u.anonymous.data[3],
+                    static_cast<uint32_t>(*fromF), static_cast<uint32_t>(*toF));
+            }
+            else
+            {
+                Com_PrintError(
+                    CON_CHANNEL_SERVER,
+                    "Field %s changed for eType %s when we thought it never would\n",
+                    field->name,
+                    EntityTypeString);
+            }
         }
         SV_PacketDataIsOverhead(snapInfo->clientNum, msg);
         MSG_WriteBit1(msg);
@@ -1921,7 +2073,23 @@ void __cdecl MSG_WriteDeltaField(
                     value = *toF;
                     value ^= *fromF;
                     if (!MSG_CheckWritingEnoughBits(value, bits))
-                        Com_PrintError(CON_CHANNEL_ERROR, "Not enough bits written: %d for %s (%d)\n", value, field->name, bits);
+                    {
+                        if (snapInfo->packetEntityType == ANALYZE_DATATYPE_ENTITYTYPE_ARCHIVEDENTITY)
+                        {
+                            const auto *archived = reinterpret_cast<const archivedEntity_s *>(
+                                reinterpret_cast<const uint8_t *>(toF) - field->offset);
+                            Com_PrintError(CON_CHANNEL_ERROR,
+                                "Not enough bits written: %d for %s (%d), archived entity %d eType %d old %d new %d\n",
+                                value, field->name, bits, archived->s.number, archived->s.eType, *fromF, *toF);
+                        }
+                        else
+                        {
+                            Com_PrintError(CON_CHANNEL_ERROR,
+                                "Not enough bits written: %d for %s (%d), packet type %s old %d new %d\n",
+                                value, field->name, bits, SV_GetEntityTypeString(snapInfo->packetEntityType),
+                                *fromF, *toF);
+                        }
+                    }
                     partialBits = bits & 7;
                     SV_PacketDataIsData(snapInfo->clientNum, msg);
                     if (partialBits)
@@ -2167,6 +2335,8 @@ void __cdecl MSG_WriteDeltaArchivedEntity(
     const archivedEntity_s *to,
     int force)
 {
+    uint32_t fieldCount;
+    const NetField *fields = MSG_GetArchivedEntityFieldList(DB_IsT4CoopSession(), &fieldCount);
     iassert( !msg->readOnly );
     snapInfo->packetEntityType = ANALYZE_DATATYPE_ENTITYTYPE_ARCHIVEDENTITY;
     snapInfo->fieldChanges = orderInfo.arcEntState;
@@ -2177,9 +2347,9 @@ void __cdecl MSG_WriteDeltaArchivedEntity(
         (const uint8_t *)from,
         (const uint8_t *)to,
         force,
-        69,
+        static_cast<int>(fieldCount),
         Com_CurrentEntityIndexBits(),
-        archivedEntityFields,
+        fields,
         0);
 }
 
@@ -2449,7 +2619,11 @@ void __cdecl MSG_WriteDeltaPlayerstate(
     // Keep the retail MP wire shape unchanged. IW3 campaign appends six
     // playerstate fields to playerStateFields; the client decoder uses the
     // same campaign-specific count.
+#ifdef KISAK_UNIFIED_RUNTIME
+    numFields = 154;
+#else
     numFields = DB_IsIW3CampaignSession() ? 147 : 141;
+#endif
     static bool campaignForcedAnimationSnapshotLogged[MAX_CLIENTS]{};
     if (DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics")
         && snapInfo->clientNum >= 0 && snapInfo->clientNum < MAX_CLIENTS

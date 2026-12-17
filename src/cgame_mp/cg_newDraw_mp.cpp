@@ -269,6 +269,24 @@ void __cdecl CG_OwnerDraw(
     {
         offSecond = OFFHAND_CLASS_SMOKE_GRENADE;
     }
+    if (ownerDraw >= 103 && ownerDraw <= 106
+        && DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignHudDiagnostics"))
+    {
+        static int32_t lastLogTime[MAX_LOCAL_CLIENTS] = {};
+        const int32_t now = Sys_Milliseconds();
+        if (localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS
+            && now - lastLogTime[localClientNum] >= 1000)
+        {
+            lastLogTime[localClientNum] = now;
+            Com_Printf(CON_CHANNEL_DONT_FILTER,
+                "Campaign HUD ownerdraw: viewport=%d ownerDraw=%d psClient=%d rect=%.1f,%.1f %.1fx%.1f drawHud=%d hud=%d displayed=%d frag=%d flash=%d.\n",
+                localClientNum, ownerDraw, ps->clientNum, x, y, w, h,
+                CG_GetLocalClientGlobals(localClientNum)->drawHud, Dvar_GetBool("cg_draw2D"),
+                CL_ShouldDisplayHud(localClientNum),
+                GetBestOffhand(ps, OFFHAND_CLASS_FRAG_GRENADE),
+                GetBestOffhand(ps, OFFHAND_CLASS_FLASH_GRENADE));
+        }
+    }
     rect.x = x;
     rect.y = y;
     rect.w = w;
@@ -404,6 +422,18 @@ void __cdecl CG_OwnerDraw(
         break;
     case 152:
         CG_CompassDrawPlayerPointers_MP(localClientNum, COMPASS_TYPE_PARTIAL, &parentRect, &rect, material, color);
+        break;
+    case 149:
+        if (DB_IsT4CoopSession())
+            CG_CompassDrawPlayerPointers_MP(localClientNum, COMPASS_TYPE_PARTIAL, &parentRect, &rect, material, color);
+        break;
+    case 153:
+        if (DB_IsT4CoopSession())
+            CG_CompassDrawFriendlies(localClientNum, COMPASS_TYPE_PARTIAL, &parentRect, &rect, color);
+        break;
+    case 189:
+        if (DB_IsT4CoopSession())
+            CG_CompassDrawCampaignFace(localClientNum, &parentRect, &rect, material, color);
         break;
     case 155:
         CG_CompassDrawVehicles(
@@ -822,7 +852,7 @@ void __cdecl CG_DrawPlayerWeaponName(
             weapIndex = GetWeaponIndex(cgameGlob);
             if (weapIndex)
             {
-                if (localClientNum < 0 || localClientNum >= 2)
+                if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
                     MyAssertHandler(
                         "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                         1095,
@@ -882,7 +912,7 @@ void __cdecl CG_DrawPlayerWeaponNameBack(
         weapIndex = GetWeaponIndex(cgameGlob);
         if (weapIndex)
         {
-            if (localClientNum < 0 || localClientNum >= 2)
+                if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
                 MyAssertHandler(
                     "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                     1095,
@@ -1918,7 +1948,7 @@ void __cdecl CG_DrawCursorhint(
                         {
                             if (cgameGlob->cursorHintString >= 0)
                                 displayString = CG_GetUseString(localClientNum);
-                            if (localClientNum < 0 || localClientNum >= 2)
+                            if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
                                 MyAssertHandler(
                                     "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
                                     1095,
@@ -2041,7 +2071,7 @@ char *__cdecl CG_GetWeaponUseString(int32_t localClientNum, const char **seconda
     weaponIndex = cgameGlob->cursorHintIcon - WEAPON_HINT_OFFSET;
     ps = &cgameGlob->predictedPlayerState;
     weapDef = BG_GetWeaponDef(weaponIndex);
-    if (localClientNum < 0 || localClientNum >= 2)
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
             1095,
@@ -2337,7 +2367,7 @@ void __cdecl CG_DrawTalkerNum(
                     if (cgameGlob->nextSnap->ps.pm_type != PM_INTERMISSION && isEnemy && (cgameGlob->nextSnap->ps.perks & 0x200) != 0)
                     {
                         CG_RelativeTeamColor(client, "g_TeamColor", textColor, localClientNum);
-                        material = Material_RegisterHandle((const char*)perk_parabolicIcon->current.integer, IMAGE_TRACK_HUD);
+                        material = Material_RegisterHandle(perk_parabolicIcon->current.string, IMAGE_TRACK_HUD);
                     }
                     else
                     {

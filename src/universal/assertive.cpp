@@ -84,6 +84,7 @@ char __cdecl AssertNotify(int type, AssertOccurance occurance)
     return 1;
 }
 
+#if !defined(_M_X64)
 HINSTANCE__* __cdecl GetModuleBase(char* name)
 {
     const char* v2; // [esp+Ch] [ebp-11Ch]
@@ -529,15 +530,23 @@ int __cdecl LoadMapFiles(char* msg)
     }
     return curPos - msg;
 }
+#endif // !defined(_M_X64): x64 stack traces use CaptureStackBackTrace and raw pointer output.
 
 char g_module[MAX_PATH];
 
 #include <intrin.h>
 
-// KISAKX64
-// this is broken right now
 int __cdecl DoStackTrace(char* msg, int nIgnore)
 {
+#if defined(_M_X64)
+    void *frames[32]{};
+    const auto skip = static_cast<DWORD>(nIgnore > 0 ? nIgnore : 0) + 1;
+    const USHORT frameCount = CaptureStackBackTrace(skip, ARRAY_COUNT(frames), frames, nullptr);
+    char *cursor = msg;
+    for (USHORT index = 0; index < frameCount; ++index)
+        cursor += sprintf(cursor, "%p\n", frames[index]);
+    return static_cast<int>(cursor - msg);
+#else
     int* v2; // ecx
     int* reg_ebp; // [esp+4h] [ebp-10h]
     int i; // [esp+10h] [ebp-4h]
@@ -562,6 +571,7 @@ int __cdecl DoStackTrace(char* msg, int nIgnore)
         }
     }
     return LoadMapFiles(msg);
+#endif
 }
 
 void __cdecl BuildAssertMessage(const char* expr, const char* filename, int line, int type, int skipLevels, char* message)

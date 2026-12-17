@@ -126,6 +126,7 @@ struct BspGlob // sizeof=0x54
     uint32_t checksum;              // ...
     LumpType loadedLumpType;
     const void *loadedLumpData;         // ...
+    bool iw2Bsp;
 };
 
 //#define $0368CFE3C958026DEB0A011CBC6EA813 BspGlob // sizeof=0x54
@@ -147,6 +148,7 @@ char *__cdecl Com_ValidateBspLumpData(
     uint32_t elemSize,
     uint32_t *count);
 uint32_t __cdecl Com_GetBspVersion();
+bool __cdecl Com_IsIW2Bsp();
 
 int __cdecl Com_BlockChecksumKey32(const uint8_t *data, uint32_t length, uint32_t initialCrc);
 char *__cdecl Com_EntityString(int *numEntityChars);

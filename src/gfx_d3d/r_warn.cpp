@@ -13,7 +13,7 @@ static const char *const s_warnFormat[R_WARN_COUNT] =
     "model light cache alloc failed - not drawing model",
     "too many scene entities (more than %i)",
     "TEMP_SKIN_BUF_SIZE exceeded - not skinning surface",
-    "R_MAX_SKINNED_CACHE_VERTICES((1024 * 144)) exceeded - not drawing surface",
+    "R_MAX_SKINNED_CACHE_VERTICES(589824) exceeded - not drawing surface",
     "MAX_SCENE_SURFS_SIZE(131072) exceeded - not drawing surface",
     "Portal plane buffer full - flushing",
     "GFX_PARTICLE_CLOUD_LIMIT(256) exceeded - not drawing particle cloud",

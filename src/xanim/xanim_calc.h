@@ -3,18 +3,24 @@
 #include "dobj.h"
 #include <qcommon/bitarray.h>
 
-struct XAnimCalcAnimInfo // sizeof=0x6020
+struct XAnimCalcAnimInfo
 {
-    DObjAnimMat rotTransArray[768];
-    bitarray<128> animPartBits;
-    bitarray<128> ignorePartBits;
+    // IW4 uses six scratch pose buffers for a 192-bone composite DObj.
+    DObjAnimMat rotTransArray[6 * DOBJ_MAX_PARTS];
+    bitarray<DOBJ_MAX_PARTS> animPartBits;
+    // 255 is reserved as an unmapped animation-bone index. Keeping the ignore
+    // map wide enough for that sentinel lets the authored 0-191 DObj range stay
+    // fully usable without aliasing an actual bone.
+    bitarray<256> ignorePartBits;
 };
 
-struct XAnimToXModel // sizeof=0x94
+struct XAnimToXModel
 {                                       // ...
-    bitarray<128> partBits;             // ...
+    bitarray<DOBJ_MAX_PARTS> partBits;   // ...
     unsigned __int8 boneCount;          // ...
-    unsigned __int8 boneIndex[128];     // ...
+    // IW4 animations can track the full 192-part composite DObj, even though
+    // an individual XModel remains limited to 128 bones. 255 is unmapped.
+    unsigned __int8 boneIndex[XANIM_MAX_TRACKS];
     // padding byte
     // padding byte
     // padding byte
@@ -32,12 +38,15 @@ void __cdecl XAnimCalc(
 bool __cdecl IsInfoAdditive(const XAnimInfo *info);
 void __cdecl XAnimClearRotTransArray(const DObj_s *obj, DObjAnimMat *rotTransArray, XAnimCalcAnimInfo *info);
 void __cdecl XAnimCalcLeaf(XAnimInfo *info, float weightScale, DObjAnimMat *rotTransArray, XAnimCalcAnimInfo *animInfo);
+// Samples a validated, non-streamed clip into a caller-owned local pose.
+void XAnim_SampleParts(const XAnimParts *parts,const unsigned char *animToModel,float time,
+                       DObjAnimMat *pose,const bitarray<256> &ignore);
 void __cdecl XAnimCalcNonLoopEnd(
     const XAnimParts *parts,
     const unsigned __int8 *animToModel,
     float weightScale,
     DObjAnimMat *rotTransArray,
-    const bitarray<128> *ignorePartBits);
+    const bitarray<256> *ignorePartBits);
 DObjAnimMat *__cdecl XAnimGetCalcBuffer(XAnimCalcAnimInfo *info, const DObj_s *obj, int *rotTransArrayIndex);
 void __cdecl XAnimScaleRotTransArray(int numBones, const XAnimCalcAnimInfo *info, DObjAnimMat *rotTransArray);
 void __cdecl XAnimNormalizeRotScaleTransArray(

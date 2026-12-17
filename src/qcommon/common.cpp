@@ -56,6 +56,12 @@ volatile LONG g_unifiedFrontendTraceFrames = 0;
 #include <setjmp.h>
 #include <deque>
 #include <mutex>
+#include <chrono>
+#include <fstream>
+#include <cstdlib>
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <qcommon/t5_world_dispatch.h>
+#endif
 #include "remote_log_buffer.h"
 
 
@@ -505,7 +511,13 @@ void __cdecl Debug_Frame(int localClientNum)
 #endif
             )
         {
-            minMsec = 1000 / com_maxfps->current.integer;
+            // This millisecond gate only paces the main loop coarsely. Campaign
+            // output is capped at the requested rate by the high-resolution
+            // completed-present limiter, so wake before its deadline instead
+            // of rounding 60 FPS to a 17 ms (58.8 FPS) frame-loop ceiling.
+            minMsec = DB_IsIW3CampaignSession()
+                ? 1000 / com_maxfps->current.integer
+                : (1000 + com_maxfps->current.integer - 1) / com_maxfps->current.integer;
             iassert( minMsec >= 0 );
             if (!minMsec)
                 minMsec = 1;
@@ -1088,18 +1100,34 @@ void __cdecl Com_StartupVariable(const char* match)
     for (lineIndex = 0; lineIndex < com_numConsoleLines; ++lineIndex)
     {
         Cmd_TokenizeString(com_consoleLines[lineIndex]);
+        const char *command = Cmd_Argv(0);
+        const int argumentCount = Cmd_Argc();
+        // Filesystem startup dvars are consumed by Com_InitFilesystem through
+        // the matched pass. Replaying every +set later hits their intentional
+        // DVAR_INIT protection and used to emit one warning per replay.
+        if (!match && argumentCount >= 2
+            && (!I_stricmp(command, "set") || !I_stricmp(command, "seta")))
+        {
+            const dvar_s *dvar = Dvar_FindVar(Cmd_Argv(1));
+            if (dvar && (dvar->flags & DVAR_INIT))
+            {
+                Cmd_EndTokenizedString();
+                continue;
+            }
+        }
         if (!match || !strcmp(Cmd_Argv(1), match))
         {
-            v1 = Cmd_Argv(0);
+            v1 = command;
             if (I_stricmp(v1, "set"))
             {
-                v2 = Cmd_Argv(0);
-                if (!I_stricmp(v2, "seta"))
+                v2 = command;
+                if (!I_stricmp(v2, "seta") && argumentCount >= 3)
                     Dvar_SetA_f();
             }
             else
             {
-                Dvar_Set_f();
+                if (argumentCount >= 3)
+                    Dvar_Set_f();
             }
         }
         Cmd_EndTokenizedString();
@@ -1164,10 +1192,19 @@ void __cdecl Com_ClientPacketEvent()
 
     MSG_Init(&netmsg, clientCommonMsgBuf, sizeof(clientCommonMsgBuf));
     Com_PacketEventLoop(NS_CLIENT1, &netmsg);
+    for (int localClientNum = 1; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
+    {
+        const netsrc_t socket = NET_LocalClientSocket(localClientNum);
+        while (NET_GetLoopPacket_Real(socket, &adr, &netmsg))
+            CL_PacketEvent(localClientNum, adr, &netmsg, Sys_Milliseconds());
+    }
 
     const dvar_s *campaignObserverProbe = Dvar_FindVar("iw3_campaign_splitScreenProbe");
     const bool observerProbeEnabled = campaignObserverProbe
         && campaignObserverProbe->type == DVAR_TYPE_BOOL && campaignObserverProbe->current.enabled;
+    const dvar_s *campaignDiagnostics = Dvar_FindVar("iw3_campaign_splitScreenDiagnostics");
+    const bool campaignDiagnosticsEnabled = campaignDiagnostics
+        && campaignDiagnostics->type == DVAR_TYPE_BOOL && campaignDiagnostics->current.enabled;
     if (observerProbeEnabled || CL_IsCampaignSplitScreenEnabled())
     {
         static uint32_t observerPacketCount = 0;
@@ -1179,8 +1216,9 @@ void __cdecl Com_ClientPacketEvent()
             const bool isNetchanPacket = sequence != 0xFFFFFFFFu;
             if (isNetchanPacket)
                 CL_CampaignObserverProcessPacket(adr, &netmsg);
-            if (observerPacketCount == 1 || (isNetchanPacket && Sys_Milliseconds() >= nextObserverNetchanLogTime)
-                || (observerPacketCount % 120) == 0)
+            if (campaignDiagnosticsEnabled
+                && (observerPacketCount == 1 || (isNetchanPacket && Sys_Milliseconds() >= nextObserverNetchanLogTime)
+                    || (observerPacketCount % 120) == 0))
             {
                 if (isNetchanPacket)
                     nextObserverNetchanLogTime = Sys_Milliseconds() + 1000;
@@ -1219,7 +1257,10 @@ void __cdecl Com_PacketEventLoop(netsrc_t client, msg_t* netmsg)
 
 void __cdecl Com_DispatchClientPacketEvent(netadr_t adr, msg_t* netmsg)
 {
-    CL_PacketEvent(NS_CLIENT1, adr, netmsg, Sys_Milliseconds());
+    int localClientNum = 0;
+    if (adr.type == NA_LOOPBACK && NET_IsSecondaryLocalSocket(static_cast<netsrc_t>(adr.port)))
+        localClientNum = NET_LocalClientFromSocket(static_cast<netsrc_t>(adr.port));
+    CL_PacketEvent(localClientNum, adr, netmsg, Sys_Milliseconds());
 }
 
 uint8_t serverCommonMsgBuf[0x20000];
@@ -1459,6 +1500,8 @@ void Com_ErrorCleanup()
 
     iassert( Sys_IsMainThread() );
     LargeLocalReset();
+    buf_cursor::ResetAll();
+    XAnimResetLoadState();
     R_PopRemoteScreenUpdate();
     Com_SyncThreads();
 #ifdef KISAK_MP
@@ -1689,6 +1732,9 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
     UnifiedRuntime_ReportStartupStage("Com_Init: hunk memory initialized");
 #endif
     Hunk_InitDebugMemory();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: hunk debug memory initialized");
+#endif
     dvar_modifiedFlags &= ~1u;
     com_codeTimeScale = 1.0;
     // (SP)
@@ -1702,6 +1748,9 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
     //    "Time when controller is unused before attract mode is enabled");
     //Live_Init();
     ProfLoad_Init();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: profiler initialized");
+#endif
     if (com_developer->current.integer)
     {
         Cmd_AddCommandInternal("error", Com_Error_f, &Com_Error_f_VAR);
@@ -1721,15 +1770,30 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
     Dvar_SetString(version, s);
     shortversion = Dvar_RegisterString("shortversion", "1.0", DVAR_ROM | DVAR_SERVERINFO, "Short game version");
     Sys_Init();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: system services initialized");
+#endif
 #ifdef KISAK_MP
     Netchan_Init(__rdtsc());
 #endif
     Scr_InitVariables();
     Scr_Init();
     Com_SetScriptSettings();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: script VM initialized");
+#endif
     XAnimInit();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: animation system initialized");
+#endif
     DObjInit();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: DObj system initialized");
+#endif
     SV_Init();
+#ifdef KISAK_UNIFIED_RUNTIME
+    UnifiedRuntime_ReportStartupStage("Com_Init: server system initialized");
+#endif
 #ifdef KISAK_MP
     NET_Init();
 #endif
@@ -1749,6 +1813,9 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
 #elif KISAK_SP
     CL_InitOnceForAllClients();
     CL_Init(0);
+#ifdef KISAK_UNIFIED_RUNTIME
+        UnifiedRuntime_ReportStartupStage("Com_Init: client systems initialized");
+#endif
 #endif
     com_frameTime = Sys_Milliseconds();
     Com_StartupVariable(0);
@@ -1761,12 +1828,19 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
 		const BOOL initializeAudioAtStartup = UnifiedRuntime_ShouldInitializeAudioAtStartup();
 		const BOOL audioDriverInitialized = initializeAudioAtStartup && SND_InitDriver() ? TRUE : FALSE;
 		UnifiedRuntime_RecordAudioDriverInitialization(audioDriverInitialized);
+		UnifiedRuntime_ReportStartupStage("Com_Init: audio driver initialization returned");
 #else
 		SND_InitDriver();
 #endif
         R_InitThreads();
+#ifdef KISAK_UNIFIED_RUNTIME
+        UnifiedRuntime_ReportStartupStage("Com_Init: render workers initialized");
+#endif
         //KISAK_NULLSUB();
         CL_InitRenderer();
+#ifdef KISAK_UNIFIED_RUNTIME
+        UnifiedRuntime_ReportStartupStage("Com_Init: renderer initialized");
+#endif
         //KISAK_NULLSUB();
         iassert(!cls.soundStarted);
         cls.soundStarted = 1;
@@ -1775,6 +1849,7 @@ void __cdecl Com_Init_Try_Block_Function(char* commandLine)
 		{
 			SND_Init();
 			UnifiedRuntime_RecordAudioCoreInitialization(TRUE);
+			UnifiedRuntime_ReportStartupStage("Com_Init: audio core initialized");
 		}
 #else
         SND_Init();
@@ -1890,8 +1965,8 @@ void COM_PlayIntroMovies()
     {
         if (!com_introPlayed->current.enabled)
         {
-            Cbuf_AddText(0, "cinematic IW_logo\n");
-            Dvar_SetString((dvar_s *)nextmap, (char *)"cinematic atvi; set nextmap cinematic cod_intro");
+            Cbuf_AddText(0, "cinematic IW_logo startup\n");
+            Dvar_SetString((dvar_s *)nextmap, (char *)"cinematic atvi startup; set nextmap cinematic cod_intro startup");
             Dvar_SetBool((dvar_s *)com_introPlayed, 1);
         }
     }
@@ -1902,6 +1977,13 @@ const char *s_lockThreadNames[4] = { "none", "minimal", "all" };
 void Com_InitDvars()
 {
 #ifdef KISAK_MP
+#ifdef KISAK_UNIFIED_RUNTIME
+    Dvar_RegisterBool(
+        "kisak_runtimeDiagnostics",
+        0,
+        DVAR_NOFLAG,
+        "Enable temporary unified-runtime engine investigation traces");
+#endif
     Dvar_RegisterBool(
         "kisak_t4_bot_warfare",
         0,
@@ -2011,6 +2093,12 @@ void Com_InitDvars()
         1,
         DVAR_ROM,
         "True if the game video is running in 16x9 aspect, false if 4x3.");
+}
+
+bool __cdecl Com_IsRuntimeDiagnosticsEnabled()
+{
+    const dvar_s *diagnostics = Dvar_FindVar("kisak_runtimeDiagnostics");
+    return diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled;
 }
 
 void __cdecl Com_StartupConfigs(int localClientNum)
@@ -2267,7 +2355,9 @@ void __cdecl Com_Frame_Try_Block_Function()
         if (!com_dedicated->current.integer)
 #endif
         {
-            minMsec = 1000 / maxFPS;
+            // Ceil the millisecond interval; floor division permits 60 FPS to
+            // run at 62.5 FPS before scheduling variation.
+            minMsec = (1000 + maxFPS - 1) / maxFPS;
             iassert(minMsec >= 0);
             if (!minMsec)
                 minMsec = 1;
@@ -2373,8 +2463,20 @@ void __cdecl Com_Frame_Try_Block_Function()
         {
             PROF_SCOPED("CL_Frame");
 #ifdef KISAK_MP
-            for (int localClientNum = 0; localClientNum < 1; ++localClientNum)
-                CL_Frame(localClientNum);
+            // The campaign bot view has its own client connection and time
+            // delta. Run its ordinary client frame so CL_SetCGameTime can
+            // advance that connection from its snapshots before CGame draws
+            // it. The observer is only active for the opt-in campaign view;
+            // ordinary multiplayer remains a single client frame here.
+            for (int localClientNum = 0; localClientNum < CLIENT_OBSERVER_CONTEXT_COUNT; ++localClientNum)
+            {
+                if (localClientNum == 0
+                    || CL_IsCampaignLocalHuman(localClientNum)
+                    || (CL_IsCampaignSplitScreenEnabled() && clientUIActives[localClientNum].isRunning))
+                {
+                    CL_Frame(localClientNum);
+                }
+            }
 #elif KISAK_SP
             CL_Frame(0, msec);
 #endif
@@ -2581,6 +2683,13 @@ void __cdecl Com_CheckSyncFrame()
 
 void __cdecl Com_Frame()
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    static const char *framePath=std::getenv("JSG_T5_FRAME_CSV");
+    const bool measure=framePath && *framePath && JSG_T5IsGameplayWorld();
+    const auto frameStart=measure?std::chrono::steady_clock::now():std::chrono::steady_clock::time_point{};
+    FILETIME create{},exit{},kernelStart{},userStart{};
+    if(measure) GetProcessTimes(GetCurrentProcess(),&create,&exit,&kernelStart,&userStart);
+#endif
 #ifdef TRACY_ENABLE
     TracyCFrameMarkStart("Com_Frame");
 #endif
@@ -2625,6 +2734,21 @@ void __cdecl Com_Frame()
 #ifdef TRACY_ENABLE
     TracyCFrameMarkEnd("Com_Frame");
 #endif
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(measure)
+    {
+        FILETIME kernelEnd{},userEnd{};
+        GetProcessTimes(GetCurrentProcess(),&create,&exit,&kernelEnd,&userEnd);
+        auto ticks=[](FILETIME t) { return (uint64_t(t.dwHighDateTime)<<32)|t.dwLowDateTime; };
+        const double cpuMs=double(ticks(kernelEnd)+ticks(userEnd)-ticks(kernelStart)-ticks(userStart))*0.0001;
+        const double wallMs=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-frameStart).count();
+        static std::ofstream out(framePath);
+        static bool header=false;
+        if(!header) { out<<"frame,wall_ms,process_cpu_ms\n"; header=true; }
+        out<<com_frameNumber<<','<<wallMs<<','<<cpuMs<<'\n';
+        if((com_frameNumber&63)==0) out.flush();
+    }
+#endif
 }
 
 void Com_StartHunkUsers()
@@ -2664,6 +2788,7 @@ void __cdecl Com_Close()
     XAnimShutdown();
 #ifdef KISAK_MP
     DB_T4OatClearRuntimeAssetCache();
+    DB_IW4OatClearRuntimeAssetCache();
 #endif
     Com_ShutdownWorld();
     CM_Shutdown();
@@ -2696,6 +2821,7 @@ void __cdecl Com_Restart()
     XAnimShutdown();
 #ifdef KISAK_MP
     DB_T4OatClearRuntimeAssetCache();
+    DB_IW4OatClearRuntimeAssetCache();
 #endif
     Com_ShutdownWorld();
     CM_Shutdown();
@@ -2841,7 +2967,7 @@ void Com_CheckError()
     if (v0)
     {
         void * value = Sys_GetValue(2);
-        longjmp((int*)value, -1);
+        longjmp(*(jmp_buf *)value, -1);
     }
 }
 
@@ -2874,7 +3000,7 @@ void Com_SetTimeScale(float timescale)
 #if defined(KISAK_SP) || defined(KISAK_MP)
 void Com_XAnimFreeSmallTree(XAnimTree_s *animtree)
 {
-    XAnimFreeTree(animtree, (void(*)(void*,int))MT_Free);
+    XAnimFreeTree(animtree, MT_Free);
 }
 
 static void *MT_AllocAnimTree(int size)

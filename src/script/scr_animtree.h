@@ -11,10 +11,12 @@ enum
     SCR_XANIM_CLIENT_0 = 0,
     SCR_XANIM_SERVER = 1,
     SCR_XANIM_CLIENT_1 = 2,
-    SCR_XANIM_USER_COUNT = 3
+    SCR_XANIM_CLIENT_2 = 3,
+    SCR_XANIM_CLIENT_3 = 4,
+    SCR_XANIM_USER_COUNT = 5
 };
 
-struct scrAnimPub_t // sizeof=0x620
+struct scrAnimPub_t // sizeof=0xA28 with four clients and one server user
 {                                       // ...
     uint32_t animtrees;             // ...
     uint32_t animtree_node;         // ...
@@ -27,16 +29,16 @@ struct scrAnimPub_t // sizeof=0x620
     // padding byte
     // padding byte
 };
-static_assert(sizeof(scrAnimPub_t) == 0x620);
+static_assert(sizeof(scrAnimPub_t) == (sizeof(void *) == 8 ? 0x1430 : 0xA28));
 
-struct scrAnimGlob_t // sizeof=0x60C
+struct scrAnimGlob_t // sizeof=0xA0C with four clients and one server user
 {                                       // ...
     const char *start;                  // ...
     const char *pos;                    // ...
     uint32_t using_xanim_lookup[SCR_XANIM_USER_COUNT][MAX_XANIMTREE_NUM]; // 32-bit script variable IDs
     int bAnimCheck;                     // ...
 };
-static_assert(sizeof(scrAnimGlob_t) == 0x60C);
+static_assert(sizeof(scrAnimGlob_t) == (sizeof(void *) == 8 ? 0xA18 : 0xA0C));
 
 void __cdecl TRACK_scr_animtree();
 void __cdecl SetAnimCheck(int bAnimCheck);
@@ -44,7 +46,7 @@ void __cdecl SetAnimCheck(int bAnimCheck);
 void Scr_ResetT4AnimTreeSources();
 bool Scr_IsT4AnimTreeSource(const char *filename);
 #endif
-void Scr_ResetT4AnimTreeAvailability(int user);
+void Scr_ResetUnavailableCampaignAnimTreeAvailability(int user);
 #ifdef KISAK_MP
 void Scr_EnsureAnimTreeAvailable(uint32_t index, int user);
 #endif

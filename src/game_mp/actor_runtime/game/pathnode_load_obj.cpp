@@ -1,4 +1,5 @@
 #include "pathnode_load_obj.h"
+#include "../game_mp/actor_mp.h"
 #include <universal/com_memory.h>
 #include "g_load_utils.h"
 #include <script/scr_stringlist.h>
@@ -100,7 +101,8 @@ void __cdecl Path_CreateNodes()
     pathstatic.pathLinks = 0;
     pathstatic.indirectNodes = 0;
     pathstatic.pathbuf = 0;
-    gameWorldCurrent->path.nodes = (pathnode_t *)Hunk_Alloc(0x100000u, "Path_CreateNodes", 6);
+    gameWorldCurrent->path.nodes = (pathnode_t *)Hunk_Alloc(
+        static_cast<uint32_t>(PATH_MAX_NODES * sizeof(pathnode_t)), "Path_CreateNodes", 6);
     gameWorldCurrent->path.basenodes = (pathbasenode_t *)Hunk_Alloc(0x20000u, "Path_CreateNodes", 6);
 }
 
@@ -1010,7 +1012,9 @@ pathnode_tree_t *__cdecl Path_BuildNodeBsp_r(unsigned __int16 *nodes, int numNod
 pathnode_tree_t *__cdecl Path_AllocPathnodeTree()
 {
     ++gameWorldCurrent->path.nodeTreeCount;
-    return (pathnode_tree_t *)Hunk_AllocAlign(0x10u, 4, "Path_AllocPathnodeTree", 6);
+    return (pathnode_tree_t *)Hunk_AllocAlign(
+        static_cast<uint32_t>(sizeof(pathnode_tree_t)), static_cast<uint32_t>(alignof(pathnode_tree_t)),
+        "Path_AllocPathnodeTree", 6);
 }
 
 int __cdecl ExpandedNodeVisCacheEntry_0(int i, int j)
@@ -1425,8 +1429,8 @@ bool __cdecl Path_CanLinkNodes(pathnode_t *pNodeFrom, pathnode_t *pNodeTo, float
                 phys.ePhysicsType = AIPHYS_NORMAL_ABSOLUTE;
                 phys.fGravity = g_gravity->current.value;
                 phys.iMsec = 50;
-                phys.vMins[2] = actorMins[2];
-                phys.vMaxs[2] = actorMaxs[2];
+                phys.vMins[2] = Actor_GetCollisionMins()[2];
+                phys.vMaxs[2] = Actor_GetCollisionMaxs()[2];
                 phys.vMins[0] = -15.0 - 0.5;
                 phys.vMins[1] = -15.0 - 0.5;
                 phys.vMaxs[0] = 15.0 + 0.5;

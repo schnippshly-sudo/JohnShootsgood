@@ -754,7 +754,25 @@ void __cdecl MSG_HorMoveFrom(char iFlags, char *pForwardMove, char *pRightMove)
     }
 }
 
-void __cdecl MSG_WriteDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from, const usercmd_s *to)
+static int MSG_EncodeHorizontalMove(const usercmd_s *cmd, bool analogMove)
+{
+    if (!analogMove)
+        return MSG_HorMoveTo(cmd->forwardmove, cmd->rightmove);
+    return static_cast<uint8_t>(cmd->forwardmove) | (static_cast<uint8_t>(cmd->rightmove) << 8);
+}
+
+static void MSG_DecodeHorizontalMove(usercmd_s *cmd, int move, bool analogMove)
+{
+    if (!analogMove)
+    {
+        MSG_HorMoveFrom(static_cast<char>(move), &cmd->forwardmove, &cmd->rightmove);
+        return;
+    }
+    cmd->forwardmove = static_cast<char>(move & 0xFF);
+    cmd->rightmove = static_cast<char>((move >> 8) & 0xFF);
+}
+
+void __cdecl MSG_WriteDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from, const usercmd_s *to, bool analogMove)
 {
     int horToMove; // [esp+4h] [ebp-Ch]
     uint32_t delta; // [esp+8h] [ebp-8h]
@@ -780,8 +798,9 @@ void __cdecl MSG_WriteDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from
         MSG_WriteBit1(msg);
         MSG_WriteByte(msg, delta);
     }
-    horToMove = MSG_HorMoveTo(to->forwardmove, to->rightmove);
-    horFromMove = MSG_HorMoveTo(from->forwardmove, from->rightmove);
+    const unsigned moveBits = analogMove ? 16u : 4u;
+    horToMove = MSG_EncodeHorizontalMove(to, analogMove);
+    horFromMove = MSG_EncodeHorizontalMove(from, analogMove);
     if (from->buttons >> 1 == to->buttons >> 1
         && from->weapon == to->weapon
         && from->offHandIndex == to->offHandIndex
@@ -804,7 +823,7 @@ void __cdecl MSG_WriteDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from
             MSG_WriteKey(msg, keyb, to->buttons, 1u);
             MSG_WriteDeltaKeyShort(msg, keyb, from->angles[0], to->angles[0]);
             MSG_WriteDeltaKeyShort(msg, keyb, from->angles[1], to->angles[1]);
-            MSG_WriteDeltaKey(msg, keyb, horFromMove, horToMove, 4u);
+            MSG_WriteDeltaKey(msg, keyb, horFromMove, horToMove, moveBits);
         }
     }
     else
@@ -814,7 +833,7 @@ void __cdecl MSG_WriteDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from
         MSG_WriteKey(msg, key, to->buttons, 1u);
         MSG_WriteDeltaKeyShort(msg, key, from->angles[0], to->angles[0]);
         MSG_WriteDeltaKeyShort(msg, key, from->angles[1], to->angles[1]);
-        MSG_WriteDeltaKey(msg, key, horFromMove, horToMove, 4u);
+        MSG_WriteDeltaKey(msg, key, horFromMove, horToMove, moveBits);
         keya = to->serverTime ^ key;
         MSG_WriteDeltaKeyShort(msg, keya, from->angles[2], to->angles[2]);
         MSG_WriteDeltaKey(msg, keya, from->buttons >> 1, to->buttons >> 1, 0x14u);
@@ -837,10 +856,11 @@ void __cdecl MSG_WriteDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from
     }
 }
 
-void __cdecl MSG_ReadDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from, usercmd_s *to)
+void __cdecl MSG_ReadDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from, usercmd_s *to, bool analogMove)
 {
-    char horToMove; // [esp+Ch] [ebp-8h]
-    char horToMovea; // [esp+Ch] [ebp-8h]
+    const unsigned moveBits = analogMove ? 16u : 4u;
+    int horToMove;
+    int horToMovea;
     int horFromMove; // [esp+10h] [ebp-4h]
     int horFromMovea; // [esp+10h] [ebp-4h]
     int keyb; // [esp+20h] [ebp+Ch]
@@ -862,9 +882,9 @@ void __cdecl MSG_ReadDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from,
             to->buttons |= MSG_ReadKey(msg, key, 1u);
             to->angles[0] = (uint16_t)MSG_ReadDeltaKeyShort(msg, key, from->angles[0]);
             to->angles[1] = (uint16_t)MSG_ReadDeltaKeyShort(msg, key, from->angles[1]);
-            horFromMovea = MSG_HorMoveTo(from->forwardmove, from->rightmove);
-            horToMovea = MSG_ReadDeltaKey(msg, key, horFromMovea, 4u);
-            MSG_HorMoveFrom(horToMovea, &to->forwardmove, &to->rightmove);
+            horFromMovea = MSG_EncodeHorizontalMove(from, analogMove);
+            horToMovea = MSG_ReadDeltaKey(msg, key, horFromMovea, moveBits);
+            MSG_DecodeHorizontalMove(to, horToMovea, analogMove);
             keya = to->serverTime ^ key;
             to->angles[2] = (uint16_t)MSG_ReadDeltaKeyShort(msg, keya, from->angles[2]);
             to->buttons &= BUTTON_ATTACK;
@@ -907,9 +927,9 @@ void __cdecl MSG_ReadDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from,
             to->buttons |= MSG_ReadKey(msg, keyb, 1u);
             to->angles[0] = (uint16_t)MSG_ReadDeltaKeyShort(msg, keyb, from->angles[0]);
             to->angles[1] = (uint16_t)MSG_ReadDeltaKeyShort(msg, keyb, from->angles[1]);
-            horFromMove = MSG_HorMoveTo(from->forwardmove, from->rightmove);
-            horToMove = MSG_ReadDeltaKey(msg, keyb, horFromMove, 4u);
-            MSG_HorMoveFrom(horToMove, &to->forwardmove, &to->rightmove);
+            horFromMove = MSG_EncodeHorizontalMove(from, analogMove);
+            horToMove = MSG_ReadDeltaKey(msg, keyb, horFromMove, moveBits);
+            MSG_DecodeHorizontalMove(to, horToMove, analogMove);
         }
     }
 }
@@ -1008,10 +1028,14 @@ void __cdecl MSG_ReadDeltaField(
         fromF = &zeroVal;
     else
         fromF = originalFromF;
-    if (entityNumberField || (DB_IsIW3CampaignSession() && !strcmp(field->name, "weapFlags")))
+    const bool extendedLoopSound = DB_IsIW4CampaignSession() && field->bits == 8
+        && (!strcmp(field->name, "loopSound") || !strcmp(field->name, "s.loopSound"));
+    if (entityNumberField || extendedLoopSound || (DB_IsIW3CampaignSession() && !strcmp(field->name, "weapFlags")))
     {
         adjustedField = *field;
-        if (!strcmp(field->name, "weapFlags"))
+        if (extendedLoopSound)
+            adjustedField.bits = 9;
+        else if (!strcmp(field->name, "weapFlags"))
             adjustedField.bits = 12; // Must match campaign server serialization.
         else if (Com_CurrentEntityIndexBits() == 12)
             adjustedField.bits = 12;
@@ -1140,9 +1164,11 @@ void __cdecl MSG_ReadDeltaField(
         *toF = DeltaGroundEntity;
         return;
     case 0xFFFFFFA2:
-    case 0xFFFFFFA3:
         DeltaEventParamField = MSG_ReadDeltaEventParamField(msg);
         *toF = DeltaEventParamField;
+        return;
+    case 0xFFFFFFA3:
+        *toF = DB_IsIW4CampaignSession() ? MSG_ReadBits(msg, 9) : MSG_ReadDeltaEventParamField(msg);
         return;
     case 0xFFFFFFA1:
         v18 = MSG_ReadBits(msg, 7u);
@@ -1389,7 +1415,9 @@ int __cdecl MSG_ReadDeltaEntityStruct(msg_t *msg, int time, const char *from, ch
     }
     else if (MSG_ReadBit(msg))
     {
-        lc = MSG_ReadLastChangedField(msg, 61);
+        // A T4 entity delta uses a fixed 64-field count even when its type has
+        // fewer fields, because eType is decoded after this count.
+        lc = MSG_ReadLastChangedField(msg, DB_IsT4CoopSession() ? 64 : 61);
         if (cl_shownet && (cl_shownet->current.integer >= 2 || cl_shownet->current.integer == -1))
         {
             print = 1;
@@ -1440,7 +1468,7 @@ int __cdecl MSG_ReadDeltaEntityStruct(msg_t *msg, int time, const char *from, ch
     }
     else
     {
-        memcpy(to, from, 0xF4u);
+        memcpy(to, from, sizeof(entityState_s));
         return 0;
     }
 }
@@ -1464,14 +1492,18 @@ const int numItemEntityStateFields = 59;
 const int numSoundBlendEntityStateFields = 59;
 const int numLoopFxEntityStateFields = 59;
 const int numMissileEntityStateFields = 59;
-const int numArchivedEntityFields = 69;
 const int numClientStateFields = 24;
 static int MSG_GetPlayerStateFieldCount()
 {
+#ifdef KISAK_UNIFIED_RUNTIME
+    // Unified peers exchange the appended controller owner and campaign fields.
+    return 154;
+#else
     // Ordinary MP sends its original 141-field playerstate. IW3 campaign
     // playerstates append six fields, including the scripted first-person
     // animation request, and both sides must include them in the delta.
     return DB_IsIW3CampaignSession() ? 147 : 141;
+#endif
 }
 const int numObjectiveFields = 6;
 const int numHudElemFields = 40;
@@ -1484,16 +1516,18 @@ int __cdecl MSG_ReadDeltaArchivedEntity(
     archivedEntity_s *to,
     uint32_t number)
 {
+    uint32_t fieldCount;
+    const NetField *fields = MSG_GetArchivedEntityFieldList(DB_IsT4CoopSession(), &fieldCount);
     return MSG_ReadDeltaStruct(
         msg,
         time,
         (const char *)from,
         (char *)to,
         number,
-        numArchivedEntityFields,
+        static_cast<int>(fieldCount),
         Com_CurrentEntityIndexBits(),
-        archivedEntityFields,
-        numArchivedEntityFields);
+        fields,
+        static_cast<int>(fieldCount));
 }
 
 int __cdecl MSG_ReadDeltaStruct(

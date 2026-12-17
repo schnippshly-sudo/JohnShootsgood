@@ -38,6 +38,9 @@
 #include <game_mp/g_public_mp.h>
 #include <database/db_t4_oat_adapter.h>
 #include "r_t4_preview.h"
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include "t5_native_draw.h"
+#endif
 #endif
 
 enum DxCapsResponse : __int32
@@ -2832,8 +2835,11 @@ void __cdecl R_InitThreads()
 {
     iassert(!r_glob.isRenderingRemoteUpdate);
 
-    R_InitRenderThread();
+    // The backend thread pumps renderer worker commands while it waits for
+    // its first frame. Initialize and start those queues before publishing
+    // the backend thread, or its first pump can observe zeroed descriptors.
     R_InitWorkerThreads();
+    R_InitRenderThread();
 }
 
 void __cdecl R_ShutdownStreams()
@@ -3153,8 +3159,8 @@ void __cdecl R_EnumDisplayModes(uint32_t adapterIndex)
             &dx.displayModes[dx.displayModeCount]);
         if (hr >= 0)
         {
-            if (!dx.resolutionNameTable[4 * dx.displayModeCount - 1022])
-                dx.resolutionNameTable[4 * dx.displayModeCount - 1022] = (const char *)60;
+            if (!dx.displayModes[dx.displayModeCount].RefreshRate)
+                dx.displayModes[dx.displayModeCount].RefreshRate = 60;
             ++dx.displayModeCount;
         }
     }
@@ -3165,11 +3171,11 @@ void __cdecl R_EnumDisplayModes(uint32_t adapterIndex)
     {
         resolutionCount = R_AddValidResolution(
             dx.displayModes[modeIndex].Width,
-            (int)dx.resolutionNameTable[4 * modeIndex - 1023],
+            dx.displayModes[modeIndex].Height,
             resolutionCount,
             availableResolutions);
         refreshRateCount = R_AddValidRefreshRate(
-            (int)dx.resolutionNameTable[4 * modeIndex - 1022],
+            dx.displayModes[modeIndex].RefreshRate,
             refreshRateCount,
             availableRefreshRates);
     }
@@ -3287,7 +3293,9 @@ int __cdecl R_CheckDxCaps(const _D3DCAPS9 *caps)
     allowedPaths = 3;
     for (checkIndex = 0; checkIndex < 0x21; ++checkIndex)
     {
-        bits = *(_D3DDEVTYPE *)((char *)&caps->DeviceType + s_capsCheckBits[checkIndex].offset);
+        // The tables index D3DCAPS9 fields (bitmasks and limits) by byte offset from
+        // its first member; each field is a DWORD-sized value, never a D3DDEVTYPE.
+        bits = *(const uint32_t *)((const char *)&caps->DeviceType + s_capsCheckBits[checkIndex].offset);
         if ((!s_capsCheckBits[checkIndex].clearBits || (s_capsCheckBits[checkIndex].clearBits & ~bits) != 0)
             && (!s_capsCheckBits[checkIndex].setBits || (s_capsCheckBits[checkIndex].setBits & bits) != 0))
         {
@@ -3296,7 +3304,7 @@ int __cdecl R_CheckDxCaps(const _D3DCAPS9 *caps)
     }
     for (checkIndexa = 0; checkIndexa < 0xA; ++checkIndexa)
     {
-        integer = *(_D3DDEVTYPE *)((char *)&caps->DeviceType + s_capsCheckInt[checkIndexa].offset);
+        integer = *(const uint32_t *)((const char *)&caps->DeviceType + s_capsCheckInt[checkIndexa].offset);
         if (integer < s_capsCheckInt[checkIndexa].min || integer > s_capsCheckInt[checkIndexa].max)
             R_RespondToMissingCaps(s_capsCheckInt[checkIndexa].response, s_capsCheckInt[checkIndexa].msg, &allowedPaths);
     }
@@ -3509,17 +3517,13 @@ struct GfxEnumMonitors // sizeof=0x8
     HMONITOR__ *foundMonitor;           // ...
 };
 
-int __stdcall R_MonitorEnumCallback(HMONITOR__ *monitorHandle, HDC__ *hdc, tagRECT *rect, _DWORD *userData)
+BOOL CALLBACK R_MonitorEnumCallback(HMONITOR monitor, HDC, LPRECT, LPARAM userData)
 {
-    if (--*userData)
-    {
-        return 1;
-    }
-    else
-    {
-        userData[1] = (DWORD)monitorHandle;
-        return 0;
-    }
+    auto &enumeration = *reinterpret_cast<GfxEnumMonitors *>(userData);
+    if (--enumeration.monitorIndex)
+        return TRUE;
+    enumeration.foundMonitor = monitor;
+    return FALSE;
 }
 
 HMONITOR__ *__cdecl R_ChooseMonitor()
@@ -3531,7 +3535,7 @@ HMONITOR__ *__cdecl R_ChooseMonitor()
     {
         enumData.monitorIndex = r_monitor->current.integer;
         enumData.foundMonitor = 0;
-        EnumDisplayMonitors(0, 0, (MONITORENUMPROC)R_MonitorEnumCallback, (LPARAM)&enumData);
+        EnumDisplayMonitors(0, 0, R_MonitorEnumCallback, reinterpret_cast<LPARAM>(&enumData));
         if (enumData.foundMonitor)
             return enumData.foundMonitor;
     }
@@ -4198,60 +4202,23 @@ bool __cdecl R_SetCustomResolution(GfxWindowParms *wndParms)
         || wndParms->displayWidth <= monitorWidth && wndParms->displayHeight <= monitorHeight;
 }
 
-const char *__cdecl R_ClosestRefreshRateForMode(uint32_t width, uint32_t height, int refreshRate)
+int __cdecl R_ClosestRefreshRateForMode(uint32_t width, uint32_t height, int refreshRate)
 {
-    const char *v4; // eax
-    int top; // [esp+0h] [ebp-10h]
-    int bot; // [esp+4h] [ebp-Ch]
-    const char *comparison; // [esp+8h] [ebp-8h]
-    int mid; // [esp+Ch] [ebp-4h]
-
-    bot = 0;
-    top = dx.displayModeCount - 1;
-    while (bot <= top)
+    int lowest = 0;
+    int best = 0;
+    for (uint32_t index = 0; index < dx.displayModeCount; ++index)
     {
-        mid = (bot + top) / 2;
-        comparison = (const char *)(dx.displayModes[mid].Width - width);
-        if (!comparison)
-        {
-            comparison = &dx.resolutionNameTable[4 * mid - 1023][-(int)height];
-            if (!comparison)
-            {
-                comparison = &dx.resolutionNameTable[4 * mid - 1022][-refreshRate];
-                if (!comparison)
-                    return (const char *)refreshRate;
-            }
-        }
-        if ((int)comparison >= 0)
-            top = mid - 1;
-        else
-            bot = mid + 1;
+        const auto &mode = dx.displayModes[index];
+        if (mode.Width != width || mode.Height != height)
+            continue;
+        const int rate = static_cast<int>(mode.RefreshRate);
+        if (!lowest || rate < lowest)
+            lowest = rate;
+        if (rate <= refreshRate && rate > best)
+            best = rate;
     }
-    iassert( (top >= 0) );
-    iassert( top == bot - 1 );
-    if (dx.displayModes[top].Width == width && dx.resolutionNameTable[4 * top - 1023] == (const char *)height)
-        return dx.resolutionNameTable[4 * top - 1022];
-    if (dx.displayModes[bot].Width != width || dx.resolutionNameTable[4 * bot - 1023] != (const char *)height)
-    {
-        v4 = va(
-            "%i = (%i %i), %i = (%i %i), want (%i %i)",
-            top,
-            dx.displayModes[top].Width,
-            dx.resolutionNameTable[4 * bot - 1023],
-            bot,
-            dx.displayModes[bot].Width,
-            dx.resolutionNameTable[4 * bot - 1023],
-            width,
-            height);
-        MyAssertHandler(
-            ".\\r_init.cpp",
-            1706,
-            0,
-            "%s\n\t%s",
-            "dx.displayModes[bot].Width == width && dx.displayModes[bot].Height == height",
-            v4);
-    }
-    return dx.resolutionNameTable[4 * bot - 1022];
+    iassert(lowest);
+    return best ? best : lowest;
 }
 
 void __cdecl R_SetWndParms(GfxWindowParms *wndParms)
@@ -4272,7 +4239,7 @@ void __cdecl R_SetWndParms(GfxWindowParms *wndParms)
     {
         refreshRateString = Dvar_EnumToString(r_displayRefresh);
         sscanf(refreshRateString, "%i Hz", &refreshRate);
-        wndParms->hz = (int)R_ClosestRefreshRateForMode(wndParms->displayWidth, wndParms->displayHeight, refreshRate);
+        wndParms->hz = R_ClosestRefreshRateForMode(wndParms->displayWidth, wndParms->displayHeight, refreshRate);
     }
     else
     {
@@ -4369,6 +4336,9 @@ bool __cdecl R_CanRecoverLostDevice()
 
 void R_ReleaseForShutdownOrReset()
 {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    R_T5NativeReleaseForReset();
+#endif
     IDirect3DSurface9 *pixelCountQuery; // [esp+0h] [ebp-18h]
     IDirect3DSurface9 *v1; // [esp+4h] [ebp-14h]
     IDirect3DSurface9 *var; // [esp+8h] [ebp-10h]

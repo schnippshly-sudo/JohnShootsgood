@@ -30,6 +30,12 @@
 #include <cgame/cg_local.h>
 #endif
 
+#if defined(_WIN64)
+static_assert(sizeof(GfxTexture) == sizeof(void*), "GfxTexture must hold a native AMD64 pointer");
+static_assert(sizeof(GfxLightmapArray) == 2 * sizeof(void*), "GfxLightmapArray must use native pointer sizes");
+static_assert(sizeof(GfxShadowGeometry) == 24, "GfxShadowGeometry must use its native AMD64 layout");
+#endif
+
 r_globals_load_t rgl;
 
 void __cdecl R_InterpretSunLightParseParamsIntoLights(SunLightParseParams *sunParse, GfxLight *sunLight)
@@ -716,22 +722,27 @@ void __cdecl R_CopyLightmap(
     }
 }
 
-void __cdecl R_CopyLightDefAttenuationImage(GfxLightDef *def, _DWORD *anonymousConfig)
+void __cdecl R_CopyLightDefAttenuationImage(GfxLightDef *def, void *data)
 {
     int endCount; // [esp+30h] [ebp-7Ch]
     uint8_t *dstPixel; // [esp+38h] [ebp-74h]
     uint8_t *dstPixela; // [esp+38h] [ebp-74h]
     uint32_t lerp; // [esp+3Ch] [ebp-70h]
+    int zoom;
     GfxRawPixel *srcPixel; // [esp+40h] [ebp-6Ch]
     GfxRawImage rawImage; // [esp+44h] [ebp-68h] BYREF
     GfxRawPixel lerpedPixel; // [esp+A4h] [ebp-8h]
     int iter; // [esp+A8h] [ebp-4h]
+    LightDefCopyConfig *config = static_cast<LightDefCopyConfig *>(data);
 
+    iassert(config);
+    iassert(config->zoom <= INT_MAX);
+    zoom = static_cast<int>(config->zoom);
     Image_GetRawPixels((char*)def->attenuation.image->name, &rawImage);
     iassert( rawImage.width == def->attenuation.image->width );
-    dstPixel = (unsigned char*)(*anonymousConfig + anonymousConfig[1] * (4 * def->lmapLookupStart - 4));
+    dstPixel = config->dest + zoom * (4 * def->lmapLookupStart - 4);
     srcPixel = rawImage.pixels;
-    if (anonymousConfig[1] == 1)
+    if (zoom == 1)
     {
         *dstPixel = (rawImage.pixels->a << 24) | rawImage.pixels->b | (rawImage.pixels->g << 8) | (rawImage.pixels->r << 16);
         dstPixela = dstPixel + 4;
@@ -748,52 +759,54 @@ void __cdecl R_CopyLightDefAttenuationImage(GfxLightDef *def, _DWORD *anonymousC
     }
     else
     {
-        endCount = anonymousConfig[1] + (anonymousConfig[1] >> 1);
+        endCount = zoom + (zoom >> 1);
         for (iter = 0; iter < endCount; ++iter)
         {
             *dstPixel = (srcPixel->a << 24) | srcPixel->b | (srcPixel->g << 8) | (srcPixel->r << 16);
             dstPixel += 4;
         }
-        if ((anonymousConfig[1] & (anonymousConfig[1] - 1)) != 0)
+        if ((zoom & (zoom - 1)) != 0)
             MyAssertHandler(
                 ".\\r_light_load_obj.cpp",
                 172,
                 0,
                 "%s\n\t(cfg->zoom) = %i",
                 "((((cfg->zoom) & ((cfg->zoom) - 1)) == 0))",
-                anonymousConfig[1]);
+                zoom);
         lerp = 1;
         do
         {
             do
             {
-                lerpedPixel.r = (anonymousConfig[1] + lerp * srcPixel[1].r + (2 * anonymousConfig[1] - lerp) * srcPixel->r)
+                lerpedPixel.r = (zoom + lerp * srcPixel[1].r + (2 * zoom - lerp) * srcPixel->r)
                     / (2
-                        * anonymousConfig[1]);
-                lerpedPixel.g = (anonymousConfig[1] + lerp * srcPixel[1].g + (2 * anonymousConfig[1] - lerp) * srcPixel->g)
+                        * zoom);
+                lerpedPixel.g = (zoom + lerp * srcPixel[1].g + (2 * zoom - lerp) * srcPixel->g)
                     / (2
-                        * anonymousConfig[1]);
-                lerpedPixel.b = (anonymousConfig[1] + lerp * srcPixel[1].b + (2 * anonymousConfig[1] - lerp) * srcPixel->b)
+                        * zoom);
+                lerpedPixel.b = (zoom + lerp * srcPixel[1].b + (2 * zoom - lerp) * srcPixel->b)
                     / (2
-                        * anonymousConfig[1]);
-                lerpedPixel.a = (anonymousConfig[1] + lerp * srcPixel[1].a + (2 * anonymousConfig[1] - lerp) * srcPixel->a)
+                        * zoom);
+                lerpedPixel.a = (zoom + lerp * srcPixel[1].a + (2 * zoom - lerp) * srcPixel->a)
                     / (2
-                        * anonymousConfig[1]);
+                        * zoom);
                 *dstPixel = (lerpedPixel.a << 24) | lerpedPixel.b | (lerpedPixel.g << 8) | (lerpedPixel.r << 16);
                 dstPixel += 4;
                 lerp += 2;
-            } while (lerp <= 2 * anonymousConfig[1]);
+            } while (lerp <= 2 * zoom);
             lerp = 1;
             ++srcPixel;
         } while (srcPixel != &rawImage.pixels[rawImage.width - 1]);
-        if ((int)((int)&dstPixel[-(int)*anonymousConfig] >> 2) != ((int)(anonymousConfig[1] * (def->lmapLookupStart + rawImage.width + 1) - endCount)))
+        const ptrdiff_t actualPixelOffset = (dstPixel - config->dest) / 4;
+        const ptrdiff_t expectedPixelOffset = zoom * (def->lmapLookupStart + rawImage.width + 1) - endCount;
+        if (actualPixelOffset != expectedPixelOffset)
             MyAssertHandler(
                 ".\\r_light_load_obj.cpp",
                 193,
                 1,
-                "(dstPixel - cfg->dest) / 4u == (def->lmapLookupStart + rawImage.width + 1) * cfg->zoom - endCount\n\t%i, %i",
-                (int)&dstPixel[-(int)*anonymousConfig] >> 2,
-                anonymousConfig[1] * (def->lmapLookupStart + rawImage.width + 1) - endCount);
+                "(dstPixel - cfg->dest) / 4u == (def->lmapLookupStart + rawImage.width + 1) * cfg->zoom - endCount\n\t%lld, %lld",
+                static_cast<long long>(actualPixelOffset),
+                static_cast<long long>(expectedPixelOffset));
         for (iter = 0; iter < endCount; ++iter)
         {
             *dstPixel = (srcPixel->a << 24) | srcPixel->b | (srcPixel->g << 8) | (srcPixel->r << 16);
@@ -848,7 +861,10 @@ void __cdecl R_LoadLightmaps(GfxBspLoad *load)
         if (!len)
             memset(primaryImage, 0xFFu, totalImageSize);
         imageFlags = 56;
-        s_world.lightmaps = (GfxLightmapArray*)Hunk_Alloc(0x100u, "R_LoadLightmaps", 20);
+        s_world.lightmaps = (GfxLightmapArray*)Hunk_Alloc(
+            sizeof(*s_world.lightmaps) * (sizeof(load->lmapMergeInfo) / sizeof(load->lmapMergeInfo[0])),
+            "R_LoadLightmaps",
+            20);
         newLmapIndex = 0;
         oldLmapBaseIndex = 0;
         while (oldLmapBaseIndex < oldLmapCount)
@@ -860,7 +876,7 @@ void __cdecl R_LoadLightmaps(GfxBspLoad *load)
                     0,
                     "%s",
                     "newLmapIndex == 0 || groupInfo[newLmapIndex].wideCount <= groupInfo[newLmapIndex - 1].wideCount");
-            if (newLmapIndex && groupInfo[newLmapIndex].highCount > (int)(&buf_p)[2 * newLmapIndex])
+            if (newLmapIndex && groupInfo[newLmapIndex].highCount > groupInfo[newLmapIndex - 1].highCount)
                 MyAssertHandler(
                     ".\\r_bsp_load_obj.cpp",
                     723,
@@ -898,7 +914,7 @@ void __cdecl R_LoadLightmaps(GfxBspLoad *load)
             }
             defCopyCfg.dest = secondaryImage;
             defCopyCfg.zoom = groupInfo[newLmapIndex].wideCount;
-            R_EnumLightDefs((void(*)(GfxLightDef*, void*))R_CopyLightDefAttenuationImage, &defCopyCfg);
+            R_EnumLightDefs(R_CopyLightDefAttenuationImage, &defCopyCfg);
             v1 = va("*lightmap%i_primary", newLmapIndex);
             v2 = Image_Alloc(v1, IMG_CATEGORY_LIGHTMAP, TS_FUNCTION, 4u);
             s_world.lightmaps[newLmapIndex].primary = v2;
@@ -926,8 +942,10 @@ void __cdecl R_LoadLightmaps(GfxBspLoad *load)
                 "%s\n\t(s_world.lightmapCount) = %i",
                 "(s_world.lightmapCount <= ((93 * 1024 * 1024) / ((1024 * 1024 * 1 * 1) + (512 * 512 * 4 * 2))))",
                 s_world.lightmapCount);
-        s_world.lightmapPrimaryTextures = (GfxTexture*)Hunk_Alloc(4 * s_world.lightmapCount, "R_LoadLightmaps", 20);
-        s_world.lightmapSecondaryTextures = (GfxTexture*)Hunk_Alloc(4 * s_world.lightmapCount, "R_LoadLightmaps", 20);
+        s_world.lightmapPrimaryTextures = (GfxTexture*)Hunk_Alloc(
+            sizeof(*s_world.lightmapPrimaryTextures) * s_world.lightmapCount, "R_LoadLightmaps", 20);
+        s_world.lightmapSecondaryTextures = (GfxTexture*)Hunk_Alloc(
+            sizeof(*s_world.lightmapSecondaryTextures) * s_world.lightmapCount, "R_LoadLightmaps", 20);
     }
     else
     {
@@ -940,7 +958,8 @@ GfxShadowGeometry *R_AllocShadowGeometryHeaderMemory()
     GfxShadowGeometry *result; // eax
 
     iassert( s_world.shadowGeom == NULL );
-    result = (GfxShadowGeometry*)Hunk_Alloc(12 * s_world.primaryLightCount, "R_AllocShadowGeometryHeaderMemory", 20);
+    result = (GfxShadowGeometry*)Hunk_Alloc(
+        sizeof(*result) * s_world.primaryLightCount, "R_AllocShadowGeometryHeaderMemory", 20);
     s_world.shadowGeom = result;
     return result;
 }
@@ -1102,6 +1121,23 @@ void __cdecl R_FinalizeSurfVerts(
     iassert( merge );
     iassert( vertsMem );
     ClearBounds(surface->bounds[0], surface->bounds[1]);
+    if (Com_IsIW2Bsp())
+    {
+        const uint32_t firstVertex = surface->tris.firstVertex;
+        const uint32_t endVertex = firstVertex + surface->tris.vertexCount;
+        if (endVertex < firstVertex || endVertex > vertCount)
+            Com_Error(ERR_DROP, "IW2 surface vertex range is invalid (%u + %u > %u)",
+                firstVertex, surface->tris.vertexCount, vertCount);
+        for (vertIndex = firstVertex; vertIndex < endVertex; ++vertIndex)
+        {
+            AddPointToBounds(vertsMem[vertIndex].xyz, surface->bounds[0], surface->bounds[1]);
+            vertsMem[vertIndex].lmapCoord[0] =
+                vertsDisk[vertIndex].lmapCoord[0] * merge->scale[0] + merge->shift[0];
+            vertsMem[vertIndex].lmapCoord[1] =
+                vertsDisk[vertIndex].lmapCoord[1] * merge->scale[1] + merge->shift[1];
+        }
+        return;
+    }
     indexCount = 3 * surface->tris.triCount;
     if (surface->tris.baseIndex + indexCount - 1 >= s_world.indexCount)
         MyAssertHandler(
@@ -1154,7 +1190,6 @@ MaterialUsage *__cdecl R_GetMaterialUsageData(Material *material)
 
 void __cdecl R_MaterialUsage(Material *material, uint32_t firstVertex, int vertexCount, int surfPlusIndexSize)
 {
-    uint32_t *v4; // eax
     VertUsage *vertUsage; // [esp+0h] [ebp-8h]
     MaterialUsage *materialUsage; // [esp+4h] [ebp-4h]
 
@@ -1167,10 +1202,10 @@ void __cdecl R_MaterialUsage(Material *material, uint32_t firstVertex, int verte
             if (firstVertex == vertUsage->index)
                 return;
         }
-        v4 = (uint32_t *)Z_Malloc(8, "R_MaterialUsage", 0);
-        *v4 = firstVertex;
-        v4[1] = (uint32_t)materialUsage->verts;
-        materialUsage->verts = (VertUsage*)v4;
+        vertUsage = static_cast<VertUsage *>(Z_Malloc(sizeof(*vertUsage), "R_MaterialUsage", 0));
+        vertUsage->index = static_cast<int>(firstVertex);
+        vertUsage->next = materialUsage->verts;
+        materialUsage->verts = vertUsage;
         materialUsage->memory += 44 * vertexCount;
     }
 }
@@ -1253,6 +1288,12 @@ void __cdecl R_CalculateOutdoorBounds(GfxBspLoad *load, const DiskTriangleSoup *
     int surfIndex; // [esp+0h] [ebp-10h]
     int surfCount; // [esp+4h] [ebp-Ch]
 
+    if (Com_IsIW2Bsp())
+    {
+        Vec3Copy(s_world.mins, load->outdoorMins);
+        Vec3Copy(s_world.maxs, load->outdoorMaxs);
+        return;
+    }
     ClearBounds(load->outdoorMins, load->outdoorMaxs);
     iassert( s_world.modelCount > 0 );
     if (s_world.models->startSurfIndex)
@@ -1407,7 +1448,7 @@ void __cdecl R_LoadSurfaces(GfxBspLoad *load)
     indices = (const unsigned short*)Com_GetBspLump(lumpType, 2u, &indexCount);
     iassert( (surfCount <= 65536) );
     s_world.surfaceCount = surfCount;
-    s_world.dpvs.surfaces = (GfxSurface*)Hunk_Alloc(48 * surfCount, "R_LoadSurfaces", 20);
+    s_world.dpvs.surfaces = (GfxSurface*)Hunk_Alloc(sizeof(*s_world.dpvs.surfaces) * surfCount, "R_LoadSurfaces", 20);
     s_world.indexCount = 0;
     for (surfIndex = 0; surfIndex < surfCount; ++surfIndex)
     {
@@ -1665,7 +1706,7 @@ void __cdecl R_LoadAabbTrees(TrisType trisType)
 
     lumpType = trisType != TRIS_TYPE_LAYERED ? LUMP_UNLAYERED_AABBTREES : LUMP_AABBTREES;
     in = (const DiskGfxAabbTree *)Com_GetBspLump(lumpType, 0xCu, &aabbTreeCount);
-    out = (GfxAabbTree *)Hunk_Alloc(44 * aabbTreeCount, "R_LoadAabbTrees", 22);
+    out = (GfxAabbTree *)Hunk_Alloc(sizeof(*out) * aabbTreeCount, "R_LoadAabbTrees", 22);
     rgl.aabbTrees = out;
     rgl.aabbTreeCount = aabbTreeCount;
     for (aabbTreeIndex = 0; aabbTreeIndex < aabbTreeCount; ++aabbTreeIndex)
@@ -1725,7 +1766,7 @@ void __cdecl R_LoadCells(uint32_t bspVersion, TrisType trisType)
     {
         in = Com_GetBspLump(LUMP_CELLS, 0x34u, &cellCount);
     }
-    out = (GfxCell *)Hunk_Alloc(56 * cellCount, "R_LoadCells", 22);
+    out = (GfxCell *)Hunk_Alloc(sizeof(*out) * cellCount, "R_LoadCells", 22);
     s_world.cells = out;
     s_world.dpvsPlanes.cellCount = cellCount;
     s_world.cellBitsCount = 16 * ((cellCount + 127) >> 7);
@@ -1738,7 +1779,8 @@ void __cdecl R_LoadCells(uint32_t bspVersion, TrisType trisType)
         out->maxs[1] = *((float *)in + 4);
         out->maxs[2] = *((float *)in + 5);
         out->aabbTree = &rgl.aabbTrees[*(uint16_t *)&in[2 * trisType + 24]];
-        out->portals = (GfxPortal *)(68 * *((_DWORD *)in + 7));
+        out->portals = reinterpret_cast<GfxPortal *>(
+            sizeof(GfxPortal) * static_cast<uint32_t>(*((_DWORD *)in + 7)));
         out->portalCount = *((_DWORD *)in + 8);
         cullGroupCount = *((_DWORD *)in + 10);
         if (cullGroupCount)
@@ -1793,7 +1835,7 @@ uint32_t R_LoadPortals()
     uint32_t portalCount; // [esp+28h] [ebp-4h] BYREF
 
     in = Com_GetBspLump(LUMP_PORTALS, 0x10u, &portalCount);
-    out = (GfxPortal *)Hunk_Alloc(68 * portalCount, "R_LoadPortals", 22);
+    out = (GfxPortal *)Hunk_Alloc(sizeof(*out) * portalCount, "R_LoadPortals", 22);
     iassert( s_world.cells );
     iassert( s_world.dpvsPlanes.planes );
     for (portalIndex = 0; ; ++portalIndex)
@@ -1828,7 +1870,7 @@ uint32_t R_LoadPortals()
     for (cellIndex = 0; cellIndex < s_world.dpvsPlanes.cellCount; ++cellIndex)
     {
         if (s_world.cells[cellIndex].portalCount)
-            v1 = &out[(int)s_world.cells[cellIndex].portals / 68];
+            v1 = &out[reinterpret_cast<uintptr_t>(s_world.cells[cellIndex].portals) / sizeof(*out)];
         else
             v1 = 0;
         s_world.cells[cellIndex].portals = v1;
@@ -1905,6 +1947,20 @@ void __cdecl R_LoadNodesAndLeafs(uint32_t bspVersion)
     const DiskLeaf *inLeaf; // [esp+28h] [ebp-8h]
     int totalNodeCount; // [esp+2Ch] [ebp-4h]
 
+    if (Com_IsIW2Bsp())
+    {
+        // IW2's node/leaf child topology and cell numbering are not IW3's
+        // DPVS encoding. Keep the world traversable as one visible cell until
+        // the generation-specific visibility conversion is implemented.
+        mnode_t *root = (mnode_t *)Hunk_Alloc(sizeof(*root), "R_LoadNodesAndLeafs IW2 root", 22);
+        root->cellIndex = 0;
+        root->rightChildOffset = 0;
+        s_world.nodeCount = 1;
+        s_world.dpvsPlanes.nodes = (uint16_t *)root;
+        Com_Printf(CON_CHANNEL_GFX, "IW2 BSP visibility: using the flat single-cell adapter.\n");
+        return;
+    }
+
     inNode = Com_GetBspLump(LUMP_NODES, 0x24u, &nodeCount);
     if (bspVersion > 0xE)
     {
@@ -1946,7 +2002,6 @@ void __cdecl R_LoadNodesAndLeafs(uint32_t bspVersion)
     }
     else
     {
-        iassert(0); // lwss test add
         for (leafIndex = 0; leafIndex < leafCount; ++leafIndex)
         {
             out->cellIndex = *((__int16 *)inLeaf_v14 + 12);
@@ -1982,6 +2037,9 @@ BOOL __cdecl R_CompareSurfaces(const GfxSurface &surf0, const GfxSurface &surf1)
     int lightmapIndex_4; // [esp+7Ch] [ebp-10h]
     MaterialTechniqueSet *techSet[2]; // [esp+80h] [ebp-Ch]
     int comparison; // [esp+88h] [ebp-4h]
+
+    if (Com_IsIW2Bsp())
+        return surf0.tris.firstVertex < surf1.tris.firstVertex;
 
     material[0] = surf0.material;
     material[1] = surf1.material;
@@ -2126,8 +2184,7 @@ uint32_t R_SortSurfaces()
         result = 48 * surfIndexb;
         if (!s_world.dpvs.surfaces[surfIndexb].material->techniqueSet)
             break;
-        result = (uint)Material_GetTechnique(s_world.dpvs.surfaces[surfIndexb].material, TECHNIQUE_LIT_BEGIN);
-        if (!result)
+        if (!Material_GetTechnique(s_world.dpvs.surfaces[surfIndexb].material, TECHNIQUE_LIT_BEGIN))
             break;
         result = s_world.dpvs.surfaces[surfIndexb].material->info.sortKey;
         if (result < 0x18)
@@ -2143,106 +2200,34 @@ uint32_t R_SortSurfaces()
     s_world.dpvs.emissiveSurfsBegin = surfIndexb;
     while (surfIndexb < surfaceCounta)
     {
-        result = (uint)s_world.dpvs.surfaces;
         if (!s_world.dpvs.surfaces[surfIndexb].material->techniqueSet)
             break;
-        result = (uint)Material_GetTechnique(s_world.dpvs.surfaces[surfIndexb].material, TECHNIQUE_EMISSIVE);
-        if (!result)
+        if (!Material_GetTechnique(s_world.dpvs.surfaces[surfIndexb].material, TECHNIQUE_EMISSIVE))
             break;
-        result = ++surfIndexb;
+        ++surfIndexb;
     }
     s_world.dpvs.emissiveSurfsEnd = surfIndexb;
-    return result;
+    return surfIndexb;
 }
 
 char __cdecl R_DoWorldTrisCoincide(const float **xyz0, const float **xyz1)
 {
-    char v3; // [esp+0h] [ebp-78h]
-    BOOL v5; // [esp+8h] [ebp-70h]
-    char v7; // [esp+10h] [ebp-68h]
-    BOOL v9; // [esp+18h] [ebp-60h]
-    char v11; // [esp+20h] [ebp-58h]
-    BOOL v13; // [esp+28h] [ebp-50h]
-    const float *v15; // [esp+30h] [ebp-48h]
-    const float *v16; // [esp+34h] [ebp-44h]
-    int v17; // [esp+38h] [ebp-40h]
-    const float *v18; // [esp+3Ch] [ebp-3Ch]
-    const float *v19; // [esp+40h] [ebp-38h]
-    int v20; // [esp+44h] [ebp-34h]
-    int v21; // [esp+48h] [ebp-30h]
-    const float *v22; // [esp+4Ch] [ebp-2Ch]
-    const float *v23; // [esp+50h] [ebp-28h]
-    const float *v24; // [esp+54h] [ebp-24h]
-    const float *v25; // [esp+58h] [ebp-20h]
-    int v26; // [esp+5Ch] [ebp-1Ch]
-    const float *v27; // [esp+60h] [ebp-18h]
-    const float *v28; // [esp+64h] [ebp-14h]
-    const float *v29; // [esp+68h] [ebp-10h]
-    const float *v30; // [esp+6Ch] [ebp-Ch]
-    int v31; // [esp+70h] [ebp-8h]
-    int v32; // [esp+74h] [ebp-4h]
+    const auto verticesEqual = [](const float *a, const float *b)
+    {
+        return a[0] == b[0] && a[1] == b[1] && a[2] == b[2];
+    };
 
-    v31 = *(int *)xyz1;
-    v32 = *(int *)xyz0;
-    if (**xyz1 == **xyz0 && *(int*)(v31 + 4) == *(int*)(v32 + 4) && *(int *)(v31 + 8) == *(int *)(v32 + 8))
-    {
-        v29 = xyz1[1];
-        v30 = xyz0[1];
-        v13 = *v29 == *v30 && v29[1] == v30[1] && v29[2] == v30[2];
-        v11 = 0;
-        if (v13)
-        {
-            v27 = xyz1[2];
-            v28 = xyz0[2];
-            if (*v27 == *v28 && v27[1] == v28[1] && v27[2] == v28[2])
-                return 1;
-        }
-        return v11;
-    }
-    else
-    {
-        v25 = xyz1[1];
-        v26 = *(int *)xyz0;
-        if (*v25 == **xyz0 && v25[1] == *(int *)(v26 + 4) && v25[2] == *(int *)(v26 + 8))
-        {
-            v23 = xyz1[2];
-            v24 = xyz0[1];
-            v9 = *v23 == *v24 && v23[1] == v24[1] && v23[2] == v24[2];
-            v7 = 0;
-            if (v9)
-            {
-                v21 = *(int *)xyz1;
-                v22 = xyz0[2];
-                if (**xyz1 == *v22 && *(int *)(v21 + 4) == v22[1] && *(int *)(v21 + 8) == v22[2])
-                    return 1;
-            }
-            return v7;
-        }
-        else
-        {
-            v19 = xyz1[2];
-            v20 = *(int *)xyz0;
-            if (*v19 == **xyz0 && v19[1] == *(int *)(v20 + 4) && v19[2] == *(int *)(v20 + 8))
-            {
-                v17 = *(int *)xyz1;
-                v18 = xyz0[1];
-                v5 = **xyz1 == *v18 && *(int *)(v17 + 4) == v18[1] && *(int *)(v17 + 8) == v18[2];
-                v3 = 0;
-                if (v5)
-                {
-                    v15 = xyz1[1];
-                    v16 = xyz0[2];
-                    if (*v15 == *v16 && v15[1] == v16[1] && v15[2] == v16[2])
-                        return 1;
-                }
-                return v3;
-            }
-            else
-            {
-                return 0;
-            }
-        }
-    }
+    // Triangle order is significant here: accept only cyclic rotations so
+    // reversed winding does not count as the same world triangle.
+    return (verticesEqual(xyz0[0], xyz1[0])
+        && verticesEqual(xyz0[1], xyz1[1])
+        && verticesEqual(xyz0[2], xyz1[2]))
+        || (verticesEqual(xyz0[0], xyz1[1])
+        && verticesEqual(xyz0[1], xyz1[2])
+        && verticesEqual(xyz0[2], xyz1[0]))
+        || (verticesEqual(xyz0[0], xyz1[2])
+        && verticesEqual(xyz0[1], xyz1[0])
+        && verticesEqual(xyz0[2], xyz1[1]));
 }
 
 char __cdecl R_DoesTriCoverAnyOtherTri(
@@ -2298,6 +2283,9 @@ char __cdecl R_IsSurfaceDecalLayer(
     uint32_t materialSortedIndex; // [esp+0h] [ebp-Ch]
     const GfxSurface *surf; // [esp+4h] [ebp-8h]
     uint32_t triIter; // [esp+8h] [ebp-4h]
+
+    if (Com_IsIW2Bsp())
+        return 0;
 
     surf = &s_world.dpvs.surfaces[surfIndex];
     materialSortedIndex = surf->material->info.drawSurf.fields.materialSortedIndex;
@@ -2373,6 +2361,16 @@ void R_BuildNoDecalSubModels()
     uint32_t surfIter; // [esp+14h] [ebp-Ch]
     int modelIndex; // [esp+18h] [ebp-8h]
     uint32_t startSurfIndex; // [esp+1Ch] [ebp-4h]
+
+    if (Com_IsIW2Bsp())
+    {
+        for (modelIndex = 0; modelIndex < s_world.modelCount; ++modelIndex)
+            s_world.models[modelIndex].surfaceCountNoDecal = s_world.models[modelIndex].surfaceCount;
+        startSurfIndex = s_world.models[0].surfaceCount;
+        for (cellIter = 0; cellIter < s_world.dpvsPlanes.cellCount; ++cellIter)
+            startSurfIndex = R_BuildNoDecalAabbTree_r(s_world.cells[cellIter].aabbTree, startSurfIndex);
+        return;
+    }
 
     for (modelIndex = 0; modelIndex < s_world.modelCount; ++modelIndex)
     {
@@ -2710,7 +2708,8 @@ void __cdecl R_LoadEntities(uint32_t bspVersion)
     uint32_t textLen; // [esp+254h] [ebp-18h] BYREF
     char *textPool; // [esp+258h] [ebp-14h]
     const char *token; // [esp+25Ch] [ebp-10h]
-    int charsUsed; // [esp+260h] [ebp-Ch]
+    uint32_t charsUsed; // [esp+260h] [ebp-Ch]
+    size_t tokenSize;
     const char *text; // [esp+264h] [ebp-8h] BYREF
     int spawnVarIndex; // [esp+268h] [ebp-4h]
 
@@ -2743,16 +2742,22 @@ void __cdecl R_LoadEntities(uint32_t bspVersion)
                 spawnVarIndex = 0;
             }
             spawnVars[spawnVarIndex][0] = &textPool[charsUsed];
-            charsUsed += strlen(token) + 1;
-            memcpy(spawnVars[spawnVarIndex][0], token, strlen(token) + 1);
+            tokenSize = strlen(token) + 1;
+            if (tokenSize > textLen - charsUsed)
+                Com_Error(ERR_DROP, "R_LoadEntities: entity token data exceeds lump size");
+            charsUsed += static_cast<uint32_t>(tokenSize);
+            memcpy(spawnVars[spawnVarIndex][0], token, tokenSize);
             token = Com_Parse(&text)->token;
             spawnVars[spawnVarIndex][1] = &textPool[charsUsed];
-            charsUsed += strlen(token) + 1;
-            memcpy(spawnVars[spawnVarIndex][1], token, strlen(token) + 1);
+            tokenSize = strlen(token) + 1;
+            if (tokenSize > textLen - charsUsed)
+                Com_Error(ERR_DROP, "R_LoadEntities: entity token data exceeds lump size");
+            charsUsed += static_cast<uint32_t>(tokenSize);
+            memcpy(spawnVars[spawnVarIndex][1], token, tokenSize);
         }
         if (!*spawnVars[0][0])
             Com_Error(ERR_DROP, "R_LoadEntities: entity without a classname");
-        if (!I_stricmp(spawnVars[0][1], "misc_model"))
+        if (!Com_IsIW2Bsp() && !I_stricmp(spawnVars[0][1], "misc_model"))
             ++smodelCount;
     }
     s_world.dpvs.smodelDrawInsts = (GfxStaticModelDrawInst*)Hunk_Alloc(76 * smodelCount, "R_LoadEntities", 21);
@@ -2784,16 +2789,22 @@ void __cdecl R_LoadEntities(uint32_t bspVersion)
                 spawnVarIndex = 0;
             }
             spawnVars[spawnVarIndex][0] = &textPool[charsUsed];
-            charsUsed += strlen(token) + 1;
-            memcpy(spawnVars[spawnVarIndex][0], token, strlen(token) + 1);
+            tokenSize = strlen(token) + 1;
+            if (tokenSize > textLen - charsUsed)
+                Com_Error(ERR_DROP, "R_LoadEntities: entity token data exceeds lump size");
+            charsUsed += static_cast<uint32_t>(tokenSize);
+            memcpy(spawnVars[spawnVarIndex][0], token, tokenSize);
             token = Com_Parse(&text)->token;
             spawnVars[spawnVarIndex][1] = &textPool[charsUsed];
-            charsUsed += strlen(token) + 1;
-            memcpy(spawnVars[spawnVarIndex][1], token, strlen(token) + 1);
+            tokenSize = strlen(token) + 1;
+            if (tokenSize > textLen - charsUsed)
+                Com_Error(ERR_DROP, "R_LoadEntities: entity token data exceeds lump size");
+            charsUsed += static_cast<uint32_t>(tokenSize);
+            memcpy(spawnVars[spawnVarIndex][1], token, tokenSize);
         }
         if (!*spawnVars[0][0])
             Com_Error(ERR_DROP, "R_LoadEntities: entity without a classname");
-        if (!I_stricmp(spawnVars[0][1], "misc_model"))
+        if (!Com_IsIW2Bsp() && !I_stricmp(spawnVars[0][1], "misc_model"))
         {
             R_LoadMiscModel(spawnVars, spawnVarCount, bspVersion);
         }
@@ -3285,6 +3296,10 @@ void __cdecl R_SortGfxAabbTree(GfxWorld *world, GfxAabbTree *tree)
     }
 }
 
+#if defined(_WIN64)
+static_assert(sizeof(GfxAabbTree) == 56, "GfxAabbTree must use its native AMD64 layout");
+#endif
+
 int __cdecl R_AabbTreeChildrenCount_r(GfxAabbTree *tree)
 {
     GfxAabbTree *children; // [esp+0h] [ebp-Ch]
@@ -3321,7 +3336,14 @@ void __cdecl R_FixupGfxAabbTrees(GfxCell *cell)
     tree = cell->aabbTree;
     iassert( tree );
     cell->aabbTreeCount = R_AabbTreeChildrenCount_r(tree);
-    newTree = (GfxAabbTree*)Hunk_AllocAlign(44 * cell->aabbTreeCount, 4, "R_FixupGfxAabbTrees", 21);
+    if (cell->aabbTreeCount <= 0
+        || static_cast<uint64_t>(cell->aabbTreeCount) * sizeof(*newTree) > 0xFFFFFFFFu)
+        Com_Error(ERR_DROP, "R_FixupGfxAabbTrees: invalid tree allocation size %d", cell->aabbTreeCount);
+    newTree = (GfxAabbTree*)Hunk_AllocAlign(
+        static_cast<uint32_t>(sizeof(*newTree) * cell->aabbTreeCount),
+        alignof(GfxAabbTree),
+        "R_FixupGfxAabbTrees",
+        21);
     if (R_AabbTreeMove_r(tree, newTree, newTree + 1) - newTree != cell->aabbTreeCount)
         MyAssertHandler(".\\r_bsp_load_obj.cpp", 3383, 0, "%s", "allocChildren - newTree == cell->aabbTreeCount");
     cell->aabbTree = newTree;
@@ -3339,6 +3361,17 @@ int R_PostLoadEntities()
     uint32_t smodelIndexb; // [esp+520h] [ebp-4h]
 
     iassert( rgl.staticModelReflectionProbesLoaded );
+    if (Com_IsIW2Bsp())
+    {
+        // IW2's disk nodes are converted to GfxAabbTree above, but the renderer
+        // expects each cell to own a contiguous tree with child offsets based
+        // on that cell's root. Copy and rebase the surface-only trees here;
+        // IW2 static-model indices are still unsupported.
+        for (cellIndex = 0; cellIndex < s_world.dpvsPlanes.cellCount; ++cellIndex)
+            R_FixupGfxAabbTrees(&s_world.cells[cellIndex]);
+        Hunk_ClearTempMemory();
+        return 0;
+    }
     smodelCombinedInsts = (GfxStaticModelCombinedInst*)Z_Malloc(104 * s_world.dpvs.smodelCount, "R_PostLoadEntities", 21);
     for (smodelIndex = 0; smodelIndex < s_world.dpvs.smodelCount; ++smodelIndex)
     {
@@ -3421,6 +3454,12 @@ uint32_t R_InitShadowGeometryArrays()
     uint32_t smodelIndex; // [esp+Ch] [ebp-4h]
 
     iassert( s_world.shadowGeom );
+    if (Com_IsIW2Bsp())
+    {
+        for (primaryLightIndex = 0; primaryLightIndex < s_world.primaryLightCount; ++primaryLightIndex)
+            s_world.shadowGeom[primaryLightIndex].surfaceCount = 0;
+        return s_world.primaryLightCount;
+    }
     R_ForEachShadowCastingSurfaceOnEachLight(R_IncrementShadowGeometryCount);
     s_world.shadowGeom->surfaceCount = 0;
     s_world.shadowGeom[s_world.sunPrimaryLightIndex].surfaceCount = 0;
@@ -3922,7 +3961,10 @@ GfxWorld *__cdecl R_LoadWorldInternal(const char *name)
     ProfLoad_Begin("Load world initialization");
     rgl.load.trisType = (TrisType)R_ChooseTrisContextType();
     rgl.load.bspVersion = Com_GetBspVersion();
-    s_world.name = (const char*)Hunk_Alloc(strlen(name) + 1, "R_LoadWorldInternal", 20);
+    const size_t nameLength = strlen(name);
+    if (nameLength >= UINT32_MAX)
+        Com_Error(ERR_DROP, "R_LoadWorldInternal: world name is too long");
+    s_world.name = (const char*)Hunk_Alloc(static_cast<uint32_t>(nameLength + 1), "R_LoadWorldInternal", 20);
     v9 = name;
     v8 = (char*)s_world.name;
     do

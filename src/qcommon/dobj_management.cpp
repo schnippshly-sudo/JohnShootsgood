@@ -7,7 +7,7 @@
 
 #define DOBJ_HANDLE_MAX (MAX_GENTITIES - 128) // 2048
 #ifdef KISAK_MP
-#define DOBJ_LOCAL_CLIENT_COUNT 2
+#define DOBJ_LOCAL_CLIENT_COUNT CLIENT_OBSERVER_CONTEXT_COUNT
 #else
 #define DOBJ_LOCAL_CLIENT_COUNT 1
 #endif
@@ -21,7 +21,8 @@ static int com_lastDObjIndex;
 
 // LWSS: used in SP (KISAKTODO: could MP use this?)
 static __int16 clientObjMapBuffered[CLIENT_DOBJ_HANDLE_MAX * DOBJ_LOCAL_CLIENT_COUNT];
-static uint8_t serverObjDirty[272];
+static uint8_t serverObjDirty[(SERVER_DOBJ_HANDLE_MAX + 7) / 8];
+static_assert(sizeof(serverObjDirty) * 8 >= SERVER_DOBJ_HANDLE_MAX);
 
 void __cdecl TRACK_dobj_management()
 {
@@ -29,7 +30,7 @@ void __cdecl TRACK_dobj_management()
     track_static_alloc_internal(objAlloced, 2048, "objAlloced", 11);
     track_static_alloc_internal(clientObjMap, sizeof(clientObjMap), "clientObjMap", 11);
     track_static_alloc_internal(clientObjMapBuffered, sizeof(clientObjMapBuffered), "clientObjMapBuffered", 11);
-    track_static_alloc_internal(serverObjMap, 2048, "serverObjMap", 11);
+    track_static_alloc_internal(serverObjMap, sizeof(serverObjMap), "serverObjMap", 11);
 }
 
 DObj_s *__cdecl Com_GetClientDObj(uint32_t handle, int localClientNum)
@@ -287,7 +288,7 @@ void __cdecl Com_InitDObj()
     Com_Memset(objAlloced, 0, ARRAY_COUNT(objAlloced) * sizeof(bool));
     objFreeCount = ARRAY_COUNT(objAlloced) - 1;
 #ifdef KISAK_SP
-    Com_Memset(serverObjDirty, 0, 272);
+    Com_Memset(serverObjDirty, 0, sizeof(serverObjDirty));
 #endif
     Com_Memset(clientObjMap, 0, ARRAY_COUNT(clientObjMap) * sizeof(__int16));
     Com_Memset(clientObjMapBuffered, 0, ARRAY_COUNT(clientObjMapBuffered) * sizeof(__int16));

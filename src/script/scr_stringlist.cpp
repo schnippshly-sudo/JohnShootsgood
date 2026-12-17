@@ -561,7 +561,7 @@ uint32_t SL_GetString(const char* str, uint32_t user)
 	return SL_GetString_(str, user, MT_TYPE_EXTERNAL);
 }
 
-//char *mt_buffer;  //     scrMemTreePub.mt_buffer = (char*)&scrMemTreeGlob.nodes;
+//char *mt_buffer;  //     scrMemTreePub.mt_buffer addresses the script payload arena.
 
 
 int SL_GetRefStringLen(RefString* refString)
@@ -572,8 +572,8 @@ int SL_GetRefStringLen(RefString* refString)
 		len += 256;
 
 	// lwss add some asserts for sanity
-	iassert((uintptr_t)refString->str >= (uintptr_t)&scrMemTreeGlob.nodes[0] && (uintptr_t)refString->str < (uintptr_t)&scrMemTreeGlob.nodes[MEMORY_NODE_COUNT]);
-	iassert((uintptr_t)&refString->str[len + 1] >= (uintptr_t)&scrMemTreeGlob.nodes[0] && (uintptr_t)&refString->str[len + 1] < (uintptr_t)&scrMemTreeGlob.nodes[MEMORY_NODE_COUNT]);
+	iassert((uintptr_t)refString->str >= (uintptr_t)scrMemTreePub.mt_buffer && (uintptr_t)refString->str < (uintptr_t)(scrMemTreePub.mt_buffer + MT_SIZE));
+	iassert((uintptr_t)&refString->str[len + 1] >= (uintptr_t)scrMemTreePub.mt_buffer && (uintptr_t)&refString->str[len + 1] < (uintptr_t)(scrMemTreePub.mt_buffer + MT_SIZE));
 
 	return len;
 }

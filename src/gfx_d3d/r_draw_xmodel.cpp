@@ -12,6 +12,13 @@
 #include "r_model_lighting.h"
 #include "r_dobj_skin.h"
 
+#ifdef KISAK_MP
+void R_SetSplitScreenModelDrawContext(
+    const void *backEndData, uint32_t objectId, const XSurface *xsurf,
+    const char *materialName, const float *worldOrigin);
+void R_ClearSplitScreenModelDrawContext();
+#endif
+
 
 void __cdecl R_DrawXModelRigidModelSurf(GfxCmdBufContext context, XSurface *xsurf)
 {
@@ -172,7 +179,15 @@ uint32_t __cdecl R_DrawXModelRigidSurfLitInternal(
 
         R_SetModelLightingCoordsForSource(modelSurf->surf.info.lightingHandle, context.source);
         R_SetReflectionProbe(context, drawSurf.fields.reflectionProbeIndex);
+#ifdef KISAK_MP
+        R_SetSplitScreenModelDrawContext(data, drawSurf.fields.objectId, modelSurf->surf.xsurf,
+            context.state->material ? context.state->material->info.name : "<none>",
+            modelSurf->placement.base.origin);
+#endif
         R_DrawXModelRigidModelSurf(context, modelSurf->surf.xsurf);
+#ifdef KISAK_MP
+        R_ClearSplitScreenModelDrawContext();
+#endif
         if (++drawSurfIndex == drawSurfCount)
             break;
         drawSurf.packed = drawSurfList[drawSurfIndex].packed;
@@ -249,7 +264,15 @@ uint32_t __cdecl R_DrawXModelRigidSurfCameraInternal(
         R_GetWorldMatrixForModelSurf(modelSurf, eyeOffset, &worldMat);
         matrix = R_GetActiveWorldMatrix(context.source);
         memcpy(&matrix->matrices.matrix[0], &worldMat, sizeof(GfxMatrix));
+#ifdef KISAK_MP
+        R_SetSplitScreenModelDrawContext(data, drawSurfList[drawSurfIndex].fields.objectId, modelSurf->surf.xsurf,
+            context.state->material ? context.state->material->info.name : "<none>",
+            modelSurf->placement.base.origin);
+#endif
         R_DrawXModelRigidModelSurf(context, modelSurf->surf.xsurf);
+#ifdef KISAK_MP
+        R_ClearSplitScreenModelDrawContext();
+#endif
 
         if (++drawSurfIndex == drawSurfCount || (drawSurfMask.packed & drawSurfList[drawSurfIndex].packed) != drawSurfKey)
             break;
@@ -318,7 +341,15 @@ uint32_t __cdecl R_DrawXModelRigidSurfInternal(
         R_GetWorldMatrixForModelSurf(modelSurf, eyeOffset, &worldMat);
         matrix = R_GetActiveWorldMatrix(context.source);
         memcpy(&matrix->matrices.matrix[0], &worldMat, sizeof(GfxMatrix));
+#ifdef KISAK_MP
+        R_SetSplitScreenModelDrawContext(data, drawSurf.fields.objectId, modelSurf->surf.xsurf,
+            context.state->material ? context.state->material->info.name : "<none>",
+            modelSurf->placement.base.origin);
+#endif
         R_DrawXModelRigidModelSurf(context, modelSurf->surf.xsurf);
+#ifdef KISAK_MP
+        R_ClearSplitScreenModelDrawContext();
+#endif
         if (++drawSurfIndex == drawSurfCount)
             break;
         drawSurf.packed = drawSurfList[drawSurfIndex].packed;

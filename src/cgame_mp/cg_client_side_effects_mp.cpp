@@ -21,7 +21,11 @@ struct EffectDefMap // sizeof=0x80
 
 const dvar_t *cg_clientSideEffects;
 int32_t g_clientEntSoundCount;
-ClientEntSound g_clientEntSounds[128];
+// Retail createfx content reaches 168 simultaneous authored sound aliases in
+// village_assault. Keep the client sound entity range immediately after the
+// normal entity range and size it for the largest original campaign map.
+static constexpr int MAX_CLIENT_ENT_SOUNDS = 168;
+ClientEntSound g_clientEntSounds[MAX_CLIENT_ENT_SOUNDS];
 
 int32_t g_effectDefMapEntries;
 static constexpr int MAX_CLIENT_EFFECT_DEFS = 128;
@@ -277,13 +281,19 @@ const char *__cdecl CG_SkipClientLoopEffectEntry(int32_t localClientNum, const c
         if (!field)
             return 0;
     }
-    if (!CG_MatchLineStartingWith(field, "}"))
+    while (field && CG_MatchLineStartingWith(field, "//"))
+        field = CG_SkipRestOfLine(field);
+    if (field && CG_MatchLineStartingWith(field, "}"))
+        return CG_SkipLineStartingWith((char *)field, "}");
+    if (field && CG_MatchLineStartingWith(field, "ent = "))
+        return field;
+    if (field && *field)
     {
         I_strncpyz(errorText, (char *)field, sizeof(errorText));
         Com_PrintError(CON_CHANNEL_ERROR, "Unexpected data after parsing client loop effect entry '%s'\n", errorText);
         return 0;
     }
-    return CG_SkipLineStartingWith((char *)field, "}");
+    return field;
 }
 
 const char *__cdecl CG_ParseSound(int32_t localClientNum, char *line)
@@ -332,7 +342,12 @@ void __cdecl CG_AddClientEntSound(const float *origin, const char *soundalias)
 {
     ClientEntSound *v2; // [esp+0h] [ebp-4h]
 
-    if (g_clientEntSoundCount == 128)
+    // Retail CreateFX writes "nil" for an intentionally absent sound. The
+    // campaign _utility_code.gsc exploder handler treats that value as no-op.
+    if (I_stricmp(soundalias, "nil") == 0)
+        return;
+
+    if (g_clientEntSoundCount >= MAX_CLIENT_ENT_SOUNDS)
     {
         Com_PrintError(CON_CHANNEL_ERROR, "Too many client ent sounds.  Increase MAX_CLIENT_ENT_SOUNDS.\n");
     }
@@ -396,6 +411,7 @@ char *__cdecl CG_ParseString(char *line, char *text, uint32_t bufferSize)
 char *__cdecl CG_ParseEffect(int32_t localClientNum, char *line)
 {
     float delay; // [esp+0h] [ebp-288h] BYREF
+    float fireRange;
     float origin[3]; // [esp+4h] [ebp-284h] BYREF
     char soundalias[256]; // [esp+10h] [ebp-278h] BYREF
     const FxEffectDef *fxDef; // [esp+110h] [ebp-178h]
@@ -444,16 +460,32 @@ char *__cdecl CG_ParseEffect(int32_t localClientNum, char *line)
     linei = (char *)CG_ParseFloatFinish(lineh, &delay);
     if (!linei)
         return 0;
-    if (CG_MatchLineStartingWith(linei, "ent.v[ \"soundalias\" ] = "))
+    while (linei && *linei)
     {
-        linej = CG_SkipText(linei, "ent.v[ \"soundalias\" ] = ");
-        if (!linej)
-            return 0;
-        linei = (char *)CG_ParseStringFinish(linej, soundalias, 0x100u);
-        if (!linei)
-            return 0;
-        if (!localClientNum)
-            CG_AddClientEntSound(origin, soundalias);
+        if (CG_MatchLineStartingWith(linei, "ent.v[ \"fire_range\" ] = "))
+        {
+            // The retail server script uses this activation radius. It does
+            // not change the client's authored one-shot FX placement.
+            linej = CG_SkipText(linei, "ent.v[ \"fire_range\" ] = ");
+            if (!linej)
+                return 0;
+            linei = (char *)CG_ParseFloatFinish(linej, &fireRange);
+            if (!linei)
+                return 0;
+        }
+        else if (CG_MatchLineStartingWith(linei, "ent.v[ \"soundalias\" ] = "))
+        {
+            linej = CG_SkipText(linei, "ent.v[ \"soundalias\" ] = ");
+            if (!linej)
+                return 0;
+            linei = (char *)CG_ParseStringFinish(linej, soundalias, sizeof(soundalias));
+            if (!linei)
+                return 0;
+            if (!localClientNum)
+                CG_AddClientEntSound(origin, soundalias);
+        }
+        else
+            break;
     }
     if (CG_FindFileName(fxDefName, fxDefFileName, 64))
     {
@@ -527,6 +559,58 @@ void __cdecl CG_LoadClientEffectMapping(const char *filename)
         CG_LoadClientEffectMapping_LoadObj(filename);
 }
 
+static bool CG_EvaluateClientEffectMappingCondition(const char *line, bool *known)
+{
+    *known = false;
+    const char *condition = strstr(line, "getdvarint");
+    if (!condition)
+        return true;
+
+    const char *ifStart = CG_SkipWhiteSpace(line);
+    if (!CG_MatchLineStartingWith(ifStart, "if"))
+        return true;
+    const char *expression = ifStart + 2;
+    while (*expression == '(' || isspace(*expression))
+        ++expression;
+    if (expression != condition)
+        return true;
+
+    const char *nameStart = strchr(condition, '"');
+    const char *nameEnd = nameStart ? strchr(nameStart + 1, '"') : nullptr;
+    if (!nameStart || !nameEnd || nameEnd == nameStart + 1
+        || static_cast<size_t>(nameEnd - nameStart - 1) >= 64)
+        return true;
+
+    const char *callEnd = strchr(nameEnd + 1, ')');
+    if (!callEnd)
+        return true;
+    const char *afterCondition = CG_SkipWhiteSpace(callEnd + 1);
+    if (*afterCondition == ')')
+        afterCondition = CG_SkipWhiteSpace(afterCondition + 1);
+    if (*afterCondition && *afterCondition != '{')
+        return true;
+
+    char dvarName[64];
+    const size_t nameLength = static_cast<size_t>(nameEnd - nameStart - 1);
+    memcpy(dvarName, nameStart + 1, nameLength);
+    dvarName[nameLength] = '\0';
+    const dvar_s *dvar = Dvar_FindVar(dvarName);
+    if (!dvar)
+        return true;
+
+    if (dvar->type == DVAR_TYPE_BOOL)
+    {
+        *known = true;
+        return dvar->current.enabled;
+    }
+    if (dvar->type == DVAR_TYPE_INT || dvar->type == DVAR_TYPE_ENUM)
+    {
+        *known = true;
+        return dvar->current.integer != 0;
+    }
+    return true;
+}
+
 void __cdecl CG_ParseClientEffectMapping(const char *buffer)
 {
     char filename[64]; // [esp+0h] [ebp-88h] BYREF
@@ -535,6 +619,11 @@ void __cdecl CG_ParseClientEffectMapping(const char *buffer)
     struct MappingBranch
     {
         bool inElse;
+        bool bodyClosed;
+        bool parentActive;
+        bool conditionKnown;
+        bool conditionValue;
+        bool active;
     } branches[32]{};
     int branchDepth = 0;
 
@@ -542,34 +631,58 @@ void __cdecl CG_ParseClientEffectMapping(const char *buffer)
     line = CG_SkipWhiteSpace(buffer);
     while (line && *line)
     {
+        const bool isElse = CG_MatchLineStartingWith(line, "else")
+            && (line[4] == '\0' || isspace(line[4]) || line[4] == '{');
+        while (branchDepth && branches[branchDepth - 1].bodyClosed
+            && (!isElse || branches[branchDepth - 1].inElse))
+        {
+            --branchDepth;
+        }
+
         if (CG_MatchLineStartingWith(line, "if") && (line[2] == '(' || isspace(line[2])))
         {
-            // Mapping extraction is declarative: scripts evaluate these conditions
-            // later, after campaign state and its dvars are initialized. Register
-            // effects from every branch here so CG_Init never executes GSC logic.
+            // Resolve simple getdvarint branches from registered client dvars so
+            // mutually exclusive retail mappings do not collide. Unknown GSC
+            // conditions still contribute both branches without running script code.
             if (branchDepth >= sizeof(branches) / sizeof(branches[0]))
             {
                 Com_PrintError(CON_CHANNEL_ERROR, "Over-nested conditional in client effect mapping: '%s'\n", line);
                 return;
             }
-            branches[branchDepth++] = {};
+            bool conditionKnown = false;
+            const bool conditionValue = CG_EvaluateClientEffectMappingCondition(line, &conditionKnown);
+            MappingBranch branch{};
+            branch.parentActive = branchDepth == 0 || branches[branchDepth - 1].active;
+            branch.conditionKnown = conditionKnown;
+            branch.conditionValue = conditionValue;
+            branch.active = branch.parentActive && (!conditionKnown || conditionValue);
+            branches[branchDepth++] = branch;
             line = CG_SkipRestOfLine(line);
             continue;
         }
-        if (CG_MatchLineStartingWith(line, "else") && (line[4] == '\0' || isspace(line[4]) || line[4] == '{'))
+        if (isElse)
         {
-            if (!branchDepth)
+            if (!branchDepth || branches[branchDepth - 1].inElse)
             {
                 Com_PrintError(CON_CHANNEL_ERROR, "Unmatched else in client effect mapping: '%s'\n", line);
                 return;
             }
             branches[branchDepth - 1].inElse = true;
+            branches[branchDepth - 1].bodyClosed = false;
+            branches[branchDepth - 1].active = branches[branchDepth - 1].parentActive
+                && (!branches[branchDepth - 1].conditionKnown || !branches[branchDepth - 1].conditionValue);
             line = CG_SkipRestOfLine(line);
             continue;
         }
         if (*line == '}' && branchDepth)
         {
-            --branchDepth;
+            branches[branchDepth - 1].bodyClosed = true;
+            line = CG_SkipRestOfLine(line);
+            continue;
+        }
+
+        if (branchDepth && !branches[branchDepth - 1].active)
+        {
             line = CG_SkipRestOfLine(line);
             continue;
         }
@@ -675,14 +788,14 @@ void __cdecl CG_AddClientSideSounds(int32_t localClientNum)
 
 void __cdecl CG_AddClientSideSound(int32_t localClientNum, int32_t index, const ClientEntSound *sound)
 {
-    if (index + 1024 >= 1152)
+    if (index < 0 || index >= MAX_CLIENT_ENT_SOUNDS)
         MyAssertHandler(
             ".\\cgame_mp\\cg_client_side_effects_mp.cpp",
             586,
             0,
             "%s",
             "soundClientEntIndex < MAX_SOUND_ENTITIES");
-    CG_PlaySoundAlias(localClientNum, index + 1024, sound->origin, sound->aliasList);
+    CG_PlaySoundAlias(localClientNum, index + MAX_GENTITIES, sound->origin, sound->aliasList);
 }
 
 void __cdecl CG_CopyClientSideSoundEntityOrientation(

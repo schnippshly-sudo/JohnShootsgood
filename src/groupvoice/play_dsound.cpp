@@ -276,11 +276,11 @@ HRESULT __cdecl CreateBasicBuffer(
     wfx.nAvgBytesPerSec = sampleRate * wfx.nBlockAlign;
     dsbdesc.dwReserved = 0;
     memset(&dsbdesc.guid3DAlgorithm, 0, sizeof(dsbdesc.guid3DAlgorithm));
-    dsbdesc.dwSize = 36;
+    dsbdesc.dwSize = sizeof(dsbdesc);
     dsbdesc.dwFlags = 33000;
     dsbdesc.dwBufferBytes = bufferSize;
     dsbdesc.lpwfxFormat = &wfx;
-    hr = (lpds->CreateSoundBuffer)(&dsbdesc, ppDsb, 0);
+    hr = lpDirectSound->CreateSoundBuffer(&dsbdesc, ppDsb, nullptr);
     if (hr < 0)
         Com_Printf(CON_CHANNEL_SOUND, "Failed to create sound buffer!\n");
     return hr;
@@ -302,10 +302,8 @@ dsound_sample_t *__cdecl DSound_NewSample()
         return sample;
 
     Com_Printf(CON_CHANNEL_SOUND, "Error: Failed to create DirectSound play buffer\n");
-    sample->DSB->Release();
-    sample->DSB = 0;
-
-    return 0;
+    DSOUNDRecord_DestroySample(sample);
+    return nullptr;
 }
 
 char __cdecl DSound_StopSample(dsound_sample_t *sample)
@@ -319,7 +317,7 @@ char __cdecl DSound_StopSample(dsound_sample_t *sample)
     sample->stopPosition = -1;
     sample->channel = -1;
     sample->playing = 0;
-    if (sample->DSB->SetCurrentPosition(0) < 0)
+    if (sample->DSB && sample->DSB->SetCurrentPosition(0) < 0)
         Com_Printf(CON_CHANNEL_SOUND, "Error: Failed to set current position to %i when playing sound buffer!\n", sample->lastOffset);
     return 1;
 }
@@ -328,7 +326,8 @@ int32_t __cdecl DSound_Init(bool callDsoundInit, HWND__ *handle)
 {
     if (dsoundplay_initialized)
         return 1;
-    if (DirectSoundCreate8(0, &lpds, 0) >= 0)
+    const HRESULT createResult = DirectSoundCreate8(0, &lpds, 0);
+    if (SUCCEEDED(createResult))
     {
         if (lpds->SetCooperativeLevel(handle, 2u) >= 0)
         {
@@ -343,7 +342,7 @@ int32_t __cdecl DSound_Init(bool callDsoundInit, HWND__ *handle)
     }
     else
     {
-        Com_Printf(CON_CHANNEL_SOUND, "ERROR: [play] failed to initialize DirectSound\n");
+        Com_Printf(CON_CHANNEL_SOUND, "ERROR: [play] failed to initialize DirectSound (DirectSoundCreate8 HRESULT 0x%08X)\n", (uint32_t)createResult);
         return 0;
     }
 }

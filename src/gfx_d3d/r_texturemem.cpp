@@ -167,15 +167,10 @@ uint32_t __cdecl R_DetectCurrentTextureMemory()
             "DirectX reports %i MB of video memory and %i MB of available texture memory.\n",
             vidMemInMegs,
             texMemInMegs);
-        if (vidMemInMegs >= texMemInMegs)
-        {
-            return texMemInMegs;
-        }
-        else
-        {
-            Com_Printf(CON_CHANNEL_GFX, "Using video memory size to cap used texture memory at %i MB.\n", vidMemInMegs - 16);
-            return vidMemInMegs - 16;
-        }
+        // DirectDraw's 32-bit legacy total is not a reliable bound on the
+        // active D3D9 device's available texture memory on modern adapters.
+        // This value drives picmip recommendations, not an allocation limit.
+        return texMemInMegs;
     }
     else
     {

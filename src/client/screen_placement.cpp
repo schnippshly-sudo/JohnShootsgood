@@ -6,7 +6,7 @@
 #endif
 
 #ifdef KISAK_MP
-ScreenPlacement scrPlaceView[2];
+ScreenPlacement scrPlaceView[4];
 #else
 ScreenPlacement scrPlaceView[1];
 #endif

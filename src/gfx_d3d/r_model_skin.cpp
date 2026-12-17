@@ -6,6 +6,17 @@
 #include "r_buffers.h"
 #include <universal/profile.h>
 #include "r_dobj_skin.h"
+#include "r_model_surface_stream.h"
+#include <cfloat>
+#include <cmath>
+#include <vector>
+
+static __forceinline void R_ClearSkinMMXState()
+{
+#if !defined(_M_X64)
+    _m_empty();
+#endif
+}
 
 
 //uint32_t const *const g_shortBoneWeightPerm__uint4 820f4950     gfx_d3d : r_model_skin.obj
@@ -54,7 +65,7 @@ static void __cdecl R_MultiplySkelMat(const DObjSkelMat *mat0, const DObjSkelMat
         + mat1->origin[2];
 }
 
-void R_SkinXModelCmd(_WORD *data)
+void R_SkinXModelCmd(const SkinXModelCmd *skinCmd)
 {
     if (dx.deviceLost) return;
 
@@ -63,27 +74,97 @@ void R_SkinXModelCmd(_WORD *data)
     bool sseEnabled = sys_SSE->current.enabled && r_sse_skinning->current.enabled;
     bool sseStateUsed = false;
 
-    SkinXModelCmd* skinCmd = (SkinXModelCmd*)data;
-
     iassert(skinCmd);
-    iassert(skinCmd->surfCount);
+    const uint32_t modelSurfByteCount = skinCmd
+        ? static_cast<uint32_t>(skinCmd->modelSurfWordCount) * sizeof(uint32_t)
+        : 0;
+    if (!skinCmd || !skinCmd->surfCount || !skinCmd->modelSurfs || !skinCmd->mat
+        || !modelSurfByteCount
+        || modelSurfByteCount > sizeof(frontEndDataOut->surfsBuffer))
+    {
+        iassert(false);
+        return;
+    }
 
-    GfxModelSkinnedSurface * surfPos = (GfxModelSkinnedSurface*)skinCmd->modelSurfs;
+    const uintptr_t surfaceArena = reinterpret_cast<uintptr_t>(frontEndDataOut->surfsBuffer);
+    const uintptr_t surfaceStream = reinterpret_cast<uintptr_t>(skinCmd->modelSurfs);
+    if (surfaceStream < surfaceArena
+        || surfaceStream - surfaceArena > sizeof(frontEndDataOut->surfsBuffer)
+        || modelSurfByteCount
+            > sizeof(frontEndDataOut->surfsBuffer) - (surfaceStream - surfaceArena))
+    {
+        iassert(false);
+        return;
+    }
+
+    gfx::model_surface_stream::Cursor validationCursor(
+        skinCmd->modelSurfs,
+        modelSurfByteCount,
+        skinCmd->surfCount);
+    for (uint32_t i = 0; i < skinCmd->surfCount; ++i)
+    {
+        gfx::model_surface_stream::RecordView record{};
+        if (!validationCursor.Next(
+                alignof(GfxModelRigidSurface),
+                sizeof(GfxModelHiddenSurface),
+                sizeof(GfxModelSkinnedSurface),
+                sizeof(GfxModelRigidSurface),
+                &record))
+        {
+            iassert(false);
+            return;
+        }
+    }
+    if (!validationCursor.Finished())
+    {
+        iassert(false);
+        return;
+    }
+
+    gfx::model_surface_stream::Cursor surfCursor(
+        skinCmd->modelSurfs,
+        modelSurfByteCount,
+        skinCmd->surfCount);
 
     int boneIndex = -1;
     GfxPackedVertex *skinVerticesOut = NULL;
 
-    DObjSkelMat __declspec(align(16)) boneSkelMats[128];
+    // DObj's supported skeleton was extended to DOBJ_MAX_PARTS (192), but this
+    // inherited CoD4 worker kept its old 128-matrix scratch array. Campaign
+    // actors and viewmodels can combine body, gear, and weapon models into one
+    // DObj, so an otherwise valid bone index above 127 overwrote this stack
+    // frame and triggered the stack-cookie fail-fast during model skinning.
+    DObjSkelMat __declspec(align(16)) boneSkelMats[DOBJ_MAX_PARTS];
     memset(boneSkelMats, 0, sizeof(boneSkelMats));
 
     for (uint32_t i = 0; i < skinCmd->surfCount; i++)
     {
-        GfxModelSkinnedSurface *skinnedSurf = surfPos;
-
-        if (skinnedSurf->skinnedCachedOffset == -3)
+        gfx::model_surface_stream::RecordView surfaceRecord{};
+        if (!surfCursor.Next(
+                alignof(GfxModelRigidSurface),
+                sizeof(GfxModelHiddenSurface),
+                sizeof(GfxModelSkinnedSurface),
+                sizeof(GfxModelRigidSurface),
+                &surfaceRecord))
         {
-            surfPos = (GfxModelSkinnedSurface *)((char *)surfPos + 4);
+            iassert(false);
+            return;
+        }
+
+        GfxModelSkinnedSurface *skinnedSurf =
+            reinterpret_cast<GfxModelSkinnedSurface *>(surfaceRecord.data);
+
+        if (surfaceRecord.kind == gfx::model_surface_stream::RecordKind::Hidden)
             continue;
+
+        if (skinnedSurf->info.boneIndex >= DOBJ_MAX_PARTS
+            || !skinnedSurf->info.boneCount
+            || static_cast<uint32_t>(skinnedSurf->info.boneIndex)
+                + skinnedSurf->info.boneCount > DOBJ_MAX_PARTS
+            || !skinnedSurf->info.baseMat)
+        {
+            iassert(false);
+            return;
         }
 
         if (boneIndex != skinnedSurf->info.boneIndex)
@@ -99,7 +180,7 @@ void R_SkinXModelCmd(_WORD *data)
                 if (sseStateUsed)
                 {
                     sseStateUsed = false;
-                    _m_empty();
+                    R_ClearSkinMMXState();
                 }
 
                 DObjSkelMat mat0, mat1;
@@ -115,20 +196,15 @@ void R_SkinXModelCmd(_WORD *data)
             }
         }
 
-        if (skinnedSurf->skinnedCachedOffset == -2)
-        {
-            surfPos = (GfxModelSkinnedSurface *)((char *)surfPos + 56);
+        if (surfaceRecord.kind == gfx::model_surface_stream::RecordKind::Rigid)
             continue;
-        }
-
-        surfPos = skinnedSurf + 1;
         XSurface *xsurf = skinnedSurf->xsurf;
 
         iassert(xsurf);
 
         if (skinnedSurf->skinnedCachedOffset < 0)
         {
-            iassert((reinterpret_cast<uint>(skinnedSurf->skinnedVert) & 15) == 0);
+            iassert((reinterpret_cast<uintptr_t>(skinnedSurf->skinnedVert) & 15) == 0);
             skinVerticesOut = skinnedSurf->skinnedVert;
         }
         else
@@ -144,7 +220,7 @@ void R_SkinXModelCmd(_WORD *data)
             if (!sseStateUsed)
             {
                 sseStateUsed = true;
-                _m_empty();
+                R_ClearSkinMMXState();
             }
         
             GfxPackedVertexNormal *skinVertNormalIn = 0, *skinVertNormalOut = 0;
@@ -153,7 +229,11 @@ void R_SkinXModelCmd(_WORD *data)
                 if (skinnedSurf->skinnedCachedOffset >= 0)
                     skinVertNormalOut = &gfxBuf.skinnedCacheNormalsAddr[skinnedSurf->skinnedCachedOffset >> 5];
                 if (skinnedSurf->skinnedVert)
-                    skinVertNormalIn = &gfxBuf.oldSkinnedCacheNormalsAddr[(int)skinnedSurf->skinnedVert >> 5];
+                {
+                    const uintptr_t oldSkinnedOffset =
+                        reinterpret_cast<uintptr_t>(skinnedSurf->skinnedVert);
+                    skinVertNormalIn = &gfxBuf.oldSkinnedCacheNormalsAddr[oldSkinnedOffset >> 5];
+                }
             }
             R_SkinXSurfaceSkinnedSse(xsurf, &boneSkelMats[boneIndex], skinVertNormalIn, skinVertNormalOut, skinVerticesOut);
         }
@@ -163,8 +243,14 @@ void R_SkinXModelCmd(_WORD *data)
         }
     }
 
+    if (!surfCursor.Finished())
+    {
+        iassert(false);
+        return;
+    }
+
     if (sseStateUsed)
-        _m_empty();
+        R_ClearSkinMMXState();
 }
 
 
@@ -461,5 +547,167 @@ void __cdecl R_SkinXSurfaceRigid(
     }
 
     iassert(vertex - vertices == totalVertCount);
+}
+
+bool __cdecl R_ComputeSkinnedXSurfaceDiagnostics(
+    const XModel *model,
+    const XSurface *xsurf,
+    const DObjAnimMat *modelPoseMats,
+    RSkinnedXSurfaceDiagnostics *diagnostics,
+    float *rootSpaceVertices,
+    uint32_t rootSpaceVertexCapacity)
+{
+    if (!diagnostics)
+        return false;
+
+    memset(diagnostics, 0, sizeof(*diagnostics));
+    diagnostics->vertexCount = xsurf ? xsurf->vertCount : 0;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        diagnostics->mins[axis] = FLT_MAX;
+        diagnostics->maxs[axis] = -FLT_MAX;
+    }
+
+    if (!model || !xsurf || !modelPoseMats || !model->baseMat || !xsurf->verts0
+        || !xsurf->vertCount || !model->numBones || model->numBones >= 128)
+        return false;
+    if (rootSpaceVertices && rootSpaceVertexCapacity < static_cast<uint32_t>(xsurf->vertCount) * 3u)
+        return false;
+
+    alignas(16) DObjSkelMat boneSkelMats[128]{};
+    for (uint32_t localBone = 0; localBone < model->numBones; ++localBone)
+    {
+        DObjSkelMat inverseBaseMat{}, poseMat{};
+        ConvertQuatToInverseSkelMat(&model->baseMat[localBone], &inverseBaseMat);
+        ConvertQuatToSkelMat(&modelPoseMats[localBone], &poseMat);
+        R_MultiplySkelMat(&inverseBaseMat, &poseMat, &boneSkelMats[localBone]);
+        boneSkelMats[localBone].axis[0][3] = 0.0f;
+        boneSkelMats[localBone].axis[1][3] = 0.0f;
+        boneSkelMats[localBone].axis[2][3] = 0.0f;
+        boneSkelMats[localBone].origin[3] = 1.0f;
+    }
+
+    if (xsurf->deformed)
+    {
+        if (!xsurf->vertInfo.vertsBlend)
+            return false;
+
+        uint32_t categorizedVertices = 0;
+        const uint16_t *blend = xsurf->vertInfo.vertsBlend;
+        for (uint32_t category = 0; category < 4; ++category)
+        {
+            if (xsurf->vertInfo.vertCount[category] < 0)
+                return false;
+            const uint32_t vertexCount = static_cast<uint32_t>(xsurf->vertInfo.vertCount[category]);
+            const uint32_t influencesPerVertex = category + 1;
+            const uint32_t wordsPerVertex = influencesPerVertex * 2 - 1;
+            categorizedVertices += vertexCount;
+            for (uint32_t vertex = 0; vertex < vertexCount; ++vertex)
+            {
+                for (uint32_t influence = 0; influence < influencesPerVertex; ++influence)
+                {
+                    const uint32_t wordIndex = influence ? 2 * influence - 1 : 0;
+                    const uint16_t boneOffset = blend[wordIndex];
+                    ++diagnostics->influenceCount;
+                    if (boneOffset % sizeof(DObjSkelMat) != 0
+                        || boneOffset / sizeof(DObjSkelMat) >= model->numBones)
+                        ++diagnostics->invalidInfluenceCount;
+                    else
+                        ++diagnostics->boneInfluenceCounts[boneOffset / sizeof(DObjSkelMat)];
+                }
+                blend += wordsPerVertex;
+            }
+        }
+
+        if (categorizedVertices != xsurf->vertCount)
+            return false;
+    }
+    else
+    {
+        if (!xsurf->vertList || !xsurf->vertListCount)
+            return false;
+
+        uint32_t rigidVertices = 0;
+        for (uint32_t listIndex = 0; listIndex < xsurf->vertListCount; ++listIndex)
+        {
+            const XRigidVertList &vertList = xsurf->vertList[listIndex];
+            rigidVertices += vertList.vertCount;
+            if (vertList.boneOffset % sizeof(DObjSkelMat) != 0
+                || vertList.boneOffset / sizeof(DObjSkelMat) >= model->numBones)
+            {
+                ++diagnostics->invalidInfluenceCount;
+            }
+            else
+            {
+                ++diagnostics->influenceCount;
+                ++diagnostics->boneInfluenceCounts[vertList.boneOffset / sizeof(DObjSkelMat)];
+            }
+        }
+        if (rigidVertices != xsurf->vertCount)
+            return false;
+    }
+
+    if (diagnostics->invalidInfluenceCount)
+        return false;
+
+    DObjSkelMat inverseModelRoot{};
+    ConvertQuatToInverseSkelMat(&modelPoseMats[0], &inverseModelRoot);
+
+    struct alignas(16) DiagnosticVertex
+    {
+        GfxPackedVertex vertex;
+    };
+    static_assert(sizeof(DiagnosticVertex) == sizeof(GfxPackedVertex));
+    std::vector<DiagnosticVertex> skinnedVertices(xsurf->vertCount);
+    R_SkinXSurfaceSkinned(xsurf, boneSkelMats, &skinnedVertices[0].vertex);
+
+    diagnostics->vertexCount = xsurf->vertCount;
+    const uint32_t sampleIndices[3] = {
+        0u,
+        static_cast<uint32_t>(xsurf->vertCount) / 2u,
+        static_cast<uint32_t>(xsurf->vertCount) - 1u
+    };
+    for (uint32_t sampleIndex = 0; sampleIndex < 3; ++sampleIndex)
+    {
+        const GfxPackedVertex &sampleVertex = skinnedVertices[sampleIndices[sampleIndex]].vertex;
+        const float *point = sampleVertex.xyz;
+        diagnostics->sampleVertices[sampleIndex][0] = point[0] * inverseModelRoot.axis[0][0]
+            + point[1] * inverseModelRoot.axis[1][0] + point[2] * inverseModelRoot.axis[2][0] + inverseModelRoot.origin[0];
+        diagnostics->sampleVertices[sampleIndex][1] = point[0] * inverseModelRoot.axis[0][1]
+            + point[1] * inverseModelRoot.axis[1][1] + point[2] * inverseModelRoot.axis[2][1] + inverseModelRoot.origin[1];
+        diagnostics->sampleVertices[sampleIndex][2] = point[0] * inverseModelRoot.axis[0][2]
+            + point[1] * inverseModelRoot.axis[1][2] + point[2] * inverseModelRoot.axis[2][2] + inverseModelRoot.origin[2];
+    }
+
+    for (uint32_t vertexIndex = 0; vertexIndex < xsurf->vertCount; ++vertexIndex)
+    {
+        const GfxPackedVertex &vertex = skinnedVertices[vertexIndex].vertex;
+        bool finite = true;
+        for (int axis = 0; axis < 3; ++axis)
+            finite = finite && std::isfinite(vertex.xyz[axis]);
+        if (!finite)
+        {
+            ++diagnostics->nonFiniteVertexCount;
+            if (rootSpaceVertices)
+                rootSpaceVertices[vertexIndex * 3 + 0] = rootSpaceVertices[vertexIndex * 3 + 1]
+                    = rootSpaceVertices[vertexIndex * 3 + 2] = 0.0f;
+            continue;
+        }
+
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            const float rootRelative = vertex.xyz[0] * inverseModelRoot.axis[0][axis]
+                + vertex.xyz[1] * inverseModelRoot.axis[1][axis]
+                + vertex.xyz[2] * inverseModelRoot.axis[2][axis] + inverseModelRoot.origin[axis];
+            if (rootSpaceVertices)
+                rootSpaceVertices[vertexIndex * 3 + axis] = rootRelative;
+            if (rootRelative < diagnostics->mins[axis])
+                diagnostics->mins[axis] = rootRelative;
+            if (rootRelative > diagnostics->maxs[axis])
+                diagnostics->maxs[axis] = rootRelative;
+        }
+    }
+
+    return diagnostics->nonFiniteVertexCount == 0;
 }
 

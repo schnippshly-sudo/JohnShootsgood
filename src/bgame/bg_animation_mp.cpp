@@ -179,13 +179,97 @@ animConditionTable_t animConditionsTable[NUM_ANIM_CONDITIONS] =
 
 const char *globalFilename = "mp/playeranim.script";
 
-bgs_t *bgs = nullptr;
+thread_local bgs_t *bgs = nullptr;
 
 loadAnim_t *g_pLoadAnims = nullptr;
 uint32_t* g_piNumLoadAnims = nullptr;
 animScriptData_t* globalScriptData = nullptr;
 scriptAnimMoveTypes_t parseMovetype;
 int parseEvent;
+
+namespace
+{
+    constexpr int MAX_NAMED_ANIM_EVENTS = 64;
+    constexpr int MAX_NAMED_ANIM_SCRIPT_CONTEXTS = 8;
+    constexpr int MAX_NAMED_ANIM_EVENT_NAME = 64;
+
+    struct namedAnimScriptEvent_t
+    {
+        char name[MAX_NAMED_ANIM_EVENT_NAME];
+        int32_t nameHash;
+        animScript_t script;
+    };
+
+    struct namedAnimScriptContext_t
+    {
+        animScriptData_t *scriptData;
+        int32_t numEvents;
+        namedAnimScriptEvent_t events[MAX_NAMED_ANIM_EVENTS];
+    };
+
+    namedAnimScriptContext_t s_namedAnimScriptContexts[MAX_NAMED_ANIM_SCRIPT_CONTEXTS]{};
+
+    namedAnimScriptContext_t *BG_FindNamedAnimScriptContext(animScriptData_t *scriptData, bool create)
+    {
+        namedAnimScriptContext_t *empty = nullptr;
+        for (auto &context : s_namedAnimScriptContexts)
+        {
+            if (context.scriptData == scriptData)
+                return &context;
+            if (!context.scriptData && !empty)
+                empty = &context;
+        }
+
+        if (!create)
+            return nullptr;
+        if (!empty)
+        {
+            Com_Error(ERR_DROP, "BG_AnimParseAnimScript: too many live animation contexts");
+            return nullptr;
+        }
+
+        empty->scriptData = scriptData;
+        return empty;
+    }
+
+    namedAnimScriptContext_t *BG_ResetNamedAnimScriptContext(animScriptData_t *scriptData)
+    {
+        namedAnimScriptContext_t *context = BG_FindNamedAnimScriptContext(scriptData, true);
+        if (!context)
+            return nullptr;
+        memset(context, 0, sizeof(*context));
+        context->scriptData = scriptData;
+        return context;
+    }
+
+    int BG_FindOrAddNamedAnimScriptEvent(namedAnimScriptContext_t *context, const char *name)
+    {
+        const int32_t nameHash = BG_StringHashValue(name);
+        for (int i = 0; i < context->numEvents; ++i)
+        {
+            auto &event = context->events[i];
+            if (event.nameHash == nameHash && !I_stricmp(event.name, name))
+                return i;
+        }
+
+        if (context->numEvents >= MAX_NAMED_ANIM_EVENTS)
+        {
+            BG_AnimParseError("BG_AnimParseAnimScript: exceeded maximum named events (%i)", MAX_NAMED_ANIM_EVENTS);
+            return -1;
+        }
+        if (strlen(name) >= MAX_NAMED_ANIM_EVENT_NAME)
+        {
+            BG_AnimParseError("BG_AnimParseAnimScript: named event is too long: '%s'", name);
+            return -1;
+        }
+
+        const int index = context->numEvents++;
+        auto &event = context->events[index];
+        I_strncpyz(event.name, name, sizeof(event.name));
+        event.nameHash = nameHash;
+        return index;
+    }
+}
 
 uint32_t defineStringsOffset;
 
@@ -634,23 +718,27 @@ int32_t __cdecl BG_ExecuteCommand(
     int32_t isContinue,
     int32_t force)
 {
-    int32_t duration; // [esp+0h] [ebp-8h]
-    bool playedLegsAnim; // [esp+4h] [ebp-4h]
-
-    duration = -1;
-    playedLegsAnim = 0;
+    int32_t legsDuration = -1;
+    bool playedLegsAnim = false;
     if (scriptCommand->bodyPart[0])
     {
-        duration = scriptCommand->animDuration[0] + 50;
+        const int32_t duration = scriptCommand->animDuration[0] + 50;
         if (scriptCommand->bodyPart[0] == 1 || scriptCommand->bodyPart[0] == 3)
-            playedLegsAnim = BG_PlayAnim(
+        {
+            const int32_t result = BG_PlayAnim(
                 ps,
                 scriptCommand->animIndex[0],
                 (animBodyPart_t)scriptCommand->bodyPart[0],
                 duration,
                 setTimer,
                 isContinue,
-                force) > -1;
+                force);
+            if (result >= 0)
+            {
+                playedLegsAnim = true;
+                legsDuration = result;
+            }
+        }
         else
             BG_PlayAnim(
                 ps,
@@ -663,16 +751,23 @@ int32_t __cdecl BG_ExecuteCommand(
     }
     if (scriptCommand->bodyPart[1])
     {
-        duration = scriptCommand->animDuration[0] + 50;
-        if (scriptCommand->bodyPart[0] == 1 || scriptCommand->bodyPart[0] == 3)
-            playedLegsAnim = BG_PlayAnim(
+        const int32_t duration = scriptCommand->animDuration[1] + 50;
+        if (scriptCommand->bodyPart[1] == 1 || scriptCommand->bodyPart[1] == 3)
+        {
+            const int32_t result = BG_PlayAnim(
                 ps,
                 scriptCommand->animIndex[1],
                 (animBodyPart_t)scriptCommand->bodyPart[1],
                 duration,
                 setTimer,
                 isContinue,
-                force) > -1;
+                force);
+            if (result >= 0)
+            {
+                playedLegsAnim = true;
+                legsDuration = result;
+            }
+        }
         else
             BG_PlayAnim(
                 ps,
@@ -686,7 +781,7 @@ int32_t __cdecl BG_ExecuteCommand(
     if (scriptCommand->soundAlias)
         globalScriptData->playSoundAlias(ps->clientNum, scriptCommand->soundAlias);
     if (playedLegsAnim)
-        return duration;
+        return legsDuration;
     else
         return -1;
 }
@@ -1087,6 +1182,85 @@ int32_t __cdecl BG_AnimScriptEvent(playerState_s *ps, scriptAnimEventTypes_t eve
     return BG_ExecuteCommand(ps, &scriptItem->commands[v5 % scriptItem->numCommands], 1, isContinue, force);
 }
 
+int32_t __cdecl BG_AnimScriptNamedEvent(playerState_s *ps, const char *eventName, int32_t isContinue, int32_t force)
+{
+    if (!ps || !eventName || !*eventName || ps->pm_type >= PM_DEAD)
+        return -1;
+
+    animScriptData_t *scriptData = bgs ? &bgs->animScriptData : globalScriptData;
+    if (!scriptData)
+        return -1;
+
+    // BG_FirstValidItem and BG_ExecuteCommand use the legacy global alias.
+    // Bind it to the active server/client BGS for this synchronous dispatch.
+    struct ScopedScriptDataAlias
+    {
+        animScriptData_t *previous;
+        explicit ScopedScriptDataAlias(animScriptData_t *current) : previous(globalScriptData)
+        {
+            globalScriptData = current;
+        }
+        ~ScopedScriptDataAlias() { globalScriptData = previous; }
+    } scopedAlias(scriptData);
+
+    namedAnimScriptContext_t *context = BG_FindNamedAnimScriptContext(scriptData, false);
+    const int32_t eventHash = BG_StringHashValue(eventName);
+    animScript_t *script = nullptr;
+    if (context)
+    {
+        for (int i = 0; i < context->numEvents; ++i)
+        {
+            auto &event = context->events[i];
+            if (event.nameHash == eventHash && !I_stricmp(event.name, eventName))
+            {
+                script = &event.script;
+                break;
+            }
+        }
+    }
+
+    // Keep the existing fixed event table available to callers that use a
+    // stock event name through the named-event script method.
+    if (!script)
+    {
+        const int fixedEvent = BG_IndexForString(eventName, animEventTypesStr, 1);
+        if (fixedEvent < 0)
+            return -1;
+        return BG_AnimScriptEvent(ps, static_cast<scriptAnimEventTypes_t>(fixedEvent), isContinue, force);
+    }
+    if (!script->numItems)
+        return -1;
+
+    animScriptItem_t *scriptItem = BG_FirstValidItem(ps->clientNum, script);
+    if (!scriptItem || !scriptItem->numCommands)
+        return -1;
+
+    const int commandIndex = rand() % scriptItem->numCommands;
+    animScriptCommand_t *command = &scriptItem->commands[commandIndex];
+    const int executionDuration = BG_ExecuteCommand(ps, command, 1, isContinue, force);
+    // BG_ExecuteCommand reports a duration only when it played a legs anim.
+    // Named player events can contain torso-only clips too, so report the
+    // authored clip duration for their server-side completion notification.
+    int duration = -1;
+    for (int part = 0; part < ARRAY_COUNT(command->bodyPart); ++part)
+    {
+        if (command->bodyPart[part] <= 0)
+            continue;
+        const uint32_t animation = command->animIndex[part];
+        if (animation >= scriptData->numAnimations)
+            continue;
+        const int commandDuration = command->animDuration[part] + 50;
+        if (commandDuration > duration)
+            duration = commandDuration;
+    }
+
+    if (executionDuration >= 0)
+        return executionDuration > duration ? executionDuration : duration;
+    if (!force)
+        return -1;
+    return duration;
+}
+
 void __cdecl BG_SetConditionValue(uint32_t client, uint32_t condition, uint64_t value)
 {
     uint32_t ConditionBit; // eax
@@ -1101,7 +1275,7 @@ void __cdecl BG_SetConditionValue(uint32_t client, uint32_t condition, uint64_t 
     iassert(client < 0x40u);
 
     conditions = bgs->clientinfo[client].clientConditions[condition];
-    *(_QWORD *)conditions = value;
+    conditions[0] = (uint32_t)value; conditions[1] = HIDWORD(value); // KISAK: the pair is 4-byte aligned on 64-bit
     if ((*conditions != (uint32_t)value || conditions[1] != HIDWORD(value)) && G_IsServerGameSystem(client))
     {
         iassert(client < 0x40u);
@@ -2306,11 +2480,23 @@ void __cdecl BG_UpdatePlayerDObj(
     ci->dobjDirty = 0;
 }
 
+static void BG_RestoreAnimLoadContext(bgs_t *expected, const char *phase)
+{
+    if (bgs == expected)
+        return;
+
+    Com_PrintWarning(CON_CHANNEL_ANIM,
+        "BG_LoadAnim context changed during %s: observed %p, expected %p; restoring the active context.\n",
+        phase, bgs, expected);
+    bgs = expected;
+}
+
 void __cdecl BG_LoadAnim()
 {
     LargeLocal playerAnims_large_local(sizeof(loadAnim_t) * 512); // [esp+0h] [ebp-10h] BYREF
     uint32_t iNumPlayerAnims; // [esp+8h] [ebp-8h] BYREF
     loadAnim_t *playerAnims; // [esp+Ch] [ebp-4h]
+    bgs_t *const loadContext = bgs;
 
     //LargeLocal::LargeLocal(&playerAnims_large_local, 36864);
     //playerAnims = (loadAnim_t(*)[512])LargeLocal::GetBuf(&playerAnims_large_local);
@@ -2322,17 +2508,24 @@ void __cdecl BG_LoadAnim()
 
     iNumPlayerAnims = 0;
     BG_FindAnims();
-    BG_AnimParseAnimScript(&bgs->animScriptData, playerAnims, &iNumPlayerAnims);
-    Scr_PrecacheAnimTrees(bgs->AllocXAnim, bgs->anim_user);
+    BG_RestoreAnimLoadContext(loadContext, "BG_FindAnims");
+    BG_AnimParseAnimScript(&loadContext->animScriptData, playerAnims, &iNumPlayerAnims);
+    BG_RestoreAnimLoadContext(loadContext, "BG_AnimParseAnimScript");
+    Scr_PrecacheAnimTrees(loadContext->AllocXAnim, loadContext->anim_user);
+    BG_RestoreAnimLoadContext(loadContext, "Scr_PrecacheAnimTrees");
 #if defined(KISAK_T4_ACTOR_RUNTIME)
     // BG_LoadAnim is also used by the local MP client. The retained tree is
     // server actor state, and the client does not own the server script tree.
-    if (bgs == &level_bgs)
+    if (loadContext == &level_bgs)
         JSGActor_CaptureGenericHumanAnimTree();
 #endif
+    BG_RestoreAnimLoadContext(loadContext, "actor animation-tree capture");
     BG_FindAnimTrees();
+    BG_RestoreAnimLoadContext(loadContext, "BG_FindAnimTrees");
     Scr_EndLoadAnimTrees();
+    BG_RestoreAnimLoadContext(loadContext, "Scr_EndLoadAnimTrees");
     BG_FinalizePlayerAnims();
+    BG_RestoreAnimLoadContext(loadContext, "BG_FinalizePlayerAnims");
     //LargeLocal::~LargeLocal(&playerAnims_large_local);
 }
 
@@ -2571,12 +2764,14 @@ void __cdecl BG_AnimParseAnimScript(animScriptData_t *scriptData, loadAnim_t *pL
     int32_t indexes[3]; // [esp+1B4h] [ebp-14h]
     int32_t i; // [esp+1C0h] [ebp-8h]
     int32_t defineType; // [esp+1C4h] [ebp-4h]
+    namedAnimScriptContext_t *namedEventContext;
 
     currentScriptItem = 0;
     input = Com_LoadRawTextFile(globalFilename);
     if (!input)
         Com_Error(ERR_DROP, "Couldn',27h,'t load player animation script %s", globalFilename);
     globalScriptData = scriptData;
+    namedEventContext = BG_ResetNamedAnimScriptContext(scriptData);
     g_pLoadAnims = pLoadAnims;
     g_piNumLoadAnims = piNumAnims;
     parseMode = PARSEMODE_DEFINES;
@@ -2656,7 +2851,8 @@ void __cdecl BG_AnimParseAnimScript(animScriptData_t *scriptData, loadAnim_t *pL
                             if (indentLevel == 2 && indexes[2] < 0)
                             {
                                 text_p -= strlen(token);
-                                if (I_strncmp(text_p, token, strlen(token)))
+                                // Com_ParseOnLine returns its token in the fixed MAX_TOKEN_CHARS buffer.
+                                if (I_strncmp(text_p, token, static_cast<int>(strlen(token))))
                                     BG_AnimParseError("BG_AnimParseAnimScript: internal error");
                                 memset((uint8_t *)&tempScriptItem, 0, sizeof(tempScriptItem));
                                 v7 = BG_ParseConditions(&text_p, &tempScriptItem);
@@ -2670,7 +2866,7 @@ void __cdecl BG_AnimParseAnimScript(animScriptData_t *scriptData, loadAnim_t *pL
                             if (indentLevel != 3)
                                 goto LABEL_74;
                             text_p -= strlen(token);
-                            if (I_strncmp(text_p, token, strlen(token)))
+                            if (I_strncmp(text_p, token, static_cast<int>(strlen(token))))
                                 BG_AnimParseError("BG_AnimParseAnimScript: internal error");
                             goto LABEL_73;
                         }
@@ -2715,7 +2911,7 @@ void __cdecl BG_AnimParseAnimScript(animScriptData_t *scriptData, loadAnim_t *pL
                             if (indentLevel == 1 && indexes[1] < 0)
                             {
                                 text_p -= strlen(token);
-                                if (I_strncmp(text_p, token, strlen(token)))
+                                if (I_strncmp(text_p, token, static_cast<int>(strlen(token))))
                                     BG_AnimParseError("BG_AnimParseAnimScript: internal error");
                                 memset((uint8_t *)&tempScriptItem, 0, sizeof(tempScriptItem));
                                 v10 = BG_ParseConditions(&text_p, &tempScriptItem);
@@ -2732,7 +2928,7 @@ void __cdecl BG_AnimParseAnimScript(animScriptData_t *scriptData, loadAnim_t *pL
                             else if (indentLevel == 2)
                             {
                                 text_p -= strlen(token);
-                                if (I_strncmp(text_p, token, strlen(token)))
+                                if (I_strncmp(text_p, token, static_cast<int>(strlen(token))))
                                     BG_AnimParseError("BG_AnimParseAnimScript: internal error");
                             LABEL_73:
                                 BG_ParseCommands(&text_p, currentScriptItem, scriptData);
@@ -2766,13 +2962,35 @@ void __cdecl BG_AnimParseAnimScript(animScriptData_t *scriptData, loadAnim_t *pL
                             }
                             else
                             {
-                                v9 = BG_IndexForString(token, animEventTypesStr, 0);
-                                indexes[indentLevel] = v9;
-                                currentScript = &scriptData->scriptEvents[indexes[0]];
-                                parseEvent = indexes[indentLevel];
+                                v9 = BG_IndexForString(token, animEventTypesStr, 1);
+                                if (v9 >= 0)
+                                {
+                                    indexes[indentLevel] = v9;
+                                    currentScript = &scriptData->scriptEvents[v9];
+                                    parseEvent = v9;
+                                }
+                                else
+                                {
+                                    const int namedEventIndex = BG_FindOrAddNamedAnimScriptEvent(namedEventContext, token);
+                                    if (namedEventIndex >= 0)
+                                    {
+                                        indexes[indentLevel] = NUM_ANIM_EVENTTYPES + namedEventIndex;
+                                        currentScript = &namedEventContext->events[namedEventIndex].script;
+                                    }
+                                    else
+                                    {
+                                        // BG_AnimParseError raises the load error;
+                                        // keep the parser state safe if a debug
+                                        // build resumes after reporting it.
+                                        indexes[indentLevel] = -1;
+                                        currentScript = nullptr;
+                                    }
+                                    parseEvent = -1;
+                                }
                             }
                         LABEL_101:
-                            memset((uint8_t *)currentScript, 0, sizeof(animScript_t));
+                            if (currentScript)
+                                memset((uint8_t *)currentScript, 0, sizeof(animScript_t));
                         }
                     }
                     else
@@ -2814,12 +3032,14 @@ void __cdecl BG_AnimParseAnimScript(animScriptData_t *scriptData, loadAnim_t *pL
 
 char *__cdecl BG_CopyStringIntoBuffer(const char *string, char *buffer, uint32_t bufSize, uint32_t*offset)
 {
+    size_t stringLen;
     char v5; // [esp+13h] [ebp-21h]
     char *v6; // [esp+18h] [ebp-1Ch]
     const char *v7; // [esp+1Ch] [ebp-18h]
     char *pch; // [esp+30h] [ebp-4h]
 
-    if (*offset + strlen(string) + 1 >= bufSize)
+    stringLen = strlen(string);
+    if (*offset > bufSize || stringLen >= (size_t)(bufSize - *offset))
         BG_AnimParseError("BG_CopyStringIntoBuffer: out of buffer space");
     pch = &buffer[*offset];
     v7 = string;
@@ -2829,7 +3049,9 @@ char *__cdecl BG_CopyStringIntoBuffer(const char *string, char *buffer, uint32_t
         v5 = *v7;
         *v6++ = *v7++;
     } while (v5);
-    *offset += strlen(string) + 1;
+    // The remaining-capacity check above ensures the sum is below bufSize,
+    // which is uint32_t, before converting this allocation offset.
+    *offset += (uint32_t)(stringLen + 1);
     return pch;
 }
 

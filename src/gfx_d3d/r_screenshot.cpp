@@ -1970,8 +1970,10 @@ void __cdecl R_LightingFromCubemapShots(const float *baseColor)
 
 void __cdecl R_GetDirForCubemapPixel(int faceIndex, float x, float y, float *dir)
 {
-    Vec3Mad(cubemapShotAxis[faceIndex + 1][0], x, (const float *)(36 * (faceIndex + 1) + 9391748), dir);
-    Vec3Mad(dir, y, (const float *)(36 * (faceIndex + 1) + 9391760), dir);
+    const int axisIndex = faceIndex + 1;
+    iassert(axisIndex >= 1 && axisIndex <= 6);
+    Vec3Mad(cubemapShotAxis[axisIndex][0], x, cubemapShotAxis[axisIndex][1], dir);
+    Vec3Mad(dir, y, cubemapShotAxis[axisIndex][2], dir);
     Vec3Normalize(dir);
 }
 

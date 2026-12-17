@@ -103,20 +103,37 @@ struct MssLocal // sizeof=0x26D0
     // padding byte
 };
 #else
+// Bink/FFmpeg has five independently mixed movie tracks. Keep their queues
+// separate from g_snd's 53 user-visible channels so a cinematic cannot take
+// ownership of gameplay, music, or dialogue audio.
+constexpr int SND_CINEMATIC_TRACK_COUNT = 5;
+constexpr int SND_CINEMATIC_BUFFER_COUNT = 32;
+struct AlCinematicTrack
+{
+    ALuint source;
+    ALuint buffers[SND_CINEMATIC_BUFFER_COUNT];
+    uint32_t bufferFrames[SND_CINEMATIC_BUFFER_COUNT];
+    uint32_t bufferCount;
+    uint64_t completedFrames;
+    uint32_t head;
+    uint32_t tail;
+    bool active;
+};
+
 // OpenAL equivalent of MssLocal. Unlike Miles (which split 2D/3D "samples" from "streams"
 // into separate handle types/arrays), OpenAL sources are uniform, so a single array covers
-// all 53 channels (indices match g_snd.chaninfo[] exactly: 0-7 2D, 8-39 3D, 40-52 stream).
+// all physical channels (indices match g_snd.chaninfo[] exactly).
 struct AlLocal
 {
     ALCdevice *device;
     ALCcontext *context;
-    ALuint source[53];
+    ALuint source[SND_MAX_CHANNELS];
     // Per-channel AL buffer, generated fresh each time SND_StartAlias2D/3DSample plays a
     // "loaded" sound and deleted when the channel is stopped/reused. Simpler than caching
     // one buffer per SoundFile (which would need a lifetime-safe cache key working for both
     // the raw-CSV load path and fastfile-preloaded LoadedSounds - see WORK.md Phase 4), at
     // the cost of re-uploading PCM to the driver on every replay of the same sound.
-    ALuint channelBuffer[53];
+    ALuint channelBuffer[SND_MAX_CHANNELS];
 
     MssEqInfo eq[2];                    // same EQ band data as Miles; DSP application TBD
     ALuint eqFilter;                    // reserved for a future EFX filter object (unused for now)
@@ -132,8 +149,10 @@ struct AlLocal
     // to the desired send level, AL_LOWPASS_GAINHF left neutral at 1.0) - the standard EFX
     // technique for per-source send level, since AL_AUXILIARY_SEND_FILTER has no gain
     // parameter of its own. See SND_ApplyReverbSend in snd_driver.cpp.
-    ALuint sendFilter[53];
+    ALuint sendFilter[SND_MAX_CHANNELS];
     bool isMultiChannel;
+    AlCinematicTrack cinematicTracks[SND_CINEMATIC_TRACK_COUNT];
+    int cinematicSampleRate;
 };
 #endif
 
@@ -206,7 +225,7 @@ void __cdecl SND_Update2DChannel(int i, int frametime);
 void __cdecl SND_Update3DChannel(int i, int frametime);
 void __cdecl SND_UpdateStreamChannel(int i, int frametime);
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_UNIFIED_RUNTIME)
 void SND_SetEqLerp(float lerp);
 #endif
 
@@ -241,6 +260,14 @@ float MSS_GetWetLevel(const snd_alias_t *pAlias);
 void __cdecl MSS_ApplyEqFilter(_SAMPLE *s, int entchannel);
 #else
 void __cdecl MSS_ApplyEqFilter(ALuint source, int entchannel);
+bool __cdecl SND_CinematicOpen(int sampleRate);
+void __cdecl SND_CinematicClose();
+bool __cdecl SND_CinematicQueue(int track, const int16_t *stereoSamples, uint32_t frames);
+void __cdecl SND_CinematicPlay();
+void __cdecl SND_CinematicSetGain(int track, float gain);
+void __cdecl SND_CinematicPause(bool paused);
+bool __cdecl SND_CinematicTrackActive(int track);
+uint64_t __cdecl SND_CinematicElapsedFrames(int track);
 #endif
 void __cdecl MSS_ResumeSample(int i, int frametime);
 #ifndef KISAK_OPENAL

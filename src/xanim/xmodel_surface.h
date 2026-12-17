@@ -31,6 +31,7 @@ struct XSurfaceCollisionTree // sizeof=0x28
     uint32_t leafCount;
     XSurfaceCollisionLeaf *leafs;
 };
+static_assert(sizeof(XSurfaceCollisionTree) == (sizeof(void *) == 8 ? 56 : 40));
 struct XRigidVertList // sizeof=0xC
 {                                       // ...
     uint16_t boneOffset;        // ...
@@ -39,14 +40,14 @@ struct XRigidVertList // sizeof=0xC
     uint16_t triCount;          // ...
     XSurfaceCollisionTree *collisionTree;
 };
-static_assert(sizeof(XRigidVertList) == 12);
+static_assert(sizeof(XRigidVertList) == (sizeof(void *) == 8 ? 16 : 12));
 
 struct XSurfaceVertexInfo // sizeof=0xC
 {                                       // ...
     __int16 vertCount[4];
     uint16_t *vertsBlend;
 };
-static_assert(sizeof(XSurfaceVertexInfo) == 12);
+static_assert(sizeof(XSurfaceVertexInfo) == (sizeof(void *) == 8 ? 16 : 12));
 
 // Runtime-converted surfaces keep their geometry in CPU-owned memory rather
 // than in a loaded DB zone's GPU buffers.
@@ -69,4 +70,4 @@ struct XSurface // sizeof=0x38
     XRigidVertList *vertList;
     int partBits[4];
 };
-static_assert(sizeof(XSurface) == 56);
+static_assert(sizeof(XSurface) == (sizeof(void *) == 8 ? 80 : 56));

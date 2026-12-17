@@ -1,5 +1,8 @@
 #include <universal/q_shared.h>
 #include "client.h"
+#ifdef KISAK_MP
+#include <EffectsCore/fx_system.h>
+#endif
 #include <qcommon/cmd.h>
 #include <gfx_d3d/r_devgui.h>
 #include <universal/com_files.h>
@@ -144,6 +147,12 @@ void __cdecl CL_CreateDevGui()
     CL_RegisterDevGuiDvars();
     CL_CreateMapMenuEntries();
     R_CreateDevGui();
+#ifdef KISAK_MP
+    // The retail renderer devgui references fx_draw before CG_Init creates
+    // the FX system. Register its actual dvars now so the menu entry is valid;
+    // FX_InitSystem will encounter the same registrations later.
+    FX_RegisterDvars();
+#endif
     Cbuf_InsertText(0, "exec devgui_main");
 #ifndef KISAK_NO_FASTFILES
     Com_InitSoundDevGuiGraphs();

@@ -1,11 +1,15 @@
 #pragma once
 
+#define GFX_MAX_CLIENT_VIEWS 4
+
 #include <qcommon/qcommon.h>
 
 #include "r_debug.h"
 #include "r_font.h"
 #include "r_gfx.h"
 #include "r_material.h"
+#include "t5_gameplay_camera.h"
+#include "t5_character_scene.h"
 #include <qcommon/com_pack.h>
 
 enum CodeConstant : __int32; // r_state.h
@@ -284,6 +288,8 @@ struct GfxModelLightingPatch // sizeof=0x28
     uint16_t colorsWeight[8];
     uint16_t colorsIndex[8];
 };
+constexpr uint32_t GFX_STATIC_MODEL_LIGHTING_CAPACITY = 16384;
+constexpr uint32_t GFX_DYNAMIC_MODEL_LIGHTING_CAPACITY_PER_CLIENT = 1024;
 struct GfxBackEndPrimitiveData // sizeof=0x4
 {                                       // ...
     int hasSunDirChanged;
@@ -360,6 +366,7 @@ struct ShadowCookieCmd // sizeof=0x10
     ShadowCookieList *shadowCookieList;
     int localClientNum;
 };
+static_assert(sizeof(ShadowCookieCmd) == (sizeof(void *) == 8 ? 32 : 16));
 struct GfxSunShadowProjection // sizeof=0x60
 {                                       // ...
     float viewMatrix[4][4];
@@ -430,6 +437,12 @@ struct __declspec(align(16)) GfxSpotShadow // sizeof=0x1F0
 
 struct GfxBackEndData;
 
+// A complete renderable backend frame which draws into the current back buffer
+// but leaves Present to the following split-screen frame. Bits 0 and 1 retain
+// the engine's begin-scene and execute/finish meanings; bit 2 marks this exact
+// two-view composition case.
+static constexpr uint32_t RENDER_DRAW_SPLIT_FRAME_NO_PRESENT = 7u;
+
 struct __declspec(align(8)) GfxCmdBufInput // sizeof=0x430
 {                                       // ...
     float consts[58][4];
@@ -446,6 +459,9 @@ struct __declspec(align(8)) GfxCmdBufInput // sizeof=0x430
 const struct GfxViewInfo // sizeof=0x67B0
 {                                       // ...
     GfxViewParms viewParms;
+    T5WorldCamera t5GameplayCamera; // Value owned by this frame.
+    T5CharacterFrame t5Characters[T5_CHARACTER_CAPACITY];
+    unsigned t5CharacterCount;
     GfxSceneDef sceneDef;
     GfxViewport sceneViewport;
     GfxViewport displayViewport;
@@ -511,9 +527,16 @@ const struct GfxViewInfo // sizeof=0x67B0
     // padding byte
     GfxCmdBufInput input;
 };
-const struct __declspec(align(16)) GfxBackEndData // sizeof=0x11E780
+const struct __declspec(align(16)) GfxBackEndData // sizeof=0x11E780 on Win32
 {                                       // ...
+#if defined(_M_X64)
+    // Native pointer-bearing model records are larger.  Doubling the byte
+    // arena preserves the existing record-count capacity in the worst case
+    // (hidden records grow from one dword to two).
+    uint8_t surfsBuffer[0x40000];
+#else
     uint8_t surfsBuffer[0x20000];
+#endif
     FxCodeMeshData codeMeshes[2048];
     uint32_t primDrawSurfsBuf[65536]; // ...
     GfxViewParms viewParms[28];
@@ -526,7 +549,8 @@ const struct __declspec(align(16)) GfxBackEndData // sizeof=0x11E780
     uint16_t smcPatchList[256];
     uint32_t smcPatchCount;
     uint32_t smcPatchVertsUsed;
-    GfxModelLightingPatch modelLightingPatchList[4096];
+    GfxModelLightingPatch modelLightingPatchList[
+        GFX_STATIC_MODEL_LIGHTING_CAPACITY + GFX_MAX_CLIENT_VIEWS * GFX_DYNAMIC_MODEL_LIGHTING_CAPACITY_PER_CLIENT];
     volatile long modelLightingPatchCount;
     GfxBackEndPrimitiveData prim;
     uint32_t shadowableLightHasShadowMap[8];
@@ -534,7 +558,7 @@ const struct __declspec(align(16)) GfxBackEndData // sizeof=0x11E780
     int drawSurfCount;
     volatile long surfPos;
     volatile long gfxEntCount;
-    GfxEntity gfxEnts[128];
+    GfxEntity gfxEnts[512];
     volatile long cloudCount;
     volatile long codeMeshCount;
     volatile long codeMeshArgsCount;

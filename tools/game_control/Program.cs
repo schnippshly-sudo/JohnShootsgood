@@ -13,6 +13,12 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Server;
 
+if (args.Length > 0 && string.Equals(args[0], "--cli", StringComparison.OrdinalIgnoreCase))
+{
+    Environment.ExitCode = await GameControlCli.RunAsync(args.Skip(1).ToArray());
+    return;
+}
+
 var builder = Host.CreateApplicationBuilder(args);
 builder.Logging.AddConsole(options => options.LogToStandardErrorThreshold = LogLevel.Trace);
 builder.Services.AddMcpServer()
@@ -23,16 +29,128 @@ await builder.Build().RunAsync();
 [McpServerToolType]
 public static class GameControlTools
 {
+[McpServerTool(Name = "game_launch_campaign", ReadOnly = false, Destructive = false), Description("Configure and launch one supported CoD4 campaign map with a validated four-slot human/companion roster, exclusive physical XInput ownership, viewport selection, display settings, and an optional persistent JSG home. The response includes observed process, map and foreground state.")]
+    public static async Task<string> GameLaunchCampaign(
+        [Description("Absolute path to a development KisakCOD-Unified.exe under Build\\JohnShootsgood.")] string executable_path,
+        [Description("Supported CoD4 campaign map name.")] string map,
+        [Description("Exactly four slot types in order: human, companion, or empty.")] string[] participant_types,
+        [Description("Exactly four input owners: keyboard_mouse for P1, xinput0-xinput3 for humans, none for companions.")] string[] input_devices,
+        [Description("Enabled viewport slot numbers from 0 through 3. Supported layouts have 1, 2, or 4 views.")] int[] enabled_viewports,
+        [Description("Requested render resolution WIDTHxHEIGHT.")] string resolution,
+        [Description("FPS cap from 30 through 360.")] int fps_cap,
+        [Description("windowed or fullscreen.")] string window_mode,
+        [Description("Absolute CoD4 retail content root.")] string cod4_root,
+        [Description("Absolute WaW retail content root required by unified runtime startup.")] string waw_root,
+        [Description("True launches an interactive foreground game; false opts into non-activating background automation.")] bool foreground = true,
+        [Description("Optional current or legacy persistent JSG home path. Use this when a staged campaign fastfile must be loaded by the launch.")] string? home_path = null)
+    {
+        if (!System.Text.RegularExpressions.Regex.IsMatch(map ?? "", "^[a-z0-9_]{1,63}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            || participant_types is null || participant_types.Length != 4 || input_devices is null || input_devices.Length != 4
+            || enabled_viewports is null || enabled_viewports.Distinct().Count() != enabled_viewports.Length
+            || enabled_viewports.Any(view => view is < 0 or > 3) || !enabled_viewports.Contains(0)
+            || enabled_viewports.Length is not (1 or 2 or 4) || fps_cap is < 30 or > 360
+            || !System.Text.RegularExpressions.Regex.IsMatch(resolution ?? "", "^[0-9]{3,4}x[0-9]{3,4}$")
+            || window_mode is not ("windowed" or "fullscreen"))
+            return "{\"launched\":false,\"error\":\"Invalid campaign configuration; check map, four participant slots, unique viewports, display mode, resolution and FPS cap.\"}";
+
+        var assignments = new string[4];
+        var usedPads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < 4; i++)
+        {
+            var type = participant_types[i]?.ToLowerInvariant();
+            var device = input_devices[i]?.ToLowerInvariant();
+            if (type == "companion" && device == "none") assignments[i] = "ai";
+            else if (type == "empty" && i > 0 && device == "none") assignments[i] = "empty";
+            else if (type == "human" && i == 0 && device == "keyboard_mouse") assignments[i] = "human:km";
+            else if (type == "human" && i > 0 && System.Text.RegularExpressions.Regex.IsMatch(device ?? "", "^xinput[0-3]$"))
+            {
+                if (!usedPads.Add(device!)) return "{\"launched\":false,\"error\":\"A physical controller cannot be assigned to multiple participants.\"}";
+                assignments[i] = "human:x" + device![6];
+            }
+            else return "{\"launched\":false,\"error\":\"P1 must be human with keyboard_mouse; humans in other slots require unique xinput0-xinput3; companions require none.\"}";
+        }
+        var viewMask = string.Concat(Enumerable.Range(0, 4).Select(slot => enabled_viewports.Contains(slot) ? '1' : '0'));
+        var companionViewStates = Enumerable.Range(0, 4).Where(i => participant_types[i].Equals("companion", StringComparison.OrdinalIgnoreCase))
+            .Select(i => enabled_viewports.Contains(i)).Distinct().Count();
+        if (companionViewStates > 1)
+            return "{\"launched\":false,\"error\":\"This renderer enables companion viewports as a group; select all or none of the companion slots.\"}";
+
+        // The engine currently requires an initialized MP runtime before it can reserve lobby participants.
+        // mp_crash is only the setup host; the validated native lobby command switches directly to map.
+        var command = $"jsg_campaign_configure {map} {fps_cap} {resolution} {window_mode} {viewMask} {string.Join(' ', assignments)}";
+        var startText = await GameProcessManager.LaunchAsync(executable_path, map!, cod4_root, waw_root,
+            "KisakCOD-MpRuntime.dll", resolution, !foreground, home_path, command);
+        using var startDoc = JsonDocument.Parse(startText);
+        var startRoot = startDoc.RootElement;
+        if (!startRoot.TryGetProperty("launched", out var launched) || !launched.GetBoolean()
+            || !startRoot.TryGetProperty("processId", out var pidElement))
+        {
+            var crash = startRoot.TryGetProperty("sessionId", out var failedSession)
+                ? await GameCrashReport(failedSession.GetString() ?? "") : "{}";
+            return JsonSerializer.Serialize(new { launch = startRoot.Clone(), exitReport = JsonDocument.Parse(crash).RootElement.Clone() });
+        }
+        var pid = pidElement.GetInt32();
+        var activeText = await GameWaitFor("client_active", "true", null, 60000, pid);
+        using var activeDoc = JsonDocument.Parse(activeText);
+        if (!activeDoc.RootElement.TryGetProperty("reached", out var activeReached) || !activeReached.GetBoolean())
+        {
+            var activeSessionId = startRoot.TryGetProperty("sessionId", out var activeSession) ? activeSession.GetString() : null;
+            var crash = activeSessionId is null ? "{}" : await GameCrashReport(activeSessionId);
+            var diagnostics = await GameDiagnostics(pid);
+            return JsonSerializer.Serialize(new { launched = false, launch = startRoot.Clone(), activeWait = activeDoc.RootElement.Clone(), diagnostics = JsonDocument.Parse(diagnostics).RootElement.Clone(), exitReport = JsonDocument.Parse(crash).RootElement.Clone() });
+        }
+        var serverText = await GameWaitFor("server_running", "true", null, 120000, pid);
+        using var serverDoc = JsonDocument.Parse(serverText);
+        var clientText = await GameWaitFor("client_active", "true", null, 120000, pid);
+        using var clientDoc = JsonDocument.Parse(clientText);
+        var mapText = await GameWaitFor("map_name", map, null, 120000, pid);
+        var statusText = await GameStatus(pid);
+        var desktopText = GameDesktopStatus(pid);
+        var diagnosticsText = await GameDiagnostics(pid);
+        using var diagnosticsDoc = JsonDocument.Parse(diagnosticsText);
+        var serverReady = serverDoc.RootElement.TryGetProperty("reached", out var serverReached) && serverReached.GetBoolean();
+        var clientReady = clientDoc.RootElement.TryGetProperty("reached", out var clientReached) && clientReached.GetBoolean();
+        var mapReady = JsonDocument.Parse(mapText).RootElement.TryGetProperty("reached", out var mapReached) && mapReached.GetBoolean();
+        var hasFatalEngineError = diagnosticsDoc.RootElement.TryGetProperty("recentEngineErrors", out var recentEngineErrors)
+            && recentEngineErrors.ValueKind == JsonValueKind.Array && recentEngineErrors.GetArrayLength() > 0;
+        var homePath = startRoot.TryGetProperty("homePath", out var homeElement) ? homeElement.GetString() : null;
+        var authoredMainMarker = $"CoD4 campaign co-op startup: retail {map} main reached its first yield or return.";
+        var authoredMissionScriptStarted = false;
+        if (!string.IsNullOrWhiteSpace(homePath))
+        {
+            var modsPath = Path.Combine(homePath, "mp", "mods");
+            if (Directory.Exists(modsPath))
+                authoredMissionScriptStarted = Directory.EnumerateFiles(modsPath, "console_mp.log", SearchOption.AllDirectories)
+                    .Any(path => File.ReadAllText(path).Contains(authoredMainMarker, StringComparison.OrdinalIgnoreCase));
+        }
+        return JsonSerializer.Serialize(new
+        {
+            launched = serverReady && clientReady && mapReady && !hasFatalEngineError && authoredMissionScriptStarted
+                && statusText.Contains("\"online\":true", StringComparison.Ordinal) && statusText.Contains("\"mapName\":\"" + map + "\"", StringComparison.OrdinalIgnoreCase),
+            requested = new { map, participant_types, input_devices, enabled_viewports, resolution, fps_cap, window_mode, foreground },
+            startupCampaignCommand = command,
+            serverWait = serverDoc.RootElement.Clone(),
+            clientWait = clientDoc.RootElement.Clone(),
+            mapWait = JsonDocument.Parse(mapText).RootElement.Clone(),
+            diagnostics = diagnosticsDoc.RootElement.Clone(),
+            authoredMissionScriptStarted,
+            status = JsonDocument.Parse(statusText).RootElement.Clone(),
+            desktop = JsonDocument.Parse(desktopText).RootElement.Clone(),
+            sessionId = startRoot.TryGetProperty("sessionId", out var sid) ? sid.GetString() : null,
+            processId = pid
+        });
+    }
+
     [McpServerTool(Name = "game_launch", ReadOnly = false, Destructive = false), Description("Launch one MCP-owned development game instance in a visible, interactive foreground window by default. Set background_automation=true only for automated testing that must not take focus. Uses an isolated home folder; never attaches ownership to a manually started game.")]
     public static Task<string> GameLaunch(
         [Description("Absolute path to the development KisakCOD-Unified.exe under Build\\JohnShootsgood; actor-release is rejected.")] string executable_path,
-        [Description("Initial engine map, such as nazi_zombie_prototype or mp_crash.")] string map,
+        [Description("Initial engine map, such as blackout, nazi_zombie_prototype, or mp_crash.")] string map,
         [Description("Absolute CoD4 retail content root.")] string cod4_root,
         [Description("Absolute World at War retail content root.")] string waw_root,
         [Description("Expected active gameplay runtime DLL name. Unified builds use KisakCOD-MpRuntime.dll only.")] string expected_runtime_dll = "KisakCOD-MpRuntime.dll",
-        [Description("Optional windowed render mode such as 1280x720; it must exist on the active display adapter.")] string? resolution = null,
+        [Description("Windowed render mode such as 1280x720; when omitted, the persisted JSG r_mode is used (1280x720 by default). It must exist on the active display adapter.")] string? resolution = null,
         [Description("Opt in to visible but unfocused, non-interactive background automation. False by default so the game opens ready to play.")] bool background_automation = false,
-        [Description("Optional existing persistent home path. Omit to use the default isolated MCP session home.")] string? home_path = null)
+        [Description("Optional existing persistent JSG home path. The isolated MCP session receives the persisted shared settings from C:\\CODmashup\\Runtime\\JohnShootsgood\\home before launch.")] string? home_path = null)
         => GameProcessManager.LaunchAsync(executable_path, map, cod4_root, waw_root, expected_runtime_dll, resolution, background_automation, home_path);
 
     [McpServerTool(Name = "game_shutdown", ReadOnly = false, Destructive = true), Description("Gracefully stop only an MCP-owned background game session identified by its unguessable session ID. If it does not exit, terminate only that verified owned process after a bounded wait.")]
@@ -123,12 +241,30 @@ public static class GameControlTools
 
 internal static class GameBridge
 {
+    internal static Process[] GetLiveGameProcesses()
+    {
+        var live = new List<Process>();
+        foreach (var process in Process.GetProcessesByName("KisakCOD-Unified"))
+        {
+            try
+            {
+                if (!process.HasExited)
+                {
+                    live.Add(process);
+                    continue;
+                }
+            }
+            catch (InvalidOperationException) { }
+            process.Dispose();
+        }
+        return live.ToArray();
+    }
     private const string PipePrefix = "JohnShootsgood.GameControl.";
 
     public static async Task<string> StatusAsync(int? processId) => await RequestAsync("status", processId);
 
     public static async Task<CallToolResult> CaptureAsync(int? processId, string targetName = "final_composed_color",
-        int? cropX = null, int? cropY = null, int? cropWidth = null, int? cropHeight = null)
+        int? cropX = null, int? cropY = null, int? cropWidth = null, int? cropHeight = null, string? outputPath = null)
     {
         if (!string.Equals(targetName, "final_composed_color", StringComparison.Ordinal))
             return TextResult(JsonSerializer.Serialize(new { captureSucceeded = false, requestedTarget = targetName, availableTargets = new[] { "final_composed_color" }, error = "The requested target is not registered by this renderer build." }));
@@ -146,9 +282,7 @@ internal static class GameBridge
 
         try
         {
-            using var pipe = new NamedPipeClientStream(".", PipePrefix + targets[0].Id, PipeDirection.InOut, PipeOptions.Asynchronous);
-            using var connectTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            await pipe.ConnectAsync(connectTimeout.Token);
+            using var pipe = await ConnectPipeAsync(targets[0].Id);
             using var captureTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
             await pipe.WriteAsync("capture\n"u8.ToArray(), captureTimeout.Token);
             await pipe.FlushAsync(captureTimeout.Token);
@@ -210,6 +344,13 @@ internal static class GameBridge
                 outputHeight = cropHeight.Value;
             }
             var png = cropRequested ? EncodePng(outputPixels, outputWidth, outputHeight) : EncodePng(bgra, width, height);
+            if (!string.IsNullOrWhiteSpace(outputPath))
+            {
+                var fullOutputPath = Path.GetFullPath(outputPath);
+                Directory.CreateDirectory(Path.GetDirectoryName(fullOutputPath)!);
+                await File.WriteAllBytesAsync(fullOutputPath, png, captureTimeout.Token);
+                artifactPath = fullOutputPath;
+            }
             var metadata = JsonSerializer.Serialize(new
             {
                 imageId,
@@ -325,9 +466,8 @@ internal static class GameBridge
 
         try
         {
-            using var pipe = new NamedPipeClientStream(".", PipePrefix + targets[0].Id, PipeDirection.InOut, PipeOptions.Asynchronous);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-            await pipe.ConnectAsync(timeout.Token);
+            using var pipe = await ConnectPipeAsync(targets[0].Id);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             using var writer = new StreamWriter(pipe, new System.Text.UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
             using var reader = new StreamReader(pipe, System.Text.Encoding.UTF8, false, leaveOpen: true);
             await writer.WriteLineAsync(request.AsMemory(), timeout.Token);
@@ -341,6 +481,45 @@ internal static class GameBridge
         {
             return JsonSerializer.Serialize(new { online = false, processId = targets[0].Id, message = $"Game process is present but its control pipe is unavailable: {ex.Message}" });
         }
+    }
+
+    private static async Task<NamedPipeClientStream> ConnectPipeAsync(int processId)
+    {
+        Exception? lastError = null;
+        for (var attempt = 1; attempt <= 3; attempt++)
+        {
+            var pipe = new NamedPipeClientStream(".", PipePrefix + processId, PipeDirection.InOut, PipeOptions.Asynchronous);
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                await pipe.ConnectAsync(timeout.Token);
+                return pipe;
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                lastError = ex;
+                pipe.Dispose();
+                if (attempt < 3)
+                    await Task.Delay(100 * attempt);
+            }
+        }
+        throw new IOException($"Could not connect to the game named pipe after 3 bounded attempts: {lastError?.Message}", lastError);
+    }
+
+    public static async Task<string> DiscoverAsync()
+    {
+        var targets = FindTargets(null);
+        var items = new List<object>();
+        foreach (var target in targets)
+        {
+            var startTimeUtc = (DateTimeOffset?)null;
+            try { using var process = Process.GetProcessById(target.Id); startTimeUtc = process.StartTime.ToUniversalTime(); }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            var info = await RequestAsync("info", target.Id);
+            var status = await RequestAsync("status", target.Id);
+            items.Add(new { processId = target.Id, executablePath = target.Path, startTimeUtc, info = JsonDocument.Parse(info).RootElement.Clone(), status = JsonDocument.Parse(status).RootElement.Clone() });
+        }
+        return JsonSerializer.Serialize(new { count = items.Count, processes = items });
     }
 
     public static async Task<string> WaitForAsync(string condition, string? value, long? commandId, int timeoutMs, int? processId)
@@ -381,7 +560,7 @@ internal static class GameBridge
     private static List<GameProcess> FindTargets(int? processId)
     {
         var matches = new List<GameProcess>();
-        foreach (var process in Process.GetProcessesByName("KisakCOD-Unified"))
+        foreach (var process in GameBridge.GetLiveGameProcesses())
         {
             using (process)
             {
@@ -412,10 +591,39 @@ internal static class GameProcessManager
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, OwnedSession> Sessions = new(StringComparer.OrdinalIgnoreCase);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, PersistedSession> PersistedSessions = new(StringComparer.OrdinalIgnoreCase);
 
+    private static void CopySharedSettings(string sourceHome, string targetHome)
+    {
+        var source = Path.Combine(sourceHome, "shared_settings.cfg");
+        if (!File.Exists(source))
+            return;
+
+        Directory.CreateDirectory(targetHome);
+        File.Copy(source, Path.Combine(targetHome, "shared_settings.cfg"), overwrite: true);
+    }
+
+    private static string? ReadSharedSetting(string home, string name)
+    {
+        var path = Path.Combine(home, "shared_settings.cfg");
+        if (!File.Exists(path))
+            return null;
+
+        foreach (var line in File.ReadLines(path))
+        {
+            var separator = line.IndexOf('=');
+            if (separator <= 0 || !string.Equals(line[..separator].Trim(), name, StringComparison.OrdinalIgnoreCase))
+                continue;
+            var value = line[(separator + 1)..].Trim();
+            if (value.Length > 0)
+                return value;
+        }
+        return null;
+    }
+
     static GameProcessManager() => RecoverOwnedSessions();
 
     public static async Task<string> LaunchAsync(string executablePath, string map, string cod4Root,
-        string wawRoot, string expectedRuntimeDll, string? resolution, bool backgroundAutomation, string? requestedHomePath)
+        string wawRoot, string expectedRuntimeDll, string? resolution, bool backgroundAutomation, string? requestedHomePath,
+        string? initialCampaignConfiguration = null, bool localDevelopmentSession = false)
     {
         try
         {
@@ -428,6 +636,9 @@ internal static class GameProcessManager
                 return JsonSerializer.Serialize(new { launched = false, error = "executable_path must identify a development KisakCOD-Unified.exe under Build\\JohnShootsgood; actor-release is protected." });
             if (!System.Text.RegularExpressions.Regex.IsMatch(map, "^[a-z0-9_]{1,63}$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 return JsonSerializer.Serialize(new { launched = false, error = "map must contain only letters, digits, and underscores." });
+            bool t5Inspection = string.Equals(map, "t5_world_inspection", StringComparison.OrdinalIgnoreCase);
+            if (t5Inspection && !backgroundAutomation)
+                return JsonSerializer.Serialize(new { launched = false, error = "T5 inspection launch requires background automation." });
             var cod4 = Path.GetFullPath(cod4Root);
             var waw = Path.GetFullPath(wawRoot);
             if (!File.Exists(Path.Combine(cod4, "localization.txt")) ||
@@ -440,21 +651,35 @@ internal static class GameProcessManager
             if (!File.Exists(activeDll.path) || File.Exists(retiredSpDll))
                 return JsonSerializer.Serialize(new { launched = false, error = "The selected development deployment must contain KisakCOD-MpRuntime.dll and must not contain KisakCOD-SpRuntime.dll." });
             var runtimeIdentity = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(activeDll.path)));
-            if (resolution is not null && !System.Text.RegularExpressions.Regex.IsMatch(resolution, "^[0-9]{3,4}x[0-9]{3,4}$"))
+            var legacyPersistentHome = Path.GetFullPath(Path.Combine(BuildRoot, "unified", "mp-only-20261122", "home"));
+            var currentPersistentHome = Path.GetFullPath(Path.Combine(BuildRoot, "..", "..", "Runtime", "JohnShootsgood", "home"));
+            var effectiveResolution = string.IsNullOrWhiteSpace(resolution)
+                ? ReadSharedSetting(currentPersistentHome, "r_mode") ?? "1280x720"
+                : resolution;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(effectiveResolution, "^[0-9]{3,4}x[0-9]{3,4}$"))
                 return JsonSerializer.Serialize(new { launched = false, error = "resolution must use WIDTHxHEIGHT, for example 1280x720." });
+            var existing = GameBridge.GetLiveGameProcesses();
+            if (existing.Length > 0)
+            {
+                var identities = existing.Select(p => { try { return new { processId = p.Id, executablePath = p.MainModule?.FileName }; } catch { return new { processId = p.Id, executablePath = (string?)null }; } }).ToArray();
+                foreach (var existingProcess in existing) existingProcess.Dispose();
+                return JsonSerializer.Serialize(new { launched = false, error = "A KisakCOD-Unified process is already running; refusing to create a competing test session.", processes = identities });
+            }
 
             var sessionId = Guid.NewGuid().ToString("D");
             var sessionToken = sessionId;
             var sessionDir = Path.Combine(SessionRoot, sessionId);
             var isolatedHome = Path.Combine(sessionDir, "home");
-            var persistentHome = Path.GetFullPath(Path.Combine(BuildRoot, "unified", "mp-only-20261122", "home"));
             var home = string.IsNullOrWhiteSpace(requestedHomePath) ? isolatedHome : Path.GetFullPath(requestedHomePath);
             if (!string.Equals(home, isolatedHome, StringComparison.OrdinalIgnoreCase) &&
-                !string.Equals(home, persistentHome, StringComparison.OrdinalIgnoreCase))
-                return JsonSerializer.Serialize(new { launched = false, error = "home_path may select only the current mp-only-20261122 persistent home; omit it to use an isolated session home." });
+                !string.Equals(home, legacyPersistentHome, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(home, currentPersistentHome, StringComparison.OrdinalIgnoreCase))
+                return JsonSerializer.Serialize(new { launched = false, error = "home_path may select only the current JSG persistent home, the legacy MP-only home, or an isolated MCP session home." });
             var logs = Path.Combine(sessionDir, "logs");
             Directory.CreateDirectory(home);
             Directory.CreateDirectory(logs);
+            if (string.Equals(home, isolatedHome, StringComparison.OrdinalIgnoreCase))
+                CopySharedSettings(currentPersistentHome, home);
             var start = new ProcessStartInfo(exe)
             {
                 WorkingDirectory = cod4,
@@ -473,22 +698,28 @@ internal static class GameProcessManager
                 start.ArgumentList.Add("--mcp-session");
                 start.ArgumentList.Add(sessionToken);
             }
+            if (localDevelopmentSession)
+                start.ArgumentList.Add("--local-dev-control");
             start.ArgumentList.Add("--basepath");
             start.ArgumentList.Add(cod4);
             start.ArgumentList.Add("--wawpath");
             start.ArgumentList.Add(waw);
             start.ArgumentList.Add("--homepath");
             start.ArgumentList.Add(home);
-            if (resolution is not null)
+            start.ArgumentList.Add("--resolution");
+            start.ArgumentList.Add(effectiveResolution);
+            if (!string.IsNullOrWhiteSpace(initialCampaignConfiguration))
             {
-                start.ArgumentList.Add("--resolution");
-                start.ArgumentList.Add(resolution);
+                start.ArgumentList.Add("--coopmap");
+                start.ArgumentList.Add(map);
+                start.ArgumentList.Add("--campaign-config");
+                start.ArgumentList.Add(initialCampaignConfiguration);
             }
             var desktopBefore = DesktopIsolation.Capture();
             var process = Process.Start(start);
             if (process is null)
                 return JsonSerializer.Serialize(new { launched = false, error = "Windows did not create the game process." });
-            var record = new OwnedSession(sessionId, sessionToken, process, Path.GetFullPath(exe), process.StartTime.ToUniversalTime(), sessionDir, expectedRuntimeDll, runtimeIdentity, map, backgroundAutomation);
+            var record = new OwnedSession(sessionId, sessionToken, process, Path.GetFullPath(exe), process.StartTime.ToUniversalTime(), sessionDir, expectedRuntimeDll, runtimeIdentity, map, backgroundAutomation, localDevelopmentSession);
             Sessions[sessionId] = record;
             process.Exited += (_, _) => RecordProcessExit(record);
             process.EnableRaisingEvents = true;
@@ -511,9 +742,12 @@ internal static class GameProcessManager
                 : await GameBridge.WaitForAsync("frame_advanced", null, null, 30000, process.Id);
             using (var frameWait = JsonDocument.Parse(startupFrameWait))
             {
-                if (!process.HasExited && frameWait.RootElement.TryGetProperty("reached", out var frameReached) && frameReached.GetBoolean())
+                if (initialCampaignConfiguration is null && !process.HasExited
+                    && frameWait.RootElement.TryGetProperty("reached", out var frameReached) && frameReached.GetBoolean())
                 {
-                    initialMapCommand = await GameBridge.RequestAsync("command\tmap " + map, process.Id);
+                    var t4MapFastfile = Path.Combine(waw, "zone", "english", map + ".ff");
+                    var initialMapVerb = File.Exists(t4MapFastfile) ? "wawmap " : "map ";
+                    initialMapCommand = await GameBridge.RequestAsync("command\t" + (t5Inspection ? "jsg_t5_world_load mp_nuked" : initialMapVerb + map), process.Id);
                     using var mapRequest = JsonDocument.Parse(initialMapCommand);
                     if (mapRequest.RootElement.TryGetProperty("accepted", out var accepted) && accepted.GetBoolean() &&
                         mapRequest.RootElement.TryGetProperty("commandId", out var commandIdValue))
@@ -548,6 +782,7 @@ internal static class GameProcessManager
                 loggingDirectory = logs,
                 initialMap = map,
                 backgroundAutomation,
+                localDevelopmentSession,
                 initialMapCommandId,
                 initialMapCommand,
                 initialMapCommandWait,
@@ -703,6 +938,24 @@ internal static class GameProcessManager
 
     public static async Task<string> ReadLogsAsync(long cursor, int lineLimit, int? processId)
     {
+        // The OS may reuse a PID after an old MCP session exits. Resolve the
+        // home path through the live process pipe before consulting persisted
+        // session manifests, which can otherwise point at that older process.
+        var infoText = await GameBridge.RequestAsync("info", processId);
+        try
+        {
+            using var info = JsonDocument.Parse(infoText);
+            if (info.RootElement.TryGetProperty("homePath", out var homeElement)
+                && homeElement.ValueKind == JsonValueKind.String
+                && !string.IsNullOrWhiteSpace(homeElement.GetString()))
+            {
+                var liveConsolePath = FindPersistentConsoleLogInHome(homeElement.GetString()!);
+                if (liveConsolePath is not null)
+                    return await ReadPersistentLogChunkAsync(liveConsolePath, cursor, lineLimit);
+            }
+        }
+        catch (JsonException) { }
+
         var matchingSessions = Sessions.Values
             .Where(session => processId is null || session.Process.Id == processId.Value)
             .Where(session => !session.Process.HasExited || processId is not null)
@@ -728,7 +981,11 @@ internal static class GameProcessManager
 
     private static string? FindPersistentConsoleLog(string sessionDirectory)
     {
-        var home = Path.Combine(sessionDirectory, "home");
+        return FindPersistentConsoleLogInHome(Path.Combine(sessionDirectory, "home"));
+    }
+
+    private static string? FindPersistentConsoleLogInHome(string home)
+    {
         if (!Directory.Exists(home))
             return null;
         try
@@ -893,6 +1150,7 @@ internal static class GameProcessManager
             initialMap = session.Map,
             sessionToken = session.Token,
             backgroundAutomation = session.BackgroundAutomation,
+            localDevelopmentSession = session.LocalDevelopmentSession,
             mcpOwned = true
         });
         File.WriteAllText(manifestPath, manifest);
@@ -905,7 +1163,7 @@ internal static class GameProcessManager
         catch (InvalidOperationException) { }
         return new PersistedSession(session.Id, session.Process.Id, session.ExecutablePath, session.StartTimeUtc,
             session.SessionDirectory, session.RuntimeDll, session.RuntimeSha256, session.Map, session.Token,
-            session.BackgroundAutomation, exited, session.ExitCode, session.ExitedAtUtc, session.ShutdownRequested,
+            session.BackgroundAutomation, session.LocalDevelopmentSession, exited, session.ExitCode, session.ExitedAtUtc, session.ShutdownRequested,
             session.LastKnownStatus);
     }
 
@@ -942,6 +1200,7 @@ internal static class GameProcessManager
             var map = root.TryGetProperty("initialMap", out var initialMap) ? initialMap.GetString() ?? "" : "";
             var token = root.TryGetProperty("sessionToken", out var tokenValue) ? tokenValue.GetString() ?? sessionId : sessionId;
             var background = root.TryGetProperty("backgroundAutomation", out var bg) && bg.GetBoolean();
+            var localDevelopment = root.TryGetProperty("localDevelopmentSession", out var localDev) && localDev.GetBoolean();
 
             var sameProcessRunning = false;
             int? observedExitCode = null;
@@ -993,7 +1252,7 @@ internal static class GameProcessManager
             }
 
             persisted = new PersistedSession(sessionId, processId, executablePath, startTimeUtc, sessionDirectory,
-                runtimeDll, runtimeSha256, map, token, background, !sameProcessRunning, exitCode, exitedAtUtc,
+                runtimeDll, runtimeSha256, map, token, background, localDevelopment, !sameProcessRunning, exitCode, exitedAtUtc,
                 shutdownRequested, lastKnownStatus);
             return true;
         }
@@ -1029,7 +1288,7 @@ internal static class GameProcessManager
                     var process = Process.GetProcessById(persisted.ProcessId);
                     var record = new OwnedSession(persisted.Id, persisted.Token, process, persisted.ExecutablePath,
                         persisted.StartTimeUtc, persisted.SessionDirectory, persisted.RuntimeDll, persisted.RuntimeSha256,
-                        persisted.Map, persisted.BackgroundAutomation)
+                        persisted.Map, persisted.BackgroundAutomation, persisted.LocalDevelopmentSession)
                     {
                         ExitCode = persisted.ExitCode,
                         ExitedAtUtc = persisted.ExitedAtUtc,
@@ -1070,6 +1329,10 @@ internal static class GameProcessManager
         return true;
     }
 
+    public static bool IsOwnedLocalDevelopmentProcess(int processId)
+        => Sessions.Values.Any(candidate => candidate.Process.Id == processId && !candidate.Process.HasExited
+            && candidate.LocalDevelopmentSession && VerifyIdentity(candidate));
+
     private static bool VerifyIdentity(OwnedSession session)
     {
         try
@@ -1085,12 +1348,12 @@ internal static class GameProcessManager
 
     private sealed record PersistedSession(string Id, int ProcessId, string ExecutablePath, DateTime StartTimeUtc,
         string SessionDirectory, string RuntimeDll, string RuntimeSha256, string Map, string Token,
-        bool BackgroundAutomation, bool ProcessExited, int? ExitCode, DateTimeOffset? ExitedAtUtc,
+        bool BackgroundAutomation, bool LocalDevelopmentSession, bool ProcessExited, int? ExitCode, DateTimeOffset? ExitedAtUtc,
         bool ShutdownRequested, string? LastKnownStatus);
 
     private sealed record OwnedSession(string Id, string Token, Process Process, string ExecutablePath,
         DateTime StartTimeUtc, string SessionDirectory, string RuntimeDll, string RuntimeSha256, string Map,
-        bool BackgroundAutomation)
+        bool BackgroundAutomation, bool LocalDevelopmentSession)
     {
         public string? LastKnownStatus { get; set; }
         public DateTimeOffset? ExitedAtUtc { get; set; }
@@ -1128,7 +1391,7 @@ internal static class DesktopIsolation
     {
         try
         {
-            var targets = Process.GetProcessesByName("KisakCOD-Unified")
+            var targets = GameBridge.GetLiveGameProcesses()
                 .Where(p => processId is null || p.Id == processId.Value)
                 .Select(p =>
                 {
@@ -1530,4 +1793,261 @@ internal static class GameRuntimeDiagnostics
         var index = Math.Clamp((int)Math.Ceiling(percentile * sorted.Length) - 1, 0, sorted.Length - 1);
         return sorted[index];
     }
+}
+
+internal static class GameControlCli
+{
+    private const string DefaultExe = @"C:\CODmashup\Build\JohnShootsgood\unified\native-x64-20261202\app-x64\Release\KisakCOD-Unified.exe";
+    private const string DefaultCod4 = @"D:\SteamLibrary\steamapps\common\Call of Duty 4";
+    private const string DefaultWaW = @"D:\SteamLibrary\steamapps\common\Call of Duty World at War";
+
+    public static async Task<int> RunAsync(string[] args)
+    {
+        if (args.Length == 0 || args[0] is "help" or "--help" or "-h")
+        {
+            Console.WriteLine("Usage: dotnet JohnShootsgood.GameControl.Worker.dll --cli <discover|status|info|identity|launch|command|wait|logs|capture|input|position|crash|shutdown> [options]");
+            Console.WriteLine("Use --help after a command for its options. Output is JSON; exit codes: 0 success, 2 usage, 3 unavailable/timeout, 4 rejected/failed operation.");
+            return 0;
+        }
+
+        try
+        {
+            var operation = args[0].ToLowerInvariant();
+            var options = Parse(args.Skip(1).ToArray());
+            if (options.ContainsKey("help"))
+            {
+                Console.WriteLine(Help(operation));
+                return 0;
+            }
+            string result = "{}";
+            int exitCode = 0;
+            switch (operation)
+            {
+                case "discover":
+                    result = await GameBridge.DiscoverAsync();
+                    break;
+                case "status":
+                    result = await GameControlTools.GameStatus(IntOption(options, "pid"));
+                    exitCode = Online(result) ? 0 : 3;
+                    break;
+                case "info":
+                    result = await GameControlTools.GameInfo(IntOption(options, "pid"));
+                    exitCode = Online(result) ? 0 : 3;
+                    break;
+                case "identity":
+                    result = Identity(IntOption(options, "pid"));
+                    exitCode = Online(result) ? 0 : 3;
+                    break;
+                case "launch":
+                {
+                    var existing = JsonDocument.Parse(await GameBridge.DiscoverAsync()).RootElement.GetProperty("count").GetInt32();
+                    if (existing != 0)
+                    {
+                        Write(new { launched = false, error = "A KisakCOD-Unified process is already running; refusing to create a competing test session. Use discover or shut down the owned session first." });
+                        return 4;
+                    }
+                    var mode = Get(options, "mode", "foreground");
+                    if (mode is not ("foreground" or "background")) throw new ArgumentException("--mode must be foreground or background.");
+                    result = await GameProcessManager.LaunchAsync(
+                        Get(options, "exe", DefaultExe), GetRequired(options, "map"), Get(options, "cod4-root", DefaultCod4),
+                        Get(options, "waw-root", DefaultWaW), "KisakCOD-MpRuntime.dll", Get(options, "resolution", "1280x720"),
+                        mode == "background", options.GetValueOrDefault("home"), localDevelopmentSession: true);
+                    exitCode = BoolProperty(result, "launched") ? 0 : 4;
+                    break;
+                }
+                case "command":
+                {
+                    var command = GetRequired(options, "command");
+                    result = await ExecuteCommandAsync(command, IntOption(options, "pid"),
+                        options.ContainsKey("wait"), IntOption(options, "timeout-ms") ?? 10000);
+                    exitCode = options.ContainsKey("wait")
+                        ? BoolProperty(result, "completed") ? 0 : 3
+                        : BoolProperty(result, "accepted") ? 0 : 4;
+                    break;
+                }
+                case "input":
+                {
+                    var action = GetRequired(options, "action");
+                    var duration = GetRequired(options, "milliseconds");
+                    result = await ExecuteCommandAsync($"jsg_input {action} {duration}", IntOption(options, "pid"), true,
+                        IntOption(options, "timeout-ms") ?? 10000);
+                    exitCode = BoolProperty(result, "completed") ? 0 : 4;
+                    break;
+                }
+                case "position":
+                {
+                    var pid = IntOption(options, "pid");
+                    if (pid is null || !GameProcessManager.IsOwnedLocalDevelopmentProcess(pid.Value))
+                    {
+                        Write(new { completed = false, error = "position requires an explicitly owned local development session; ordinary online processes are not eligible." });
+                        return 4;
+                    }
+                    var x = GetRequired(options, "x"); var y = GetRequired(options, "y"); var z = GetRequired(options, "z");
+                    var yaw = GetRequired(options, "yaw"); var pitch = GetRequired(options, "pitch");
+                    var developer = await ExecuteCommandAsync("developer 1", pid, true, IntOption(options, "timeout-ms") ?? 10000);
+                    if (!BoolProperty(developer, "completed")) { Console.WriteLine(developer); return 4; }
+                    result = await ExecuteCommandAsync($"jsg_campaign_teleport {x} {y} {z} {yaw} {pitch}", pid, true,
+                        IntOption(options, "timeout-ms") ?? 10000);
+                    if (BoolProperty(result, "completed"))
+                    {
+                        var snapshot = await ExecuteCommandAsync("jsg_input state", pid, true, IntOption(options, "timeout-ms") ?? 10000);
+                        using var logDoc = JsonDocument.Parse(await RecentLogsAsync(pid));
+                        Write(new { completed = BoolProperty(result, "completed"), requested = new { x, y, z, yaw, pitch }, teleport = JsonDocument.Parse(result).RootElement.Clone(), clientSnapshotCommand = JsonDocument.Parse(snapshot).RootElement.Clone(), logs = logDoc.RootElement.Clone(), note = "Requested coordinates are the immediate TeleportPlayer target; later collision and physics may settle at a different position." });
+                        return BoolProperty(snapshot, "completed") ? 0 : 4;
+                    }
+                    exitCode = 4;
+                    break;
+                }
+                case "wait":
+                {
+                    var condition = GetRequired(options, "condition");
+                    result = await GameControlTools.GameWaitFor(condition, options.GetValueOrDefault("value"), LongOption(options, "command-id"),
+                        IntOption(options, "timeout-ms") ?? 30000, IntOption(options, "pid"));
+                    exitCode = BoolProperty(result, "reached") ? 0 : 3;
+                    break;
+                }
+                case "logs":
+                    result = await GameControlTools.GameLogs(LongOption(options, "cursor") ?? 0,
+                        IntOption(options, "lines") ?? 100, IntOption(options, "pid"));
+                    exitCode = BoolProperty(result, "error") ? 4 : 0;
+                    break;
+                case "capture":
+                {
+                    var output = GetRequired(options, "out");
+                    var captured = await GameBridge.CaptureAsync(IntOption(options, "pid"), outputPath: output);
+                    var content = captured.Content ?? new List<ContentBlock>();
+                    var metadata = content.OfType<TextContentBlock>()
+                        .Select(block => block.Text)
+                        .FirstOrDefault(text => HasCapturedDimensions(text))
+                        ?? content.OfType<TextContentBlock>().FirstOrDefault()?.Text
+                        ?? "{\"captureSucceeded\":false,\"error\":\"capture returned no metadata\"}";
+                    Console.WriteLine(metadata);
+                    exitCode = HasCapturedDimensions(metadata) && File.Exists(output)
+                        && new FileInfo(output).Length >= 8 ? 0 : 3;
+                    break;
+                }
+                case "crash":
+                    result = await GameControlTools.GameCrashReport(GetRequired(options, "session"));
+                    exitCode = BoolProperty(result, "available") ? 0 : 4;
+                    break;
+                case "shutdown":
+                    result = await GameControlTools.GameShutdown(GetRequired(options, "session"));
+                    exitCode = BoolProperty(result, "shutdown") ? 0 : 4;
+                    break;
+                default:
+                    throw new ArgumentException($"Unknown operation '{operation}'. Run --cli --help for usage.");
+            }
+            Console.WriteLine(result);
+            return exitCode;
+        }
+        catch (ArgumentException ex)
+        {
+            Write(new { error = ex.Message });
+            return 2;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException or JsonException or InvalidOperationException)
+        {
+            Write(new { error = ex.Message, operationFailed = true });
+            return 4;
+        }
+    }
+
+    private static async Task<string> ExecuteCommandAsync(string command, int? pid, bool wait, int timeoutMs)
+    {
+        var acceptedText = await GameControlTools.GameCommand(command, pid);
+        using var accepted = JsonDocument.Parse(acceptedText);
+        if (!accepted.RootElement.TryGetProperty("accepted", out var acceptedValue) || !acceptedValue.GetBoolean())
+            return JsonSerializer.Serialize(new { accepted = false, completed = false, operation = command, response = accepted.RootElement.Clone() });
+        var commandId = accepted.RootElement.GetProperty("commandId").GetInt64();
+        if (!wait)
+            return JsonSerializer.Serialize(new { accepted = true, queued = true, completed = false, commandId, operation = command, response = accepted.RootElement.Clone() });
+        var completedText = await GameControlTools.GameWaitFor("command_executed", command_id: commandId, timeout_ms: timeoutMs, process_id: pid);
+        using var completed = JsonDocument.Parse(completedText);
+        return JsonSerializer.Serialize(new { accepted = true, queued = true, completed = completed.RootElement.TryGetProperty("reached", out var reached) && reached.GetBoolean(), commandId, operation = command, completion = completed.RootElement.Clone() });
+    }
+
+    private static async Task<string> RecentLogsAsync(int? pid)
+    {
+        var first = JsonDocument.Parse(await GameControlTools.GameLogs(0, 1, pid));
+        using (first)
+        {
+            if (!first.RootElement.TryGetProperty("completeLogBytes", out var byteCount) || byteCount.ValueKind != JsonValueKind.Number)
+                return first.RootElement.GetRawText();
+            var cursor = Math.Max(0, byteCount.GetInt64() - 8192);
+            return await GameControlTools.GameLogs(cursor, 100, pid);
+        }
+    }
+
+    private static string Identity(int? pid)
+    {
+        var processes = pid is null ? GameBridge.GetLiveGameProcesses() : new[] { Process.GetProcessById(pid.Value) };
+        if (processes.Length != 1) return JsonSerializer.Serialize(new { online = false, error = processes.Length == 0 ? "No unified game process is running." : "Multiple game processes are running; specify --pid." });
+        using var process = processes[0];
+        try
+        {
+            var exe = Path.GetFullPath(process.MainModule?.FileName ?? "");
+            if (!string.Equals(Path.GetFileName(exe), "KisakCOD-Unified.exe", StringComparison.OrdinalIgnoreCase))
+                return JsonSerializer.Serialize(new { online = false, processId = process.Id, error = "Selected PID is not KisakCOD-Unified.exe." });
+            var runtime = Path.Combine(Path.GetDirectoryName(exe)!, "KisakCOD-MpRuntime.dll");
+            var hash = File.Exists(runtime) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(runtime))) : null;
+            var status = JsonDocument.Parse(GameBridge.RequestAsync("status", process.Id).GetAwaiter().GetResult()).RootElement.Clone();
+            return JsonSerializer.Serialize(new { online = true, processId = process.Id, startTimeUtc = process.StartTime.ToUniversalTime(), executablePath = exe, executableSha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(exe))), activeRuntimePath = runtime, runtimeFileSha256 = hash, runtimeLoaded = process.Modules.Cast<ProcessModule>().Any(m => string.Equals(m.FileName, runtime, StringComparison.OrdinalIgnoreCase)), status });
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException)
+        {
+            return JsonSerializer.Serialize(new { online = false, processId = process.Id, error = ex.Message });
+        }
+    }
+
+    private static Dictionary<string, string> Parse(string[] args)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (!args[i].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"Unexpected argument '{args[i]}'.");
+            var key = args[i][2..];
+            if (key is "help" or "wait") { result[key] = "true"; continue; }
+            if (i + 1 >= args.Length || args[i + 1].StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"Option --{key} requires a value.");
+            result[key] = args[++i];
+        }
+        return result;
+    }
+
+    private static string Get(Dictionary<string,string> o, string key, string fallback) => o.TryGetValue(key, out var value) ? value : fallback;
+    private static string GetRequired(Dictionary<string,string> o, string key) => o.TryGetValue(key, out var value) && !string.IsNullOrWhiteSpace(value) ? value : throw new ArgumentException($"--{key} is required.");
+    private static int? IntOption(Dictionary<string,string> o, string key) => o.TryGetValue(key, out var value) && int.TryParse(value, out var parsed) ? parsed : null;
+    private static long? LongOption(Dictionary<string,string> o, string key) => o.TryGetValue(key, out var value) && long.TryParse(value, out var parsed) ? parsed : null;
+    private static bool Online(string json) => BoolProperty(json, "online");
+    private static bool BoolProperty(string json, string property)
+    {
+        try { using var d = JsonDocument.Parse(json); return d.RootElement.TryGetProperty(property, out var value) && value.ValueKind == JsonValueKind.True; }
+        catch (JsonException) { return false; }
+    }
+    private static bool HasCapturedDimensions(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            if (root.TryGetProperty("captureSucceeded", out var success) && success.ValueKind == JsonValueKind.False)
+                return false;
+            return root.TryGetProperty("width", out var width) && width.TryGetInt32(out var w) && w > 0
+                && root.TryGetProperty("height", out var height) && height.TryGetInt32(out var h) && h > 0;
+        }
+        catch (JsonException) { return false; }
+    }
+    private static void Write(object value) => Console.WriteLine(JsonSerializer.Serialize(value));
+    private static string Help(string op) => op switch
+    {
+        "launch" => "launch --map mp_makin [--mode foreground|background] [--exe PATH] [--resolution 1280x720] [--cod4-root PATH] [--waw-root PATH]",
+        "command" => "command --command 'developer 1' [--pid PID] [--wait] [--timeout-ms 10000]",
+        "wait" => "wait --condition client_active|server_running|map_name|frame_advanced|command_executed [--value VALUE] [--command-id ID] [--pid PID] [--timeout-ms 30000]",
+        "capture" => "capture --out C:\\path\\capture.png [--pid PID]",
+        "position" => "position --pid PID --x X --y Y --z Z --yaw YAW --pitch PITCH [--timeout-ms 10000] (explicitly owned local development session only)",
+        "input" => "input --action forward|back|left|right|jump|sprint|crouch|prone|attack|reload|use|stop|state|view --milliseconds N [--pid PID]",
+        "logs" => "logs [--cursor BYTES] [--lines 100] [--pid PID]",
+        "shutdown" => "shutdown --session SESSION_ID",
+        "crash" => "crash --session SESSION_ID",
+        _ => $"{op} [--pid PID]"
+    };
 }

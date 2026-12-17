@@ -10,6 +10,7 @@ BOOL UnifiedRuntime_ShouldReportAudioInitializationFailure();
 BOOL UnifiedRuntime_ShouldInitializeAudioAtStartup();
 BOOL UnifiedRuntime_IsWindowVisible();
 BOOL UnifiedRuntime_IsBackgroundAutomation();
+BOOL UnifiedRuntime_IsLocalDevelopmentSession();
 void UnifiedRuntime_ReportStartupStage(const char *stage);
 BOOL UnifiedRuntime_CaptureFrameIfRequested();
 void UnifiedRuntime_CompleteFrameCapture(int32_t presentResult);

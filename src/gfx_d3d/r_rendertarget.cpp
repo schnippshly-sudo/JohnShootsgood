@@ -53,6 +53,7 @@ void __cdecl R_InitRenderTargets()
 void R_InitRenderTargets_PC()
 {
     _D3DFORMAT backBufferFormat; // [esp+0h] [ebp-4h]
+    uint16_t sunShadowTileRes;
 
     backBufferFormat = R_InitFrameBufferRenderTarget();
     if (!g_allocateMinimalResources)
@@ -74,7 +75,10 @@ void R_InitRenderTargets_PC()
             backBufferFormat,
             RENDERTARGET_USAGE_TEXTURE,
             gfxRenderTargets);
-        R_InitShadowmapRenderTarget(2, 1024, 2u, &gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN]);
+        // Preserve a full per-view shadow texel budget on wide split-screen
+        // viewports when D3D9 can support two 2048-square cascade tiles.
+        sunShadowTileRes = vidConfig.maxTextureSize >= 4096 ? 2048 : 1024;
+        R_InitShadowmapRenderTarget(2, sunShadowTileRes, 2u, &gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SUN]);
         R_InitShadowmapRenderTarget(3, 512, 4u, &gfxRenderTargets[R_RENDERTARGET_SHADOWMAP_SPOT]);
         R_InitShadowCookieRenderTarget(&gfxRenderTargets[R_RENDERTARGET_SHADOWCOOKIE]);
         R_InitShadowCookieBlurRenderTarget(&gfxRenderTargets[R_RENDERTARGET_SHADOWCOOKIE_BLUR]);

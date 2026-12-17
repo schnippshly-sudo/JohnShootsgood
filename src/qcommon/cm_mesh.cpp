@@ -2,6 +2,22 @@
 #include "qcommon.h"
 #include <EffectsCore/fx_system.h>
 #include <xanim/xanim.h>
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+    unsigned int s_invalidCollisionPartitionDiagnostics;
+
+    void CM_ReportInvalidCollisionPartition(const char *reason, int partition, int firstTri, int triCount)
+    {
+        if (s_invalidCollisionPartitionDiagnostics++ < 8)
+            Com_PrintWarning(CON_CHANNEL_SERVER,
+                "Skipping malformed collision mesh partition (%s, partition=%d, firstTri=%d, triCount=%d, partitions=%d, triangles=%d, iw2=%d).\n",
+                reason, partition, firstTri, triCount, cm.partitionCount,
+                cm.iw2Collision ? cm.iw2TriangleCount : cm.triCount, cm.iw2Collision);
+    }
+}
 
 void __cdecl CM_TraceThroughAabbTree(const traceWork_t *tw, const CollisionAabbTree *aabbTree, trace_t *trace)
 {
@@ -49,20 +65,61 @@ void __cdecl CM_TraceThroughAabbTree_r(const traceWork_t *tw, const CollisionAab
         else
         {
             partitionIndex = aabbTree->u.firstChildIndex;
+            if (!cm.partitions || partitionIndex < 0 || partitionIndex >= cm.partitionCount)
+            {
+                CM_ReportInvalidCollisionPartition("partition index out of range", partitionIndex, 0, 0);
+                return;
+            }
             checkStamp = tw->threadInfo.checkcount.global;
             if (tw->threadInfo.checkcount.partitions[partitionIndex] != checkStamp)
             {
                 tw->threadInfo.checkcount.partitions[partitionIndex] = checkStamp;
                 partition = &cm.partitions[partitionIndex];
+                if (partition->firstTri < 0 || partition->triCount > cm.triCount
+                    || partition->firstTri > cm.triCount - partition->triCount)
+                {
+                    CM_ReportInvalidCollisionPartition("triangle range out of range", partitionIndex,
+                        partition->firstTri, partition->triCount);
+                    return;
+                }
                 if (tw->isPoint)
                 {
                     for (triIndex = partition->firstTri; triIndex < partition->firstTri + partition->triCount; ++triIndex)
-                        CM_TracePointThroughTriangle(tw, &cm.triIndices[3 * triIndex], trace);
+                    {
+                        if (cm.iw2Collision)
+                        {
+                            if (!cm.iw2Triangles || triIndex < 0 || triIndex >= cm.iw2TriangleCount)
+                            {
+                                CM_ReportInvalidCollisionPartition("IW2 point triangle out of range",
+                                    partitionIndex, partition->firstTri, partition->triCount);
+                                continue;
+                            }
+                            CM_TracePointThroughIW2Triangle(tw, &cm.iw2Triangles[triIndex], trace);
+                        }
+                        else
+                            CM_TracePointThroughTriangle(tw, &cm.triIndices[3 * triIndex], trace);
+                    }
                 }
                 else
                 {
                     for (triIndexa = partition->firstTri; triIndexa < partition->firstTri + partition->triCount; ++triIndexa)
-                        CM_TraceCapsuleThroughTriangle(tw, triIndexa, &cm.triIndices[3 * triIndexa], trace);
+                    {
+                        if (cm.iw2Collision)
+                        {
+                            if (!cm.iw2Triangles || triIndexa < 0 || triIndexa >= cm.iw2TriangleCount)
+                            {
+                                CM_ReportInvalidCollisionPartition("IW2 capsule triangle out of range",
+                                    partitionIndex, partition->firstTri, partition->triCount);
+                                continue;
+                            }
+                            const CollisionTriangleIW2 *triangle = &cm.iw2Triangles[triIndexa];
+                            CM_TraceCapsuleThroughIW2Triangle(tw, triangle, tw->offsetZ, trace);
+                            if (triangle->plane[2] < 0.0f)
+                                CM_TraceCapsuleThroughIW2Triangle(tw, triangle, -tw->offsetZ, trace);
+                        }
+                        else
+                            CM_TraceCapsuleThroughTriangle(tw, triIndexa, &cm.triIndices[3 * triIndexa], trace);
+                    }
                     if ((tw->delta[0] != 0.0 || tw->delta[1] != 0.0) && tw->offsetZ != 0.0)
                     {
                         for (borderIndex = 0; borderIndex < partition->borderCount; ++borderIndex)
@@ -168,6 +225,193 @@ void __cdecl CM_TracePointThroughTriangle(const traceWork_t *tw, const uint16_t 
                             "%s\n\t(trace->fraction) = %g",
                             "(trace->fraction >= 0 && trace->fraction <= 1.0f)",
                             trace->fraction);
+                }
+            }
+        }
+    }
+}
+
+// CoD2's point trace consumes the authored plane and barycentric s/t vectors.
+// Reconstructing a triangle from the vertex list is not equivalent for legal
+// -1 corner sentinels and changes the contact epsilon/fraction.
+void __cdecl CM_TracePointThroughIW2Triangle(
+    const traceWork_t *tw,
+    const CollisionTriangleIW2 *triangle,
+    trace_t *trace)
+{
+    const float endDistance = Vec3Dot(tw->extents.end, triangle->plane) - triangle->plane[3];
+    if (endDistance >= 0.0f)
+        return;
+
+    const float startDistance = Vec3Dot(tw->extents.start, triangle->plane) - triangle->plane[3];
+    if (startDistance <= 0.0f)
+        return;
+
+    const float distance = startDistance - endDistance;
+    if (distance <= 0.0f)
+        return;
+
+    // IW2's native SURFACE_CLIP_EPSILON is 0.125 units.
+    float fraction = (startDistance - 0.125f) / distance;
+    if (fraction < 0.0f)
+        fraction = 0.0f;
+    if (fraction >= trace->fraction)
+        return;
+
+    float planeHit[3];
+    const float planeFraction = startDistance / distance;
+    Vec3Mad(tw->extents.start, planeFraction, tw->delta, planeHit);
+
+    const float s = Vec3Dot(planeHit, triangle->svec) - triangle->svec[3];
+    if (s < -0.001f || s > 1.001f)
+        return;
+
+    const float t = Vec3Dot(planeHit, triangle->tvec) - triangle->tvec[3];
+    if (t < -0.001f || s + t > 1.001f)
+        return;
+
+    trace->fraction = fraction;
+    Vec3Copy(triangle->plane, trace->normal);
+}
+
+// CoD2 capsule traces use the triangle's plane/s/t basis for the face and its
+// edge frames for the rounded boundary. This keeps legal missing vertex
+// sentinels out of the face test and applies the edge frames loaded above.
+void __cdecl CM_TraceCapsuleThroughIW2Triangle(
+    const traceWork_t *tw,
+    const CollisionTriangleIW2 *triangle,
+    float offsetZ,
+    trace_t *trace)
+{
+    constexpr float clipEpsilon = 0.125f;
+    constexpr float walkableNormalZ = 0.7f; // OpenCoD2-Plus cm_local.h
+    const float radius = tw->radius + clipEpsilon;
+    float sphereStart[3] = {tw->extents.start[0], tw->extents.start[1], tw->extents.start[2] - offsetZ};
+    float sphereEnd[3] = {tw->extents.end[0], tw->extents.end[1], tw->extents.end[2] - offsetZ};
+    const float startDist = Vec3Dot(sphereStart, triangle->plane) - triangle->plane[3];
+    const float endDist = Vec3Dot(sphereEnd, triangle->plane) - triangle->plane[3];
+    const float normalMotion = endDist - startDist;
+    if (startDist - radius > 0.0f && normalMotion >= 0.0f)
+        return;
+
+    float hitFraction = 0.0f;
+    bool faceContact = false;
+    if (startDist <= radius)
+    {
+        float projected[3];
+        Vec3Mad(sphereStart, -startDist, triangle->plane, projected);
+        const float s = Vec3Dot(projected, triangle->svec) - triangle->svec[3];
+        const float t = Vec3Dot(projected, triangle->tvec) - triangle->tvec[3];
+        faceContact = s >= -0.001f && t >= -0.001f && s + t <= 1.001f;
+        if (faceContact)
+        {
+            trace->fraction = 0.0f;
+            trace->startsolid = startDist < tw->radius;
+            Vec3Copy(triangle->plane, trace->normal);
+            trace->walkable = triangle->plane[2] >= walkableNormalZ;
+            return;
+        }
+    }
+    else if (normalMotion < 0.0f)
+    {
+        hitFraction = (startDist - radius) / -normalMotion;
+        if (hitFraction < trace->fraction && hitFraction <= 1.0f)
+        {
+            float contactCenter[3];
+            float projected[3];
+            Vec3Mad(sphereStart, hitFraction, tw->delta, contactCenter);
+            Vec3Mad(contactCenter, -radius, triangle->plane, projected);
+            const float s = Vec3Dot(projected, triangle->svec) - triangle->svec[3];
+            const float t = Vec3Dot(projected, triangle->tvec) - triangle->tvec[3];
+            if (s >= -0.001f && t >= -0.001f && s + t <= 1.001f)
+            {
+                trace->fraction = hitFraction;
+                Vec3Copy(triangle->plane, trace->normal);
+                trace->walkable = triangle->plane[2] >= walkableNormalZ;
+                return;
+            }
+        }
+    }
+
+    // Rounded contacts are tested only where the projected contact lies
+    // outside the authored face, matching CoD2's s/t edge selection.
+    float candidate[3];
+    Vec3Mad(sphereStart, hitFraction, tw->delta, candidate);
+    const float s = Vec3Dot(candidate, triangle->svec) - triangle->svec[3];
+    const float t = Vec3Dot(candidate, triangle->tvec) - triangle->tvec[3];
+    int outside = (s + t > 1.0f ? 1 : 0) | (s < 0.0f ? 2 : 0) | (t < 0.0f ? 4 : 0);
+    for (int corner = 0; corner < 3; ++corner)
+    {
+        const int edgeIndex = triangle->edges[corner];
+        if ((outside & (1 << corner)) && edgeIndex >= 0)
+        {
+            const CollisionEdgeIW2 &edge = cm.iw2Edges[edgeIndex];
+            float relative[3];
+            Vec3Sub(sphereStart, edge.origin, relative);
+            float offset[2] = {Vec3Dot(relative, edge.axis[0]), Vec3Dot(relative, edge.axis[1])};
+            float deltaOffset[2] = {Vec3Dot(tw->delta, edge.axis[0]), Vec3Dot(tw->delta, edge.axis[1])};
+            const float b = deltaOffset[0] * offset[0] + deltaOffset[1] * offset[1];
+            const float c = offset[0] * offset[0] + offset[1] * offset[1] - radius * radius;
+            const float alongStart = Vec3Dot(relative, edge.axis[2]);
+            if (c <= 0.0f && alongStart >= 0.0f && alongStart <= 1.0f)
+            {
+                trace->fraction = 0.0f;
+                Vec3Scale(edge.axis[0], offset[0], trace->normal);
+                Vec3Mad(trace->normal, offset[1], edge.axis[1], trace->normal);
+                Vec3Normalize(trace->normal);
+                trace->startsolid = c < (tw->radius * tw->radius - radius * radius);
+                trace->walkable = trace->normal[2] >= walkableNormalZ;
+                return;
+            }
+            const float a = deltaOffset[0] * deltaOffset[0] + deltaOffset[1] * deltaOffset[1];
+            const float discriminant = b * b - a * c;
+            if (a > 0.0f && b < 0.0f && discriminant > 0.0f)
+            {
+                const float fraction = (-b - sqrtf(discriminant)) / a;
+                if (fraction >= 0.0f && fraction < trace->fraction)
+                {
+                    Vec3Mad(relative, fraction, tw->delta, relative);
+                    const float along = Vec3Dot(relative, edge.axis[2]);
+                    if (along >= 0.0f && along <= 1.0f)
+                    {
+                        const float nx = (fraction * deltaOffset[0] + offset[0]) / radius;
+                        const float ny = (fraction * deltaOffset[1] + offset[1]) / radius;
+                        Vec3Scale(edge.axis[0], nx, trace->normal);
+                        Vec3Mad(trace->normal, ny, edge.axis[1], trace->normal);
+                        trace->fraction = fraction;
+                        trace->walkable = trace->normal[2] >= walkableNormalZ;
+                    }
+                }
+            }
+        }
+        else if ((outside & (1 << corner)) == 0)
+        {
+            const int vertexIndex = triangle->verts[corner];
+            if (vertexIndex < 0)
+                continue;
+            float relative[3];
+            Vec3Sub(sphereStart, cm.verts[vertexIndex], relative);
+            const float b = Vec3Dot(tw->delta, relative);
+            const float c = Vec3Dot(relative, relative) - radius * radius;
+            if (c <= 0.0f)
+            {
+                trace->fraction = 0.0f;
+                Vec3NormalizeTo(relative, trace->normal);
+                trace->startsolid = c < (tw->radius * tw->radius - radius * radius);
+                trace->walkable = trace->normal[2] >= walkableNormalZ;
+                return;
+            }
+            const float a = tw->deltaLenSq;
+            const float discriminant = b * b - a * c;
+            if (a > 0.0f && b < 0.0f && discriminant >= 0.0f)
+            {
+                const float fraction = (-b - sqrtf(discriminant)) / a;
+                if (fraction >= 0.0f && fraction < trace->fraction)
+                {
+                    Vec3Mad(relative, fraction, tw->delta, trace->normal);
+                    Vec3Normalize(trace->normal);
+                    trace->fraction = fraction;
+                    trace->walkable = trace->normal[2] >= walkableNormalZ;
                 }
             }
         }
@@ -935,17 +1179,53 @@ void __cdecl CM_PositionTestInAabbTree_r(const traceWork_t *tw, CollisionAabbTre
         else
         {
             partitionIndex = aabbTree->u.firstChildIndex;
+            if (!cm.partitions || partitionIndex < 0 || partitionIndex >= cm.partitionCount)
+            {
+                CM_ReportInvalidCollisionPartition("position-test partition index out of range", partitionIndex, 0, 0);
+                return;
+            }
+            const CollisionPartition &partition = cm.partitions[partitionIndex];
+            if (partition.firstTri < 0 || partition.triCount > cm.triCount
+                || partition.firstTri > cm.triCount - partition.triCount)
+            {
+                CM_ReportInvalidCollisionPartition("position-test triangle range out of range", partitionIndex,
+                    partition.firstTri, partition.triCount);
+                return;
+            }
             checkStamp = SLOWORD(tw->threadInfo.checkcount.global);
+            if (!tw->threadInfo.checkcount.partitions)
+                return;
             if (tw->threadInfo.checkcount.partitions[partitionIndex] != checkStamp)
             {
                 tw->threadInfo.checkcount.partitions[partitionIndex] = checkStamp;
-                indices = &cm.triIndices[3 * cm.partitions[partitionIndex].firstTri];
-                for (triCount = cm.partitions[partitionIndex].triCount; triCount; --triCount)
+                if (cm.iw2Collision)
                 {
-                    CM_PositionTestCapsuleInTriangle(tw, indices, trace);
-                    if (trace->startsolid)
-                        break;
-                    indices += 3;
+                    int triangleIndex = partition.firstTri;
+                    for (triCount = partition.triCount; triCount; --triCount, ++triangleIndex)
+                    {
+                        if (!cm.iw2Triangles || triangleIndex < 0 || triangleIndex >= cm.iw2TriangleCount)
+                        {
+                            CM_ReportInvalidCollisionPartition("position-test IW2 triangle out of range",
+                                partitionIndex, partition.firstTri, partition.triCount);
+                            break;
+                        }
+                        CM_PositionTestIW2CapsuleInTriangle(tw, &cm.iw2Triangles[triangleIndex], trace);
+                        if (trace->startsolid)
+                            break;
+                    }
+                }
+                else
+                {
+                    if (!cm.triIndices)
+                        return;
+                    indices = &cm.triIndices[3 * partition.firstTri];
+                    for (triCount = partition.triCount; triCount; --triCount)
+                    {
+                        CM_PositionTestCapsuleInTriangle(tw, indices, trace);
+                        if (trace->startsolid)
+                            break;
+                        indices += 3;
+                    }
                 }
             }
         }
@@ -993,6 +1273,97 @@ void __cdecl CM_PositionTestCapsuleInTriangle(const traceWork_t *tw, const uint1
             trace->fraction = 0.0;
             trace->startsolid = 1;
             trace->allsolid = 1;
+        }
+    }
+}
+
+// CoD2 position tests use the same authored face basis and finite edge frames
+// as swept capsule traces. Test the vertical capsule segment against the face,
+// edge cylinders, and valid corner spheres without inventing vertices for -1.
+void __cdecl CM_PositionTestIW2CapsuleInTriangle(
+    const traceWork_t *tw,
+    const CollisionTriangleIW2 *triangle,
+    trace_t *trace)
+{
+    constexpr float walkableNormalZ = 0.7f;
+    float segmentStart[3] = {tw->extents.start[0], tw->extents.start[1], tw->extents.start[2] - tw->offsetZ};
+    float segmentDelta[3] = {0.0f, 0.0f, tw->offsetZ * 2.0f};
+    float signedStart = Vec3Dot(segmentStart, triangle->plane) - triangle->plane[3];
+    float signedDelta = Vec3Dot(segmentDelta, triangle->plane);
+    float segmentParam = 0.0f;
+    if (signedDelta != 0.0f)
+        segmentParam = std::clamp(-signedStart / signedDelta, 0.0f, 1.0f);
+    const float nearestPlaneDistance = signedStart + signedDelta * segmentParam;
+    float nearestPoint[3];
+    Vec3Mad(segmentStart, segmentParam, segmentDelta, nearestPoint);
+    float projected[3];
+    Vec3Mad(nearestPoint, -nearestPlaneDistance, triangle->plane, projected);
+    const float faceS = Vec3Dot(projected, triangle->svec) - triangle->svec[3];
+    const float faceT = Vec3Dot(projected, triangle->tvec) - triangle->tvec[3];
+    const float radiusSq = tw->radius * tw->radius;
+    if (nearestPlaneDistance * nearestPlaneDistance < radiusSq
+        && faceS >= 0.0f && faceT >= 0.0f && faceS + faceT <= 1.0f)
+    {
+        trace->fraction = 0.0f;
+        trace->startsolid = 1;
+        trace->allsolid = 1;
+        Vec3Copy(triangle->plane, trace->normal);
+        trace->walkable = triangle->plane[2] >= walkableNormalZ;
+        return;
+    }
+
+    for (int corner = 0; corner < 3; ++corner)
+    {
+        const int edgeIndex = triangle->edges[corner];
+        if (edgeIndex >= 0)
+        {
+            const CollisionEdgeIW2 &edge = cm.iw2Edges[edgeIndex];
+            float relative[3];
+            Vec3Sub(segmentStart, edge.origin, relative);
+            const float q0[2] = {Vec3Dot(relative, edge.axis[0]), Vec3Dot(relative, edge.axis[1])};
+            const float qd[2] = {Vec3Dot(segmentDelta, edge.axis[0]), Vec3Dot(segmentDelta, edge.axis[1])};
+            const float qdSq = qd[0] * qd[0] + qd[1] * qd[1];
+            float u = qdSq > 0.0f ? -(q0[0] * qd[0] + q0[1] * qd[1]) / qdSq : 0.0f;
+            u = std::clamp(u, 0.0f, 1.0f);
+            float closest[3];
+            Vec3Mad(segmentStart, u, segmentDelta, closest);
+            Vec3Sub(closest, edge.origin, relative);
+            const float along = Vec3Dot(relative, edge.axis[2]);
+            const float x = Vec3Dot(relative, edge.axis[0]);
+            const float y = Vec3Dot(relative, edge.axis[1]);
+            if (along >= 0.0f && along <= 1.0f && x * x + y * y < radiusSq)
+            {
+                trace->fraction = 0.0f;
+                trace->startsolid = 1;
+                trace->allsolid = 1;
+                Vec3Scale(edge.axis[0], x, trace->normal);
+                Vec3Mad(trace->normal, y, edge.axis[1], trace->normal);
+                Vec3Normalize(trace->normal);
+                trace->walkable = trace->normal[2] >= walkableNormalZ;
+                return;
+            }
+        }
+
+        const int vertexIndex = triangle->verts[corner];
+        if (vertexIndex >= 0)
+        {
+            const float *vertex = cm.verts[vertexIndex];
+            float toVertex[3];
+            Vec3Sub(segmentStart, vertex, toVertex);
+            float u = segmentDelta[2] != 0.0f ? -toVertex[2] / segmentDelta[2] : 0.0f;
+            u = std::clamp(u, 0.0f, 1.0f);
+            float closest[3];
+            Vec3Mad(segmentStart, u, segmentDelta, closest);
+            Vec3Sub(closest, vertex, toVertex);
+            if (Vec3LengthSq(toVertex) < radiusSq)
+            {
+                trace->fraction = 0.0f;
+                trace->startsolid = 1;
+                trace->allsolid = 1;
+                Vec3NormalizeTo(toVertex, trace->normal);
+                trace->walkable = trace->normal[2] >= walkableNormalZ;
+                return;
+            }
         }
     }
 }

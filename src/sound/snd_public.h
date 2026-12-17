@@ -4,6 +4,7 @@
 #ifndef KISAK_OPENAL
 #include <msslib/mss.h>
 #else
+#include <stdint.h>
 // snd_public.h is included very widely across the codebase, and msslib/mss.h's own
 // "IS_WINDOWS" fallback block (see mss.h ~line 397) was silently acting as a de facto
 // mini-windows.h for basic types project-wide - several files outside sound/ (e.g.
@@ -18,7 +19,7 @@ typedef short SHORT;
 typedef int BOOL;
 typedef long LONG;
 typedef CHAR *LPSTR, *PSTR;
-typedef unsigned long ULONG_PTR, *PULONG_PTR;
+typedef uintptr_t ULONG_PTR, *PULONG_PTR;
 typedef ULONG_PTR DWORD_PTR, *PDWORD_PTR;
 typedef unsigned long DWORD;
 typedef unsigned short WORD;
@@ -57,12 +58,42 @@ typedef DWORD FOURCC;
 // Kisak from assert
 #define SNDALIASFLAGS_GET_CHANNEL(flags) (((flags) & 0x3F00) >> 8)
 #define SNDALIASFLAGS_GET_TYPE(flags) (((flags) & 0xC0) >> 6)
+
+// Native adapter metadata above the serialized IW3 alias flags.
+constexpr int SND_ALIAS_T4_BUS = 1 << 14;
+constexpr int SND_ALIAS_T4_RESTRICTED = 1 << 15;
+constexpr int SND_ALIAS_T4_BUS_SHIFT = 16;
+constexpr int SND_ALIAS_T4_BUS_MASK = SND_ALIAS_T4_BUS | (63 << SND_ALIAS_T4_BUS_SHIFT);
+constexpr int SND_ALIAS_T4_PRIORITY_SHIFT = 22;
+constexpr int SND_ALIAS_T4_SPATIAL = 1 << 29;
+
+struct SndT4Bus
+{
+    float volume;
+    int maxVoices;
+    int limitType;
+    bool pausable;
+    bool stopOnDeath;
+};
+
+struct SndT4AliasPolicy
+{
+    float minPriority;
+    float maxPriority;
+    float minThreshold;
+    float maxThreshold;
+    unsigned int aliasLimit;
+    int aliasLimitType;
+    unsigned int entityLimit;
+    int entityLimitType;
+};
 // snd
 
 #define SND_PLAYBACKID_NOTPLAYED     -1
 
 #define SND_FIRST_STREAM_CHANNEL     40
-#define SND_MAX_CHANNELS             53
+#define SND_MAX_IW3_CHANNELS         53
+#define SND_MAX_CHANNELS             70
 #define SND_LENGTHNOTIFY_COUNT       4
 #define SND_MAX_PHYSICS              32
 
@@ -166,11 +197,13 @@ struct snd_listener // sizeof=0x38
     uint32_t block_size;
     const void *initial_ptr;            // ...
 };
+static_assert(sizeof(_AILSOUNDINFO_COD4) == (sizeof(void *) == 8 ? 0x30 : 0x24));
 struct MssSoundCOD4 // sizeof=0x28
 {
     _AILSOUNDINFO_COD4 info;
     uint8_t *data;
 };
+static_assert(sizeof(MssSoundCOD4) == (sizeof(void *) == 8 ? 0x38 : 0x28));
 // LWSS END
 //struct MssSound // sizeof=0x2C
 //{                                       // ...
@@ -182,13 +215,14 @@ struct LoadedSound // sizeof=0x2C
     const char *name;
     MssSoundCOD4 sound;
 };
-static_assert(sizeof(LoadedSound) == 44);
+static_assert(sizeof(LoadedSound) == (sizeof(void *) == 8 ? 0x40 : 0x2C));
 
 struct StreamFileNameRaw // sizeof=0x8
 {                                       // ...
     const char *dir;
     const char *name;
 };
+static_assert(sizeof(StreamFileNameRaw) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 union StreamFileInfo // sizeof=0x8
 {                                       // ...
     StreamFileNameRaw raw;
@@ -197,15 +231,18 @@ struct StreamFileName // sizeof=0x8
 {                                       // ...
     StreamFileInfo info;
 };
+static_assert(sizeof(StreamFileName) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 struct StreamedSound // sizeof=0x8
 {                                       // ...
     StreamFileName filename;
 };
+static_assert(sizeof(StreamedSound) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 union SoundFileRef // sizeof=0x8
 {                                       // ...
     LoadedSound *loadSnd;
     StreamedSound streamSnd;
 };
+static_assert(sizeof(SoundFileRef) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 struct SoundFile // sizeof=0xC
 {
     uint8_t type;
@@ -214,6 +251,7 @@ struct SoundFile // sizeof=0xC
     // padding byte
     SoundFileRef u;
 };
+static_assert(sizeof(SoundFile) == (sizeof(void *) == 8 ? 0x18 : 0x0C));
 
 struct SndCurve // sizeof=0x48
 {                                       // ...
@@ -221,7 +259,7 @@ struct SndCurve // sizeof=0x48
     int knotCount;                      // ...
     float knots[8][2];                  // ...
 };
-static_assert(sizeof(SndCurve) == 72);
+static_assert(sizeof(SndCurve) == (sizeof(void *) == 8 ? 0x50 : 0x48));
 
 struct MSSSpeakerLevels // sizeof=0x10
 {                                       // ...
@@ -243,11 +281,13 @@ struct SpeakerMap // sizeof=0x198
     const char *name;                   // ...
     MSSChannelMap channelMaps[2][2];
 };
+static_assert(sizeof(SpeakerMap) == (sizeof(void *) == 8 ? 0x1A0 : 0x198));
 struct SpeakerMapInfo // sizeof=0x1D8
 {                                       // ...
     char name[64];
     SpeakerMap speakerMap;              // ...
 };
+static_assert(sizeof(SpeakerMapInfo) == (sizeof(void *) == 8 ? 0x1E0 : 0x1D8));
 struct snd_alias_t // sizeof=0x5C
 {
     const char *aliasName;
@@ -274,7 +314,7 @@ struct snd_alias_t // sizeof=0x5C
     float envelopPercentage;
     SpeakerMap *speakerMap;
 };
-static_assert(sizeof(snd_alias_t) == 92);
+static_assert(sizeof(snd_alias_t) == (sizeof(void *) == 8 ? 0x80 : 0x5C));
 
 struct snd_alias_list_t // sizeof=0xC
 {                                       // ...
@@ -282,7 +322,7 @@ struct snd_alias_list_t // sizeof=0xC
     snd_alias_t *head;                  // ...
     int count;                          // ...
 };
-static_assert(sizeof(snd_alias_list_t) == 12);
+static_assert(sizeof(snd_alias_list_t) == (sizeof(void *) == 8 ? 0x18 : 0x0C));
 
 struct snd_entchannel_info_t // sizeof=0x50
 {                                       // ...
@@ -472,10 +512,11 @@ struct snd_local_t // sizeof=0x7EF8
     snd_amplifier amplifier;            // ...
     snd_entchannel_info_t entchaninfo[64]; // ...
     int entchannel_count;               // ...
-    snd_channel_info_t chaninfo[53];    // ...
+    snd_channel_info_t chaninfo[SND_MAX_CHANNELS]; // ...
     int max_2D_channels;                // ...
     int max_3D_channels;                // ...
     int max_stream_channels;            // ...
+    int first_stream_channel;           // ...
 };
 
 void __cdecl TRACK_snd();
@@ -488,6 +529,8 @@ void __cdecl SND_RemoveVoice(int entchannel);
 int __cdecl SND_GetPriority(int entchannel);
 bool __cdecl SND_IsRestricted(int entchannel);
 bool __cdecl SND_IsAliasChannel3D(int entchannel);
+bool SND_IsSpatialAlias(const snd_alias_t *alias);
+bool SND_IsAliasPausable(const snd_alias_t *alias);
 bool __cdecl SND_IsPausable(int entchannel);
 snd_entchannel_info_t *__cdecl SND_GetEntChannelName(int entchannel);
 int __cdecl SND_GetEntChannelFromName(const char *channelName);
@@ -561,8 +604,9 @@ int __cdecl SND_PlaySoundAlias_Internal(
     int timeshift,
     bool treatAsMaster,
     bool useTimescale,
-    snd_alias_system_t system);
-void __cdecl SND_StopEntityChannel(SndEntHandle sndEnt, int entchannel);
+    snd_alias_system_t system,
+    unsigned int secondaryDepth = 0);
+void __cdecl SND_StopEntityChannel(SndEntHandle sndEnt, int entchannel, const snd_alias_t *request = nullptr);
 int __cdecl SND_StartAliasSample(SndStartAliasInfo *startAliasInfo, int *pChannel);
 int __cdecl SND_StartAliasStream(SndStartAliasInfo *startAliasInfo, int *pChannel);
 int __cdecl SND_FindFreeStreamChannel(SndStartAliasInfo *startAliasInfo, int entchannel);
@@ -632,6 +676,7 @@ void __cdecl SND_PlayAmbientAlias(
     int localClientNum,
     const snd_alias_t *alias,
     int fadetime,
+    float volumeScale,
     snd_alias_system_t system);
 
 void __cdecl SND_StopAmbient(int localClientNum, int fadetime);
@@ -712,10 +757,12 @@ void SND_Amplify(float *org, int min_r, int max_r, double min_vol, double max_vo
 void SND_StopAmplify();
 void SND_SetPauseSettings(const bool *pauseSettings);
 void SND_MapInit();
+#endif
+#if defined(KISAK_SP) || defined(KISAK_UNIFIED_RUNTIME)
 void SND_SetEq(const char *channelName, int eqIndex, int band, SND_EQTYPE type, float gain, float freq, float q);
 #endif
 #if defined(KISAK_SP) || defined(KISAK_UNIFIED_RUNTIME)
-int SND_FindPlaybackId(const snd_alias_t *sndEnt, const char *aliasName);
+int SND_FindPlaybackId(SndEntHandle sndEnt, const char *aliasName);
 #endif
 
 // snd_driver_load_obj

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <Windows.h>
+#include <cstddef>
 #include <cstdint>
+
+inline constexpr uint32_t KISAK_UNIFIED_RUNTIME_ABI_VERSION = 14;
 
 enum KisakUnifiedMode : int
 {
@@ -25,7 +28,8 @@ struct KisakUnifiedRuntimeApi
 	uint32_t abiVersion;
 	int mode;
 	BOOL(__cdecl *initialize)(HINSTANCE hostInstance, const char *engineCommandLine,
-		KisakUnifiedHostCallback callback, HWND sharedWindow, BOOL initializeAudio, BOOL backgroundAutomation);
+		KisakUnifiedHostCallback callback, HWND sharedWindow, BOOL initializeAudio, BOOL backgroundAutomation,
+		BOOL localDevelopmentSession);
 	void(__cdecl *frame)();
 	void(__cdecl *setVisible)(BOOL visible);
 	BOOL(__cdecl *setAudioActive)(BOOL active);
@@ -50,4 +54,18 @@ struct KisakUnifiedRuntimeApi
 		BOOL *presentSucceeded, BOOL *frontBufferCaptured, int32_t *presentResult);
 };
 
-extern "C" __declspec(dllexport) const KisakUnifiedRuntimeApi *__cdecl KisakUnifiedGetRuntimeApi();
+// The first two members are read before the function table is accepted.
+static_assert(sizeof(BOOL) == 4);
+static_assert(offsetof(KisakUnifiedRuntimeApi, abiVersion) == 0);
+static_assert(offsetof(KisakUnifiedRuntimeApi, mode) == 4);
+static_assert(offsetof(KisakUnifiedRuntimeApi, initialize) == 8);
+static_assert(offsetof(KisakUnifiedRuntimeApi, getFrameCapture) == (sizeof(void *) == 8 ? 144 : 76));
+static_assert(sizeof(KisakUnifiedRuntimeApi) == (sizeof(void *) == 8 ? 152 : 80));
+
+#if defined(KISAK_UNIFIED_RUNTIME)
+#define KISAK_UNIFIED_RUNTIME_EXPORT __declspec(dllexport)
+#else
+#define KISAK_UNIFIED_RUNTIME_EXPORT
+#endif
+extern "C" KISAK_UNIFIED_RUNTIME_EXPORT const KisakUnifiedRuntimeApi *__cdecl KisakUnifiedGetRuntimeApi();
+#undef KISAK_UNIFIED_RUNTIME_EXPORT

@@ -1,5 +1,6 @@
 #include <universal/q_shared.h>
 #include "database.h"
+#include "db_validation.h"
 #ifdef KISAK_MP
 #include "db_t4_oat_adapter.h"
 #include "db_t4_collision.h"
@@ -158,7 +159,7 @@ static uint32_t __cdecl DB_HashForName(const char *name, XAssetType type);
 static XAssetEntry *__cdecl DB_CreateDefaultEntry(XAssetType type, char *name);
 static XAssetEntryPoolEntry *__cdecl DB_AllocXAssetEntry(XAssetType type, uint8_t zoneIndex);
 static XAssetHeader __cdecl DB_AllocXAssetHeader(XAssetType type);
-static void __cdecl DB_PrintAssetName(XAssetHeader header, int32_t *data);
+static void __cdecl DB_PrintAssetName(XAssetHeader header, void *data);
 static void __cdecl DB_CloneXAssetInternal(const XAsset *from, XAsset *to);
 static XAssetHeader __cdecl DB_FindXAssetDefaultHeaderInternal(XAssetType type);
 static void __cdecl PrintWaitedError(XAssetType type, const char *name, int32_t waitedMsec);
@@ -169,12 +170,13 @@ static void __cdecl DB_FreeXAssetEntry(XAssetEntryPoolEntry *assetEntry);
 static void __cdecl DB_FreeXAssetHeader(XAssetType type, XAssetHeader header);
 static void __cdecl DB_CloneXAssetEntry(const XAssetEntry *from, XAssetEntry *to);
 static void __cdecl DB_DynamicCloneXAsset(XAssetHeader from, XAssetHeader to, XAssetType type, int32_t fromDefault);
-static void __cdecl DB_DelayedCloneXAsset(XAssetEntry *newEntry);
+static void __cdecl DB_DelayedCloneXAsset(XAssetEntry *newEntry, XAssetHeader linkedHeader);
 static bool __cdecl DB_OverrideAsset(uint32_t newZoneIndex, uint32_t existingZoneIndex);
 static void __cdecl DB_GetXAsset(XAssetType type, XAssetHeader header);
 static void DB_PostLoadXZone();
 static void DB_Init();
 static void __cdecl DB_InitPoolHeader(XAssetType type);
+static void DB_LogMaterialPoolState(const char *stage);
 static void __cdecl DB_LoadXZone(XZoneInfo *zoneInfo, uint32_t zoneCount);
 static void __cdecl DB_LoadZone_f();
 static void __cdecl  DB_Thread(uint32_t threadContext);
@@ -196,7 +198,10 @@ static void DB_FreeUnusedResources();
 static void DB_ExternalInitAssets();
 static void DB_UnarchiveAssets();
 static int32_t __cdecl DB_GetAllXAssetOfType_LoadObj(XAssetType type, XAssetHeader* assets, int32_t maxCount);
-static void __cdecl DB_EnumXAssets_LoadObj(XAssetType type, void(* func)(void*, void*), void* inData);
+static void __cdecl DB_EnumXAssets_LoadObj(
+    XAssetType type,
+    DBEnumXAssetCallback func,
+    void *inData);
 
 static XAssetHeader __cdecl node1_(void *pool)
 {
@@ -424,6 +429,9 @@ XAssetEntry *g_copyInfo[0x2000];
 XAssetEntry *g_copyInfo[0x800];
 #endif
 uint32_t g_copyInfoCount;
+#if defined(_M_X64)
+static XAssetHeader g_copyInfoLinked[std::size(g_copyInfo)];
+#endif
 XZone g_zones[ASSET_TYPE_COUNT]{ 0 };
 uint8_t g_zoneHandles[32];
 char g_zoneNameList[2080];
@@ -471,7 +479,10 @@ uint32_t g_zoneIndex;
 uint32_t _S1;
 const dvar_t *zone_reorder;
 volatile uint32_t g_loadingAssets;
-XZoneInfoInternal g_zoneInfo[8];
+// A campaign map load can include shared campaign zones, map-specific actor
+// dependencies, and the active map. Keep this queue above the largest batch;
+// DB_LoadXZone validates every requested entry against its array capacity.
+XZoneInfoInternal g_zoneInfo[16];
 
 char *__cdecl DB_ReferencedFFChecksums()
 {
@@ -510,7 +521,7 @@ char *__cdecl DB_ReferencedFFNameList()
                 I_strncat(g_zoneNameList, 2080, " ");
             if (g_zones[i].modZone)
             {
-                I_strncat(g_zoneNameList, 2080, (const char*)fs_gameDirVar->current.integer);
+                I_strncat(g_zoneNameList, 2080, fs_gameDirVar->current.string);
                 I_strncat(g_zoneNameList, 2080, "/");
             }
             I_strncat(g_zoneNameList, 2080, g_zones[i].name);
@@ -663,14 +674,18 @@ void __cdecl TRACK_db_registry()
     track_static_alloc_internal(&g_FxImpactTablePool, 36, "g_FxImpactTablePool", 10);
     track_static_alloc_internal(&g_RawFilePool, 12292, "g_RawFilePool", 10);
     track_static_alloc_internal(&g_StringTablePool, 804, "g_StringTablePool", 10);
-    track_static_alloc_internal(g_assetEntryPool, 0x80000, "g_assetEntryPool", 10);
+    track_static_alloc_internal(g_assetEntryPool, sizeof(g_assetEntryPool), "g_assetEntryPool", 10);
     track_static_alloc_internal(g_fileBuf, 0x80000, "g_fileBuf", 10);
 }
 
 void __cdecl DB_GetIndexBufferAndBase(uint8_t zoneHandle, void *indices, void **ib, int32_t *baseIndex)
 {
     *ib = g_zones[zoneHandle].mem.indexBuffer;
-    *baseIndex = ((uint32_t)indices - (uint32_t)g_zones[zoneHandle].mem.blocks[8].data) >> 1;
+    const auto &block = g_zones[zoneHandle].mem.blocks[8];
+    const auto address = reinterpret_cast<uintptr_t>(indices);
+    const auto start = reinterpret_cast<uintptr_t>(block.data);
+    iassert(address >= start && address - start < block.size && (address - start) % sizeof(uint16_t) == 0);
+    *baseIndex = static_cast<int32_t>((address - start) / sizeof(uint16_t));
 }
 
 void __cdecl DB_GetVertexBufferAndOffset(uint8_t zoneHandle, _BYTE *verts, void **vb, int32_t *vertexOffset)
@@ -684,7 +699,7 @@ void __cdecl DB_BuildOSPath_Mod(const char *zoneName, uint32_t size, char *filen
     const char *string; // [esp-8h] [ebp-8h]
     const char *installPath;
 
-    if (!*(_BYTE *)fs_gameDirVar->current.integer)
+    if (!fs_gameDirVar->current.string[0])
         MyAssertHandler(".\\database\\db_registry.cpp", 3204, 0, "%s", "IsUsingMods()");
     string = fs_gameDirVar->current.string;
     installPath = Sys_DefaultInstallPath();
@@ -702,7 +717,7 @@ bool __cdecl DB_ModFileExists()
     char filename[256]; // [esp+0h] [ebp-108h] BYREF
     void *zoneFile; // [esp+104h] [ebp-4h]
 
-    if (!*(_BYTE *)fs_gameDirVar->current.integer)
+    if (!fs_gameDirVar->current.string[0])
         return 0;
     DB_BuildOSPath_Mod("mod", 0x100u, filename);
     zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
@@ -908,6 +923,12 @@ void __cdecl Mark_ComWorldAsset(ComWorld *comWorld)
 
 void __cdecl DB_RemoveComWorld(XAssetHeader ass)
 {
+    // A failed fast-file load is rolled back on the database thread while
+    // g_loadingZone still identifies the partial zone. Its ComWorld record may
+    // already have been installed in the global singleton, so clear that
+    // partial world state before the ordinary unload assertion runs.
+    if (g_loadingZone)
+        Com_ShutdownWorld();
     Com_UnloadWorld();
 }
 
@@ -1007,20 +1028,18 @@ void __cdecl Mark_MenuAsset(menuDef_t *menu)
 
 void __cdecl DB_DynamicCloneMenu(XAssetHeader from, XAssetHeader to, int32_t swag)
 {
-    windowDef_t *toWindow; // [esp+14h] [ebp-18h]
-    int32_t toIndex; // [esp+18h] [ebp-14h]
-    int32_t fromIndex; // [esp+1Ch] [ebp-10h]
-    windowDef_t *fromWindow; // [esp+24h] [ebp-8h]
+    const menuDef_t *const fromMenu = from.menu;
+    menuDef_t *const toMenu = to.menu;
 
-    to.xmodelPieces[6].pieces = from.xmodelPieces[6].pieces;
-    for (toIndex = 0; toIndex < (int)to.xmodelPieces[13].pieces; ++toIndex)
+    toMenu->window.dynamicFlags[0] = fromMenu->window.dynamicFlags[0];
+    for (int32_t toIndex = 0; toIndex < toMenu->itemCount; ++toIndex)
     {
-        toWindow = *(windowDef_t **)(to.xmodelPieces[23].numpieces + 4 * toIndex);
+        windowDef_t *const toWindow = &toMenu->items[toIndex]->window;
         if (toWindow->name)
         {
-            for (fromIndex = 0; fromIndex < (int)from.xmodelPieces[13].pieces; ++fromIndex)
+            for (int32_t fromIndex = 0; fromIndex < fromMenu->itemCount; ++fromIndex)
             {
-                fromWindow = *(windowDef_t **)(from.xmodelPieces[23].numpieces + 4 * fromIndex);
+                const windowDef_t *const fromWindow = &fromMenu->items[fromIndex]->window;
                 if (fromWindow->name && !strcmp(fromWindow->name, toWindow->name))
                 {
                     toWindow->dynamicFlags[0] = fromWindow->dynamicFlags[0];
@@ -1122,7 +1141,7 @@ void __cdecl DB_FreeMaterial(void* arg, XAssetHeader header)
 
 void __cdecl DB_EnumXAssets_FastFile(
     XAssetType type,
-    void(__cdecl *func)(XAssetHeader, void *),
+    DBEnumXAssetCallback func,
     void *inData,
     bool includeOverride)
 {
@@ -1166,36 +1185,68 @@ void __cdecl DB_EnumXAssets_FastFile(
 
 int32_t __cdecl DB_GetAllXAssetOfType(XAssetType type, XAssetHeader* assets, int32_t maxCount)
 {
+    if (!db::validation::AssetOutputCapacityValid(maxCount))
+    {
+        Com_Error(ERR_DROP, "Invalid negative XAsset output capacity");
+        return 0;
+    }
+
+    int32_t assetCount;
     if (IsFastFileLoad())
-        return DB_GetAllXAssetOfType_FastFile(type, assets, maxCount);
+        assetCount = DB_GetAllXAssetOfType_FastFile(type, assets, maxCount);
     else
-        return DB_GetAllXAssetOfType_LoadObj(type, assets, maxCount);
+        assetCount = DB_GetAllXAssetOfType_LoadObj(type, assets, maxCount);
+
+    if (assets && assetCount > maxCount)
+    {
+        Com_Error(
+            ERR_DROP,
+            "XAsset output capacity %d is smaller than required count %d",
+            maxCount,
+            assetCount);
+        return maxCount;
+    }
+    return assetCount;
 }
 
 int32_t __cdecl DB_GetAllXAssetOfType_LoadObj(XAssetType type, XAssetHeader* assets, int32_t maxCount)
 {
-    AssetList assetList; // [esp+0h] [ebp-Ch] BYREF
+    if (!db::validation::AssetOutputCapacityValid(maxCount))
+    {
+        Com_Error(ERR_DROP, "Invalid negative XAsset output capacity");
+        return 0;
+    }
+
+    AssetList assetList{};
 
     assetList.assets = assets;
-    assetList.assetCount = 0;
     assetList.maxCount = maxCount;
-    DB_EnumXAssets(type, (void(__cdecl*)(XAssetHeader, void*))Hunk_AddAsset, &assetList, 0);
+    DB_EnumXAssets(type, Hunk_AddAsset, &assetList, 0);
+    if (assets && assetList.assetCount > maxCount)
+    {
+        Com_Error(
+            ERR_DROP,
+            "XAsset output capacity %d is smaller than required count %d",
+            maxCount,
+            assetList.assetCount);
+        return maxCount;
+    }
     return assetList.assetCount;
 }
 
 void __cdecl DB_EnumXAssets(
     XAssetType type,
-    void(__cdecl* func)(XAssetHeader, void*),
+    DBEnumXAssetCallback func,
     void* inData,
     bool includeOverride)
 {
     if (IsFastFileLoad())
         DB_EnumXAssets_FastFile(type, func, inData, includeOverride);
     else
-        DB_EnumXAssets_LoadObj(type, (void(*)(void *, void *))func, inData);
+        DB_EnumXAssets_LoadObj(type, func, inData);
 }
 
-void __cdecl R_EnumMaterials(void(__cdecl *func)(Material *, void *), void *data)
+void __cdecl R_EnumMaterials(DBEnumXAssetCallback func, void *data)
 {
     Material *header; // [esp+0h] [ebp-8h]
     uint32_t hashIndex; // [esp+4h] [ebp-4h]
@@ -1204,11 +1255,15 @@ void __cdecl R_EnumMaterials(void(__cdecl *func)(Material *, void *), void *data
     {
         header = rg.materialHashTable[hashIndex];
         if (header)
-            func(header, data);
+        {
+            XAssetHeader asset{};
+            asset.material = header;
+            func(asset, data);
+        }
     }
 }
 
-void __cdecl R_EnumTechniqueSets(void(__cdecl *func)(MaterialTechniqueSet *, void *), void *data)
+void __cdecl R_EnumTechniqueSets(DBEnumXAssetCallback func, void *data)
 {
     MaterialTechniqueSet *header; // [esp+0h] [ebp-8h]
     uint32_t hashIndex; // [esp+4h] [ebp-4h]
@@ -1217,11 +1272,15 @@ void __cdecl R_EnumTechniqueSets(void(__cdecl *func)(MaterialTechniqueSet *, voi
     {
         header = materialGlobals.techniqueSetHashTable[hashIndex];
         if (header)
-            func(header, data);
+        {
+            XAssetHeader asset{};
+            asset.techniqueSet = header;
+            func(asset, data);
+        }
     }
 }
 
-void __cdecl R_EnumImages(void(__cdecl *func)(GfxImage *, void *), void *data)
+void __cdecl R_EnumImages(DBEnumXAssetCallback func, void *data)
 {
     GfxImage *header; // [esp+0h] [ebp-8h]
     uint32_t imageIndex; // [esp+4h] [ebp-4h]
@@ -1232,29 +1291,40 @@ void __cdecl R_EnumImages(void(__cdecl *func)(GfxImage *, void *), void *data)
         if (header)
         {
             if (!Image_IsProg(header))
-                func(header, data);
+            {
+                XAssetHeader asset{};
+                asset.image = header;
+                func(asset, data);
+            }
         }
     }
 }
 
-void __cdecl DB_EnumXAssets_LoadObj(XAssetType type, void(* func)(void*, void*), void* inData)
+void __cdecl DB_EnumXAssets_LoadObj(
+    XAssetType type,
+    DBEnumXAssetCallback func,
+    void *inData)
 {
     uint32_t hash; // [esp+4h] [ebp-Ch]
 
     switch (type)
     {
+    case ASSET_TYPE_XANIMPARTS:
+        for (hash = 0; hash < 0x400; ++hash)
+            DB_EnumXAssetsFor(com_fileDataHashTable[hash], 6, func, inData);
+        break;
     case ASSET_TYPE_XMODEL:
         for (hash = 0; hash < 0x400; ++hash)
             DB_EnumXAssetsFor(com_fileDataHashTable[hash], 5, func, inData);
         break;
     case ASSET_TYPE_MATERIAL:
-        R_EnumMaterials((void(__cdecl*)(Material*, void*))func, inData);
+        R_EnumMaterials(func, inData);
         break;
     case ASSET_TYPE_TECHNIQUE_SET:
-        R_EnumTechniqueSets((void(__cdecl*)(MaterialTechniqueSet*, void*))func, inData);
+        R_EnumTechniqueSets(func, inData);
         break;
     case ASSET_TYPE_IMAGE:
-        R_EnumImages((void(__cdecl*)(GfxImage*, void*))func, inData);
+        R_EnumImages(func, inData);
         break;
     default:
         return;
@@ -1264,13 +1334,21 @@ void __cdecl DB_EnumXAssets_LoadObj(XAssetType type, void(* func)(void*, void*),
 void __cdecl DB_EnumXAssetsFor(
     fileData_s* fileData,
     int32_t fileDataType,
-    void(__cdecl* func)(void*, void*),
+    DBEnumXAssetCallback func,
     void* inData)
 {
     while (fileData)
     {
-        if (fileData->type == fileDataType && fileData->type == 5)
-            func(fileData->data, inData);
+        if (fileData->type == fileDataType)
+        {
+            XAssetHeader asset{};
+            if (fileDataType == 5)
+                asset.model = static_cast<XModel *>(fileData->data);
+            else if (fileDataType == 6)
+                asset.parts = static_cast<XAnimParts *>(fileData->data);
+            if (asset.data)
+                func(asset, inData);
+        }
         fileData = fileData->next;
     }
 }
@@ -1286,6 +1364,36 @@ XAssetHeader __cdecl DB_FindXAssetHeader(XAssetType type, const char *name)
     iassert(IsFastFileLoad());
 
 #ifdef KISAK_MP
+    // IW4 campaign aliases are owned by retained MW2 zones. Convert their
+    // 64-bit alias/list records at the same provider boundary used by XModels;
+    // the CoD4 sound registry must never interpret the IW4 layout directly.
+    if (type == ASSET_TYPE_SOUND && DB_IsIW4CampaignSession() && DB_IW4OatHasSoundAlias(name))
+    {
+        std::string error;
+        snd_alias_list_t *alias = DB_IW4OatAcquireSoundAlias(name, error);
+        if (!alias)
+            Com_Error(ERR_DROP, "DB_FindXAssetHeader: IW4 sound alias '%s' could not enter the shared sound path: %s",
+                name, error.c_str());
+        XAssetHeader iw4Alias{};
+        iw4Alias.sound = alias;
+        return iw4Alias;
+    }
+
+    // MW2 campaign XModels are held in the retained IW4MS zones. Convert
+    // them into runtime-owned CoD4-layout XModels at this provider boundary;
+    // never expose an OAT pointer to DObj, server entities, or the renderer.
+    if (type == ASSET_TYPE_XMODEL && DB_IsIW4CampaignSession() && DB_IW4OatHasXModel(name))
+    {
+        std::string error;
+        XModel *model = DB_IW4OatAcquireSkeletalXModel(name, error);
+        if (!model)
+            Com_Error(ERR_DROP, "DB_FindXAssetHeader: IW4 XModel '%s' could not enter the campaign DObj path: %s",
+                name, error.c_str());
+        XAssetHeader iw4Model{};
+        iw4Model.model = model;
+        return iw4Model;
+    }
+
     // Castle's collision provider is T4, while gameplay remains IW3. A few
     // engine startup paths request the BSP clipMap before CM_LoadMap itself;
     // provide the already-adapted native view at this explicit provider
@@ -1725,7 +1833,7 @@ XAssetEntry *__cdecl DB_CreateDefaultEntry(XAssetType type, char *name)
         newEntry->asset.header.sound->head = NULL;
     }
     newEntry->nextHash = db_hashTable[DB_HashForName(name, type)];
-    db_hashTable[DB_HashForName(name, type)] = ((char *)newEntry - (char *)g_assetEntryPool) >> 4;
+    db_hashTable[DB_HashForName(name, type)] = static_cast<uint16_t>(reinterpret_cast<XAssetEntryPoolEntry *>(newEntry) - g_assetEntryPool);
     DB_SetXAssetName(&newEntry->asset, SL_ConvertToString(SL_GetString(name, 4)));
     newEntry->inuse = 1;
     return newEntry;
@@ -1741,9 +1849,10 @@ XAssetEntryPoolEntry *__cdecl DB_AllocXAssetEntry(XAssetType type, uint8_t zoneI
         Sys_UnlockWrite(&db_hashCritSect);
         Com_Error(ERR_DROP, "Could not allocate asset - increase XASSET_ENTRY_POOL_SIZE");
     }
+    const XAssetHeader header = DB_AllocXAssetHeader(type);
     g_freeAssetEntryHead = freeHead->next;
     freeHead->entry.asset.type = type;
-    freeHead->entry.asset.header = DB_AllocXAssetHeader(type);
+    freeHead->entry.asset.header = header;
     freeHead->entry.zoneIndex = zoneIndex;
     freeHead->entry.inuse = 0;
     freeHead->entry.nextHash = 0;
@@ -1760,17 +1869,17 @@ XAssetHeader __cdecl DB_AllocXAssetHeader(XAssetType type)
     {
         Sys_UnlockWrite(&db_hashCritSect);
         Com_PrintError(CON_CHANNEL_ERROR, "Exceeded limit of %d '%s' assets.\n", g_poolSize[type], g_assetNames[type]);
-        DB_EnumXAssets(type, (void(__cdecl *)(XAssetHeader, void *))DB_PrintAssetName, &type, 1);
+        DB_EnumXAssets(type, DB_PrintAssetName, &type, 1);
         Com_Error(ERR_DROP, "Exceeded limit of %d '%s' assets.\n", g_poolSize[type], g_assetNames[type]);
     }
     return header;
 }
 
-void __cdecl DB_PrintAssetName(XAssetHeader header, int32_t *data)
+void __cdecl DB_PrintAssetName(XAssetHeader header, void *data)
 {
     const char *XAssetHeaderName; // eax
 
-    XAssetHeaderName = DB_GetXAssetHeaderName(*data, &header);
+    XAssetHeaderName = DB_GetXAssetHeaderName(*static_cast<int32_t *>(data), &header);
     Com_Printf(CON_CHANNEL_DONT_FILTER, "%s\n", XAssetHeaderName);
 }
 
@@ -1875,6 +1984,18 @@ bool __cdecl DB_IsXAssetDefault(XAssetType type, const char *name)
     XAssetEntryPoolEntry *assetEntry; // [esp+Ch] [ebp-4h]
 
 #ifdef KISAK_MP
+    if (type == ASSET_TYPE_SOUND && DB_IsIW4CampaignSession()
+        && DB_IW4OatHasSoundAlias(name))
+        return false;
+
+    // Converted MW2 XModels are real provider-backed assets even though they
+    // intentionally do not occupy an IW3 asset-entry hash slot. Keep the
+    // legacy "bad model" checks from replacing their authored models with a
+    // default CoD4 vehicle or actor model.
+    if (type == ASSET_TYPE_XMODEL && DB_IsIW4CampaignSession()
+        && DB_IW4OatHasXModel(name))
+        return false;
+
     // WaW co-op assets are owned by the retained T4 zones, not by the IW3
     // asset-entry hash. Resolve those provider-backed types before entering
     // the legacy registry so a valid T4 asset is not mistaken for a default
@@ -2125,13 +2246,19 @@ XAssetEntryPoolEntry *__cdecl DB_LinkXAssetEntry(XAssetEntryPoolEntry *newEntry,
         iassert(existingEntry->entry.zoneIndex != newEntry->entry.zoneIndex);
         if (!*g_defaultAssetName[type] && type != ASSET_TYPE_RAWFILE && type != ASSET_TYPE_MAP_ENTS)
         {
+            const uint8_t rejectedZone = newEntry->entry.zoneIndex;
+            if (!allowOverride)
+            {
+                DB_RemoveXAsset(&newEntry->entry.asset);
+                DB_FreeXAssetEntry(newEntry);
+            }
             Sys_UnlockWrite(&db_hashCritSect);
             Com_Error(
                 ERR_DROP,
                 "Attempting to override asset '%s' from zone '%s' with zone '%s'",
                 name,
                 g_zones[existingEntry->entry.zoneIndex].name,
-                g_zones[newEntry->entry.zoneIndex].name);
+                g_zones[rejectedZone].name);
         }
         const bool preserveUnifiedFrontendMenu = type == ASSET_TYPE_MENU &&
             (!I_stricmp(g_zones[newEntry->entry.zoneIndex].name, "ui") ||
@@ -2181,7 +2308,7 @@ XAssetEntryPoolEntry *__cdecl DB_LinkXAssetEntry(XAssetEntryPoolEntry *newEntry,
         }
         else
         {
-            DB_DelayedCloneXAsset(&newEntry->entry);
+            DB_DelayedCloneXAsset(&newEntry->entry, existingEntry->entry.asset.header);
         }
         return existingEntry;
     }
@@ -2265,7 +2392,7 @@ void __cdecl DB_DynamicCloneXAsset(XAssetHeader from, XAssetHeader to, XAssetTyp
 }
 
 int32_t g_sync;
-void __cdecl DB_DelayedCloneXAsset(XAssetEntry *newEntry)
+void __cdecl DB_DelayedCloneXAsset(XAssetEntry *newEntry, XAssetHeader linkedHeader)
 {
     const char *XAssetTypeName; // eax
     const char *XAssetName; // [esp-4h] [ebp-8h]
@@ -2288,9 +2415,28 @@ void __cdecl DB_DelayedCloneXAsset(XAssetEntry *newEntry)
             }
             Sys_Error("g_copyInfo exceeded");
         }
+#if defined(_M_X64)
+        g_copyInfoLinked[g_copyInfoCount] = linkedHeader;
+#endif
         g_copyInfo[g_copyInfoCount++] = newEntry;
     }
 }
+
+#if defined(_M_X64)
+const MaterialTechniqueSet *DB_ZoneTechniqueSet(const MaterialTechniqueSet *linkedSet)
+{
+    for (uint32_t index = g_copyInfoCount; index-- > 0;)
+    {
+        const XAssetEntry &pending = *g_copyInfo[index];
+        if (pending.zoneIndex == g_zoneIndex && pending.asset.type == ASSET_TYPE_TECHNIQUE_SET &&
+            g_copyInfoLinked[index].techniqueSet == linkedSet)
+        {
+            return pending.asset.header.techniqueSet;
+        }
+    }
+    return linkedSet;
+}
+#endif
 
 bool __cdecl DB_OverrideAsset(uint32_t newZoneIndex, uint32_t existingZoneIndex)
 {
@@ -2432,6 +2578,21 @@ void __cdecl DB_SyncXAssets()
 }
 
 cmd_function_s DB_LoadZone_f_VAR;
+bool DB_IsXZoneLoaded(const char *zoneName)
+{
+    if (!zoneName || !*zoneName)
+        return false;
+
+    for (int32_t i = 0; i < g_zoneCount; ++i)
+    {
+        const uint8_t zoneIndex = g_zoneHandles[i];
+        if (zoneIndex && g_zones[zoneIndex].name[0]
+            && !I_stricmp(g_zones[zoneIndex].name, zoneName))
+            return true;
+    }
+    return false;
+}
+
 void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, uint32_t zoneCount, int32_t sync)
 {
     uint32_t j; // [esp+4h] [ebp-14h]
@@ -2471,6 +2632,7 @@ void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, uint32_t zoneCount, int32_t syn
                     DB_SyncExternalAssets();
                     DB_ArchiveAssets();
                     Sys_LockWrite(&db_hashCritSect);
+                    DB_LogMaterialPoolState("before-unload");
                 }
                 DB_UnloadXZone(zoneIndex, 1);
             }
@@ -2489,6 +2651,7 @@ void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, uint32_t zoneCount, int32_t syn
             DB_UnloadXAssetsMemoryForZone(zoneInfo[ja].freeFlags, DB_ZONE_COMMON_LOC);
             DB_UnloadXAssetsMemoryForZone(zoneInfo[ja].freeFlags, DB_ZONE_UNIFIED_FRONTEND);
         }
+        DB_LogMaterialPoolState("after-unload-release");
         Sys_UnlockWrite(&db_hashCritSect);
         DB_UnarchiveAssets();
     }
@@ -2501,6 +2664,9 @@ void __cdecl DB_LoadXAssets(XZoneInfo *zoneInfo, uint32_t zoneCount, int32_t syn
         iassert(!g_copyInfoCount);
         Sys_SyncDatabase();
         DB_UnarchiveAssets();
+        Sys_LockWrite(&db_hashCritSect);
+        DB_LogMaterialPoolState("after-load");
+        Sys_UnlockWrite(&db_hashCritSect);
     }
 }
 
@@ -2523,6 +2689,85 @@ void __cdecl DB_InitPoolHeader(XAssetType type)
         DB_InitPoolHeaderHandler[type](DB_XAssetPool[type], g_poolSize[type]);
 }
 
+// Material-pool transition diagnostics. Count the actual free-list entries and
+// database ownership chains while the hash table is quiescent/locked; this
+// distinguishes legitimate simultaneous residency from a zone or renderer
+// reference that survives a campaign unload.
+static void DB_LogMaterialPoolState(const char *stage)
+{
+    uint32_t freeEntries = 0;
+    for (XAssetPoolEntry<Material> *entry = g_MaterialPool.freeHead;
+         entry && freeEntries <= POOLSIZE_MATERIAL;
+         entry = entry->next)
+    {
+        ++freeEntries;
+    }
+
+    uint32_t registered = 0;
+    uint32_t inuse = 0;
+    uint32_t owners[256] = {};
+    uint32_t pending = 0;
+    uint32_t pendingOwners[256] = {};
+    for (uint32_t hash = 0; hash < 0x8000; ++hash)
+    {
+        for (uint32_t index = db_hashTable[hash]; index; index = g_assetEntryPool[index].entry.nextHash)
+        {
+            XAssetEntry *entry = &g_assetEntryPool[index].entry;
+            if (entry->asset.type != ASSET_TYPE_MATERIAL)
+                continue;
+            for (uint32_t current = index; current; current = g_assetEntryPool[current].entry.nextOverride)
+            {
+                XAssetEntry *const material = &g_assetEntryPool[current].entry;
+                if (material->asset.type != ASSET_TYPE_MATERIAL)
+                    break;
+                ++registered;
+                inuse += material->inuse ? 1u : 0u;
+                if (material->zoneIndex < ARRAY_COUNT(owners))
+                    ++owners[material->zoneIndex];
+            }
+        }
+    }
+    for (uint32_t index = 0; index < g_copyInfoCount; ++index)
+    {
+        XAssetEntry *const material = g_copyInfo[index];
+        if (material->asset.type != ASSET_TYPE_MATERIAL)
+            continue;
+        ++pending;
+        if (material->zoneIndex < ARRAY_COUNT(pendingOwners))
+            ++pendingOwners[material->zoneIndex];
+    }
+
+    Com_Printf(CON_CHANNEL_SYSTEM,
+        "Campaign material pool %s: capacity=%d free=%u live=%u registered=%u pending=%u inuse=%u unaccounted=%u%s\n",
+        stage, POOLSIZE_MATERIAL, freeEntries,
+        freeEntries <= POOLSIZE_MATERIAL ? POOLSIZE_MATERIAL - freeEntries : 0,
+        registered, pending, inuse,
+        freeEntries <= POOLSIZE_MATERIAL && registered + pending <= POOLSIZE_MATERIAL - freeEntries
+            ? POOLSIZE_MATERIAL - freeEntries - registered - pending
+            : 0,
+        freeEntries > POOLSIZE_MATERIAL ? " free-list-cycle-or-overflow" : "");
+    if (owners[0])
+        Com_Printf(CON_CHANNEL_SYSTEM, "  material owner default: %u\n", owners[0]);
+    for (uint32_t i = 0; i < g_zoneCount; ++i)
+    {
+        const uint32_t zoneIndex = g_zoneHandles[i];
+        if (zoneIndex < ARRAY_COUNT(owners) && owners[zoneIndex])
+            Com_Printf(CON_CHANNEL_SYSTEM, "  material owner %s: %u\n",
+                g_zones[zoneIndex].name, owners[zoneIndex]);
+    }
+    if (pending)
+    {
+        Com_Printf(CON_CHANNEL_SYSTEM, "  deferred material overrides: %u\n", pending);
+        for (uint32_t i = 0; i < g_zoneCount; ++i)
+        {
+            const uint32_t zoneIndex = g_zoneHandles[i];
+            if (zoneIndex < ARRAY_COUNT(pendingOwners) && pendingOwners[zoneIndex])
+                Com_Printf(CON_CHANNEL_SYSTEM, "  deferred material owner %s: %u\n",
+                    g_zones[zoneIndex].name, pendingOwners[zoneIndex]);
+        }
+    }
+}
+
 void __cdecl DB_LoadXZone(XZoneInfo *zoneInfo, uint32_t zoneCount)
 {
     uint32_t j; // [esp+0h] [ebp-Ch]
@@ -2541,8 +2786,8 @@ void __cdecl DB_LoadXZone(XZoneInfo *zoneInfo, uint32_t zoneCount)
         zoneName = (char *)zoneInfo[j].name;
         if (zoneName)
         {
-            if (zoneInfoCount >= 8)
-                MyAssertHandler(".\\database\\db_registry.cpp", 3249, 0, "%s", "zoneInfoCount < ARRAY_COUNT( g_zoneInfo )");
+            if (zoneInfoCount >= ARRAY_COUNT(g_zoneInfo))
+                Com_Error(ERR_DROP, "Too many fastfiles in one load request (limit %u)", static_cast<unsigned>(ARRAY_COUNT(g_zoneInfo)));
             I_strncpyz(g_zoneInfo[zoneInfoCount].name, zoneName, 64);
             Com_Printf(CON_CHANNEL_SYSTEM, "Loading fastfile %s\n", g_zoneInfo[zoneInfoCount].name);
             g_zoneInfo[zoneInfoCount++].flags = zoneInfo[j].allocFlags;
@@ -2590,6 +2835,40 @@ void __cdecl  DB_Thread(uint32_t threadContext)
     
     if (setjmp(*Value))
     {
+#if defined(_M_X64)
+        DB_AbortNativeFileLoad();
+        if (g_loadingZone)
+        {
+            XZone *const zone = &g_zones[g_zoneIndex];
+            Sys_LockWrite(&db_hashCritSect);
+            DB_UnloadXZone(g_zoneIndex, false);
+            // A deferred override has a pool entry but is not in the zone's hash chains yet.
+            uint32_t retained = 0;
+            for (uint32_t index = 0; index < g_copyInfoCount; ++index)
+            {
+                XAssetEntry *const entry = g_copyInfo[index];
+                if (entry->zoneIndex == g_zoneIndex)
+                {
+                    DB_RemoveXAsset(&entry->asset);
+                    DB_FreeXAssetEntry(reinterpret_cast<XAssetEntryPoolEntry *>(entry));
+                }
+                else
+                {
+                    g_copyInfo[retained] = entry;
+                    g_copyInfoLinked[retained++] = g_copyInfoLinked[index];
+                }
+            }
+            g_copyInfoCount = retained;
+            Sys_UnlockWrite(&db_hashCritSect);
+            PMem_EndAlloc(zone->name, zone->allocType);
+            DB_UnloadXZoneMemory(zone);
+            g_zoneHandles[--g_zoneCount] = 0;
+            g_zoneIndex = 0;
+            g_loadingZone = false;
+            g_mayRecoverLostAssets = true;
+        }
+        g_loadingAssets = 0;
+#endif
         Profile_Recover(1);
 #ifdef __llvm__ 
         __builtin_debugtrap();
@@ -2865,11 +3144,11 @@ int32_t __cdecl DB_TryLoadXFileInternal(char *zoneName, int32_t zoneFlags)
     iassert(!g_zoneInfoCount);
     if (I_stricmp(zoneName, "mp_patch"))
     {
-        if (*(_BYTE *)fs_gameDirVar->current.integer && DB_ShouldLoadFromModDir(zoneName))
+        if (fs_gameDirVar->current.string[0] && DB_ShouldLoadFromModDir(zoneName))
         {
             DB_BuildOSPath_Mod(zoneName, 256, filename);
             zoneFile = CreateFileA(filename, 0x80000000, 1u, 0, 3u, 0x60000000u, 0);
-            modZone = (char *)zoneFile + 1 != 0;
+            modZone = zoneFile != INVALID_HANDLE_VALUE;
         }
         else
         {
@@ -2984,6 +3263,9 @@ int32_t __cdecl DB_TryLoadXFileInternal(char *zoneName, int32_t zoneFlags)
             MyAssertHandler(".\\database\\db_registry.cpp", 3725, 0, "%s", "g_loadingZone");
         g_loadingZone = 0;
         g_mayRecoverLostAssets = 1;
+        Sys_LockWrite(&db_hashCritSect);
+        DB_LogMaterialPoolState("after-zone-load");
+        Sys_UnlockWrite(&db_hashCritSect);
         return 1;
     }
 }

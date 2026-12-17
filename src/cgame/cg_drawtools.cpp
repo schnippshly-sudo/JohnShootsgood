@@ -319,11 +319,17 @@ void __cdecl CG_MiniMapChanged(int32_t localClientNum)
     string = CL_GetConfigString(localClientNum, CS_MINIMAP);
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 #ifdef KISAK_MP
-    if (DB_IsT4WorldWithIW3Gameplay())
+    if (DB_IsT4WorldWithIW3Gameplay() || DB_IsIW4WorldSession())
     {
         std::string imageName;
         float corners[2][2]{}, range = 0.0f;
-        if (DB_T4OatGetMinimap(imageName, corners, range))
+        const auto *iw4 = DB_IsIW4WorldSession() ? DB_IW4OatGetMapView() : nullptr;
+        if (iw4 && iw4->minimapCornerCount == 2)
+        {
+            memcpy(corners, iw4->minimapCorners, sizeof(corners));
+            imageName = "compass_map_" + DB_GetMapSessionDescriptor().mapName;
+        }
+        if (!imageName.empty() || (!iw4 && DB_T4OatGetMinimap(imageName, corners, range)))
         {
             Material *mapMaterial = R_T4Preview_GetHudImage(imageName.c_str());
             if (mapMaterial)
@@ -359,7 +365,7 @@ void __cdecl CG_MiniMapChanged(int32_t localClientNum)
                 cgameGlob->compassMapWorldSize[1] = -nx * toX - ny * toY;
                 if (cgameGlob->compassMapWorldSize[0] > 0.0f && cgameGlob->compassMapWorldSize[1] > 0.0f)
                 {
-                    R_T4Preview_SetCompassRange(range);
+                    if (range > 0.0f) R_T4Preview_SetCompassRange(range);
                     Com_Printf(CON_CHANNEL_SYSTEM, "T4 compass '%s': northwest [%.1f %.1f], southeast [%.1f %.1f], size [%.1f %.1f], north [%.3f %.3f], range %.1f.\n",
                         imageName.c_str(), nw[0], nw[1], se[0], se[1], cgameGlob->compassMapWorldSize[0], cgameGlob->compassMapWorldSize[1], nx, ny, range);
                     return;

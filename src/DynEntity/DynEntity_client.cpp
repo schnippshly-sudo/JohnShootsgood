@@ -1,6 +1,7 @@
 #include <universal/q_shared.h>
 #include <universal/surfaceflags.h>
 #include <qcommon/qcommon.h>
+#include <win32/win_local.h>
 
 #include "dynentity_client.h"
 #include <gfx_d3d/r_scene.h>
@@ -12,11 +13,100 @@
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
 #include <server_mp/server_mp.h>
+#include <cgame/cg_phys_obj_id.h>
+#include <universal/phys_obj_id.h>
 #elif KISAK_SP
 #include <cgame/cg_main.h>
 #endif
 
 #include <algorithm>
+
+#include <universal/phys_obj_id.h>
+
+namespace
+{
+[[nodiscard]] phys_obj_id::OwnerIndex DynEntPhysObjId_OwnerIndex(
+    DynEntityDrawType drawType,
+    uint16_t dynEntId)
+{
+    return phys_obj_id::DynEntPhysObjId_MakeOwnerIndex(
+        static_cast<uint32_t>(drawType), dynEntId);
+}
+
+[[nodiscard]] dxBody *DynEntPhysObjId_GetBody(
+    DynEntityDrawType drawType,
+    uint16_t dynEntId,
+    const DynEntityClient *dynEntClient)
+{
+    if (dynEntClient == nullptr || dynEntClient->physObjId == 0)
+        return nullptr;
+#if defined(_WIN64)
+    (void)drawType;
+    (void)dynEntId;
+    return phys_obj_id::ReadResolve<dxBody>(g_dynEntClientBodySidecar, dynEntClient->physObjId);
+#else
+    (void)drawType;
+    (void)dynEntId;
+    return reinterpret_cast<dxBody *>(static_cast<uintptr_t>(dynEntClient->physObjId));
+#endif
+}
+
+dxBody *DynEntPhysObjId_TakeBody(
+    DynEntityDrawType drawType,
+    uint16_t dynEntId,
+    DynEntityClient *dynEntClient)
+{
+    if (dynEntClient == nullptr)
+        return nullptr;
+#if defined(_WIN64)
+    (void)drawType;
+    (void)dynEntId;
+    const phys_obj_id::BodyResult released =
+        g_dynEntClientBodySidecar.Release(dynEntClient->physObjId);
+    dxBody *body = released ? static_cast<dxBody *>(released.body) : nullptr;
+#else
+    (void)drawType;
+    (void)dynEntId;
+    dxBody *body = dynEntClient->physObjId
+        ? reinterpret_cast<dxBody *>(static_cast<uintptr_t>(dynEntClient->physObjId))
+        : nullptr;
+#endif
+    dynEntClient->physObjId = 0;
+    return body;
+}
+
+bool DynEntPhysObjId_HasBody(
+    DynEntityDrawType drawType,
+    uint16_t dynEntId,
+    const DynEntityClient *dynEntClient)
+{
+    return DynEntPhysObjId_GetBody(drawType, dynEntId, dynEntClient) != nullptr;
+}
+
+bool DynEntPhysObjId_Assign(
+    DynEntityDrawType drawType,
+    uint16_t dynEntId,
+    DynEntityClient *dynEntClient,
+    dxBody *body)
+{
+    if (dynEntClient == nullptr || body == nullptr || dynEntClient->physObjId != 0)
+        return false;
+#if defined(_WIN64)
+    const auto owner = DynEntPhysObjId_OwnerIndex(drawType, dynEntId);
+    const phys_obj_id::TokenResult bind = phys_obj_id::WriteBind(
+        g_dynEntClientBodySidecar,
+        reinterpret_cast<phys_obj_id::BodyToken *>(&dynEntClient->physObjId),
+        owner,
+        body);
+    return bind.status == phys_obj_id::Status::Success;
+#else
+    (void)drawType;
+    (void)dynEntId;
+    dynEntClient->physObjId = static_cast<int32_t>(reinterpret_cast<uintptr_t>(body));
+    return true;
+#endif
+}
+} // namespace
 
 const dvar_t *dynEnt_active;
 const dvar_t *dynEnt_bulletForce;
@@ -450,19 +540,27 @@ void __cdecl DynEntCl_ProcessEntities(int32_t localClientNum)
         for (dynEntId = 0; dynEntId < (int)dynEntCount; ++dynEntId)
         {
             dynEntClient = DynEnt_GetClientEntity(dynEntId, DYNENT_DRAW_MODEL);
-            if ((dynEntClient->flags & 1) != 0 && dynEntClient->physObjId)
+            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+            dxBody *const physObjIdBody =
+                DynEntPhysObjId_GetBody(DYNENT_DRAW_MODEL, dynEntId, dynEntClient);
+            bool physObjAsleep = false;
+            if ((dynEntClient->flags & 1) != 0 && physObjIdBody)
             {
                 dynEntPose = DynEnt_GetClientPose(dynEntId, DYNENT_DRAW_MODEL);
                 Phys_ObjGetInterpolatedState(
                     PHYS_WORLD_DYNENT,
-                    (dxBody *)dynEntClient->physObjId,
+                    physObjIdBody,
                     origin,
                     dynEntPose->pose.quat);
-                if (Phys_ObjIsAsleep((dxBody *)dynEntClient->physObjId))
-                {
-                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, (dxBody *)dynEntClient->physObjId);
-                    dynEntClient->physObjId = 0;
-                }
+                physObjAsleep = Phys_ObjIsAsleep(physObjIdBody);
+                if (physObjAsleep)
+                    DynEntPhysObjId_TakeBody(DYNENT_DRAW_MODEL, dynEntId, dynEntClient);
+            }
+            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+            if (physObjIdBody && (dynEntClient->flags & 1) != 0)
+            {
+                if (physObjAsleep)
+                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, physObjIdBody);
                 if (!VecNCompareCustomEpsilon(origin, dynEntPose->pose.origin, 0.0099999998f, 3))
                 {
                     dynEntPose->pose.origin[0] = origin[0];
@@ -476,19 +574,27 @@ void __cdecl DynEntCl_ProcessEntities(int32_t localClientNum)
         for (dynEntId = 0; dynEntId < (int)dynEntCount; ++dynEntId)
         {
             dynEntClient = DynEnt_GetClientEntity(dynEntId, DYNENT_DRAW_BRUSH);
-            if ((dynEntClient->flags & 1) != 0 && dynEntClient->physObjId)
+            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+            dxBody *const physObjIdBody =
+                DynEntPhysObjId_GetBody(DYNENT_DRAW_BRUSH, dynEntId, dynEntClient);
+            bool physObjAsleep = false;
+            if ((dynEntClient->flags & 1) != 0 && physObjIdBody)
             {
                 dynEntPosea = DynEnt_GetClientPose(dynEntId, DYNENT_DRAW_BRUSH);
                 Phys_ObjGetInterpolatedState(
                     PHYS_WORLD_DYNENT,
-                    (dxBody *)dynEntClient->physObjId,
+                    physObjIdBody,
                     origin,
                     dynEntPosea->pose.quat);
-                if (Phys_ObjIsAsleep((dxBody *)dynEntClient->physObjId))
-                {
-                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, (dxBody *)dynEntClient->physObjId);
-                    dynEntClient->physObjId = 0;
-                }
+                physObjAsleep = Phys_ObjIsAsleep(physObjIdBody);
+                if (physObjAsleep)
+                    DynEntPhysObjId_TakeBody(DYNENT_DRAW_BRUSH, dynEntId, dynEntClient);
+            }
+            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+            if (physObjIdBody && (dynEntClient->flags & 1) != 0)
+            {
+                if (physObjAsleep)
+                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, physObjIdBody);
                 if (!VecNCompareCustomEpsilon(origin, dynEntPosea->pose.origin, 0.0099999998f, 3))
                 {
                     dynEntPosea->pose.origin[0] = origin[0];
@@ -522,25 +628,35 @@ void __cdecl DynEntCl_Shutdown(int32_t localClientNum)
             dynEntClient = DynEnt_GetClientEntity(dynEntId, DYNENT_DRAW_MODEL);
             if ((dynEntClient->flags & 1) != 0)
             {
-                if (dynEntClient->physObjId)
-                {
-                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, (dxBody *)dynEntClient->physObjId);
-                    dynEntClient->physObjId = 0;
+                const bool hadPhysObjIdToken = dynEntClient->physObjId != 0;
+                Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                dxBody *const physObjIdBody =
+                    DynEntPhysObjId_TakeBody(DYNENT_DRAW_MODEL, dynEntId, dynEntClient);
+                Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                if (physObjIdBody)
+                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, physObjIdBody);
+                if (hadPhysObjIdToken)
                     dynEntClient->flags &= ~1u;
-                }
             }
         }
         dynEntCounta = DynEnt_GetEntityCount(DYNENT_COLL_CLIENT_BRUSH);
         for (dynEntIda = 0; dynEntIda < (int)dynEntCounta; ++dynEntIda)
         {
             dynEntClienta = DynEnt_GetClientEntity(dynEntIda, DYNENT_DRAW_BRUSH);
-            if ((dynEntClienta->flags & 1) != 0 && dynEntClienta->physObjId)
+            if ((dynEntClienta->flags & 1) != 0)
             {
-                Phys_ObjDestroy(PHYS_WORLD_DYNENT, (dxBody *)dynEntClienta->physObjId);
-                dynEntClienta->physObjId = 0;
-                dynEntClienta->flags &= ~1u;
+                const bool hadPhysObjIdToken = dynEntClienta->physObjId != 0;
+                Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                dxBody *const physObjIdBody =
+                    DynEntPhysObjId_TakeBody(DYNENT_DRAW_BRUSH, dynEntIda, dynEntClienta);
+                Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                if (physObjIdBody)
+                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, physObjIdBody);
+                if (hadPhysObjIdToken)
+                    dynEntClienta->flags &= ~1u;
             }
         }
+        DynEntPieces_Shutdown();
     }
 }
 
@@ -980,13 +1096,23 @@ void __cdecl DynEntCl_EntityImpactEvent(
     DObj_s *obj; // [esp+20h] [ebp-Ch]
     PhysPreset *physPreset; // [esp+24h] [ebp-8h]
     centity_s *cent; // [esp+28h] [ebp-4h]
+    dxBody *centPhysObjIdBody;
 
     if (trace->hitType == TRACE_HITTYPE_ENTITY && DynEntCl_EventNeedsProcessed(localClientNum, sourceEntityNum))
     {
         cent = CG_GetEntity(localClientNum, trace->hitId);
         if (!cent)
             MyAssertHandler(".\\DynEntity\\DynEntity_client.cpp", 996, 0, "%s", "cent");
-        if (cent->pose.physObjId != -1 && cent->pose.physObjId)
+#ifdef KISAK_MP
+        Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+        centPhysObjIdBody = CG_CPosePhysObjId_GetBody(localClientNum, cent);
+        Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+#else
+        centPhysObjIdBody = (cent->pose.physObjId && cent->pose.physObjId != (uintptr_t)-1)
+            ? reinterpret_cast<dxBody *>(cent->pose.physObjId)
+            : nullptr;
+#endif
+        if (centPhysObjIdBody)
         {
             Vec3Sub(hitPos, start, hitDir);
             Vec3Normalize(hitDir);
@@ -1007,7 +1133,7 @@ void __cdecl DynEntCl_EntityImpactEvent(
                 MyAssertHandler(".\\DynEntity\\DynEntity_client.cpp", 1013, 0, "%s", "physPreset");
             Phys_ObjBulletImpact(
                 PHYS_WORLD_DYNENT,
-                (dxBody *)cent->pose.physObjId,
+                centPhysObjIdBody,
                 hitPos,
                 hitDir,
                 dynEnt_bulletForce->current.value,
@@ -1189,19 +1315,31 @@ char __cdecl DynEntCl_DynEntImpactEvent(
     if (DynEnt_GetEntityProps(dynEntDef->type)->usePhysics)
     {
         dynEntPose = DynEnt_GetClientPose(dynEntId, drawType);
-        if (!dynEntClient->physObjId)
+        Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+        const bool hasPhysObjBody = DynEntPhysObjId_HasBody(drawType, dynEntId, dynEntClient);
+        Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+        if (!hasPhysObjBody)
         {
             PhysObj = DynEntCl_CreatePhysObj(dynEntDef, &dynEntPose->pose);
-            dynEntClient->physObjId = (int)PhysObj;
+            if (PhysObj)
+            {
+                Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                const bool bound = DynEntPhysObjId_Assign(drawType, dynEntId, dynEntClient, PhysObj);
+                Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                if (!bound)
+                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, PhysObj);
+            }
         }
-        if (dynEntClient->physObjId)
+        Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+        if (dxBody *const physObjIdBody = DynEntPhysObjId_GetBody(drawType, dynEntId, dynEntClient))
             Phys_ObjBulletImpact(
                 PHYS_WORLD_DYNENT,
-                (dxBody *)dynEntClient->physObjId,
+                physObjIdBody,
                 hitPos,
                 hitDir,
                 dynEnt_bulletForce->current.value,
                 dynEntDef->physPreset->bulletForceScale);
+        Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
     }
     if (DynEnt_GetEntityProps(dynEntDef->type)->destroyable)
     {
@@ -1294,11 +1432,12 @@ void __cdecl DynEntCl_Damage(
     if (dynEntClient->health <= 0)
     {
         dynEntClient->flags &= 0xFFFCu;
-        if (dynEntClient->physObjId)
-        {
-            Phys_ObjDestroy(PHYS_WORLD_DYNENT, (dxBody *)dynEntClient->physObjId);
-            dynEntClient->physObjId = 0;
-        }
+            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+            dxBody *const physObjIdBody =
+                DynEntPhysObjId_TakeBody((DynEntityDrawType)drawType, dynEntId, dynEntClient);
+            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+            if (physObjIdBody)
+                Phys_ObjDestroy(PHYS_WORLD_DYNENT, physObjIdBody);
         DynEntCl_UnlinkEntity(dynEntId, drawType);
         if (dynEntDef->destroyFx || dynEntDef->destroyPieces)
         {
@@ -1490,22 +1629,37 @@ void __cdecl DynEntCl_ExplosionEvent(
                     Vec3Scale(diff, v30, result);
                     if (DynEnt_GetEntityProps(dynEntDef->type)->usePhysics)
                     {
-                        if (!dynEntClient->physObjId)
+                        Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                        const bool hasExplosionBody =
+                            DynEntPhysObjId_HasBody(drawType, hitEnts[i], dynEntClient);
+                        Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                        if (!hasExplosionBody)
                         {
                             PhysObj = DynEntCl_CreatePhysObj(dynEntDef, &dynEntPose->pose);
-                            dynEntClient->physObjId = (int)PhysObj;
+                            if (PhysObj)
+                            {
+                                Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                                const bool bound = DynEntPhysObjId_Assign(
+                                    drawType, hitEnts[i], dynEntClient, PhysObj);
+                                Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                                if (!bound)
+                                    Phys_ObjDestroy(PHYS_WORLD_DYNENT, PhysObj);
+                            }
                         }
-                        if (dynEntClient->physObjId)
+                        Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                        if (dxBody *const physObjIdBody =
+                                DynEntPhysObjId_GetBody(drawType, hitEnts[i], dynEntClient))
                         {
-                            Phys_ObjGetCenterOfMass((dxBody *)dynEntClient->physObjId, outPosition);
+                            Phys_ObjGetCenterOfMass(physObjIdBody, outPosition);
                             v10 = flrand(-1.0, 1.0);
                             outPosition[0] = v10 * dynEnt_explodeSpinScale->current.value + outPosition[0];
                             v11 = flrand(-1.0, 1.0);
                             outPosition[1] = v11 * dynEnt_explodeSpinScale->current.value + outPosition[1];
                             v12 = flrand(-1.0, 1.0);
                             outPosition[2] = v12 * dynEnt_explodeSpinScale->current.value + outPosition[2];
-                            Phys_ObjAddForce(PHYS_WORLD_DYNENT, (dxBody *)dynEntClient->physObjId, outPosition, result);
+                            Phys_ObjAddForce(PHYS_WORLD_DYNENT, physObjIdBody, outPosition, result);
                         }
+                        Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
                     }
                     if (DynEnt_GetEntityProps(dynEntDef->type)->destroyable)
                     {
@@ -1653,11 +1807,26 @@ void __cdecl DynEntCl_JitterEvent(
                 ClientEntity = DynEnt_GetClientEntity(dynEntList[i], drawType);
                 if ((ClientEntity->flags & 1) == 0)
                     MyAssertHandler(".\\DynEntity\\DynEntity_client.cpp", 1421, 0, "%s", "dynEntClient->flags & DYNENT_CL_ACTIVE");
-                if (DynEnt_GetEntityProps(dynEntDef->type)->usePhysics && !ClientEntity->physObjId)
+                if (DynEnt_GetEntityProps(dynEntDef->type)->usePhysics)
                 {
-                    dynEntPosea = DynEnt_GetClientPose(dynEntList[i], drawType);
-                    PhysObj = DynEntCl_CreatePhysObj(dynEntDef, &dynEntPosea->pose);
-                    ClientEntity->physObjId = (int)PhysObj;
+                    Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                    const bool hasJitterBody =
+                        DynEntPhysObjId_HasBody(drawType, dynEntList[i], ClientEntity);
+                    Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                    if (!hasJitterBody)
+                    {
+                        dynEntPosea = DynEnt_GetClientPose(dynEntList[i], drawType);
+                        PhysObj = DynEntCl_CreatePhysObj(dynEntDef, &dynEntPosea->pose);
+                        if (PhysObj)
+                        {
+                            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                            const bool bound = DynEntPhysObjId_Assign(
+                                drawType, dynEntList[i], ClientEntity, PhysObj);
+                            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                            if (!bound)
+                                Phys_ObjDestroy(PHYS_WORLD_DYNENT, PhysObj);
+                        }
+                    }
                 }
             }
         }
@@ -1748,10 +1917,25 @@ void DynEntCl_WakeUpAroundPlayer(int localClientNum)
 
                 iassert(dynEntClient->flags & DYNENT_CL_ACTIVE);
 
-                if (DynEnt_GetEntityProps(EntityDef->type)->usePhysics && !dynEntClient->physObjId)
+                if (DynEnt_GetEntityProps(EntityDef->type)->usePhysics)
                 {
-                    ClientPose = DynEnt_GetClientPose(dynEntId, drawType);
-                    dynEntClient->physObjId = (int32_t)DynEntCl_CreatePhysObj(EntityDef, &ClientPose->pose);
+                    Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                    const bool hasWakeBody = DynEntPhysObjId_HasBody(drawType, dynEntId, dynEntClient);
+                    Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                    if (!hasWakeBody)
+                    {
+                        ClientPose = DynEnt_GetClientPose(dynEntId, drawType);
+                        dxBody *const wakePhysObj = DynEntCl_CreatePhysObj(EntityDef, &ClientPose->pose);
+                        if (wakePhysObj)
+                        {
+                            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+                            const bool bound =
+                                DynEntPhysObjId_Assign(drawType, dynEntId, dynEntClient, wakePhysObj);
+                            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+                            if (!bound)
+                                Phys_ObjDestroy(PHYS_WORLD_DYNENT, wakePhysObj);
+                        }
+                    }
                 }
             }
 

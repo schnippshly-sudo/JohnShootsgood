@@ -1,3 +1,4 @@
+#include <qcommon/jsg_trace_origin.h>
 #include <universal/q_shared.h>
 #include "sv_world.h"
 #include "sv_game.h"
@@ -434,7 +435,7 @@ void __cdecl SV_PointTraceToEntity(const pointtrace_t *clip, svEntity_s *check, 
     float localEnd[3]; // [esp+D0h] [ebp-30h] BYREF
     float absmax[3]; // [esp+DCh] [ebp-24h] BYREF
     int entnum; // [esp+E8h] [ebp-18h]
-    int partBits[4]; // [esp+ECh] [ebp-14h] BYREF
+    int partBits[DOBJ_MAX_PART_BITS];
     float oldFraction; // [esp+FCh] [ebp-4h]
 
     entnum = check - sv.svEntities;
@@ -664,7 +665,7 @@ int __cdecl SV_PointSightTraceToEntity(const sightpointtrace_t *clip, svEntity_s
     float absmax[3]; // [esp+DCh] [ebp-24h] BYREF
     int passEntityIdx; // [esp+E8h] [ebp-18h]
     int entnum; // [esp+ECh] [ebp-14h]
-    int partBits[4]; // [esp+F0h] [ebp-10h] BYREF
+    int partBits[DOBJ_MAX_PART_BITS];
 
     entnum = check - sv.svEntities;
     touch = SV_GentityNum(entnum);
@@ -900,7 +901,7 @@ void __cdecl SV_Trace(
 
     PROF_SCOPED("SV_Trace");
 
-    CM_BoxTrace(results, start, end, mins, maxs, 0, contentmask);
+    JSG_TRACE_SITE(CM_BoxTrace(results, start, end, mins, maxs, 0, contentmask));
 
     iassert(!IS_NAN(results->fraction));
 
@@ -1076,7 +1077,7 @@ int __cdecl SV_TracePassed(
 
     PROF_SCOPED("SV_TracePassed");
 
-    if (CM_BoxSightTrace(0, start, end, mins, maxs, 0, contentmask)
+    if (JSG_TRACE_SITE(CM_BoxSightTrace(0, start, end, mins, maxs, 0, contentmask))
         || staticmodels && !CM_PointTraceStaticModelsComplete(start, end, contentmask))
     {
         return 0;
@@ -1159,7 +1160,7 @@ void __cdecl SV_SightTrace(
     iassert(!IS_NAN(end[0]) && !IS_NAN(end[1]) && !IS_NAN(end[2]));
 
 
-    *hitNum = CM_BoxSightTrace(*hitNum, start, end, mins, maxs, 0, contentmask);
+    *hitNum = JSG_TRACE_SITE(CM_BoxSightTrace(*hitNum, start, end, mins, maxs, 0, contentmask));
 
     if (*hitNum)
     {

@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include "r_gfx.h"
 #include "r_init.h"
 #include "r_rendercmds.h"
@@ -46,6 +47,7 @@ struct DpvsDynamicCellCmd // sizeof=0xC
     uint8_t frustumPlaneCount;  // ...
     uint16_t viewIndex;         // ...
 };
+static_assert(sizeof(DpvsDynamicCellCmd) == (sizeof(void *) == 8 ? 16 : 12));
 
 struct DpvsStaticCellCmd // sizeof=0xC
 {                                       // ...
@@ -55,6 +57,7 @@ struct DpvsStaticCellCmd // sizeof=0xC
     uint8_t frustumPlaneCount;  // ...
     uint16_t viewIndex;         // ...
 };
+static_assert(sizeof(DpvsStaticCellCmd) == (sizeof(void *) == 8 ? 24 : 12));
 
 struct DpvsEntityCmd // sizeof=0x10
 {                                       // ...
@@ -64,6 +67,12 @@ struct DpvsEntityCmd // sizeof=0x10
     uint16_t cellIndex;
     uint8_t *entVisData;
 };
+static_assert(sizeof(DpvsEntityCmd) == (sizeof(void *) == 8 ? 32 : 16));
+static_assert(offsetof(DpvsEntityCmd, sceneEnt) == 0);
+static_assert(offsetof(DpvsEntityCmd, planes) == (sizeof(void *) == 8 ? 8 : 4));
+static_assert(offsetof(DpvsEntityCmd, planeCount) == (sizeof(void *) == 8 ? 16 : 8));
+static_assert(offsetof(DpvsEntityCmd, cellIndex) == (sizeof(void *) == 8 ? 18 : 10));
+static_assert(offsetof(DpvsEntityCmd, entVisData) == (sizeof(void *) == 8 ? 24 : 12));
 
 struct FilterEntInfo // sizeof=0x10
 {                                       // ...
@@ -139,6 +148,7 @@ void __cdecl R_AddSceneDObj(uint32_t entnum, uint32_t viewIndex);
 void __cdecl R_DrawAllSceneEnt(const GfxViewInfo *viewInfo);
 int __cdecl R_DrawBModel(BModelDrawInfo *bmodelInfo, const GfxBrushModel *bmodel, const GfxPlacement *placement);
 void __cdecl R_DrawAllDynEnt(const GfxViewInfo *viewInfo);
+uint32_t *R_SceneEntityCellBits(unsigned cellIndex, unsigned localClientNum);
 void __cdecl R_UnfilterEntFromCells(uint32_t localClientNum, uint32_t entnum);
 void __cdecl R_UnfilterDynEntFromCells(uint32_t dynEntId, DynEntityDrawType drawType);
 void __cdecl R_FilterXModelIntoScene(
@@ -301,7 +311,7 @@ float __cdecl R_DpvsPlaneMaxSignedDistToBox(const DpvsPlane *plane, const float 
 void R_SetCullDist(float dist);
 
 // r_dpvs_entity
-void __cdecl R_AddEntitySurfacesInFrustumCmd(uint16_t *data);
+void __cdecl R_AddEntitySurfacesInFrustumCmd(const DpvsEntityCmd *cmd);
 bool __cdecl R_BoundsInCell(mnode_t *node, int findCellIndex, const float *mins, const float *maxs);
 bool __cdecl R_BoundsInCell_r(mnode_t *node, int findCellIndex, const float *mins, const float *maxs);
 
@@ -318,7 +328,7 @@ void __cdecl R_CullDynModelInCell(
 
 
 // r_dpvs_sceneent
-void R_AddCellSceneEntSurfacesInFrustumCmd(GfxWorldDpvsPlanes *data);
+void R_AddCellSceneEntSurfacesInFrustumCmd(const DpvsDynamicCellCmd *data);
 
 // r_dpvs_static
 void __cdecl R_AddCellStaticSurfacesInFrustumCmd(DpvsStaticCellCmd *data);

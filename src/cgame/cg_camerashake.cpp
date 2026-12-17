@@ -15,11 +15,15 @@ enum
     MAX_CAMERA_SHAKE = 4
 };
 
+#ifdef KISAK_MP
+CameraShakeSet s_cameraShakeSet[MAX_LOCAL_CLIENTS];
+#else
 CameraShakeSet s_cameraShakeSet[1];
+#endif
 
 void __cdecl TRACK_cg_camerashake()
 {
-    track_static_alloc_internal(s_cameraShakeSet, 148, "s_cameraShakeSet", 9);
+    track_static_alloc_internal(s_cameraShakeSet, sizeof(s_cameraShakeSet), "s_cameraShakeSet", 9);
 }
 
 void __cdecl CG_StartShakeCamera(int32_t localClientNum, float p, int32_t duration, float *src, float radius)
@@ -190,12 +194,45 @@ void __cdecl CG_ShakeCamera(int32_t localClientNum)
 
 void __cdecl CG_ClearCameraShakes(int32_t localClientNum)
 {
-    memset((uint8_t *)&s_cameraShakeSet[localClientNum], 0, 0x90u);
+    memset(&s_cameraShakeSet[localClientNum], 0, sizeof(s_cameraShakeSet[localClientNum]));
+}
+
+void CG_GetCameraShakeDiagnostic(int32_t localClientNum, CameraShakeDiagnostic *diagnostic)
+{
+    memset(diagnostic, 0, sizeof(*diagnostic));
+    diagnostic->nearestDistance = -1.0f;
+
+    const cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    CameraShakeSet *set = &s_cameraShakeSet[localClientNum];
+    for (int i = 0; i < MAX_CAMERA_SHAKE; ++i)
+    {
+        CameraShake *shake = &set->shakes[i];
+        const int elapsed = cgameGlob->time - shake->time;
+        if (shake->length <= 0.0f || shake->radius <= 0.0f || elapsed < 0 || elapsed >= shake->length)
+            continue;
+
+        ++diagnostic->activeCount;
+        const int remaining = static_cast<int>(shake->length) - elapsed;
+        if (remaining > diagnostic->remainingMs)
+            diagnostic->remainingMs = remaining;
+
+        float delta[3];
+        Vec3Sub(cgameGlob->refdef.vieworg, shake->src, delta);
+        const float distance = Vec3Length(delta);
+        if (diagnostic->nearestDistance < 0.0f || distance < diagnostic->nearestDistance)
+        {
+            diagnostic->nearestDistance = distance;
+            diagnostic->nearestRadius = shake->radius;
+        }
+
+        if (CG_UpdateCameraShake(cgameGlob, shake) && shake->size > diagnostic->strength)
+            diagnostic->strength = shake->size;
+    }
 }
 
 #ifdef KISAK_SP
 void CG_ArchiveCameraShake(int localClientNum, MemoryFile *memFile)
 {
-    MemFile_ArchiveData(memFile, 148, &s_cameraShakeSet[localClientNum]);
+    MemFile_ArchiveData(memFile, sizeof(s_cameraShakeSet[localClientNum]), &s_cameraShakeSet[localClientNum]);
 }
 #endif // KISAK_SP

@@ -1,6 +1,8 @@
 #include <universal/q_shared.h>
 #include "rb_backend.h"
 #include <qcommon/mem_track.h>
+#include <qcommon/qcommon.h>
+#include <qcommon/hudicon.h>
 
 #include "rb_logfile.h"
 #include "rb_stats.h"
@@ -23,6 +25,10 @@
 #include "r_dvars.h"
 #include "r_draw_method.h"
 #include "r_t4_preview.h"
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include "t5_native_draw.h"
+#include "t5_world_runtime.h"
+#endif
 #include <database/db_t4_oat_adapter.h>
 #include "r_pixelcost_load_obj.h"
 #include "r_screenshot.h"
@@ -1823,7 +1829,7 @@ void __cdecl DrawText2D(
                         xa = xa + iconWidth;
                         if ((renderFlags & 0x80) != 0)
                             xa = padding * xScale + xa;
-                        curText += 7;
+                        curText += hudicon::kRecordBytes;
                         ++count;
                         --maxLengthRemaining;
                     }
@@ -2158,9 +2164,10 @@ double __cdecl RB_DrawHudIcon(
     ya = y - ((double)font->pixelHeight * yScale + h) * 0.5;
     iassert( w > 0 );
     iassert( h > 0 );
-    if (!IsValidMaterialHandle(*(Material *const *)(text + 3)))
+    Material *const material = static_cast<Material *>(hudicon::ReadHandle(text + hudicon::kHandleOffset));
+    if (!IsValidMaterialHandle(material))
         return 0.0;
-    v9 = Material_FromHandle(*(Material **)(text + 3));
+    v9 = Material_FromHandle(material);
     RB_DrawStretchPicRotate(v9, x, ya, w, h, s0, 0.0, s1, 1.0, sinAngle, cosAngle, color, GFX_PRIM_STATS_HUD);
     return w;
 }
@@ -2657,10 +2664,10 @@ void __cdecl RB_BeginFrame(const GfxBackEndData *data)
 
 void __cdecl RB_EndFrame(char drawType)
 {
-    // Split-screen frame 1 uses drawType 7: it executes the complete backend
+    // Split-screen frame 1 uses the dedicated draw type: it executes the complete backend
     // command path but leaves the composed back buffer unpresented for frame 2.
     // Legacy callers (including their 0xFFFFFFFF flags) retain normal behavior.
-    if ((drawType & 2) != 0 && drawType != 7)
+    if ((drawType & 2) != 0 && drawType != RENDER_DRAW_SPLIT_FRAME_NO_PRESENT)
     {
         if (r_logFile->current.integer)
             RB_LogPrint("***************** RB_SwapBuffers *****************\n\n\n");
@@ -2678,6 +2685,117 @@ void __cdecl RB_EndFrame(char drawType)
     }
 }
 
+static void RB_CampaignTracePresent(int presentResult)
+{
+#ifdef KISAK_MP
+    static LARGE_INTEGER frequency = {};
+    static LARGE_INTEGER windowStart = {};
+    static LARGE_INTEGER previousPresent = {};
+    static int64_t intervalTotal = 0;
+    static int64_t intervalMin = INT64_MAX;
+    static int64_t intervalMax = 0;
+    static uint32_t intervalCount = 0;
+    if (!Dvar_GetBool("iw3_campaignPresentDiagnostics"))
+    {
+        previousPresent.QuadPart = 0;
+        windowStart.QuadPart = 0;
+        intervalTotal = 0;
+        intervalMin = INT64_MAX;
+        intervalMax = 0;
+        intervalCount = 0;
+        return;
+    }
+    LARGE_INTEGER now = {};
+    if (!frequency.QuadPart && !QueryPerformanceFrequency(&frequency))
+        return;
+    if (!QueryPerformanceCounter(&now))
+        return;
+    if (!windowStart.QuadPart)
+        windowStart = now;
+    if (previousPresent.QuadPart)
+    {
+        const int64_t interval = now.QuadPart - previousPresent.QuadPart;
+        if (interval > 0)
+        {
+            intervalTotal += interval;
+            if (interval < intervalMin)
+                intervalMin = interval;
+            if (interval > intervalMax)
+                intervalMax = interval;
+            ++intervalCount;
+        }
+    }
+    previousPresent = now;
+    if (now.QuadPart - windowStart.QuadPart >= frequency.QuadPart * 5)
+    {
+        const double elapsed = double(now.QuadPart - windowStart.QuadPart) / double(frequency.QuadPart);
+        const double meanMs = intervalCount
+            ? double(intervalTotal) * 1000.0 / double(frequency.QuadPart) / double(intervalCount) : 0.0;
+        const double minMs = intervalCount
+            ? double(intervalMin) * 1000.0 / double(frequency.QuadPart) : 0.0;
+        const double maxMs = intervalCount
+            ? double(intervalMax) * 1000.0 / double(frequency.QuadPart) : 0.0;
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "Campaign complete-present timing: count=%u elapsed=%.3fs cadence=%.2f FPS mean=%.3fms min=%.3fms max=%.3fms lastResult=0x%08x.\n",
+            intervalCount, elapsed, elapsed > 0.0 ? double(intervalCount) / elapsed : 0.0,
+            meanMs, minMs, maxMs, static_cast<uint32_t>(presentResult));
+        windowStart = now;
+        intervalTotal = 0;
+        intervalMin = INT64_MAX;
+        intervalMax = 0;
+        intervalCount = 0;
+    }
+#else
+    (void)presentResult;
+#endif
+}
+
+static LARGE_INTEGER s_campaignPresentFrequency = {};
+static LARGE_INTEGER s_campaignLastPresentCompletion = {};
+
+static void RB_CampaignEnforcePresentCap()
+{
+#ifdef KISAK_MP
+    if (!DB_IsIW3CampaignSession() || !com_maxfps || com_maxfps->current.integer <= 0)
+        return;
+    if (!s_campaignPresentFrequency.QuadPart
+        && !QueryPerformanceFrequency(&s_campaignPresentFrequency))
+        return;
+    if (!s_campaignLastPresentCompletion.QuadPart)
+        return;
+
+    const int cap = com_maxfps->current.integer;
+    const int64_t targetTicks =
+        (s_campaignPresentFrequency.QuadPart + cap - 1) / cap;
+    LARGE_INTEGER now = {};
+    QueryPerformanceCounter(&now);
+    int64_t elapsed = now.QuadPart - s_campaignLastPresentCompletion.QuadPart;
+    while (elapsed < targetTicks)
+    {
+        const int64_t remaining = targetTicks - elapsed;
+        // Sleep while there is clear headroom, then yield-spin only for the
+        // final two milliseconds. This paces composed output at the requested
+        // cap without tying the server simulation to a per-viewport rate.
+        if (remaining > s_campaignPresentFrequency.QuadPart / 500)
+            Sleep(1);
+        else
+            YieldProcessor();
+        QueryPerformanceCounter(&now);
+        elapsed = now.QuadPart - s_campaignLastPresentCompletion.QuadPart;
+    }
+#endif
+}
+
+static void RB_CampaignMarkPresentCompleted()
+{
+#ifdef KISAK_MP
+    if (DB_IsIW3CampaignSession()
+        && (s_campaignPresentFrequency.QuadPart || QueryPerformanceFrequency(&s_campaignPresentFrequency)))
+        QueryPerformanceCounter(&s_campaignLastPresentCompletion);
+#endif
+}
+
+
 GfxIndexBufferState *RB_SwapBuffers()
 {
     GfxIndexBufferState *result;
@@ -2685,8 +2803,15 @@ GfxIndexBufferState *RB_SwapBuffers()
 
     iassert(dx.targetWindowIndex >= 0 && dx.targetWindowIndex < dx.windowCount);
 
-    if (!DB_IsT4WorldSession())
+    // External gameplay worlds are drawn during the backend scene pass. The
+    // standalone preview clears the backbuffer and uses its own camera, so it
+    // must not run after CoD4 has composed the world, viewmodel, HUD, and UI.
+    if (!DB_IsT4WorldSession() && !DB_IsIW4WorldSession())
         R_T4Preview_Draw();
+
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    R_T5NativeRenderPending(dx.device, dx.windows[dx.targetWindowIndex].swapChain);
+#endif
 
 #ifdef KISAK_UNIFIED_RUNTIME
     // Capture the fully composed game backbuffer on the render thread. The
@@ -2697,8 +2822,20 @@ GfxIndexBufferState *RB_SwapBuffers()
 
     {
         PROF_SCOPED("Present");
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        R_T5WorldPresentLimitBegin();
+#endif
+        RB_CampaignEnforcePresentCap();
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        R_T5WorldPresentBegin();
+#endif
         hr = dx.windows[dx.targetWindowIndex].swapChain->Present(0, 0, 0, 0, 0);
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        R_T5WorldPresentEnd(hr);
+#endif
     }
+    RB_CampaignMarkPresentCompleted();
+    RB_CampaignTracePresent(hr);
 
 #ifdef KISAK_UNIFIED_RUNTIME
     if (captureFrameAfterPresent)
@@ -2877,7 +3014,8 @@ void __cdecl RB_CallExecuteRenderCommands()
                 "(!tess.indexCount)",
                 tess.indexCount);
         if (DB_IsT4WorldSession()
-            && (!backEndData->viewInfoCount || gfxDrawMethod.drawScene == GFX_DRAW_SCENE_NONE))
+            && (!backEndData->viewInfoCount || gfxDrawMethod.drawScene == GFX_DRAW_SCENE_NONE)
+            && !R_T4Scene_HasSubmitted(backEndData))
             R_T4Preview_DrawGameScene();
         if (backEndData->viewInfoCount)
             RB_Draw3DCommon();
@@ -2900,7 +3038,7 @@ void __cdecl RB_CallExecuteRenderCommands()
         // Until a T4 session supplies a native IW3 view, its genuine cgame
         // 2D commands have no view for RB_Draw3DCommon to consume. Execute
         // that client list once before the ordinary shared UI commands.
-        if (DB_IsT4WorldSession() && !backEndData->viewInfoCount
+        if ((DB_IsT4WorldSession() || DB_IsIW4WorldSession()) && !backEndData->viewInfoCount
             && backEndData->viewInfo && backEndData->viewInfo[0].cmds)
             RB_ExecuteRenderCommandsLoop(backEndData->viewInfo[0].cmds);
         if (backEndData->cmds)

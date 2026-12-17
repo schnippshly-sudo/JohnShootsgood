@@ -55,13 +55,30 @@ AsyncPlaySound g_FXPlaySounds[32];
 
 void __cdecl TRACK_snd()
 {
-    track_static_alloc_internal(&g_snd, 32504, "g_snd", 13);
+    track_static_alloc_internal(&g_snd, sizeof(g_snd), "g_snd", 13);
 }
 
 void __cdecl SND_DebugAliasPrint(bool condition, const snd_alias_t *alias, const char *msg)
 {
-    if (condition && !I_stricmp(snd_debugAlias->current.string, alias->aliasName))
-        Com_DPrintf(CON_CHANNEL_SOUND, "^5SND_DEBUG_ALIAS (%s): %s\n", alias->aliasName, msg);
+    if (!condition)
+        return;
+    const char *filter = snd_debugAlias->current.string;
+    while (*filter)
+    {
+        const char *end = std::strchr(filter, ',');
+        const size_t length = end ? end - filter : std::strlen(filter);
+        const bool prefix = length && filter[length - 1] == '*';
+        const size_t matchLength = length - prefix;
+        if ((prefix || std::strlen(alias->aliasName) == matchLength)
+            && !I_strnicmp(filter, alias->aliasName, static_cast<int>(matchLength)))
+        {
+            Com_Printf(CON_CHANNEL_SOUND, "^5SND_DEBUG_ALIAS (%s): %s\n", alias->aliasName, msg);
+            return;
+        }
+        if (!end)
+            return;
+        filter = end + 1;
+    }
 }
 
 int __cdecl SND_GetEntChannelCount()
@@ -72,7 +89,7 @@ int __cdecl SND_GetEntChannelCount()
 bool __cdecl SND_IsStreamChannelLoading(int index)
 {
     iassert(g_snd.max_stream_channels);
-    iassert((index >= ((0 + 8) + 32) && index < ((0 + 8) + 32) + g_snd.max_stream_channels));
+    iassert((index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels));
 
     return g_snd.chaninfo[index].soundFileInfo.loadingState == SFLS_LOADING;
 }
@@ -86,7 +103,7 @@ bool __cdecl SND_HasFreeVoice(int entchannel)
     iassert((g_snd.entchaninfo[entchannel].maxVoices > 0));
 
     loadingStreamCount = 0;
-    for (index = SND_FIRST_STREAM_CHANNEL; index < SND_MAX_CHANNELS; ++index)
+    for (index = g_snd.first_stream_channel; index < g_snd.first_stream_channel + g_snd.max_stream_channels; ++index)
     {
         if (SND_IsStreamChannelLoading(index))
         {
@@ -574,14 +591,15 @@ int __cdecl SND_GetListenerIndexNearestToOrigin(const float *origin)
 
 void __cdecl SND_DisconnectListener(int localClientNum)
 {
-    bcassert(localClientNum, 1);
+    if (localClientNum < 0 || localClientNum >= ARRAYSIZE(g_snd.listeners))
+        return;
 
     memset((uint8_t *)&g_snd.listeners[localClientNum], 0, sizeof(g_snd.listeners[localClientNum]));
 }
 
 void __cdecl SND_SetListener(int localClientNum, int clientNum, const float *origin, const float (*axis)[3])
 {
-    if (g_snd.Initialized2d)
+    if (g_snd.Initialized2d && localClientNum >= 0 && localClientNum < ARRAYSIZE(g_snd.listeners))
     {
         iassert(origin);
         iassert(axis);
@@ -800,7 +818,7 @@ void __cdecl SND_SetChannelStartInfo(uint32_t index, SndStartAliasInfo *SndStart
 
     chanInfo = &g_snd.chaninfo[index];
     if (SndStartAliasInfo->sndEnt.field.entIndex != 0xFFFF
-        && SND_IsAliasChannel3D((SndStartAliasInfo->alias0->flags & 0x3F00) >> 8))
+        && SND_IsSpatialAlias(SndStartAliasInfo->alias0))
     {
         CG_GetSoundEntityOrientation(SndStartAliasInfo->sndEnt, org, axis);
         Vec3Sub(SndStartAliasInfo->org, org, offset);
@@ -821,7 +839,7 @@ void __cdecl SND_SetChannelStartInfo(uint32_t index, SndStartAliasInfo *SndStart
     chanInfo->lerp = SndStartAliasInfo->lerp;
     chanInfo->startDelay = SndStartAliasInfo->startDelay;
     chanInfo->looptime = g_snd.looptime;
-    chanInfo->paused = g_snd.paused && g_snd.pauseSettings[(SndStartAliasInfo->alias0->flags & 0x3F00) >> 8];
+    chanInfo->paused = g_snd.paused && SND_IsAliasPausable(SndStartAliasInfo->alias0);
     chanInfo->master = SndStartAliasInfo->master;
     chanInfo->system = SndStartAliasInfo->system;
     chanInfo->startTime = g_snd.time + chanInfo->startDelay;
@@ -854,8 +872,186 @@ void __cdecl SND_SetSoundFileChannelInfo(
     g_snd.chaninfo[index].soundFileInfo.endtime = total_msec + g_snd.time - start_msec;
 }
 
+bool SND_IsSpatialAlias(const snd_alias_t *alias)
+{
+    if (alias->flags & SND_ALIAS_T4_BUS)
+        return (alias->flags & SND_ALIAS_T4_SPATIAL) != 0;
+    return SND_IsAliasChannel3D(SNDALIASFLAGS_GET_CHANNEL(alias->flags));
+}
+
+bool SND_IsAliasPausable(const snd_alias_t *alias)
+{
+#if defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+    if (alias->flags & SND_ALIAS_T4_BUS)
+        return R_T4Preview_GetSoundBus(alias->flags).pausable;
+#endif
+    return g_snd.pauseSettings[SNDALIASFLAGS_GET_CHANNEL(alias->flags)];
+}
+
+#if defined(KISAK_OPENAL) && defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+static float SND_T4Priority(const SndT4AliasPolicy &policy, float gain)
+{
+    if (gain <= policy.minThreshold)
+        return policy.minPriority;
+    if (gain >= policy.maxThreshold)
+        return policy.maxPriority;
+    const float fraction = (gain - policy.minThreshold) / (policy.maxThreshold - policy.minThreshold);
+    return policy.minPriority + fraction * (policy.maxPriority - policy.minPriority);
+}
+
+static float SND_T4CurrentGain(int slot)
+{
+    if (slot < g_snd.max_2D_channels)
+        return SND_Get2DChannelVolume(slot);
+    if (slot < g_snd.first_stream_channel)
+        return SND_Get3DChannelVolume(slot);
+    return SND_GetStreamChannelVolume(slot);
+}
+
+static float SND_T4RequestGain(const SndStartAliasInfo &start)
+{
+    const auto *alias = start.alias0;
+    float gain = start.volume * R_T4Preview_GetSoundBus(alias->flags).volume;
+    if (SND_IsSpatialAlias(alias))
+    {
+        const auto &listener = g_snd.listeners[SND_GetListenerIndexNearestToOrigin(start.org)];
+        float delta[3];
+        Vec3Sub(start.org, listener.orient.origin, delta);
+        gain *= SND_Attenuate(alias->volumeFalloffCurve, Vec3Length(delta), alias->distMin, alias->distMax);
+    }
+    return gain * g_snd.volume;
+}
+
+static bool SND_CheckT4AliasLimit(const SndStartAliasInfo &start, unsigned int limit, int type, bool perEntity)
+{
+    if (!type)
+        return true;
+    unsigned int count = 0;
+    int candidate = -1;
+    float candidateRank = 0.0f;
+    for (int slot = 0; slot < SND_MAX_CHANNELS; ++slot)
+    {
+        const auto &voice = g_snd.chaninfo[slot];
+        if (!voice.alias0 || !(voice.alias0->flags & SND_ALIAS_T4_BUS)
+            || (perEntity && voice.sndEnt.handle != start.sndEnt.handle)
+            || I_stricmp(voice.alias0->aliasName, start.alias0->aliasName))
+            continue;
+        ++count;
+        float rank = static_cast<float>(voice.startTime);
+        if (type == 3)
+        {
+            const auto *policy = R_T4Preview_GetSoundAliasPolicy(voice.alias0->aliasName);
+            if (!policy)
+                continue;
+            rank = SND_T4Priority(*policy, SND_T4CurrentGain(slot));
+        }
+        if (candidate < 0 || rank < candidateRank)
+        {
+            candidate = slot;
+            candidateRank = rank;
+        }
+    }
+    if (count < limit)
+        return true;
+    const auto *policy = R_T4Preview_GetSoundAliasPolicy(start.alias0->aliasName);
+    if (candidate >= 0 && (type == 1
+        || (type == 3 && policy && SND_T4Priority(*policy, SND_T4RequestGain(start)) > candidateRank)))
+    {
+        SND_DebugAliasPrint(true, g_snd.chaninfo[candidate].alias0,
+            perEntity ? "T4 replaced at entity alias limit" : "T4 replaced at global alias limit");
+        StopChannel(candidate);
+        return true;
+    }
+    SND_DebugAliasPrint(true, start.alias0,
+        perEntity ? "T4 rejected at entity alias limit" : "T4 rejected at global alias limit");
+    return false;
+}
+
+static int SND_FindT4Voice(const SndStartAliasInfo &start, int first, int count,
+    bool (*isFree)(int), void (*stop)(int), float (*gain)(int))
+{
+    const auto *alias = start.alias0;
+    constexpr int rejectAtCapacity = 2;
+    constexpr int replaceSoftest = 4;
+    const auto &bus = R_T4Preview_GetSoundBus(alias->flags);
+    const int busKey = alias->flags & SND_ALIAS_T4_BUS_MASK;
+    int occupancy = 0;
+    for (const auto &voice : g_snd.chaninfo)
+    {
+        if (voice.alias0 && (voice.alias0->flags & SND_ALIAS_T4_BUS_MASK) == busKey)
+            ++occupancy;
+    }
+    const bool busFull = occupancy >= bus.maxVoices;
+    if (busFull && bus.limitType == rejectAtCapacity)
+    {
+        SND_DebugAliasPrint(true, alias, "T4 bus rejected playback at capacity");
+        return SND_PLAYBACKID_NOTPLAYED;
+    }
+
+    const auto priority = [](const snd_alias_t *entry) {
+        return (entry->flags >> SND_ALIAS_T4_PRIORITY_SHIFT) & 127;
+    };
+    const auto *policy = R_T4Preview_GetSoundAliasPolicy(alias->aliasName);
+    const bool useDynamicPriority = !busFull && first >= g_snd.max_2D_channels && first < g_snd.first_stream_channel
+        && policy && (policy->minPriority != 0.0f || policy->maxPriority != 0.0f);
+    const float requestedPriority = useDynamicPriority ? SND_T4Priority(*policy, SND_T4RequestGain(start)) : 0.0f;
+    int candidate = SND_PLAYBACKID_NOTPLAYED;
+    float candidateGain = 0.0f;
+    int candidateAge = 0;
+    int candidatePriority = 0;
+    for (int slot = first; slot < first + count; ++slot)
+    {
+        if (isFree(slot))
+        {
+            if (!busFull)
+                return slot;
+            continue;
+        }
+        const auto &voice = g_snd.chaninfo[slot];
+        if (!voice.alias0 || !(voice.alias0->flags & SND_ALIAS_T4_BUS))
+            continue;
+        const int voicePriority = priority(voice.alias0);
+        const auto *voicePolicy = R_T4Preview_GetSoundAliasPolicy(voice.alias0->aliasName);
+        if (busFull ? (voice.alias0->flags & SND_ALIAS_T4_BUS_MASK) != busKey
+            : !useDynamicPriority && voicePriority > priority(alias))
+            continue;
+
+        const float voiceGain = gain(slot);
+        const float dynamicPriority = useDynamicPriority && voicePolicy ? SND_T4Priority(*voicePolicy, voiceGain) : 0.0f;
+        if (useDynamicPriority && requestedPriority <= dynamicPriority)
+            continue;
+        const int voiceAge = g_snd.time - voice.startTime;
+        const bool replace = busFull
+            ? (bus.limitType == replaceSoftest ? voiceGain < candidateGain : voiceAge > candidateAge)
+            : useDynamicPriority ? dynamicPriority < candidateGain
+            : voiceGain + (voicePriority - candidatePriority) * 0.05f < candidateGain;
+        if (candidate < 0 || replace)
+        {
+            candidate = slot;
+            candidateGain = useDynamicPriority ? dynamicPriority : voiceGain;
+            candidateAge = voiceAge;
+            candidatePriority = voicePriority;
+        }
+    }
+    if (candidate >= 0)
+    {
+        SND_DebugAliasPrint(true, g_snd.chaninfo[candidate].alias0,
+            busFull ? "T4 replaced at bus capacity" : "T4 replaced at backend capacity");
+        stop(candidate);
+    }
+    else
+        SND_DebugAliasPrint(true, alias, busFull ? "No replaceable voice on T4 bus" : "No replaceable backend voice");
+    return candidate;
+}
+#endif
+
 int __cdecl SND_FindFree2DChannel(SndStartAliasInfo *startAliasInfo, int entchannel)
 {
+#if defined(KISAK_OPENAL) && defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+    if (startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS)
+        return SND_FindT4Voice(*startAliasInfo, 0, g_snd.max_2D_channels,
+            SND_Is2DChannelFree, SND_Stop2DChannel, SND_Get2DChannelVolume);
+#endif
     snd_entchannel_info_t *EntChannelName; // eax
     bool HasFreeVoice; // al
     int v5; // eax
@@ -967,8 +1163,8 @@ int __cdecl SND_FindReplaceableChannel(
     float metric; // [esp+6Ch] [ebp-4h]
 
     iassert(startAliasInfo);
-    iassert(first >= 0 && first < (32 + (SND_TRACK_COUNT + 8) + 8));
-    iassert(count >= 0 && count <= (32 + (SND_TRACK_COUNT + 8) + 8) - first);
+    iassert(first >= 0 && first < (SND_MAX_CHANNELS));
+    iassert(count >= 0 && count <= (SND_MAX_CHANNELS) - first);
     iassert(entchannel >= 0 && entchannel < g_snd.entchannel_count);
 
     applySameSndEntCondition = 0;
@@ -1001,6 +1197,10 @@ int __cdecl SND_FindReplaceableChannel(
         alias = chaninfo->alias0;
         iassert(alias);
 
+#if defined(KISAK_OPENAL) && defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+        if (alias->flags & SND_ALIAS_T4_BUS)
+            continue;
+#endif
         timeLeft = chaninfo->totalMsec + chaninfo->startTime - g_snd.time;
 
         if ((alias->flags & 1) == 0 && timeLeft <= 0)
@@ -1061,6 +1261,11 @@ int __cdecl SND_FindReplaceableChannel(
 
 int __cdecl SND_FindFree3DChannel(SndStartAliasInfo *startAliasInfo, int entchannel)
 {
+#if defined(KISAK_OPENAL) && defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+    if (startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS)
+        return SND_FindT4Voice(*startAliasInfo, g_snd.max_2D_channels, g_snd.max_3D_channels,
+            SND_Is3DChannelFree, SND_Stop3DChannel, SND_Get3DChannelVolume);
+#endif
     int v3; // eax
     bool v4; // al
     int v5; // eax
@@ -1091,11 +1296,11 @@ int __cdecl SND_FindFree3DChannel(SndStartAliasInfo *startAliasInfo, int entchan
 
     for (i = 0; i < g_snd.max_3D_channels; ++i)
     {
-        if (SND_Is3DChannelFree(i + 8))
-            return i + 8;
+        if (SND_Is3DChannelFree(i + g_snd.max_2D_channels))
+            return i + g_snd.max_2D_channels;
     }
 
-    i = SND_FindReplaceableChannel(startAliasInfo, entchannel, 8u, g_snd.max_3D_channels);
+    i = SND_FindReplaceableChannel(startAliasInfo, entchannel, static_cast<unsigned int>(g_snd.max_2D_channels), g_snd.max_3D_channels);
     if (i >= 0)
     {
         if (!SND_Is3DChannelFree(i))
@@ -1254,9 +1459,9 @@ void __cdecl StopSoundAliasesOnEnt(SndEntHandle sndEnt, const char *aliasName)
             {
                 if (chanIdx < 0 || chanIdx >= g_snd.max_2D_channels)
                 {
-                    if (chanIdx < 8 || chanIdx >= g_snd.max_3D_channels + 8)
+                    if (chanIdx < g_snd.max_2D_channels || chanIdx >= g_snd.max_3D_channels + g_snd.max_2D_channels)
                     {
-                        if (chanIdx >= SND_FIRST_STREAM_CHANNEL && chanIdx < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels)
+                        if (chanIdx >= g_snd.first_stream_channel && chanIdx < g_snd.first_stream_channel + g_snd.max_stream_channels)
                         {
                             if (SND_IsStreamChannelFree(chanIdx))
                                 continue;
@@ -1279,6 +1484,12 @@ void __cdecl StopSoundAliasesOnEnt(SndEntHandle sndEnt, const char *aliasName)
 
                 iassert(stopChannel);
 
+#if defined(KISAK_OPENAL) && defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+                const auto *voiceAlias = chaninfo->alias0;
+                if (voiceAlias && (voiceAlias->flags & SND_ALIAS_T4_BUS) && !(voiceAlias->flags & 1)
+                    && !R_T4Preview_GetSoundBus(voiceAlias->flags).stopOnDeath)
+                    continue;
+#endif
                 if (aliasName)
                 {
                     if (chaninfo->alias0 && !I_stricmp(chaninfo->alias0->aliasName, aliasName)
@@ -1361,6 +1572,15 @@ int __cdecl SND_PlaySoundAlias(
         return SND_PLAYBACKID_NOTPLAYED;
 }
 
+static snd_alias_t *SND_PickSecondaryAlias(const snd_alias_t *primary)
+{
+#if defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+    if (primary->flags & SND_ALIAS_T4_BUS)
+        return CL_PickSoundAlias(primary->secondaryAliasName);
+#endif
+    return Com_PickSoundAlias(primary->secondaryAliasName);
+}
+
 int __cdecl SND_PlaySoundAlias_Internal(
     const snd_alias_t *alias0,
     const snd_alias_t *alias1,
@@ -1372,7 +1592,8 @@ int __cdecl SND_PlaySoundAlias_Internal(
     int timeshift,
     bool treatAsMaster,
     bool useTimescale,
-    snd_alias_system_t system)
+    snd_alias_system_t system,
+    unsigned int secondaryDepth)
 {
     int v14; // [esp+24h] [ebp-7Ch]
     bool v15; // [esp+28h] [ebp-78h]
@@ -1401,26 +1622,41 @@ int __cdecl SND_PlaySoundAlias_Internal(
     if (pChannel)
         *pChannel = SND_PLAYBACKID_NOTPLAYED;
 
+    const bool t4 = (alias0->flags & SND_ALIAS_T4_BUS) != 0;
+    if (t4 && alias0->secondaryAliasName && secondaryDepth < 10)
+    {
+        secondaryAlias = SND_PickSecondaryAlias(alias0);
+        if (secondaryAlias && I_stricmp(alias0->aliasName, secondaryAlias->aliasName)
+            && ((alias0->flags & 1) || !(secondaryAlias->flags & 1)))
+        {
+            SND_PlaySoundAlias_Internal(secondaryAlias, secondaryAlias, lerp, volumeScale, sndEnt,
+                org, nullptr, timeshift, treatAsMaster, useTimescale, system, secondaryDepth + 1);
+        }
+    }
+
     alias0Channel = (alias0->flags & 0x3F00) >> 8;
-    if (SND_IsAliasChannel3D(alias0Channel))
+    if (SND_IsSpatialAlias(alias0))
     {
         distMax = (1.0 - lerp) * alias0->distMax + alias1->distMax * lerp;
         a = &g_snd.listeners[SND_GetListenerIndexNearestToOrigin(org)];
         Vec3Sub(a->orient.origin, org, diff);
         distListenerSq = Vec3LengthSq(diff);
         outOfRange = distListenerSq > distMax * distMax;
-        if (*(_BYTE *)snd_debugAlias->current.integer)
+        if (snd_debugAlias->current.string[0])
         {
-            SND_DebugAliasPrint(outOfRange, alias0, va("Not playing, out of range: %.1f > %.1f", sqrt(distListenerSq), distMax));
+            SND_DebugAliasPrint(outOfRange, alias0, va("Not playing, out of range emitter=%u: %.1f > %.1f", sndEnt.field.entIndex, sqrt(distListenerSq), distMax));
         }
     }
+    if (t4 && SND_ContinueLoopingSound(alias0, alias1, lerp, volumeScale, sndEnt, org, pChannel))
+        return 0;
+
     if (!outOfRange)
     {
-        if (SND_ContinueLoopingSound(alias0, alias1, lerp, volumeScale, sndEnt, org, pChannel))
+        if (!t4 && SND_ContinueLoopingSound(alias0, alias1, lerp, volumeScale, sndEnt, org, pChannel))
         {
-            if (alias0->secondaryAliasName)
+            if (!t4 && alias0->secondaryAliasName)
             {
-                secondaryAlias = Com_PickSoundAlias(alias0->secondaryAliasName);
+                secondaryAlias = SND_PickSecondaryAlias(alias0);
                 if (secondaryAlias)
                 {
                     if ((secondaryAlias->flags & 1) != 0)
@@ -1440,8 +1676,15 @@ int __cdecl SND_PlaySoundAlias_Internal(
             }
             return 0;
         }
-        if (SND_IsRestricted(alias0Channel))
-            SND_StopEntityChannel(sndEnt, alias0Channel);
+        if (t4 && (SND_IsNullSoundFile(alias0->soundFile)
+            || (alias0->probability > 0.0f && random() > alias0->probability)))
+            return SND_PLAYBACKID_NOTPLAYED;
+
+        const bool restricted = t4
+            ? (alias0->flags & SND_ALIAS_T4_RESTRICTED) != 0
+            : SND_IsRestricted(alias0Channel);
+        if (restricted)
+            SND_StopEntityChannel(sndEnt, alias0Channel, alias0);
 
         if (SND_IsNullSoundFile(alias0->soundFile))
             return SND_PLAYBACKID_NOTPLAYED;
@@ -1459,6 +1702,15 @@ int __cdecl SND_PlaySoundAlias_Internal(
         startAliasInfo.master = v15;
         startAliasInfo.timescale = useTimescale;
         startAliasInfo.system = system;
+#if defined(KISAK_OPENAL) && defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+        if (t4)
+        {
+            const auto *policy = R_T4Preview_GetSoundAliasPolicy(alias0->aliasName);
+            if (policy && (!SND_CheckT4AliasLimit(startAliasInfo, policy->aliasLimit, policy->aliasLimitType, false)
+                || !SND_CheckT4AliasLimit(startAliasInfo, policy->entityLimit, policy->entityLimitType, true)))
+                return SND_PLAYBACKID_NOTPLAYED;
+        }
+#endif
         v14 = (alias0->flags & 0xC0) >> 6;
         if (v14 == 1)
         {
@@ -1477,9 +1729,9 @@ int __cdecl SND_PlaySoundAlias_Internal(
             playbackId = SND_PLAYBACKID_NOTPLAYED;
         }
     }
-    if (alias0->secondaryAliasName)
+    if (!t4 && alias0->secondaryAliasName)
     {
-        secondaryAlias = Com_PickSoundAlias(alias0->secondaryAliasName);
+        secondaryAlias = SND_PickSecondaryAlias(alias0);
         if (secondaryAlias)
         {
             if ((alias0->flags & 1) != 0 || (secondaryAlias->flags & 1) == 0)
@@ -1507,7 +1759,7 @@ int __cdecl SND_PlaySoundAlias_Internal(
             secondaryAliasRecursionCounter = 0;
             for (tertiaryAlias = secondaryAlias;
                 tertiaryAlias && tertiaryAlias->secondaryAliasName && secondaryAliasRecursionCounter < 10;
-                tertiaryAlias = Com_PickSoundAlias(tertiaryAlias->secondaryAliasName))
+                tertiaryAlias = SND_PickSecondaryAlias(tertiaryAlias))
             {
                 if (!I_stricmp(alias0->aliasName, tertiaryAlias->secondaryAliasName))
                 {
@@ -1538,28 +1790,35 @@ int __cdecl SND_PlaySoundAlias_Internal(
             Com_PrintError(CON_CHANNEL_SOUND, "Error: unable to find '%s' alias\n", alias0->secondaryAliasName);
         }
     }
-    SND_DebugAliasPrint(playbackId != SND_PLAYBACKID_NOTPLAYED, alias0, "Started");
+    SND_DebugAliasPrint(playbackId != SND_PLAYBACKID_NOTPLAYED, alias0,
+        va("started id=%d emitter=%u at=%dms", playbackId, sndEnt.field.entIndex, g_snd.time));
     return playbackId;
 }
 
-void __cdecl SND_StopEntityChannel(SndEntHandle sndEnt, int entchannel)
+void __cdecl SND_StopEntityChannel(SndEntHandle sndEnt, int entchannel, const snd_alias_t *request)
 {
-    for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+    const auto matches = [&](int i)
     {
-        if (g_snd.chaninfo[i].sndEnt.field.entIndex == sndEnt.field.entIndex
-            && g_snd.chaninfo[i].entchannel == entchannel
-            && !SND_Is3DChannelFree(i))
+        const auto &voice = g_snd.chaninfo[i];
+        if (voice.sndEnt.field.entIndex != sndEnt.field.entIndex)
+            return false;
+        if (request && (request->flags & SND_ALIAS_T4_BUS))
+            return voice.alias0 && (voice.alias0->flags & SND_ALIAS_T4_BUS_MASK)
+                == (request->flags & SND_ALIAS_T4_BUS_MASK);
+        return voice.entchannel == entchannel;
+    };
+    for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
+    {
+        if (matches(i) && !SND_Is3DChannelFree(i))
         {
             SND_DebugAliasPrint(1, g_snd.chaninfo[i].alias0, "stopped on entchannel");
             SND_Stop3DChannel(i);
         }
     }
 
-    for (int i = SND_FIRST_STREAM_CHANNEL; i < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels; ++i)
+    for (int i = g_snd.first_stream_channel; i < g_snd.first_stream_channel + g_snd.max_stream_channels; ++i)
     {
-        if (g_snd.chaninfo[i].sndEnt.field.entIndex == sndEnt.field.entIndex
-            && g_snd.chaninfo[i].entchannel == entchannel
-            && !SND_IsStreamChannelFree(i))
+        if (matches(i) && !SND_IsStreamChannelFree(i))
         {
             SND_StopStreamChannel(i);
         }
@@ -1567,9 +1826,7 @@ void __cdecl SND_StopEntityChannel(SndEntHandle sndEnt, int entchannel)
 
     for (int i = 0; i < g_snd.max_2D_channels; ++i)
     {
-        if (g_snd.chaninfo[i].sndEnt.field.entIndex == sndEnt.field.entIndex
-            && g_snd.chaninfo[i].entchannel == entchannel
-            && !SND_Is2DChannelFree(i))
+        if (matches(i) && !SND_Is2DChannelFree(i))
         {
             SND_Stop2DChannel(i);
         }
@@ -1587,7 +1844,7 @@ int __cdecl SND_StartAliasSample(SndStartAliasInfo *startAliasInfo, int *pChanne
 
     if (startAliasInfo->alias0->soundFile->exists)
     {
-        if (SND_IsAliasChannel3D((startAliasInfo->alias0->flags & 0x3F00) >> 8))
+        if (SND_IsSpatialAlias(startAliasInfo->alias0))
         {
             if (snd_enable3D->current.enabled)
             {
@@ -1647,12 +1904,12 @@ int __cdecl SND_StartAliasStream(SndStartAliasInfo *startAliasInfo, int *pChanne
     if (index < 0)
         return SND_PLAYBACKID_NOTPLAYED;
 
-    iassert(index >= ((0 + 8) + 32) && index < ((0 + 8) + 32) + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     if (!snd_enableStream->current.enabled)
         return SND_PLAYBACKID_NOTPLAYED;
 
-    if (SND_IsAliasChannel3D((startAliasInfo->alias0->flags & 0x3F00) >> 8) && !SND_AnyActiveListeners())
+    if (SND_IsSpatialAlias(startAliasInfo->alias0) && !SND_AnyActiveListeners())
         Com_Error(
             ERR_DROP,
             "attempted to play spatialized alias '%s' while there is no active listener. Most likely this means you tried to pl"
@@ -1664,6 +1921,11 @@ int __cdecl SND_StartAliasStream(SndStartAliasInfo *startAliasInfo, int *pChanne
 
 int __cdecl SND_FindFreeStreamChannel(SndStartAliasInfo *startAliasInfo, int entchannel)
 {
+#if defined(KISAK_OPENAL) && defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+    if (startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS)
+        return SND_FindT4Voice(*startAliasInfo, g_snd.first_stream_channel + 5, g_snd.max_stream_channels - 5,
+            SND_IsStreamChannelFree, SND_StopStreamChannel, SND_GetStreamChannelVolume);
+#endif
     const char *v9; // [esp+8h] [ebp-68h]
     int v10; // [esp+Ch] [ebp-64h]
     const char *aliasName; // [esp+10h] [ebp-60h]
@@ -1689,11 +1951,12 @@ int __cdecl SND_FindFreeStreamChannel(SndStartAliasInfo *startAliasInfo, int ent
 
     for (i = 5; i < g_snd.max_stream_channels; ++i)
     {
-        if (SND_IsStreamChannelFree(SND_FIRST_STREAM_CHANNEL + i))
-            return SND_FIRST_STREAM_CHANNEL + i;
+        if (SND_IsStreamChannelFree(g_snd.first_stream_channel + i))
+            return g_snd.first_stream_channel + i;
     }
 
-    i = SND_FindReplaceableChannel(startAliasInfo, entchannel, 45, g_snd.max_stream_channels - 5);
+    i = SND_FindReplaceableChannel(startAliasInfo, entchannel,
+        static_cast<unsigned int>(g_snd.first_stream_channel + 5), g_snd.max_stream_channels - 5);
     if (i >= 0)
     {
         if (g_snd.chaninfo[i].alias0 == startAliasInfo->alias0)
@@ -1800,6 +2063,15 @@ void __cdecl SND_ChoosePitchAndVolume(
     *pitch = random() * (pitchMax - pitchMin) + pitchMin;
 }
 
+static bool SND_LoopingAliasNameMatches(const snd_alias_t *current, const snd_alias_t *requested)
+{
+    if ((current->flags & SND_ALIAS_T4_BUS) && (requested->flags & SND_ALIAS_T4_BUS))
+        return current->aliasName && requested->aliasName
+            && !I_stricmp(current->aliasName, requested->aliasName);
+
+    return current->aliasName == requested->aliasName;
+}
+
 char __cdecl SND_ContinueLoopingSound(
     const snd_alias_t *alias0,
     const snd_alias_t *alias1,
@@ -1809,19 +2081,67 @@ char __cdecl SND_ContinueLoopingSound(
     const float *org,
     int *pChannel)
 {
-    for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+    for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
     {
         if (g_snd.chaninfo[i].sndEnt.field.entIndex == sndEnt.field.entIndex && !SND_Is3DChannelFree(i))
         {
             iassert(g_snd.chaninfo[i].alias0);
             iassert(g_snd.chaninfo[i].alias1);
 
-            if ((g_snd.chaninfo[i].alias0->flags & 1) != 0
-                && g_snd.chaninfo[i].alias0->aliasName == alias0->aliasName
-                && g_snd.chaninfo[i].alias1->aliasName == alias1->aliasName)
+            if ((alias0->flags & SND_ALIAS_T4_BUS)
+                && (g_snd.chaninfo[i].alias0->flags & (SND_ALIAS_T4_BUS | 1)) == (SND_ALIAS_T4_BUS | 1))
             {
-                SND_ContinueLoopingSound_Internal(i, lerp, volumeScale, pChannel, SND_Set3DChannelPlaybackRate);
-                SND_Set3DPosition(i, org);
+                const auto *current0 = g_snd.chaninfo[i].alias0;
+                const auto *current1 = g_snd.chaninfo[i].alias1;
+                const bool alias0Match = SND_LoopingAliasNameMatches(current0, alias0);
+                const bool alias1Match = SND_LoopingAliasNameMatches(current1, alias1);
+                float currentDistMax = (1.0f - lerp) * current0->distMax + current1->distMax * lerp;
+                float currentDelta[3];
+                Vec3Sub(g_snd.listeners[SND_GetListenerIndexNearestToOrigin(org)].orient.origin, org, currentDelta);
+                const float currentDistanceSq = Vec3LengthSq(currentDelta);
+                const bool currentInRange = !SND_IsSpatialAlias(current0)
+                    || currentDistanceSq <= currentDistMax * currentDistMax;
+                SND_DebugAliasPrint(true, alias0, va(
+                    "T4 loop candidate emitter=%u current='%s' requested='%s' current1='%s' requested1='%s' "
+                    "flags=%08X/%08X match=%u/%u looptime=%d/%d frame=%d currentAlias=%p requestedAlias=%p "
+                    "currentBus=%u requestedBus=%u range=%.1f/%.1f inRange=%u",
+                    sndEnt.field.entIndex,
+                    current0->aliasName,
+                    alias0->aliasName,
+                    current1->aliasName,
+                    alias1->aliasName,
+                    current0->flags,
+                    alias0->flags,
+                    alias0Match,
+                    alias1Match,
+                    g_snd.chaninfo[i].looptime,
+                    g_snd.looptime,
+                    g_snd.time,
+                    current0->aliasName,
+                    alias0->aliasName,
+                    (current0->flags >> SND_ALIAS_T4_BUS_SHIFT) & 63,
+                    (alias0->flags >> SND_ALIAS_T4_BUS_SHIFT) & 63,
+                    currentDistMax,
+                    sqrt(currentDistanceSq),
+                    currentInRange));
+            }
+
+            if ((g_snd.chaninfo[i].alias0->flags & 1) != 0
+                && SND_LoopingAliasNameMatches(g_snd.chaninfo[i].alias0, alias0)
+                && SND_LoopingAliasNameMatches(g_snd.chaninfo[i].alias1, alias1))
+            {
+                const auto *current0 = g_snd.chaninfo[i].alias0;
+                const auto *current1 = g_snd.chaninfo[i].alias1;
+                const float currentDistMax = (1.0f - lerp) * current0->distMax + current1->distMax * lerp;
+                float delta[3];
+                Vec3Sub(g_snd.listeners[SND_GetListenerIndexNearestToOrigin(org)].orient.origin, org, delta);
+                const bool inRange = !SND_IsSpatialAlias(current0)
+                    || Vec3LengthSq(delta) <= currentDistMax * currentDistMax;
+                if (inRange)
+                {
+                    SND_ContinueLoopingSound_Internal(i, lerp, volumeScale, pChannel, SND_Set3DChannelPlaybackRate);
+                    SND_Set3DPosition(i, org);
+                }
                 return 1;
             }
         }
@@ -1834,15 +2154,15 @@ char __cdecl SND_ContinueLoopingSound(
             iassert(g_snd.chaninfo[i].alias1);
 
             if ((g_snd.chaninfo[i].alias0->flags & 1) != 0
-                && g_snd.chaninfo[i].alias0->aliasName == alias0->aliasName
-                && g_snd.chaninfo[i].alias1->aliasName == alias1->aliasName)
+                && SND_LoopingAliasNameMatches(g_snd.chaninfo[i].alias0, alias0)
+                && SND_LoopingAliasNameMatches(g_snd.chaninfo[i].alias1, alias1))
             {
                 SND_ContinueLoopingSound_Internal(i, lerp, volumeScale, pChannel, SND_Set2DChannelPlaybackRate);
                 return 1;
             }
         }
     }
-    for (int i = SND_FIRST_STREAM_CHANNEL; i < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels; ++i)
+    for (int i = g_snd.first_stream_channel; i < g_snd.first_stream_channel + g_snd.max_stream_channels; ++i)
     {
         if (g_snd.chaninfo[i].sndEnt.field.entIndex == sndEnt.field.entIndex && !SND_IsStreamChannelFree(i))
         {
@@ -1850,8 +2170,8 @@ char __cdecl SND_ContinueLoopingSound(
             iassert(g_snd.chaninfo[i].alias1);
 
             if ((g_snd.chaninfo[i].alias0->flags & 1) != 0
-                && g_snd.chaninfo[i].alias0->aliasName == alias0->aliasName
-                && g_snd.chaninfo[i].alias1->aliasName == alias1->aliasName)
+                && SND_LoopingAliasNameMatches(g_snd.chaninfo[i].alias0, alias0)
+                && SND_LoopingAliasNameMatches(g_snd.chaninfo[i].alias1, alias1))
             {
                 SND_ContinueLoopingSound_Internal(i, lerp, volumeScale, pChannel, SND_SetStreamChannelPlaybackRate);
                 Vec3Copy(org, g_snd.chaninfo[i].org);
@@ -1877,7 +2197,7 @@ void __cdecl SND_ContinueLoopingSound_Internal(
     float basevolume; // [esp+3Ch] [ebp-Ch]
     float v14; // [esp+40h] [ebp-8h]
 
-    iassert(chanIndex >= 0 && chanIndex < (32 + (SND_TRACK_COUNT + 8) + 8));
+    iassert(chanIndex >= 0 && chanIndex < (SND_MAX_CHANNELS));
     iassert(lerp >= 0 && lerp <= 1);
     iassert(setPlaybackRateFunc);
 
@@ -1916,17 +2236,30 @@ void __cdecl SND_ContinueLoopingSound_Internal(
 
 BOOL __cdecl StreamFileNameIsNullSound(const StreamFileName *streamFileName)
 {
-    return !*streamFileName->info.raw.dir && !I_stricmp("null.wav", streamFileName->info.raw.name);
+    if (!streamFileName || !streamFileName->info.raw.name || !streamFileName->info.raw.name[0])
+        return 1;
+    return (!streamFileName->info.raw.dir || !streamFileName->info.raw.dir[0])
+        && !I_stricmp("null.wav", streamFileName->info.raw.name);
 }
 
 bool __cdecl SND_IsNullSoundFile(const SoundFile *soundFile)
 {
+    if (!soundFile)
+        return true;
+
     if (soundFile->type == SAT_STREAMED)
         return StreamFileNameIsNullSound((const StreamFileName *)&soundFile->u);
 
-    iassert(soundFile->type == SAT_LOADED);
+    // IW4 campaign sound adaptation preserves unsupported voiced entries and
+    // unavailable loaded files as SAT_UNKNOWN. Treat those as unavailable
+    // audio instead of interpreting their union as a LoadedSound pointer.
+    if (soundFile->type != SAT_LOADED)
+        return true;
 
-    return I_stricmp("null.wav", soundFile->u.loadSnd->name) == 0;
+    const LoadedSound *loadedSound = soundFile->u.loadSnd;
+    if (!loadedSound || !loadedSound->name || !loadedSound->name[0])
+        return true;
+    return I_stricmp("null.wav", loadedSound->name) == 0;
 }
 
 int __cdecl SND_PlaySoundAliasAsMaster(
@@ -2148,7 +2481,7 @@ void __cdecl SND_PlayMusicAlias(
 {
     if (g_snd.Initialized2d && alias)
     {
-        if (SND_IsStreamChannelFree(SND_FIRST_STREAM_CHANNEL))
+        if (SND_IsStreamChannelFree(g_snd.first_stream_channel))
             SND_StartBackground(localClientNum, SND_TRACK_MUSIC, alias, 0, 0.0, useTimescale, system);
         else
             Com_PrintWarning(CON_CHANNEL_SOUND, "Unable to play music alias %s\n", alias->aliasName);
@@ -2192,9 +2525,9 @@ void __cdecl SND_StartBackground(
     volume = random() * v8 + alias->volMin;
     v7 = alias->pitchMax - alias->pitchMin;
     pitch = random() * v7 + alias->pitchMin;
-    channel = SND_FIRST_STREAM_CHANNEL + track;
+    channel = g_snd.first_stream_channel + track;
 
-    iassert(channel >= ((0 + 8) + 32) && channel < ((0 + 8) + 32) + g_snd.max_stream_channels);
+    iassert(channel >= g_snd.first_stream_channel && channel < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     if (!SND_IsStreamChannelFree(channel))
         SND_StopStreamChannel(channel);
@@ -2256,19 +2589,19 @@ int SND_PauseSounds()
     {
         for (int i = 0; i < g_snd.max_2D_channels; ++i)
         {
-            if (!SND_Is2DChannelFree(i) && g_snd.pauseSettings[(g_snd.chaninfo[i].alias0->flags & 0x3F00) >> 8])
+            if (!SND_Is2DChannelFree(i) && SND_IsAliasPausable(g_snd.chaninfo[i].alias0))
                 SND_Pause2DChannel(i);
         }
 
-        for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+        for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
         {
-            if (!SND_Is3DChannelFree(i) && g_snd.pauseSettings[(g_snd.chaninfo[i].alias0->flags & 0x3F00) >> 8])
+            if (!SND_Is3DChannelFree(i) && SND_IsAliasPausable(g_snd.chaninfo[i].alias0))
                 SND_Pause3DChannel(i);
         }
 
-        for (int i = SND_FIRST_STREAM_CHANNEL; i < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels; ++i)
+        for (int i = g_snd.first_stream_channel; i < g_snd.first_stream_channel + g_snd.max_stream_channels; ++i)
         {
-            if (!SND_IsStreamChannelFree(i) && g_snd.pauseSettings[(g_snd.chaninfo[i].alias0->flags & 0x3F00) >> 8])
+            if (!SND_IsStreamChannelFree(i) && SND_IsAliasPausable(g_snd.chaninfo[i].alias0))
                 SND_PauseStreamChannel(i);
         }
 
@@ -2291,13 +2624,13 @@ void SND_UnpauseSounds()
                 SND_Unpause2DChannel(i, timeshift);
         }
 
-        for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+        for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
         {
             if (!SND_Is3DChannelFree(i) && g_snd.chaninfo[i].paused)
                 SND_Unpause3DChannel(i, timeshift);
         }
 
-        for (int i = SND_FIRST_STREAM_CHANNEL; i < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels; ++i)
+        for (int i = g_snd.first_stream_channel; i < g_snd.first_stream_channel + g_snd.max_stream_channels; ++i)
         {
             if (!SND_IsStreamChannelFree(i) && g_snd.chaninfo[i].paused)
                 SND_UnpauseStreamChannel(i, timeshift);
@@ -2319,7 +2652,7 @@ void __cdecl SND_StopBackground(uint32_t track, int fadetime)
     iassert(track >= 0 && track < SND_TRACK_COUNT);
     iassert(fadetime >= 0);
 
-    if (!SND_IsStreamChannelFree(SND_FIRST_STREAM_CHANNEL + track))
+    if (!SND_IsStreamChannelFree(g_snd.first_stream_channel + track))
     {
         if (fadetime)
         {
@@ -2331,7 +2664,7 @@ void __cdecl SND_StopBackground(uint32_t track, int fadetime)
         }
         else
         {
-            SND_StopStreamChannel(SND_FIRST_STREAM_CHANNEL + track);
+            SND_StopStreamChannel(g_snd.first_stream_channel + track);
         }
     }
 }
@@ -2340,6 +2673,7 @@ void __cdecl SND_PlayAmbientAlias(
     int localClientNum,
     const snd_alias_t *alias,
     int fadetime,
+    float volumeScale,
     snd_alias_system_t system)
 {
     const snd_alias_t *v4; // esi
@@ -2384,7 +2718,7 @@ void __cdecl SND_PlayAmbientAlias(
                     return;
                 }
 
-                tracknum = g_snd.ambient_track + SND_FIRST_STREAM_CHANNEL + i;
+                tracknum = g_snd.ambient_track + g_snd.first_stream_channel + i;
                 if (!aliases[i] || SND_IsStreamChannelFree(tracknum))
                     goto LABEL_32;
 
@@ -2401,7 +2735,7 @@ void __cdecl SND_PlayAmbientAlias(
                     g_snd.chaninfo[tracknum].alias1 = aliases[i];
                     v4 = aliases[i];
                     v5 = v4->volMax - v4->volMin;
-                    volume = random() * v5 + v4->volMin;
+                    volume = (random() * v5 + v4->volMin) * volumeScale;
                     trackptr = &g_snd.background[i + g_snd.ambient_track];
                     if (fadetime)
                         g_snd.background[i + g_snd.ambient_track].goalrate = (volume
@@ -2419,10 +2753,14 @@ void __cdecl SND_PlayAmbientAlias(
                     {
                         if (!i)
                             playedNew = 1;
+                        const int backgroundTrack = playedNew ? i + nextTrack : i + g_snd.ambient_track;
                         if (playedNew)
-                            SND_StartBackground(localClientNum, i + nextTrack, aliases[i], fadetime, fraction, 1, system);
+                            SND_StartBackground(localClientNum, backgroundTrack, aliases[i], fadetime, fraction, 1, system);
                         else
-                            SND_StartBackground(localClientNum, i + g_snd.ambient_track, aliases[i], fadetime, fraction, 1, system);
+                            SND_StartBackground(localClientNum, backgroundTrack, aliases[i], fadetime, fraction, 1, system);
+                        g_snd.background[backgroundTrack].goalvolume *= volumeScale;
+                        g_snd.background[backgroundTrack].goalrate *= volumeScale;
+                        g_snd.chaninfo[g_snd.first_stream_channel + backgroundTrack].basevolume *= volumeScale;
                     }
                 }
             }
@@ -2506,7 +2844,7 @@ void __cdecl SND_DeactivateChannelVolumes(int priority, int fademsec)
     {
     	iassert(priority > SND_CHANNELVOLPRIO_NONE && priority < SND_CHANNELVOLPRIO_COUNT);
     	iassert(fademsec >= 0);
-    	
+
         channelVolGroup = &g_snd.channelVolGroups[priority];
         channelVolGroup->active = 0;
         if (channelVolGroup == g_snd.channelvol)
@@ -2533,14 +2871,18 @@ void __cdecl SND_UpdateLoopingSounds()
     if (g_snd.Initialized2d && !g_snd.paused)
     {
         PROF_SCOPED("SND_UpdateLoopingSounds");
-        for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+        for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
         {
             if (!SND_Is3DChannelFree(i))
             {
                 iassert(g_snd.chaninfo[i].alias0);
 
                 if ((g_snd.chaninfo[i].alias0->flags & 1) != 0 && g_snd.chaninfo[i].looptime != g_snd.looptime)
+                {
+                    if ((g_snd.chaninfo[i].alias0->flags & SND_ALIAS_T4_BUS) && snd_debugAlias->current.string[0])
+                        SND_DebugAliasPrint(true, g_snd.chaninfo[i].alias0, va("T4 stale loop slot=%d emitter=%u looptime=%d current=%d frame=%d", i, g_snd.chaninfo[i].sndEnt.field.entIndex, g_snd.chaninfo[i].looptime, g_snd.looptime, g_snd.time));
                     SND_Stop3DChannel(i);
+                }
             }
         }
 
@@ -2555,7 +2897,7 @@ void __cdecl SND_UpdateLoopingSounds()
             }
         }
 
-        for (int i = SND_FIRST_STREAM_CHANNEL; i < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels; ++i)
+        for (int i = g_snd.first_stream_channel; i < g_snd.first_stream_channel + g_snd.max_stream_channels; ++i)
         {
             if (!SND_IsStreamChannelFree(i))
             {
@@ -2577,7 +2919,7 @@ char __cdecl SND_UpdateBackgroundVolume(uint32_t track, int frametime)
 
     iassert(track >= 0 && track < SND_TRACK_COUNT);
 
-    channel = SND_FIRST_STREAM_CHANNEL + track;
+    channel = g_snd.first_stream_channel + track;
 
     if (SND_IsAliasChannel3D(SNDALIASFLAGS_GET_CHANNEL(g_snd.chaninfo[channel].alias0->flags)))
         MyAssertHandler(
@@ -2687,7 +3029,7 @@ void __cdecl SND_DeactivateEnvironmentEffects(int priority, int fademsec)
 
 void __cdecl SND_UpdateReverbs()
 {
-    for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+    for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
     {
         if (!SND_Is3DChannelFree(i))
             SND_Update3DChannelReverb(i);
@@ -2699,7 +3041,7 @@ void __cdecl SND_UpdateReverbs()
             SND_Update2DChannelReverb(i);
     }
 
-    for (int i = SND_FIRST_STREAM_CHANNEL; i < g_snd.max_stream_channels + SND_FIRST_STREAM_CHANNEL; ++i)
+    for (int i = g_snd.first_stream_channel; i < g_snd.max_stream_channels + g_snd.first_stream_channel; ++i)
     {
         if (!SND_IsStreamChannelFree(i))
             SND_UpdateStreamChannelReverb(i);
@@ -2817,13 +3159,13 @@ void __cdecl SND_UpdateVolume(snd_volume_info_t *volinfo, int frametime)
 void __cdecl SND_UpdateAllChannels(int frametime)
 {
     SND_UpdateSlaveLerp(frametime);
-    for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+    for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
     {
         if (!SND_Is3DChannelFree(i))
             SND_Update3DChannel(i, frametime);
     }
 
-    for (int i = SND_FIRST_STREAM_CHANNEL; i < g_snd.max_stream_channels + SND_FIRST_STREAM_CHANNEL; ++i)
+    for (int i = g_snd.first_stream_channel; i < g_snd.max_stream_channels + g_snd.first_stream_channel; ++i)
     {
         if (!SND_IsStreamChannelFree(i))
             SND_UpdateStreamChannel(i, frametime);
@@ -2847,13 +3189,13 @@ void __cdecl SND_UpdateSlaveLerp(int frametime)
     bool masterPlaying; // [esp+17h] [ebp-5h]
 
     masterPlaying = 0;
-    for (int i = 8; !masterPlaying && i < g_snd.max_3D_channels + 8; ++i)
+    for (int i = g_snd.max_2D_channels; !masterPlaying && i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
     {
         if (SND_Is3DChannelPlaying(i))
             masterPlaying = g_snd.chaninfo[i].master;
     }
 
-    for (int i = SND_FIRST_STREAM_CHANNEL; !masterPlaying && i < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels; ++i)
+    for (int i = g_snd.first_stream_channel; !masterPlaying && i < g_snd.first_stream_channel + g_snd.max_stream_channels; ++i)
     {
         if (SND_IsStreamChannelPlaying(i))
             masterPlaying = g_snd.chaninfo[i].master;
@@ -2903,14 +3245,14 @@ bool __cdecl SND_Is2DChannelPlaying(int index)
 
 bool __cdecl SND_Is3DChannelPlaying(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     return !SND_Is3DChannelFree(index) && !g_snd.chaninfo[index].startDelay;
 }
 
 bool __cdecl SND_IsStreamChannelPlaying(int index)
 {
-    iassert(index >= ((0 + 8) + 32) && index < ((0 + 8) + 32) + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     return !SND_IsStreamChannelFree(index) && g_snd.chaninfo[index].startDelay <= 0;
 }
@@ -2971,7 +3313,7 @@ void SND_UpdateTimeScale()
 
         factor = timescale / g_snd.timescale;
         g_snd.timescale = timescale;
-        for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+        for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
         {
             if (!SND_Is3DChannelFree(i) && g_snd.chaninfo[i].timescale)
             {
@@ -2979,7 +3321,7 @@ void SND_UpdateTimeScale()
             }
         }
 
-        for (int i = SND_FIRST_STREAM_CHANNEL; i < g_snd.max_stream_channels + SND_FIRST_STREAM_CHANNEL; ++i)
+        for (int i = g_snd.first_stream_channel; i < g_snd.max_stream_channels + g_snd.first_stream_channel; ++i)
         {
             if (!SND_IsStreamChannelFree(i) && g_snd.chaninfo[i].timescale)
             {
@@ -3012,12 +3354,12 @@ void __cdecl DebugDrawWorldSounds(int debugDrawStyle)
         closestId = SND_PLAYBACKID_NOTPLAYED;
         closestIdDotProd = -2.0;
         memset((uint8_t *)dst, 0, 0x1200u);
-        for (index = 8; index < g_snd.max_3D_channels + 8; ++index)
+        for (index = g_snd.max_2D_channels; index < g_snd.max_3D_channels + g_snd.max_2D_channels; ++index)
         {
             if (!SND_Is3DChannelFree(index))
                 DebugDrawWorldSound3D(index, debugDrawStyle, dst, &closestId, &closestIdDotProd);
         }
-        for (index = SND_FIRST_STREAM_CHANNEL; index < g_snd.max_stream_channels + SND_FIRST_STREAM_CHANNEL; ++index)
+        for (index = g_snd.first_stream_channel; index < g_snd.max_stream_channels + g_snd.first_stream_channel; ++index)
         {
             if (!SND_IsStreamChannelFree(index))
             {
@@ -3054,7 +3396,7 @@ void __cdecl DebugDrawWorldSound3D(
     const char *text; // [esp+188h] [ebp-8h]
     snd_channel_info_t *chaninfo; // [esp+18Ch] [ebp-4h]
 
-    iassert((idx >= 0) && (idx < (32 + (SND_TRACK_COUNT + 8) + 8)));
+    iassert((idx >= 0) && (idx < (SND_MAX_CHANNELS)));
 
     chaninfo = &g_snd.chaninfo[idx];
     iassert(chaninfo->alias0);
@@ -3194,18 +3536,18 @@ void __cdecl SND_StopSounds(snd_stopsounds_arg_t which)
                     SND_Stop2DChannel(i);
             }
 
-            for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+            for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
             {
                 if (!SND_Is3DChannelFree(i))
                     SND_Stop3DChannel(i);
             }
         }
 
-        for (int i = SND_FIRST_STREAM_CHANNEL; i < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels; ++i)
+        for (int i = g_snd.first_stream_channel; i < g_snd.first_stream_channel + g_snd.max_stream_channels; ++i)
         {
-            if (!SND_IsStreamChannelFree(i) && ((which & 2) == 0 || i != SND_FIRST_STREAM_CHANNEL))
+            if (!SND_IsStreamChannelFree(i) && ((which & 2) == 0 || i != g_snd.first_stream_channel))
             {
-                if ((which & 4) == 0 || (i < 41 || i > 44 ? (v1 = 0) : (v1 = 1), !v1))
+                if ((which & 4) == 0 || (i < g_snd.first_stream_channel + 1 || i > g_snd.first_stream_channel + 4 ? (v1 = 0) : (v1 = 1), !v1))
                     SND_StopStreamChannel(i);
             }
         }
@@ -3372,7 +3714,6 @@ void __cdecl SND_PlayLocal_f()
     const char *v2; // eax
     const char *v3; // eax
     const char *v4; // eax
-    const char *v5; // eax
     snd_alias_t *v6; // eax
     const char *v7; // eax
     const char *v8; // eax
@@ -3409,9 +3750,11 @@ void __cdecl SND_PlayLocal_f()
         dist = atof(v2);
     $LN3_85:
         v3 = Cmd_Argv(1);
-        Com_PickSoundAlias(v3);
-        v5 = Cmd_Argv(1);
-        v6 = Com_PickSoundAlias(v5);
+#if defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+        v6 = CL_PickSoundAlias(v3);
+#else
+        v6 = Com_PickSoundAlias(v3);
+#endif
         alias = v6;
         if (v6)
         {
@@ -3536,30 +3879,30 @@ void __cdecl SND_ParseEntChannelFile(const char *buffer)
                 maxVoices = atoi(value);
                 if (maxVoices <= 0)
                 {
-                    maxVoices = SND_MAX_CHANNELS;
+                    maxVoices = SND_MAX_IW3_CHANNELS;
                     Com_PrintError(
                         CON_CHANNEL_SOUND,
                         "channel '%s' has nonnumeric or negative value (%s) in file [%s], defaulting to max (%i).\n",
                         channelName,
                         value,
                         "soundaliases/channels.def",
-                        SND_MAX_CHANNELS);
+                        SND_MAX_IW3_CHANNELS);
                 }
-                if (maxVoices > SND_MAX_CHANNELS)
+                if (maxVoices > SND_MAX_IW3_CHANNELS)
                 {
-                    maxVoices = SND_MAX_CHANNELS;
+                    maxVoices = SND_MAX_IW3_CHANNELS;
                     Com_PrintError(
                         CON_CHANNEL_SOUND,
                         "max number (%d) of voices exceeded for channel '%s' in file [%s], defaulting to max (%i).\n",
-                        SND_MAX_CHANNELS,
+                        SND_MAX_IW3_CHANNELS,
                         channelName,
                         "soundaliases/channels.def",
-                        SND_MAX_CHANNELS);
+                        SND_MAX_IW3_CHANNELS);
                 }
             }
             else
             {
-                maxVoices = SND_MAX_CHANNELS;
+                maxVoices = SND_MAX_IW3_CHANNELS;
             }
             v3 = channelName;
             v2 = &g_snd.entchaninfo[g_snd.entchannel_count];
@@ -3658,7 +4001,7 @@ void __cdecl SND_Save(MemoryFile *memFile)
 
     if (g_snd.Initialized2d)
     {
-        for (int i = 8; i < g_snd.max_3D_channels + 8; ++i)
+        for (int i = g_snd.max_2D_channels; i < g_snd.max_3D_channels + g_snd.max_2D_channels; ++i)
             SND_Save3DChannel(i, memFile);
     }
 
@@ -3674,7 +4017,7 @@ void __cdecl SND_Save(MemoryFile *memFile)
 
     if (g_snd.Initialized2d)
     {
-        for (int i = SND_FIRST_STREAM_CHANNEL; i < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels; ++i)
+        for (int i = g_snd.first_stream_channel; i < g_snd.first_stream_channel + g_snd.max_stream_channels; ++i)
             SND_SaveStreamChannel(i, memFile);
     }
 
@@ -3685,7 +4028,7 @@ void __cdecl SND_Save3DChannel(int chanIndex, MemoryFile *memFile)
 {
     snd_save_3D_sample_t info; // [esp+0h] [ebp-18h] BYREF
 
-    iassert(chanIndex >= (0 + 8) && chanIndex < (0 + 8) + g_snd.max_3D_channels);
+    iassert(chanIndex >= g_snd.max_2D_channels && chanIndex < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     if (!SND_Is3DChannelFree(chanIndex)
         && g_snd.chaninfo[chanIndex].system == SASYS_CGAME
@@ -3807,11 +4150,11 @@ void __cdecl SND_SaveStreamChannel(int chanIndex, MemoryFile *memFile)
     snd_save_stream_t info; // [esp+8h] [ebp-24h] BYREF
     bool isStreamForUi; // [esp+2Bh] [ebp-1h]
 
-    iassert(chanIndex >= ((0 + 8) + 32) && chanIndex < ((0 + 8) + 32) + g_snd.max_stream_channels);
+    iassert(chanIndex >= g_snd.first_stream_channel && chanIndex < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
-    if (chanIndex < 45)
+    if (chanIndex < g_snd.first_stream_channel + 5)
     {
-        if (chanIndex >= 41)
+        if (chanIndex >= g_snd.first_stream_channel + 1)
             return;
         if (SND_IsStreamChannelFree(chanIndex))
         {
@@ -3832,7 +4175,7 @@ void __cdecl SND_SaveStreamChannel(int chanIndex, MemoryFile *memFile)
         SND_SaveChanInfo(&g_snd.chaninfo[chanIndex], memFile);
         MemFile_WriteData(memFile, 32, &info);
     }
-    else if (chanIndex < 45)
+    else if (chanIndex < g_snd.first_stream_channel + 5)
     {
         MemFile_WriteCString(memFile, (char *)"");
     }
@@ -3873,8 +4216,8 @@ void __cdecl SND_Restore(MemoryFile *memFile)
 
         for (int i = 0; i < 5; ++i)
         {
-            if (SND_FIRST_STREAM_CHANNEL + i < 41 || SND_FIRST_STREAM_CHANNEL + i > 44)
-                SND_RestoreStreamChannel(SND_FIRST_STREAM_CHANNEL + i, memFile);
+            if (i < 1 || i > 4)
+                SND_RestoreStreamChannel(g_snd.first_stream_channel + i, memFile);
         }
 
         while (SND_RestoreStreamChannel(SND_PLAYBACKID_NOTPLAYED, memFile))
@@ -3932,7 +4275,7 @@ char __cdecl SND_Restore3DChannel(MemoryFile *memFile)
         playbackId = SND_StartAlias3DSample(&startAliasInfo, &channel);
         if (playbackId != SND_PLAYBACKID_NOTPLAYED)
         {
-            iassert(channel >= (0 + 8) && channel < (0 + 8) + g_snd.max_3D_channels);
+            iassert(channel >= g_snd.max_2D_channels && channel < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
             offset = g_snd.chaninfo[channel].offset;
             *offset = chaninfo.offset[0];
@@ -4137,19 +4480,19 @@ char __cdecl SND_RestoreStreamChannel(int channel, MemoryFile *memFile)
         startAliasInfo.timescale = chaninfo.timescale;
         if (channel >= 0)
         {
-            if (SND_IsAliasChannel3D(SNDALIASFLAGS_GET_CHANNEL(alias0->flags) ) || channel >= 45)
+            if (SND_IsAliasChannel3D(SNDALIASFLAGS_GET_CHANNEL(alias0->flags) ) || channel >= g_snd.first_stream_channel + 5)
             {
                 v3 = va(
                     "sound alias '%s' on aliaschannel #%d tried to play on stream channel #%d",
                     alias0->aliasName,
                     (alias0->flags & 0x3F00) >> 8,
-                    channel - SND_FIRST_STREAM_CHANNEL);
+                    channel - g_snd.first_stream_channel);
                 MyAssertHandler(
                     ".\\snd.cpp",
                     4173,
                     0,
                     "%s\n\t%s",
-                    "!SND_IsAliasChannel3D( SNDALIASFLAGS_GET_CHANNEL( alias0->flags ) ) && channel < SND_FIRST_STREAM_CHANNEL + SND_TRACK_COUNT",
+                    "!SND_IsAliasChannel3D( SNDALIASFLAGS_GET_CHANNEL( alias0->flags ) ) && channel < g_snd.first_stream_channel + SND_TRACK_COUNT",
                     v3);
             }
 
@@ -4270,8 +4613,8 @@ int __cdecl SND_GetSoundOverlay3D(snd_overlay_info_t *info, int maxcount)
 
     for (int i = 0; i < maxcount; ++i)
     {
-        channel = i + 8;
-        if (!SND_Is3DChannelFree(i + 8) && g_snd.chaninfo[channel].soundFileInfo.loadingState == SFLS_LOADED)
+        channel = i + g_snd.max_2D_channels;
+        if (!SND_Is3DChannelFree(i + g_snd.max_2D_channels) && g_snd.chaninfo[channel].soundFileInfo.loadingState == SFLS_LOADED)
         {
             iassert(g_snd.chaninfo[channel].soundFileInfo.baserate > 0);
             iassert(g_snd.chaninfo[channel].alias0);
@@ -4323,8 +4666,8 @@ int __cdecl SND_GetSoundOverlayStream(snd_overlay_info_t *info, int maxcount)
 
     for (int i = 0; i < maxcount; ++i)
     {
-        channel = SND_FIRST_STREAM_CHANNEL + i;
-        if (!SND_IsStreamChannelFree(SND_FIRST_STREAM_CHANNEL + i) && g_snd.chaninfo[channel].soundFileInfo.loadingState == SFLS_LOADED)
+        channel = g_snd.first_stream_channel + i;
+        if (!SND_IsStreamChannelFree(g_snd.first_stream_channel + i) && g_snd.chaninfo[channel].soundFileInfo.loadingState == SFLS_LOADED)
         {
             iassert(g_snd.chaninfo[channel].soundFileInfo.baserate > 0);
             iassert(g_snd.chaninfo[channel].alias0);
@@ -4343,7 +4686,7 @@ int __cdecl SND_GetSoundOverlayStream(snd_overlay_info_t *info, int maxcount)
                 info[i].fCurVolume = info[i].fCurVolume / g_snd.volume;
 
             dist = 0.0;
-            if (SND_IsAliasChannel3D((g_snd.chaninfo[channel].alias0->flags & 0x3F00) >> 8))
+            if (SND_IsSpatialAlias(g_snd.chaninfo[channel].alias0))
             {
                 SND_GetCurrent3DPosition(g_snd.chaninfo[channel].sndEnt, g_snd.chaninfo[channel].offset, org);
                 a = &g_snd.listeners[SND_GetListenerIndexNearestToOrigin(org)];
@@ -4371,7 +4714,7 @@ void __cdecl SND_StopChannelAndPlayChainAlias(uint32_t chanId)
     float org[3]; // [esp+8h] [ebp-10h] BYREF
     snd_channel_info_t *chaninfo; // [esp+14h] [ebp-4h]
 
-    iassert(((chanId >= 0) && (chanId < (32 + (SND_TRACK_COUNT + 8) + 8))));
+    iassert(((chanId >= 0) && (chanId < (SND_MAX_CHANNELS))));
 
     chaninfo = &g_snd.chaninfo[chanId];
     iassert(chaninfo->alias0);
@@ -4380,6 +4723,11 @@ void __cdecl SND_StopChannelAndPlayChainAlias(uint32_t chanId)
     {
         sndEnt = chaninfo->sndEnt.field.entIndex;
         SND_GetCurrent3DPosition((SndEntHandle)sndEnt, chaninfo->offset, org);
+#if defined(KISAK_MP) && !defined(KISAK_DEDICATED)
+        if (chaninfo->alias0->flags & SND_ALIAS_T4_BUS)
+            chainAlias = CL_PickSoundAlias(chaninfo->alias0->chainAliasName);
+        else
+#endif
         chainAlias = Com_PickSoundAlias(chaninfo->alias0->chainAliasName);
         if (chainAlias == chaninfo->alias0)
         {
@@ -4404,11 +4752,11 @@ void __cdecl SND_StopChannelAndPlayChainAlias(uint32_t chanId)
 
 void __cdecl StopChannel(int chanId)
 {
-    iassert(((chanId >= 0) && (chanId < (32 + (SND_TRACK_COUNT + 8) + 8))));
+    iassert(((chanId >= 0) && (chanId < (SND_MAX_CHANNELS))));
 
-    if (chanId < SND_FIRST_STREAM_CHANNEL)
+    if (chanId < g_snd.first_stream_channel)
     {
-        if (chanId < 8)
+        if (chanId < g_snd.max_2D_channels)
             SND_Stop2DChannel(chanId);
         else
             SND_Stop3DChannel(chanId);
@@ -4540,48 +4888,66 @@ void SND_MapInit()
 }
 #endif // KISAK_SP
 
-int SND_FindPlaybackId(const snd_alias_t *sndEnt, const char *aliasName)
+#ifdef KISAK_UNIFIED_RUNTIME
+void SND_SetEq(
+    const char *channelName,
+    int eqIndex,
+    int band,
+    SND_EQTYPE type,
+    float gain,
+    float freq,
+    float q)
 {
-    int v4; // r31
-    const snd_alias_t **p_alias0; // r29
-    bool IsStreamChannelFree; // r3
-    const char **v7; // r11
+    const int entchannel = SND_GetEntChannelFromName(channelName);
+    if (entchannel >= 0)
+        SND_SetEqParams(entchannel, eqIndex, band, type, gain, freq, q);
+    else
+        Com_PrintError(CON_CHANNEL_SOUND,
+            "Unknown channel name (%s), please check channel definitions file\n", channelName);
+}
+#endif
 
+int SND_FindPlaybackId(SndEntHandle sndEnt, const char *aliasName)
+{
     if (!g_snd.Initialized2d)
         return SND_PLAYBACKID_NOTPLAYED;
-    v4 = 0;
-    p_alias0 = &g_snd.chaninfo[0].alias0;
-    while (1)
+
+    for (int channelIndex = 0; channelIndex < SND_MAX_CHANNELS; ++channelIndex)
     {
-        if (*(p_alias0 - 18) != sndEnt)
-            goto LABEL_18;
-        if (v4 >= 0 && v4 < g_snd.max_2D_channels)
+        const snd_channel_info_t &channel = g_snd.chaninfo[channelIndex];
+        if (channel.sndEnt.field.entIndex != sndEnt.field.entIndex)
+            continue;
+
+        bool channelFree = true;
+        if (channelIndex < g_snd.max_2D_channels)
         {
-            IsStreamChannelFree = SND_Is2DChannelFree(v4);
-            goto LABEL_13;
+            channelFree = SND_Is2DChannelFree(channelIndex);
         }
-        if (v4 >= 8 && v4 < g_snd.max_3D_channels + 8)
+        else if (channelIndex >= g_snd.max_2D_channels && channelIndex < g_snd.max_3D_channels + g_snd.max_2D_channels)
         {
-            IsStreamChannelFree = SND_Is3DChannelFree(v4);
-            goto LABEL_13;
+            channelFree = SND_Is3DChannelFree(channelIndex);
         }
-        if (v4 < SND_FIRST_STREAM_CHANNEL || v4 >= SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels)
-            break;
-        IsStreamChannelFree = SND_IsStreamChannelFree(v4);
-    LABEL_13:
-        if (!IsStreamChannelFree)
-            break;
-    LABEL_18:
-        p_alias0 += 35;
-        ++v4;
-        if ((int)p_alias0 >= (int)&g_sndPhysics.info[4].org[2])
-            return SND_PLAYBACKID_NOTPLAYED;
+        else if (channelIndex >= g_snd.first_stream_channel
+            && channelIndex < g_snd.first_stream_channel + g_snd.max_stream_channels)
+        {
+            channelFree = SND_IsStreamChannelFree(channelIndex);
+        }
+        else
+        {
+            continue;
+        }
+
+        if (channelFree)
+            continue;
+
+        if ((!channel.alias0 || I_stricmp(channel.alias0->aliasName, aliasName))
+            && (!channel.alias1 || I_stricmp(channel.alias1->aliasName, aliasName)))
+        {
+            continue;
+        }
+
+        return channel.playbackId;
     }
-    if (!*p_alias0 || I_stricmp((*p_alias0)->aliasName, aliasName))
-    {
-        v7 = (const char **)p_alias0[1];
-        if (!v7 || I_stricmp(*v7, aliasName))
-            goto LABEL_18;
-    }
-    return (int)*(p_alias0 - 12);
+
+    return SND_PLAYBACKID_NOTPLAYED;
 }

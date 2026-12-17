@@ -125,7 +125,7 @@ void __cdecl Com_VolumeFalloffCurveGraphEventCallback(const DevGraph *graph, Dev
 
     if (!graph)
         MyAssertHandler(".\\universal\\com_sndalias.cpp", 213, 0, "%s", "graph");
-    data = (int)graph->data;
+    data = (int)(intptr_t)graph->data;
     if (data <= 0 || data >= 16)
         MyAssertHandler(
             ".\\universal\\com_sndalias.cpp",
@@ -150,7 +150,7 @@ void Com_InitSoundDevGuiGraphs_FastFile()
 {
     int counter; // [esp+0h] [ebp-4h] BYREF
 
-    counter = 0;
+    counter = 1;
     DB_EnumXAssets(ASSET_TYPE_SOUND_CURVE, (void(__cdecl *)(XAssetHeader, void *))Com_GetGraphList, &counter, 0);
 }
 
@@ -163,7 +163,7 @@ void __cdecl Com_GetGraphList(XAssetHeader header, int *data)
 
     count = data;
     index = *data;
-    if (index < 16)
+    if (index > 0 && index < 16)
     {
         graph = &g_sa.curveDevGraphs[index];
         if (header.xmodelPieces->name && header.xmodelPieces->name[0])
@@ -173,7 +173,7 @@ void __cdecl Com_GetGraphList(XAssetHeader header, int *data)
             graph->knots = (float (*)[2]) & header.xmodelPieces->pieces;
             graph->knotCount = &header.xmodelPieces->numpieces;
             graph->eventCallback = Com_VolumeFalloffCurveGraphEventCallback;
-            graph->data = (void *)index;
+            graph->data = (void *)(uintptr_t)index;
             graph->disableEditingEndPoints = 1;
             DevGui_AddGraph(devguiPath, graph);
             ++*count;
@@ -455,7 +455,7 @@ void __cdecl Com_StreamedSoundList(snd_alias_system_t system)
 
     if (g_sa.initialized[system])
     {
-        aliases = *(snd_alias_t **)(&g_sa.soundFileInfo[-4].count + 3 * system);
+        aliases = g_sa.aliasInfo[system].head;
         for (i = 0; i < g_sa.aliasInfo[system].count; ++i)
         {
             if ((aliases[i].flags & 0xC0) >> 6 == 2)
@@ -489,7 +489,7 @@ void __cdecl Com_LoadedSoundList(snd_alias_system_t system)
     if (g_sa.initialized[system])
     {
         totalMem = 0;
-        aliases = *(snd_alias_t **)(&g_sa.soundFileInfo[-4].count + 3 * system);
+        aliases = g_sa.aliasInfo[system].head;
         for (i = 0; i < g_sa.aliasInfo[system].count; ++i)
         {
             if ((aliases[i].flags & 0xC0) >> 6 == 1)
@@ -659,7 +659,7 @@ void __cdecl Com_UnloadSoundAliasSounds(snd_alias_system_t system)
             "(system == SASYS_UI || system == SASYS_CGAME)",
             system);
     SND_StopSounds(SND_STOP_ALL);
-    aliases = (snd_alias_t *)*(&g_sa.soundFileInfo[-4].count + 3 * system);
+    aliases = g_sa.aliasInfo[system].head;
     for (i = 0; i < g_sa.aliasInfo[system].count; ++i)
     {
         if ((aliases[i].flags & 0xC0) >> 6 == 1)
@@ -705,9 +705,9 @@ void __cdecl Com_UnloadSoundAliases(snd_alias_system_t system)
                 0,
                 "%s",
                 "system != SASYS_GAME || !g_sa.initialized[SASYS_CGAME]");
-        if (*(&g_sa.soundFileInfo[-4].count + 3 * system))
+        if (g_sa.aliasInfo[system].head)
         {
-            *(&g_sa.soundFileInfo[-4].count + 3 * system) = 0;
+            g_sa.aliasInfo[system].head = nullptr;
             g_sa.aliasInfo[system].count = 0;
             memset((uint8_t *)g_sa.hash, 0, 4 * g_sa.hashSize);
             g_sa.hashUsed = 0;
@@ -953,8 +953,8 @@ void __cdecl Com_SetStringEdReference(const char *pszReference, char *subtitle)
             token = "\r\nENDMARKER\r\n\r\n\r\n";
             FS_Write((char*)"\r\nENDMARKER\r\n\r\n\r\n", strlen("\r\nENDMARKER\r\n\r\n\r\n"), hOutFile);
             FS_FCloseFile(hOutFile);
-            FS_BuildOSPath((char*)fs_basepath->current.integer, fs_gamedir, (char*)"soundaliases/temp.st", szFromFile);
-            FS_BuildOSPath((char*)fs_basepath->current.integer, fs_gamedir, (char*)"soundaliases/subtitle.st", szToFile);
+            FS_BuildOSPath(fs_basepath->current.string, fs_gamedir, (char*)"soundaliases/temp.st", szFromFile);
+            FS_BuildOSPath(fs_basepath->current.string, fs_gamedir, (char*)"soundaliases/subtitle.st", szToFile);
             FS_CopyFile(szFromFile, szToFile);
             FS_Remove(szFromFile);
         }
@@ -978,11 +978,14 @@ void __cdecl Com_ProcessSoundAliasFileLocalization(char *sourceFile, char *loads
     int v13; // [esp+60h] [ebp-820Ch]
     int v14; // [esp+64h] [ebp-8208h]
     int h; // [esp+68h] [ebp-8204h]
-    char v16[1024]; // [esp+6Ch] [ebp-8200h] BYREF
-    char v17[1024]; // [esp+46Ch] [ebp-7E00h] BYREF
-    char v18[2048]; // [esp+86Ch] [ebp-7A00h] BYREF
-    char pszReference; // [esp+106Ch] [ebp-7200h] BYREF
-    _BYTE v20[3]; // [esp+106Dh] [ebp-71FFh] BYREF
+    // One 1024-byte slot per alias field, indexed as v16[1024 * field]; on x86
+    // v16..v20 were that one block, and separate locals overflow on 64-bit.
+    char fieldText[SA_NUMFIELDS][1024];
+    char *v16 = fieldText[SA_INVALID];
+    char *v17 = fieldText[SA_NAME];
+    char *v18 = fieldText[SA_SEQUENCE];
+    char &pszReference = fieldText[SA_SUBTITLE][0];
+    _BYTE *v20 = (_BYTE *)&fieldText[SA_SUBTITLE][1];
     const char *filename; // [esp+746Ch] [ebp-E00h]
     int len; // [esp+7470h] [ebp-DFCh]
     char dest[256]; // [esp+7474h] [ebp-DF8h] BYREF
@@ -1013,7 +1016,7 @@ void __cdecl Com_ProcessSoundAliasFileLocalization(char *sourceFile, char *loads
 
     filename = "soundaliases/temp.csv";
     Com_sprintf(dest, 0x100u, "soundaliases/%s", sourceFile);
-    FS_BuildOSPath((char*)fs_basepath->current.integer, fs_gamedir, dest, ospath);
+    FS_BuildOSPath(fs_basepath->current.string, fs_gamedir, dest, ospath);
     Com_Printf(CON_CHANNEL_SOUND, "Processing sound alias file %s..\n", ospath);
     stream = fopen(ospath, "r+");
     if (!stream)
@@ -1226,8 +1229,8 @@ void __cdecl Com_ProcessSoundAliasFileLocalization(char *sourceFile, char *loads
     }
     Com_EndParseSession();
     FS_FCloseFile(h);
-    FS_BuildOSPath((char *)fs_basepath->current.integer, fs_gamedir, (char *)filename, fromOSPath);
-    FS_BuildOSPath((char *)fs_basepath->current.integer, fs_gamedir, dest, toOSPath);
+    FS_BuildOSPath(fs_basepath->current.string, fs_gamedir, (char *)filename, fromOSPath);
+    FS_BuildOSPath(fs_basepath->current.string, fs_gamedir, dest, toOSPath);
     if (v37)
         FS_CopyFile(fromOSPath, toOSPath);
     FS_Remove(fromOSPath);

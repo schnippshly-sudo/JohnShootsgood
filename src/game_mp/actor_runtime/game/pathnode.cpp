@@ -1,4 +1,5 @@
 #include "pathnode.h"
+#include "../game_mp/actor_mp.h"
 #include <script/scr_vm.h>
 #include "../game_mp/g_spawn_mp.h"
 #include <universal/com_math.h>
@@ -29,6 +30,7 @@
 #include <database/database.h>
 #include <game_mp/iw3_campaign_coop.h>
 #include <cstdint>
+#include "pathnode_pointer_key.h"
 #if defined(_MSC_VER)
 #include <intrin.h>
 #endif
@@ -138,20 +140,20 @@ path_t debugPathBuf;
 struct generic_avl_map_node_t
 {
     void *m_data;
-    unsigned int m_avl_key;
+    pathnode_pointer_key::key_type m_avl_key;
     phys_inplace_avl_tree_node<generic_avl_map_node_t> m_avl_tree_node;
 
-    static bool less(unsigned int key, const generic_avl_map_node_t *node) { return key < node->m_avl_key; }
-    static bool less(const generic_avl_map_node_t *node, unsigned int key) { return node->m_avl_key < key; }
+    static bool less(pathnode_pointer_key::key_type key, const generic_avl_map_node_t *node) { return key < node->m_avl_key; }
+    static bool less(const generic_avl_map_node_t *node, pathnode_pointer_key::key_type key) { return node->m_avl_key < key; }
     static bool less(const generic_avl_map_node_t *a, const generic_avl_map_node_t *b) { return a->m_avl_key < b->m_avl_key; }
-    static bool equals(const generic_avl_map_node_t *node, unsigned int key) { return node->m_avl_key == key; }
-    static void set_key(generic_avl_map_node_t *node, unsigned int key) { node->m_avl_key = key; }
+    static bool equals(const generic_avl_map_node_t *node, pathnode_pointer_key::key_type key) { return node->m_avl_key == key; }
+    static void set_key(generic_avl_map_node_t *node, pathnode_pointer_key::key_type key) { node->m_avl_key = key; }
 };
 
 static generic_avl_map_node_t *generic_avl_map_add(
-    phys_inplace_avl_tree<unsigned int, generic_avl_map_node_t, generic_avl_map_node_t> *map,
+    phys_inplace_avl_tree<pathnode_pointer_key::key_type, generic_avl_map_node_t, generic_avl_map_node_t> *map,
     void *data,
-    unsigned int key)
+    pathnode_pointer_key::key_type key)
 {
     iassert(map);
     iassert(map->find(key) == nullptr);
@@ -164,10 +166,10 @@ static generic_avl_map_node_t *generic_avl_map_add(
     return node;
 }
 
-phys_inplace_avl_tree<unsigned int, generic_avl_map_node_t, generic_avl_map_node_t> g_pathnode_resized_links_map;
+phys_inplace_avl_tree<pathnode_pointer_key::key_type, generic_avl_map_node_t, generic_avl_map_node_t> g_pathnode_resized_links_map;
 phys_simple_allocator<pathnode_parent_t> g_pathnode_parent_allocator;
-phys_inplace_avl_tree<unsigned int, generic_avl_map_node_t, generic_avl_map_node_t> g_parented_pathnode_list_map;
-phys_inplace_avl_tree<unsigned int, generic_avl_map_node_t, generic_avl_map_node_t> g_pathnode_parent_map;
+phys_inplace_avl_tree<pathnode_pointer_key::key_type, generic_avl_map_node_t, generic_avl_map_node_t> g_parented_pathnode_list_map;
+phys_inplace_avl_tree<pathnode_pointer_key::key_type, generic_avl_map_node_t, generic_avl_map_node_t> g_pathnode_parent_map;
 
 pathnode_parent_t node_parent_world;
 
@@ -207,6 +209,39 @@ void __cdecl Path_GetType(pathnode_t *node, int)
     {
         __debugbreak();
     }
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession())
+    {
+        // MW2 reuses several path-node kind indices for campaign-specific
+        // types. Preserve IW3/T4's shared table, but expose the authored IW4
+        // names to MW2 scripts such as animscripts/door.gsc.
+        static const char *iw4NodeStringTable[NODE_NUMTYPES] =
+        {
+            "Error",
+            "Path",
+            "Cover Stand",
+            "Cover Crouch",
+            "Cover Crouch Window",
+            "Cover Prone",
+            "Cover Right",
+            "Cover Left",
+            "Ambush",
+            "Exposed",
+            "Conceal Stand",
+            "Conceal Crouch",
+            "Conceal Prone",
+            "Door",
+            "Door Interior",
+            "Scripted",
+            "Begin",
+            "End",
+            "Turret",
+            "Guard"
+        };
+        Scr_AddString(const_cast<char *>(iw4NodeStringTable[node->constant.type]), SCRIPTINSTANCE_SERVER);
+        return;
+    }
+#endif
     Scr_AddString((char *)nodeStringTable[node->constant.type], SCRIPTINSTANCE_SERVER);
 }
 
@@ -357,9 +392,10 @@ const pathnode_parent_t *__cdecl get_pathnode_parent(const pathnode_t *node)
     if ( (node->constant.spawnflags & 0x100) == 0 )
         return &node_parent_world;
     m_tree_root = g_pathnode_parent_map.m_tree_root;
-    while ( m_tree_root && node != (const pathnode_t *)m_tree_root->m_avl_key )
+    const pathnode_pointer_key::key_type nodeKey = pathnode_pointer_key::Encode(node);
+    while (m_tree_root && nodeKey != m_tree_root->m_avl_key)
     {
-        if ( (unsigned int)node >= m_tree_root->m_avl_key )
+        if (nodeKey >= m_tree_root->m_avl_key)
             m_tree_root = m_tree_root->m_avl_tree_node.m_right;
         else
             m_tree_root = m_tree_root->m_avl_tree_node.m_left;
@@ -427,8 +463,8 @@ void    node_droptofloor(pathnode_t *node)
     Vec3Copy(vOrigin, endpos);
     endpos[2] += 1.0f;
     
-    Vec3Copy(actorMins, dropMins);
-    Vec3Copy(actorMaxs, dropMaxs);
+    Vec3Copy(Actor_GetCollisionMins(), dropMins);
+    Vec3Copy(Actor_GetCollisionMaxs(), dropMaxs);
 
     dropMaxs[2] = (float)(15.0 - -15.0) + 0.0;
 
@@ -473,7 +509,8 @@ void    node_droptofloor(pathnode_t *node)
         Vec3Lerp(endpos, vEnd, trace.fraction, endpos);
         save_hitType = trace.hitType;
         save_hitId = static_cast<uint16_t>(trace.hitId);
-        G_TraceCapsule(&trace, endpos, actorMins, actorMaxs, endpos, ENTITYNUM_NONE, 0x820011);
+        G_TraceCapsule(&trace, endpos, Actor_GetCollisionMins(), Actor_GetCollisionMaxs(),
+            endpos, ENTITYNUM_NONE, 0x820011);
         if (trace.startsolid || trace.allsolid)
         {
             printf(
@@ -547,7 +584,7 @@ void __cdecl setup_pathnode_parent(pathnode_t *node, int entnum, const float *or
     node_parent->entnum = entnum;
     node_parent->m_node = node;
     node_parent->m_next = 0;
-    generic_avl_map_add(&g_pathnode_parent_map, node_parent, (unsigned int)node);
+    generic_avl_map_add(&g_pathnode_parent_map, node_parent, pathnode_pointer_key::Encode(node));
 }
 
 bool __cdecl is_moving_entity(gentity_s *gent)
@@ -666,7 +703,10 @@ void __cdecl G_SpawnPathnodeDynamic(SpawnVar *spawnVar)
                         {
             animscript = (char *)SL_ConvertToString(loadNode->constant.animscript, SCRIPTINSTANCE_SERVER);
                             DataForFile = Hunk_FindDataForFile(1, animscript);
-                            loadNode->constant.animscriptfunc = (int)DataForFile;
+                            const uintptr_t cachedAnimscript = reinterpret_cast<uintptr_t>(DataForFile);
+                            if (cachedAnimscript > INT_MAX)
+                                Com_Error(ERR_DROP, "Pathnode animscript cache holds an invalid function token");
+                            loadNode->constant.animscriptfunc = static_cast<int>(cachedAnimscript);
                             if ( !loadNode->constant.animscriptfunc )
                             {
                                 printf(
@@ -1094,6 +1134,24 @@ void __cdecl Path_Init(int restart)
             t4ActorGameWorld.path.nodeCount, t4ActorGameWorld.path.chainNodeCount);
         return;
     }
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession())
+    {
+        std::string error;
+        if (!IW4Path_Init(error))
+            Com_Error(ERR_DROP, "Could not initialize IW4 campaign path data: %s", error.c_str());
+        t4ActorGameWorld.name = Dvar_GetString("mapname");
+        t4ActorGameWorld.path = *T4Path_Get();
+        gameWorldCurrent = &t4ActorGameWorld;
+        memset(&g_path, 0, sizeof(g_path));
+        g_path.actualNodeCount = gameWorldCurrent->path.nodeCount;
+        debugPath = 0;
+        Path_InitBadPlaces();
+        Com_Printf(CON_CHANNEL_SERVER, "IW4 campaign path graph bound: %u authored nodes.\n",
+            g_path.actualNodeCount);
+        return;
+    }
+#endif
 #endif
 
 #if defined(KISAK_UNIFIED_RUNTIME)
@@ -1101,7 +1159,7 @@ void __cdecl Path_Init(int restart)
     {
         const std::string worldName = va("maps/%s.d3dbsp", Dvar_GetString("mapname"));
         GameWorldSp *campaignWorld = DB_FindXAssetHeader(ASSET_TYPE_GAMEWORLD_SP, worldName.c_str()).gameWorldSp;
-        if (!campaignWorld || !campaignWorld->path.nodes)
+        if (!campaignWorld || (campaignWorld->path.nodeCount && !campaignWorld->path.nodes))
             Com_Error(ERR_DROP, "CoD4 campaign map '%s' has no loaded GameWorldSp path data", Dvar_GetString("mapname"));
         gameWorldCurrent = campaignWorld;
         memset(&g_path, 0, sizeof(g_path));
@@ -1146,6 +1204,13 @@ void __cdecl Path_Shutdown()
     pathnode_t *nodea; // [esp+4h] [ebp-4h]
 
     Path_ShutdownBadPlaces();
+    if (!gameWorldCurrent->path.nodes && g_path.actualNodeCount == 0)
+    {
+        g_path.extraNodes = 0;
+        g_path.originErrors = 0;
+        debugPath = 0;
+        return;
+    }
     if ( useFastFile->current.enabled )
     {
         for ( node = gameWorldCurrent->path.nodes; node != &gameWorldCurrent->path.nodes[g_path.actualNodeCount]; ++node )
@@ -1249,8 +1314,12 @@ void __cdecl Path_MovingNodesInCylinder()
             }
             if (m_tree_root)
             {
-                for (j = m_tree_root->m_data; j; j = (void *)*((_DWORD *)j + 5))
-                    Path_NodesInCylinder_process(*((pathnode_t **)j + 4));
+                for (pathnode_parent_t *nodeParent = static_cast<pathnode_parent_t *>(m_tree_root->m_data);
+                    nodeParent;
+                    nodeParent = nodeParent->m_next)
+                {
+                    Path_NodesInCylinder_process(nodeParent->m_node);
+                }
             }
         }
     }
@@ -1476,6 +1545,13 @@ void __cdecl Path_InitPaths()
 #endif
 
 #if defined(KISAK_UNIFIED_RUNTIME)
+    if (DB_IsIW4CampaignSession())
+    {
+        Path_InitLinkCounts();
+        Path_InitLinkInfoArray();
+        Path_ValidateAllNodes();
+        return;
+    }
     if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
         Path_InitLinkCounts();
 #endif
@@ -2524,11 +2600,11 @@ pathnode_t *__cdecl Path_NearestNodeNotCrossPlanes(
 
     std::sort(&nodes[0], &nodes[iNodeCount], Path_CompareNodesIncreasing);
     
-    mins[0] = actorMins[0];
+    mins[0] = Actor_GetCollisionMins()[0];
     mins[1] = -15.0;
-    maxs[0] = actorMaxs[0];
+    maxs[0] = Actor_GetCollisionMaxs()[0];
     maxs[1] = 15.0;
-    maxs[2] = 48.0;
+    maxs[2] = Actor_GetCollisionMaxs()[2];
     mins[2] = 0.0 + 17.0;
 
     static const float zombie_fudge = 14.0f;

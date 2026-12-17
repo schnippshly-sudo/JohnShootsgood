@@ -1,7 +1,9 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -10,9 +12,11 @@ class ZoneAssetPools;
 struct XAnimParts;
 struct XModel;
 struct GfxLightGrid;
+struct snd_alias_list_t;
 
 namespace T4
 {
+    struct ComWaterCell;
     struct GfxWorld;
     struct GfxWorldVertex;
     struct GfxSurface;
@@ -32,6 +36,15 @@ namespace T4
     struct MaterialTechniqueSet;
     struct snd_alias_list_t;
     struct SndDriverGlobals;
+    struct FlameTable;
+}
+
+namespace IW4MS
+{
+    struct GfxWorld;
+    struct clipMap_t;
+    struct MapEnts;
+    struct GameWorldSp;
 }
 
 struct T4OatEffectPlacement
@@ -41,6 +54,7 @@ struct T4OatEffectPlacement
     float angles[3]{};
     float delay = 0.0f;
     bool loop = false;
+    int exploderId = 0;
 };
 
 struct T4OatExplodableBarrelAssets
@@ -79,12 +93,41 @@ struct T4OatWeaponScriptMetadata
     bool boltAction = false;
 };
 
+// Layout-neutral flame-table view. The original T4 table remains owned by
+// the retained OAT zone; only the fields the native stream simulation needs
+// are copied here. Material and sound names retain their T4 asset identity.
+struct T4OatFlameTableData
+{
+    const T4::FlameTable *source = nullptr;
+    const char *name = nullptr;
+    const char *materials[8]{};
+    const T4::Material *materialAssets[8]{};
+    const char *sounds[4]{};
+    float streamChunkMaxSize = 0.0f;
+    float streamChunkSpeed = 0.0f;
+    float streamChunkDuration = 0.0f;
+    float streamFuelLength = 0.0f;
+    float streamFuelNumSegments = 0.0f;
+    float streamFuelSizeStart = 0.0f;
+    float streamFuelSizeEnd = 0.0f;
+    float streamFuelAnimLoopTime = 0.0f;
+    float streamFlameLength = 0.0f;
+    float streamFlameNumSegments = 0.0f;
+    float streamFlameSizeStart = 0.0f;
+    float streamFlameSizeEnd = 0.0f;
+    float streamFlameAnimLoopTime = 0.0f;
+    float collisionSpeedScale = 0.0f;
+    float collisionVolumeScale = 0.0f;
+};
+
 // Layout-neutral gameplay values copied from a retained original T4 WeaponDef.
 // Asset-name pointers remain valid while the T4 map zones are retained. T4
 // model, material, sound and effect references remain in the T4 asset domain.
 struct T4OatWeaponGameplayData
 {
     T4OatWeaponScriptMetadata script;
+    const char *accuracyGraphNames[2]{};
+    std::vector<std::array<float, 2>> accuracyGraphs[2];
     std::string sourceZoneName;
     const char *internalName = nullptr;
     const char *displayName = nullptr;
@@ -134,6 +177,8 @@ struct T4OatWeaponGameplayData
     const char *reticleSideMaterialName = nullptr;
     std::vector<const char *> animationNames;
     std::vector<float> locationDamageMultipliers;
+    T4OatFlameTableData flameTableFirstPerson;
+    T4OatFlameTableData flameTableThirdPerson;
     int playerAnimType = 0;
     int penetrateType = 0;
     int impactType = 0;
@@ -143,9 +188,12 @@ struct T4OatWeaponGameplayData
     int ammoCounterClip = 0;
     int shotCount = 0;
     int damage = 0;
+    bool unlimitedAmmo = false;
     int playerDamage = 0;
     int meleeDamage = 0;
     int damageType = 0;
+    int damageDuration = 0;
+    int damageInterval = 0;
     int fireDelay = 0;
     int meleeDelay = 0;
     int meleeChargeDelay = 0;
@@ -297,6 +345,8 @@ enum class MapWorldProvider : uint8_t
 {
     IW3,
     T4,
+    IW2,
+    IW4,
 };
 
 enum class MapGameplayProvider : uint8_t
@@ -314,6 +364,8 @@ enum class MapRuleSet : uint8_t
     IW3Campaign,
     T4Multiplayer,
     T4Zombies,
+    T4Campaign,
+    IW4Campaign,
 };
 
 enum class MapScriptDialect : uint8_t
@@ -322,6 +374,7 @@ enum class MapScriptDialect : uint8_t
     IW3Campaign,
     T4Multiplayer,
     T4Coop,
+    IW4Campaign,
 };
 
 enum class MapWireProfile : uint8_t
@@ -369,6 +422,108 @@ struct MapSessionDescriptor
     std::string savedGameplayGametype;
 };
 
+struct IW4OatClipMapCounts
+{
+    uint32_t planes = 0;
+    uint32_t staticModels = 0;
+    uint32_t materials = 0;
+    uint32_t brushSides = 0;
+    uint32_t brushEdges = 0;
+    uint32_t nodes = 0;
+    uint32_t leafs = 0;
+    uint32_t leafBrushNodes = 0;
+    uint32_t leafBrushes = 0;
+    uint32_t leafSurfaces = 0;
+    uint32_t vertices = 0;
+    uint32_t triangles = 0;
+    uint32_t borders = 0;
+    uint32_t partitions = 0;
+    uint32_t aabbTrees = 0;
+    uint32_t subModels = 0;
+    uint32_t brushes = 0;
+    uint32_t staticModelNodes = 0;
+    uint32_t dynamicEntities[2]{};
+};
+
+struct IW4OatRenderVertex
+{
+    float xyz[3]{};
+    uint32_t color = 0xFFFFFFFF;
+    float texCoord[2]{};
+    float lightmapCoord[2]{};
+    float normal[3]{};
+    float tangent[4]{};
+};
+
+struct IW4OatRenderSurface
+{
+    uint32_t firstIndex = 0;
+    uint32_t indexCount = 0;
+    uint32_t sourceSurfaceIndex = 0;
+    uint32_t textureIndex = 0xFFFFFFFFu;
+    // IW4 and IW3/T4 use the same two 32-bit D3D9 state-bit layout. These are
+    // copied values, not an IW4 Material pointer, so renderer lifetime remains
+    // independent of the source Zone's internal asset structs.
+    uint32_t stateBits0 = 0;
+    uint32_t stateBits1 = 0;
+    uint8_t samplerState = 0;
+    uint8_t sortKey = 0;
+    bool usesVertexLighting = false;
+    // Shadow proxies remain in the geometry stream even when excluded from
+    // scene color. Shadow state is taken from the authored build technique.
+    bool shadowOnly = false;
+    bool hasShadowBuildTechnique = false;
+    uint32_t shadowStateBits0 = 0;
+    uint32_t shadowStateBits1 = 0;
+    uint32_t fallbackStateBits0 = 0;
+    uint32_t fallbackStateBits1 = 0;
+    bool isDecal = false;
+    uint8_t cameraRegion = 0;
+};
+
+struct IW4OatRenderTexture
+{
+    std::string name;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t mipCount = 0;
+    int format = 0;
+    uint8_t mapType = 0;
+    std::vector<uint8_t> data;
+};
+
+// IW4MS data stays in its own OAT Zone. This validated metadata view is
+// intentionally distinct from T4OatGfxWorldView and IW3 XAsset layouts.
+struct IW4OatMapView
+{
+    float minimapCorners[2][2]{};
+    unsigned minimapCornerCount = 0;
+    const Zone *zone = nullptr;
+    const ZoneAssetPools *assetRegistry = nullptr;
+    const IW4MS::GfxWorld *world = nullptr;
+    const IW4MS::clipMap_t *clipMap = nullptr;
+    const IW4MS::MapEnts *mapEnts = nullptr;
+    const IW4MS::GameWorldSp *gameWorldSp = nullptr;
+    std::string worldAssetName;
+    std::string clipMapAssetName;
+    std::string mapEntsAssetName;
+    uint32_t vertexCount = 0;
+    uint32_t indexCount = 0;
+    uint32_t surfaceCount = 0;
+    uint32_t entityStringSize = 0;
+    IW4OatClipMapCounts collisionCounts{};
+    std::vector<T4OatSpawnPoint> spawnPoints;
+    std::string iw3TdmEntityText;
+    std::string iw4CampaignEntityText;
+    std::vector<IW4OatRenderVertex> renderVertices;
+    std::vector<uint32_t> renderIndices;
+    std::vector<IW4OatRenderSurface> renderSurfaces;
+    std::vector<IW4OatRenderTexture> renderTextures;
+    uint32_t skippedRenderSurfaceCount = 0;
+    uint32_t unresolvedRenderTextureSurfaceCount = 0;
+    size_t assetCount = 0;
+};
+
 // This view points into the active OpenAssetTools Zone. The Zone owner is held
 // by the adapter and the view remains valid until another T4 Zone is loaded or
 // the adapter is explicitly shut down. T4 assets are not cast to or registered
@@ -389,9 +544,51 @@ struct T4OatGfxWorldView
     uint32_t planeCount;
     uint32_t nodeCount;
     size_t assetCount;
+    const T4::ComWaterCell *waterCells;
+    int32_t waterMinX;
+    int32_t waterMinY;
+    uint32_t waterWidth;
+    uint32_t waterHeight;
+
+    // Coordinates are simulation grid samples, with 16 samples per authored cell.
+    bool GetWaterCellNeighbors(int sampleX, int sampleY,
+        const T4::ComWaterCell *(&cells)[4]) const;
 };
 
 bool DB_T4OatLoadZone(const std::string &fastfilePath, const std::string &worldAssetName, std::string &error);
+bool DB_IW4OatLoadZone(const std::string &fastfilePath, const std::string &worldAssetName, std::string &error);
+const IW4OatMapView *DB_IW4OatGetMapView();
+bool DB_IW4OatGetGlassPieces(const char *name, std::vector<uint32_t> &pieceIndices, std::string &error);
+bool DB_IW4OatGetGlassPieceCount(uint32_t &pieceCount, std::string &error);
+bool DB_IW4OatDestroyGlassPiece(uint32_t pieceIndex, int32_t atTime, const float direction[3], std::string &error);
+bool DB_IW4OatIsGlassPieceDestroyed(uint32_t pieceIndex, bool &destroyed, std::string &error);
+bool DB_IW4OatCaptureGlassRuntime(std::vector<uint8_t> &state, std::string &error);
+bool DB_IW4OatRestoreGlassRuntime(std::span<const uint8_t> state, std::string &error);
+// Returns an IW3-layout copy with IW4 zone script strings remapped. Full IW4
+// delta quaternions are rejected until their semantics can be represented.
+XAnimParts *DB_IW4OatAcquireXAnim(const char *name, std::string &error);
+bool DB_IW4OatHasXModel(const char *name);
+bool DB_IW4OatHasSoundAlias(const char *name);
+snd_alias_list_t *DB_IW4OatAcquireSoundAlias(const char *name, std::string &error);
+// Runtime-owned IW3-layout XModel with remapped bone strings, copied LOD
+// surfaces, collision data, bind pose, and bounds from an IW4MS model asset.
+XModel *DB_IW4OatAcquireSkeletalXModel(const char *name, std::string &error);
+bool DB_IW4OatIsSkeletalXModel(const XModel *model);
+bool DB_IW4OatPrepareSkeletalXModelMaterials(const XModel *model, std::string &error);
+unsigned int DB_IW4OatAppendRuntimeMaterials(struct Material **materials,
+    unsigned int count, unsigned int capacity);
+void DB_IW4OatClearRuntimeAssetCache();
+bool DB_IW4OatWeaponHasThermalScope(const char *name, bool &hasThermalScope, std::string &error);
+struct IW4OatTurretBarrelSpinSettings
+{
+    bool enabled = false;
+    float turnsPerSecond = 0.0f;
+    float upSeconds = 0.0f;
+    float downSeconds = 0.0f;
+};
+bool DB_IW4OatGetTurretBarrelSpinSettings(const char *name,
+    IW4OatTurretBarrelSpinSettings &settings, std::string &error);
+void DB_IW4OatShutdown();
 bool DB_T4OatLoadFrontend(const std::string &wawInstallPath, std::string &error);
 bool DB_T4OatLoadMultiplayerHudAssets(const std::string &wawInstallPath, std::string &error);
 bool DB_T4OatFrontendLoaded();
@@ -408,6 +605,10 @@ const T4OatGfxWorldView *DB_T4OatGetWorldView();
 // Copy the layout-compatible T4 light-grid header without casting the T4
 // asset. Its arrays remain owned by the retained active Zone.
 bool DB_T4OatCopyLightGrid(GfxLightGrid *lightGrid);
+// Select the authored T4 local primary light that can influence a model's
+// bounds, using the retained T4 ComWorld and GfxWorld light regions.
+uint8_t DB_T4OatFindPrimaryLightForBox(const float *boxMidPoint, const float *boxHalfSize);
+uint8_t DB_T4OatFindPrimaryLightForSphere(const float *origin, float radius);
 const T4::XModel *DB_T4OatFindXModel(const char *name);
 const T4::WeaponDef *DB_T4OatFindWeapon(const char *name);
 bool DB_T4OatGetWeaponImpactType(const char *name, int *impactType);
@@ -416,6 +617,7 @@ bool DB_T4OatGetImpactEffectName(uint32_t row, uint32_t surfaceType, uint32_t fl
 T4OatWeaponScriptMetadataStatus DB_T4OatGetWeaponScriptMetadata(
     const char *name, T4OatWeaponScriptMetadata &metadata);
 bool DB_T4OatGetWeaponGameplayData(const char *name, T4OatWeaponGameplayData &data);
+bool DB_T4OatWeaponHasUnlimitedAmmo(const char *name);
 T4OatPrimaryLightStatus DB_T4OatGetPrimaryLight(uint32_t index, T4OatPrimaryLight &light,
     uint32_t *primaryLightCount = nullptr);
 const T4::GfxLightDef *DB_T4OatFindLightDef(const char *name);
@@ -427,6 +629,10 @@ const T4::Material *DB_T4OatFindMaterial(const char *name);
 bool DB_T4OatGetMinimap(std::string &imageName, float corners[2][2], float &range);
 bool DB_T4OatReadRawFile(const char *name, std::string &contents, std::string &source);
 bool DB_T4OatLookupStringTable(const char *name, int comparisonColumn, const char *searchValue,
+    int returnColumn, std::string &result);
+// Reads the first matching MW2 campaign string table from the retained IW4
+// fastfiles. These assets are owned by the OAT zones and are not in the MP DB.
+bool DB_IW4OatLookupStringTable(const char *name, int comparisonColumn, const char *searchValue,
     int returnColumn, std::string &result);
 // Returns a runtime-owned, string-remapped animation clip from the currently
 // retained WaW zones. Missing or malformed clips are reported through error.
@@ -452,17 +658,24 @@ const T4OatMapProviderView *DB_T4OatGetMapProviderView();
 // invalid when that map is replaced or released.
 const T4::PathData *DB_T4OatGetPathData();
 bool DB_T4OatGetPathNodeScriptString(uint16_t sourceString, const char **value);
+bool DB_IW4OatGetPathNodeScriptString(uint16_t sourceString, const char **value);
 bool DB_T4OatBuildIW3GameplayEntityText(const T4OatSpawnPoint *selectedDmSpawn, const T4OatSpawnPoint *selectedIntermissionSpawn,
     const std::vector<T4OatSpawnPoint> *validatedTdmSpawns,
     std::string &entityText, std::string &diagnostics, std::string &error);
 void DB_SelectIW3GameplaySession(const std::string &mapName, bool campaign, const std::string &savedGametype);
 bool DB_T4OatSelectIW3GameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error);
-bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error);
+bool DB_IW4OatSelectIW3GameplaySession(const std::string &mapName, const std::string &savedGametype, std::string &error);
+bool DB_T4OatSelectCoopGameplaySession(const std::string &mapName, const std::string &savedGametype, bool campaignMap, std::string &error);
 const MapSessionDescriptor &DB_GetMapSessionDescriptor();
 bool DB_IsIW3CampaignSession(const char *mapName = nullptr);
 bool DB_HasGameplayCapability(uint32_t capability, const char *mapName = nullptr);
 bool DB_IsT4WorldSession(const char *mapName = nullptr);
+bool DB_IsIW2WorldSession(const char *mapName = nullptr);
+bool DB_IsIW4CampaignMap(const char *mapName);
+bool DB_IsIW4CampaignSession(const char *mapName = nullptr);
+bool DB_IsIW4WorldSession(const char *mapName = nullptr);
 bool DB_IsT4WorldWithIW3Gameplay(const char *mapName = nullptr);
 bool DB_IsT4CoopSession(const char *mapName = nullptr);
+bool DB_IsT4CampaignSession(const char *mapName = nullptr);
 void DB_ClearMapSessionDescriptor();
 void DB_T4OatShutdown();

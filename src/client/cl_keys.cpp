@@ -235,7 +235,7 @@ keyname_t keynames_localized[96] =
 //struct PlayerKeyState *playerKeys 82875250     cl_keys.obj
 //struct field_t *historyEditLines 828786f0     cl_keys.obj
 
-PlayerKeyState playerKeys[1];
+PlayerKeyState playerKeys[ARRAYSIZE(playerKeys)];
 field_t g_consoleField;
 field_t historyEditLines[32];
 char s_shortestMatch[1024];
@@ -1144,14 +1144,9 @@ void __cdecl Key_SetBinding(int32_t localClientNum, int32_t keynum, char *bindin
 
 const char *__cdecl Key_GetBinding(int32_t localClientNum, uint32_t keynum)
 {
-    if (localClientNum)
-        MyAssertHandler(
-            ".\\client\\cl_keys.cpp",
-            1560,
-            0,
-            "localClientNum doesn't index STATIC_MAX_LOCAL_CLIENTS\n\t%i not in [0, %i)",
-            localClientNum,
-            1);
+    // The autonomous viewport does not own a keyboard binding table.
+    if (static_cast<uint32_t>(localClientNum) >= ARRAY_COUNT(playerKeys))
+        return nullptr;
     if (keynum >= 0x100)
         MyAssertHandler(
             ".\\client\\cl_keys.cpp",
@@ -1452,6 +1447,12 @@ bool __cdecl CL_IsConsoleKey(int32_t key)
 }
 
 #ifdef KISAK_MP
+static bool JSG_ClientInputDiagnosticsEnabled()
+{
+    const dvar_s *dvar = Dvar_FindVar("iw3_inputDiagnostics");
+    return dvar && dvar->type == DVAR_TYPE_BOOL && dvar->current.enabled;
+}
+
 void __cdecl CL_KeyEvent(int32_t localClientNum, int32_t key, int32_t down, uint32_t time)
 {
     PROF_SCOPED("CL_KeyEvent");
@@ -1481,6 +1482,12 @@ void __cdecl CL_KeyEvent(int32_t localClientNum, int32_t key, int32_t down, uint
     }
 
     clientUIActive_t *clUI = CL_GetLocalClientUIGlobals(localClientNum);
+    if (JSG_ClientInputDiagnosticsEnabled())
+        Com_Printf(CON_CHANNEL_SYSTEM,
+            "IW3 inputdiag key event: local=%d key=%s(%d) down=%d repeat=%d catcher=0x%x binding=%s conn=%d\n",
+            localClientNum, Key_KeynumToString(key, 0), key, down, keys[key].repeats,
+            clUI->keyCatchers, keys[key].binding ? keys[key].binding : "<unbound>",
+            CL_GetLocalClientConnectionState(localClientNum));
     if (CL_IsConsoleKey(key) || (clUI->keyCatchers & (KEYCATCH_CONSOLE | KEYCATCH_SCRIPT)) != 0)
     {
         if (DevGui_IsActive())
@@ -1630,6 +1637,10 @@ void __cdecl CL_KeyEvent(int32_t localClientNum, int32_t key, int32_t down, uint
             if (kba && *kba == '+')
             {
                 Com_sprintf(cmd, 0x400u, "-%s %i %i\n", kba + 1, key, time);
+                if (JSG_ClientInputDiagnosticsEnabled())
+                    Com_Printf(CON_CHANNEL_SYSTEM,
+                        "IW3 inputdiag key route: local=%d key=%d down=0 route=command text=%s",
+                        localClientNum, key, cmd);
                 Cbuf_AddText(localClientNum, cmd);
             }
             if ((clUI->keyCatchers & KEYCATCH_UI) != 0 && cls.uiStarted)
@@ -1640,11 +1651,19 @@ void __cdecl CL_KeyEvent(int32_t localClientNum, int32_t key, int32_t down, uint
         {
             if ((clUI->keyCatchers & KEYCATCH_SCRIPT) != 0)
             {
+                if (JSG_ClientInputDiagnosticsEnabled())
+                    Com_Printf(CON_CHANNEL_SYSTEM,
+                        "IW3 inputdiag key route: local=%d key=%d down=1 route=script-catcher\n",
+                        localClientNum, key);
                 Scr_KeyEvent(key);
                 return;
             }
             if ((clUI->keyCatchers & KEYCATCH_UI) != 0 && !CL_MouseInputShouldBypassMenus(localClientNum, key))
             {
+                if (JSG_ClientInputDiagnosticsEnabled())
+                    Com_Printf(CON_CHANNEL_SYSTEM,
+                        "IW3 inputdiag key route: local=%d key=%d down=1 route=ui-catcher\n",
+                        localClientNum, key);
                 if (cls.uiStarted)
                     UI_KeyEvent(localClientNum, key, down);
                 return;
@@ -1660,6 +1679,10 @@ void __cdecl CL_KeyEvent(int32_t localClientNum, int32_t key, int32_t down, uint
                 kbb = keys[key].binding;
                 if (kbb)
                 {
+                    if (JSG_ClientInputDiagnosticsEnabled())
+                        Com_Printf(CON_CHANNEL_SYSTEM,
+                            "IW3 inputdiag key route: local=%d key=%d down=1 route=command binding=%s\n",
+                            localClientNum, key, kbb);
                     if (*kbb == '+')
                     {
                         Com_sprintf(cmd, 0x400u, "%s %i %i\n", kbb, key, time);
@@ -2075,6 +2098,8 @@ void __cdecl CL_ConsoleCharEvent(int32_t localClientNum, int32_t key)
 
 void __cdecl Key_ClearStates(int32_t localClientNum)
 {
+    if (localClientNum < 0 || localClientNum >= ARRAYSIZE(playerKeys))
+        return;
     int32_t keynum; // [esp+0h] [ebp-8h]
     KeyState *keys; // [esp+4h] [ebp-4h]
 
@@ -2099,7 +2124,7 @@ int32_t __cdecl CL_GetKeyBindingInternal(int32_t localClientNum, const char *com
     int32_t keys[2]; // [esp+0h] [ebp-Ch] BYREF
     int32_t bindCount; // [esp+8h] [ebp-4h]
 
-    (*keyNames)[128] = 0;
+    keyNames[1][0] = 0;
     bindCount = Key_GetCommandAssignmentInternal(localClientNum, command, keys);
     if ((uint32_t)bindCount > 2)
         MyAssertHandler(".\\client\\cl_keys.cpp", 2347, 0, "bindCount not in [0, 2]\n\t%i not in [%i, %i]", bindCount, 0, 2);
@@ -2107,7 +2132,7 @@ int32_t __cdecl CL_GetKeyBindingInternal(int32_t localClientNum, const char *com
     {
         Key_KeynumToStringBuf(keys[0], (char *)keyNames, 128);
         if (bindCount == 2)
-            Key_KeynumToStringBuf(keys[1], &(*keyNames)[128], 128);
+            Key_KeynumToStringBuf(keys[1], keyNames[1], 128);
     }
     else
     {

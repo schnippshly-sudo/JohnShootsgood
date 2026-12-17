@@ -626,6 +626,18 @@ actor_think_result_t __cdecl Actor_Turret_PostThink(actor_s *self)
             pTurret->s.lerp.u.turret.gunAngles[0], pTurret->s.lerp.u.turret.gunAngles[1]);
     }
 
+    // IW4 scripts can keep an automatic turret actor mounted when the actor
+    // cannot engage through an obstruction. Preserve the aim/animation state
+    // and retry on a later think instead of forcing AIS_EXPOSED.
+#if defined(KISAK_UNIFIED_RUNTIME)
+    if (pTurretInfo->iw4CanAIDetach == 0)
+    {
+        Vec3Clear(self->Physics.vVelocity);
+        Vec3Clear(self->Physics.vWishDelta);
+        return ACTOR_THINK_DONE;
+    }
+#endif
+
     Actor_StopUseTurret(self);
     if (pHitEnt->client)
     {

@@ -9,6 +9,7 @@
 
 #include <universal/memfile.h>
 #include <universal/pool_allocator.h>
+#include <universal/kisak_abi.h>
 
 enum $B7C75F5EC8C61F46B3FEFC285D8D85F1 : __int32
 {
@@ -90,6 +91,9 @@ struct InputOutput // sizeof=0x8
     Results *Output;                    // ...
 };
 
+static_assert(offsetof(InputOutput, Output) == sizeof(void *));
+static_assert(sizeof(InputOutput) == 2 * sizeof(void *));
+
 struct BrushWrapper // sizeof=0x50
 {
     float mins[3];
@@ -162,6 +166,9 @@ struct PhysWorldData // sizeof=0xCC
     // padding byte
     Jitter jitterRegions[5];
 };
+RUNTIME_SIZE(PhysWorldData, 0xCC, 0xD8);
+RUNTIME_OFFSET(PhysWorldData, numJitterRegions, 0x10, 0x18);
+RUNTIME_OFFSET(PhysWorldData, jitterRegions, 0x18, 0x20);
 struct PhysObjUserData // sizeof=0x70
 {                                       // ...
     float translation[3];
@@ -264,6 +271,8 @@ struct PhysGlob // sizeof=0x26508
     uint32_t performanceMintime;    // ...
     uint32_t performanceMaxtime;    // ...
 };
+RUNTIME_OFFSET(PhysGlob, worldData, 0xC, 0x18);
+RUNTIME_OFFSET(PhysGlob, space, 0x270, 0x2A0);
 
 struct dContactGeomExt // sizeof=0x30
 {                                       // ...
@@ -276,11 +285,12 @@ union BrushInfo_u // sizeof=0x4
     unsigned __int16 brushModel;
     const cbrush_t *brush;
 };
-struct BrushInfo // sizeof=0x10
+struct BrushInfo // sizeof=0x10 on Win32, 0x18 on AMD64
 {
     BrushInfo_u u;
     float centerOfMass[3];
 };
+static_assert(sizeof(BrushInfo) == (sizeof(void *) == 8 ? 0x18 : 0x10));
 
 // phys_ode
 struct ScreenPlacement;
@@ -402,6 +412,7 @@ int __cdecl Phys_ObjGetSnapshot(PhysWorld worldIndex, dxBody *id, float *outPos,
 void __cdecl Phys_RewindCurrentTime(PhysWorld worldIndex, int timeNow);
 void __cdecl Phys_GetPerformance(float *average, int *mintime, int *maxtime);
 void __cdecl Phys_PerformanceEndFrame();
+bool __cdecl Phys_IsWorldInitialized(PhysWorld worldIndex);
 void __cdecl Phys_RunToTime(int localClientNum, PhysWorld worldIndex, int timeNow);
 void __cdecl Phys_ObjDraw(dxBody *body);
 void __cdecl Phys_RunFrame(int localClientNum, PhysWorld worldIndex, float seconds);
@@ -465,6 +476,11 @@ void __cdecl Phys_ObjSetContactCentroid(dxBody *id, const float *worldPos);
 void Phys_SetGravityDir(float *down);
 #ifdef KISAK_SP
 void Phys_ArchiveState(struct MemoryFile *memFile);
+#elif defined(KISAK_MP)
+// Field-based campaign snapshot for the AMD64 MP runtime. It preserves the
+// live collision callback instead of archiving the architecture-specific
+// PhysWorldData byte layout used by the original 32-bit SP save.
+void Phys_ArchiveCampaignState(struct MemoryFile *memFile);
 #endif
 
 // phys_world_collision
@@ -482,7 +498,7 @@ void __cdecl CM_PositionGeomTestInAabbTree_r(CollisionAabbTree *aabbTree, const 
 bool __cdecl CM_CullBox2(const objInfo *input, const float *origin, const float *halfSize);
 void __cdecl CM_TestGeomInLeaf(cLeaf_t *leaf, const objInfo *input, Results *results);
 void __cdecl CM_TestGeomInLeafBrushNode(cLeaf_t *leaf, const objInfo *input, Results *results);
-void __cdecl Phys_TestGeomInBrush(const cbrush_t *brush, uint32_t *userData);
+void __cdecl Phys_TestGeomInBrush(const cbrush_t *brush, void *userData);
 void __cdecl Phys_TestAgainstEntities(const objInfo *input, Results *results);
 void __cdecl Phys_InitWorldCollision();
 void __cdecl Phys_InitBrushmodelGeomClass();
@@ -525,12 +541,23 @@ struct BrushTrimeshData // sizeof=0x18
     int surfaceFlags;                   // ...
     Results *results;                   // ...
 };
+static_assert(sizeof(BrushTrimeshData) == (sizeof(void *) == 8 ? 48 : 24));
+static_assert(offsetof(BrushTrimeshData, indices) == 0);
+static_assert(offsetof(BrushTrimeshData, verts) == sizeof(void *));
+static_assert(offsetof(BrushTrimeshData, triCount) == 2 * sizeof(void *));
+static_assert(offsetof(BrushTrimeshData, input) == (sizeof(void *) == 8 ? 24 : 12));
+static_assert(offsetof(BrushTrimeshData, surfaceFlags) == (sizeof(void *) == 8 ? 32 : 16));
+static_assert(offsetof(BrushTrimeshData, results) == (sizeof(void *) == 8 ? 40 : 20));
 struct BrushBrushData // sizeof=0xC
 {                                       // ...
     const cbrush_t *fixedBrush;         // ...
     const objInfo *input;               // ...
     Results *results;                   // ...
 };
+static_assert(sizeof(BrushBrushData) == (sizeof(void *) == 8 ? 24 : 12));
+static_assert(offsetof(BrushBrushData, fixedBrush) == 0);
+static_assert(offsetof(BrushBrushData, input) == sizeof(void *));
+static_assert(offsetof(BrushBrushData, results) == 2 * sizeof(void *));
 void __cdecl Phys_DrawPoly(const Poly *poly, const float *color);
 dContactGeomExt *__cdecl AddContact(Results *results);
 bool __cdecl Phys_AddContactData(Results *results, float depth, float *normal, float *pos, int surfaceFlags);

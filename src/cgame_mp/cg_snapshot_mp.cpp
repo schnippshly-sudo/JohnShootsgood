@@ -3,12 +3,14 @@
 #endif
 
 #include <universal/q_shared.h>
+#include <win32/win_local.h>
 #include "cg_local_mp.h"
 #include "cg_public_mp.h"
 
 #include <client_mp/client_mp.h>
 
 #include <physics/phys_local.h>
+#include <cgame/cg_phys_obj_id.h>
 #include <ragdoll/ragdoll.h>
 #include <gfx_d3d/r_dpvs.h>
 #include <gfx_d3d/r_model.h>
@@ -41,7 +43,11 @@ void __cdecl CG_ShutdownEntity(int localClientNum, centity_s *cent)
         {
             if (CG_IsEntityLinked(localClientNum, cent->nextState.number))
                 CG_UnlinkEntity(localClientNum, cent->nextState.number);
-            Phys_ObjDestroy(PHYS_WORLD_FX, (dxBody *)cent->pose.physObjId);
+            Sys_EnterCriticalSection(CRITSECT_PHYSICS);
+            dxBody *physObjId = CG_CPosePhysObjId_TakeBody(localClientNum, cent);
+            Sys_LeaveCriticalSection(CRITSECT_PHYSICS);
+            if (physObjId)
+                Phys_ObjDestroy(PHYS_WORLD_FX, physObjId);
         }
         cent->currentState.pos.trType = TR_STATIONARY;
         cent->currentState.apos.trType = TR_STATIONARY;
@@ -49,6 +55,39 @@ void __cdecl CG_ShutdownEntity(int localClientNum, centity_s *cent)
     }
     if (BG_IsT4ActorEntityType(cent->pose.eType))
         CG_SafeDObjFree(localClientNum, cent->nextState.number);
+}
+
+static void CG_LogCampaignViewmodelResolution(
+    int localClientNum, const char *stage, int modelIndex, const char *requestedName, const XModel *model)
+{
+    static bool logged[MAX_LOCAL_CLIENTS]{};
+    static int lastModelIndex[MAX_LOCAL_CLIENTS]{};
+    static const XModel *lastModel[MAX_LOCAL_CLIENTS]{};
+    static char lastRequestedName[MAX_LOCAL_CLIENTS][128]{};
+
+    const bool iw3Diagnostics = DB_IsIW3CampaignSession() && Dvar_GetBool("iw3_campaignIntroDiagnostics");
+    const bool iw4Diagnostics = DB_IsIW4CampaignSession() && Dvar_GetBool("iw4_campaignPlayerDiagnostics");
+    if (!iw3Diagnostics && !iw4Diagnostics)
+        return;
+    iassert(localClientNum >= 0 && localClientNum < MAX_LOCAL_CLIENTS);
+
+    const char *safeRequestedName = requestedName ? requestedName : "";
+    if (logged[localClientNum] && lastModelIndex[localClientNum] == modelIndex
+        && lastModel[localClientNum] == model
+        && !strcmp(lastRequestedName[localClientNum], safeRequestedName))
+    {
+        return;
+    }
+
+    logged[localClientNum] = true;
+    lastModelIndex[localClientNum] = modelIndex;
+    lastModel[localClientNum] = model;
+    I_strncpyz(lastRequestedName[localClientNum], safeRequestedName, sizeof(lastRequestedName[localClientNum]));
+    Com_Printf(CON_CHANNEL_CLIENT,
+        "IW3 campaign client viewmodel resolution: localClient=%d stage=%s index=%d config='%s' model=%p name='%s' bones=%u roots=%u.\n",
+        localClientNum, stage, modelIndex, safeRequestedName, model,
+        model && model->name ? model->name : "<null>",
+        model ? model->numBones : 0, model ? model->numRootBones : 0);
 }
 
 void __cdecl CG_SetInitialSnapshot(int localClientNum, snapshot_s *snap)
@@ -72,7 +111,7 @@ void __cdecl CG_SetInitialSnapshot(int localClientNum, snapshot_s *snap)
     clientViewOrigin[2] = snap->ps.origin[2];
     clientViewOrigin[2] = clientViewOrigin[2] + snap->ps.viewHeightCurrent;
     AnglesToAxis(snap->ps.viewangles, clientViewAxis);
-    if (localClientNum == 0 || !CL_IsCampaignSplitScreenEnabled())
+    if (localClientNum == 0)
         SND_SetListener(localClientNum, snap->ps.clientNum, clientViewOrigin, clientViewAxis);
     for (i = 0; i < MAX_GENTITIES; ++i)
     {
@@ -100,13 +139,16 @@ void __cdecl CG_SetInitialSnapshot(int localClientNum, snapshot_s *snap)
         if (viewmodelName && *viewmodelName)
             handModel = R_RegisterModel(viewmodelName);
     }
+    CG_LogCampaignViewmodelResolution(localClientNum, "initial-snapshot", snap->ps.viewmodelIndex,
+        snap->ps.viewmodelIndex > 0 ? CL_GetConfigString(localClientNum, snap->ps.viewmodelIndex + CS_MODELS) : "",
+        handModel);
 
     // CoD4 campaign weapon definitions can omit handXModel: the player hands
     // arrive through the server's viewmodel configstring instead. When the bot
     // CGame receives its initial snapshot before that configstring is usable,
     // reuse the already registered shared hands asset from Player 1, then build
     // a distinct weapon DObj in this local client's weapon-info row.
-    if (!handModel && localClientNum == 1 && CL_IsCampaignSplitScreenEnabled())
+    if (!handModel && localClientNum > 0 && CL_IsCampaignBotViewActive(localClientNum))
     {
         for (int weaponIndex = 1; weaponIndex < BG_GetNumWeapons(); ++weaponIndex)
         {
@@ -321,6 +363,33 @@ void __cdecl CG_SetNextSnap(int localClientNum, snapshot_s *snap)
             {
                 CG_ResetEntity(localClientNum, cent, 1);
             }
+            const char *abramsModelName = cent->nextState.eType == ET_VEHICLE
+                ? CL_GetConfigString(localClientNum, cent->nextState.un2.hintString + CS_MODELS)
+                : nullptr;
+            if (abramsModelName && !I_stricmp(abramsModelName, "vehicle_m1a1_abrams")
+                && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+            {
+                static int lastAbramsSnapshotLog[MAX_LOCAL_CLIENTS] = { -1, -1, -1, -1 };
+                const int now = Sys_Milliseconds();
+                if (now - lastAbramsSnapshotLog[localClientNum] >= 1000)
+                {
+                    lastAbramsSnapshotLog[localClientNum] = now;
+                    Com_Printf(CON_CHANNEL_CLIENT,
+                        "IW3 split Abrams CGame transition: ent=%d localClient=%d message=%d serverTime=%d cgameTime=%d lerp=%.4f current=[%d %d %.2f %.2f %.2f; %.2f %.2f %.2f] next=[%d %d %.2f %.2f %.2f; %.2f %.2f %.2f] currentAngles=[%.2f %.2f %.2f] nextAngles=[%.2f %.2f %.2f] vehicle=[%.2f %.2f %.2f %.2f].\n",
+                        entnum, localClientNum, cgameGlob->latestSnapshotNum, snap->serverTime, cgameGlob->time,
+                        cgameGlob->frameInterpolation,
+                        cent->currentState.pos.trType, cent->currentState.pos.trTime,
+                        cent->currentState.pos.trBase[0], cent->currentState.pos.trBase[1], cent->currentState.pos.trBase[2],
+                        cent->currentState.pos.trDelta[0], cent->currentState.pos.trDelta[1], cent->currentState.pos.trDelta[2],
+                        cent->nextState.lerp.pos.trType, cent->nextState.lerp.pos.trTime,
+                        cent->nextState.lerp.pos.trBase[0], cent->nextState.lerp.pos.trBase[1], cent->nextState.lerp.pos.trBase[2],
+                        cent->nextState.lerp.pos.trDelta[0], cent->nextState.lerp.pos.trDelta[1], cent->nextState.lerp.pos.trDelta[2],
+                        cent->currentState.apos.trBase[0], cent->currentState.apos.trBase[1], cent->currentState.apos.trBase[2],
+                        cent->nextState.lerp.apos.trBase[0], cent->nextState.lerp.apos.trBase[1], cent->nextState.lerp.apos.trBase[2],
+                        cent->currentState.u.vehicle.bodyPitch, cent->nextState.lerp.u.vehicle.bodyPitch,
+                        cent->currentState.u.vehicle.bodyRoll, cent->nextState.lerp.u.vehicle.bodyRoll);
+                }
+            }
             centInPrevSnapshot[entnum >> 5] &= ~(0x80000000 >> (entnum & 0x1F));
         }
         for (num = 0; num < cgameGlob->snap->numEntities; ++num)
@@ -365,9 +434,31 @@ void __cdecl CG_SetNextSnap(int localClientNum, snapshot_s *snap)
         {
             modelName = CL_GetConfigString(localClientNum, snap->ps.viewmodelIndex + CS_MODELS);
             if (!modelName || !*modelName)
-                MyAssertHandler(".\\cgame_mp\\cg_snapshot_mp.cpp", 672, 0, "%s", "modelName && modelName[0]");
-            v5 = R_RegisterModel(modelName);
-            CG_UpdateHandViewmodels(localClientNum, v5);
+            {
+                if (DB_IsIW3CampaignSession() || DB_IsIW4CampaignSession())
+                {
+                    // Playerstate may carry the authored viewmodel index in
+                    // the first snapshot before its model configstring has
+                    // reached this CGame. Keep the current viewmodel and retry
+                    // on the next snapshot; registering "" creates a bogus
+                    // two-bone root and attaches every weapon to it.
+                    CG_LogCampaignViewmodelResolution(localClientNum, "awaiting-configstring",
+                        snap->ps.viewmodelIndex, modelName, nullptr);
+                }
+                else
+                {
+                    MyAssertHandler(".\\cgame_mp\\cg_snapshot_mp.cpp", 672, 0, "%s", "modelName && modelName[0]");
+                    v5 = R_RegisterModel(modelName);
+                    CG_UpdateHandViewmodels(localClientNum, v5);
+                }
+            }
+            else
+            {
+                v5 = R_RegisterModel(modelName);
+                CG_LogCampaignViewmodelResolution(localClientNum, "snapshot-update", snap->ps.viewmodelIndex,
+                    modelName, v5);
+                CG_UpdateHandViewmodels(localClientNum, v5);
+            }
         }
         CG_BuildItemList(localClientNum, cgameGlob->nextSnap);
         CG_TransitionKillcam(localClientNum);
@@ -379,9 +470,28 @@ void __cdecl CG_SetNextSnap(int localClientNum, snapshot_s *snap)
                 // Server entity events describe the shared world. Player 1's
                 // CGame already consumes and plays them; replaying the same
                 // events from the bot snapshot would allocate duplicate FX in
-                // the one shared effect system. Player 2's own playerstate
-                // transitions and viewmodel animations remain local below.
-                cent->previousEventSequence = cent->nextState.eventSequence;
+                // the one shared effect system. Spatial camera shakes are
+                // local presentation state, so replay just those events in
+                // each observer's independent CGame context.
+                if (cent->nextState.eType == ET_EVENTS + EV_EARTHQUAKE)
+                {
+                    CG_CheckEvents(localClientNum, cent);
+                }
+                else
+                {
+                    if (cent->previousEventSequence < cent->nextState.eventSequence)
+                    {
+                        CG_CalcEntityLerpPositions(localClientNum, cent);
+                        for (uint32_t eventIndex = cent->previousEventSequence;
+                            eventIndex != cent->nextState.eventSequence; ++eventIndex)
+                        {
+                            const int32_t event = cent->nextState.events[eventIndex & 3];
+                            if (event == EV_FIRE_WEAPON_MG42)
+                                CG_EntityEventCameraShake(localClientNum, cent, event);
+                        }
+                    }
+                    cent->previousEventSequence = cent->nextState.eventSequence;
+                }
             }
             else
             {
@@ -448,7 +558,7 @@ void __cdecl CG_ResetEntity(int localClientNum, centity_s *cent, int newEntity)
     qmemcpy(&cent->currentState, &cent->nextState.lerp, sizeof(cent->currentState));
     cent->bTrailMade = 0;
     cent->pose.cullIn = 0;
-    if (localClientNum < 0 || localClientNum >= 2)
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS)
         MyAssertHandler(
             "c:\\trees\\cod3\\src\\cgame_mp\\cg_local_mp.h",
             1071,
@@ -468,6 +578,7 @@ void __cdecl CG_ResetEntity(int localClientNum, centity_s *cent, int newEntity)
     {
     case ET_GENERAL:
     case ET_MISSILE:
+    case ET_VEHICLE_CORPSE:
         if ((cent->nextState.lerp.eFlags & 0x10000) != 0
             && cgameGlob->time - cent->nextState.lerp.u.missile.launchTime > 200)
         {
@@ -525,7 +636,7 @@ void __cdecl CG_ResetEntity(int localClientNum, centity_s *cent, int newEntity)
         goto LABEL_43;
     case ET_SCRIPTMOVER:
     case ET_PLANE:
-        if (newEntity && DB_IsIW3CampaignSession() && cent->nextState.eventSequence)
+        if (newEntity && (DB_IsIW3CampaignSession() || DB_IsT4CampaignSession()) && cent->nextState.eventSequence)
         {
             const uint8_t lastEventIndex = static_cast<uint8_t>((cent->nextState.eventSequence - 1) & 3);
             const uint32_t lastEvent = cent->nextState.events[lastEventIndex];
@@ -573,6 +684,7 @@ void __cdecl CG_ResetEntity(int localClientNum, centity_s *cent, int newEntity)
         cent->pose.turret.tag_aim = -2;
         cent->pose.turret.tag_aim_animated = -2;
         cent->pose.turret.tag_flash = -2;
+        cent->pose.turret.tag_barrel = -2;
         obja = Com_GetClientDObj(cent->nextState.number, localClientNum);
         if (obja)
             CG_mg42_PreControllers(obja, cent);
@@ -728,6 +840,7 @@ void __cdecl CG_TransitionSnapshot(int localClientNum)
     signed int ia; // [esp+1Ch] [ebp-8h]
     int ib; // [esp+1Ch] [ebp-8h]
     cg_s *cgameGlob;
+    static int lastCampaignTransitionLogTime[MAX_LOCAL_CLIENTS] = { -1000, -1000, -1000, -1000 };
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
@@ -766,6 +879,34 @@ void __cdecl CG_TransitionSnapshot(int localClientNum)
     {
         centa = CG_GetEntity(localClientNum, cgameGlob->nextSnap->entities[ib].number);
         qmemcpy(&centa->currentState, &centa->nextState.lerp, sizeof(centa->currentState));
+    }
+
+    // The campaign bot downlink is decoded independently from client 0. Keep a
+    // low-rate trace of the secondary CGame's actual snapshot consumption so
+    // transport progress cannot be mistaken for presentation progress.
+    if (localClientNum < MAX_LOCAL_CLIENTS && CL_IsCampaignSplitScreenEnabled()
+        && Dvar_GetBool("iw3_campaign_splitScreenDiagnostics"))
+    {
+        const int now = Sys_Milliseconds();
+        if (now - lastCampaignTransitionLogTime[localClientNum] >= 1000)
+        {
+            lastCampaignTransitionLogTime[localClientNum] = now;
+            const cgs_t *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
+            const playerState_s &ps = cgameGlob->snap->ps;
+            const int clipIndex = BG_ClipForWeapon(ps.weapon);
+            const int ammoIndex = BG_AmmoForWeapon(ps.weapon);
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "IW3 split snapshot consumed: localClient=%d processed=%d latest=%d time=%d snap=%d nextSnap=%d snapOrigin=[%.2f %.2f %.2f] predictedOrigin=[%.2f %.2f %.2f] weapon=%d clip=%d reserve=%d.\n",
+                localClientNum, cgs->processedSnapshotNum, cgameGlob->latestSnapshotNum,
+                cgameGlob->time, cgameGlob->snap->serverTime,
+                cgameGlob->nextSnap->serverTime,
+                cgameGlob->snap->ps.origin[0], cgameGlob->snap->ps.origin[1],
+                cgameGlob->snap->ps.origin[2],
+                cgameGlob->predictedPlayerState.origin[0],
+                cgameGlob->predictedPlayerState.origin[1],
+                cgameGlob->predictedPlayerState.origin[2],
+                ps.weapon, ps.ammoclip[clipIndex], ps.ammo[ammoIndex]);
+        }
     }
 }
 

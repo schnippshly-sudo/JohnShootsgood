@@ -276,6 +276,12 @@ double __cdecl DpadFadeAlpha(int32_t localClientNum, cg_s *cgameGlob)
 
     for (idx = 0; idx < 4; ++idx)
     {
+        if (cgameGlob->weaponHudIconOverrides[idx])
+            return 1.0;
+    }
+
+    for (idx = 0; idx < 4; ++idx)
+    {
         if (ActionSlotIsActive(localClientNum, idx))
             return 1.0;
     }
@@ -290,6 +296,8 @@ bool __cdecl ActionSlotIsActive(int32_t localClientNum, uint32_t slotIdx)
 
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
     ps = &cgameGlob->predictedPlayerState;
+    if (cgameGlob->weaponHudIconOverrides[slotIdx])
+        return 1;
     v3 = cgameGlob->predictedPlayerState.actionSlotType[slotIdx];
 
     switch (v3)
@@ -496,6 +504,26 @@ void __cdecl CG_DrawPlayerActionSlot(
 
     if (colorMod[3] != 0.0f)
     {
+        Material *overrideMaterial = cgameGlob->weaponHudIconOverrides[slotIdx];
+        if (overrideMaterial)
+        {
+            CL_DrawStretchPic(
+                &scrPlaceView[localClientNum],
+                rect->x,
+                rect->y,
+                rect->w,
+                rect->h,
+                rect->horzAlign,
+                rect->vertAlign,
+                0.0f,
+                0.0f,
+                1.0f,
+                1.0f,
+                colorMod,
+                overrideMaterial);
+            return;
+        }
+
         v9 = ps->actionSlotType[slotIdx];
         if (v9 != ACTIONSLOTTYPE_SPECIFYWEAPON)
         {

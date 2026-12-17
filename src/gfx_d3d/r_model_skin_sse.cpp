@@ -4,11 +4,12 @@
 // 
 // KISAKTODO: if someone wants to they could take some time, sit down, and make this even better with modern AVX
 
-// This file uses MMX (__m64), which aliases the x87 register stack. EMMS is issued
-// once per skinning batch (see _mm_empty() in the R_SkinXSurface* entry points), not
-// per inline helper. Disabled before the intrinsic headers so it also covers the
-// inline MMX intrinsics defined there (e.g. _mm_cvtpu16_ps in <xmmintrin.h>).
+// The x86 packing path uses MMX and clears its state at the end of each batch.
+// MSVC's AMD64 compiler does not expose MMX intrinsics, so the native path keeps
+// the same SSE math and packs the eight tail bytes with SSE2 plus ordinary stores.
+#if !defined(_M_X64)
 #pragma warning(disable : 4799)
+#endif
 
 #include <universal/q_shared.h>
 #include "r_model_skin.h"
@@ -17,7 +18,44 @@
 #include <universal/profile.h>
 
 #include <xmmintrin.h>
+#include <emmintrin.h>
+#if !defined(_M_X64)
 #include <mmintrin.h>
+#endif
+#include <cstring>
+
+#if defined(_M_X64)
+using SkinPackedTail = uint64_t;
+#else
+using SkinPackedTail = __m64;
+#endif
+
+static __forceinline SkinPackedTail LoadSkinPackedTail(const void *source)
+{
+#if defined(_M_X64)
+    SkinPackedTail value;
+    std::memcpy(&value, source, sizeof(value));
+    return value;
+#else
+    return *static_cast<const SkinPackedTail *>(source);
+#endif
+}
+
+static __forceinline void StoreSkinPackedTail(void *destination, SkinPackedTail value)
+{
+#if defined(_M_X64)
+    std::memcpy(destination, &value, sizeof(value));
+#else
+    _mm_stream_pi(static_cast<SkinPackedTail *>(destination), value);
+#endif
+}
+
+static __forceinline void ClearSkinMMXState()
+{
+#if !defined(_M_X64)
+    _mm_empty();
+#endif
+}
 
 // ---------------------------------------------------------------------------
 // SSE / MMX vertex skinning.
@@ -98,8 +136,15 @@ static __forceinline __m128 PackXyzW(__m128 xyz, __m128 wSource)
 // decode a byte-packed unit vector to a direction, scaled by its packed length
 static __forceinline __m128 DecodeUnitVec(uint32_t packed)
 {
-    __m64 bytes = _m_punpcklbw(_mm_cvtsi32_si64(packed), _mm_setzero_si64());
+#if defined(_M_X64)
+    const __m128i packedBytes = _mm_cvtsi32_si128(static_cast<int>(packed));
+    const __m128i words = _mm_unpacklo_epi8(packedBytes, _mm_setzero_si128());
+    const __m128i dwords = _mm_unpacklo_epi16(words, _mm_setzero_si128());
+    __m128 d = _mm_div_ps(_mm_sub_ps(_mm_cvtepi32_ps(dwords), sse_encodeShift), sse_encodeScale);
+#else
+    SkinPackedTail bytes = _m_punpcklbw(_mm_cvtsi32_si64(packed), _mm_setzero_si64());
     __m128 d = _mm_div_ps(_mm_sub_ps(_mm_cvtpu16_ps(bytes), sse_encodeShift), sse_encodeScale);
+#endif
     return _mm_mul_ps(d, SplatW(d));
 }
 
@@ -113,17 +158,31 @@ static __forceinline __m128 SkinUnitVec(const DObjSkelMat *m, uint32_t packed)
 // weight (uint16) -> [0, 1), broadcast to all 4 lanes
 static __forceinline __m128 DecodeWeight(uint16_t weight)
 {
-    __m64 w = _mm_cvtsi32_si64(weight);
+#if defined(_M_X64)
+    const __m128i words = _mm_set1_epi16(static_cast<short>(weight));
+    const __m128i dwords = _mm_unpacklo_epi16(words, _mm_setzero_si128());
+    return _mm_mul_ps(_mm_cvtepi32_ps(dwords), sse_weightScale);
+#else
+    SkinPackedTail w = _mm_cvtsi32_si64(weight);
     w = _m_punpcklwd(w, w);
     return _mm_mul_ps(_mm_cvtpu16_ps(_m_punpcklwd(w, w)), sse_weightScale);
+#endif
 }
 
 // pack an encoded normal & tangent (each a float4) into 8 output bytes
-static __forceinline __m64 PackNormalTangent(__m128 encNormal, __m128 encTangent)
+static __forceinline SkinPackedTail PackNormalTangent(__m128 encNormal, __m128 encTangent)
 {
+#if defined(_M_X64)
+    const __m128i normal = _mm_cvtps_epi32(encNormal);
+    const __m128i tangent = _mm_cvtps_epi32(encTangent);
+    const __m128i words = _mm_packs_epi32(normal, tangent);
+    const __m128i bytes = _mm_packus_epi16(words, _mm_setzero_si128());
+    return static_cast<SkinPackedTail>(_mm_cvtsi128_si64(bytes));
+#else
     return _m_packuswb(
         _m_packuswb(_mm_cvt_ps2pi(encNormal), _mm_cvt_ps2pi(_mm_movehl_ps(encNormal, encNormal))),
         _m_packuswb(_mm_cvt_ps2pi(encTangent), _mm_cvt_ps2pi(_mm_movehl_ps(encTangent, encTangent))));
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -134,12 +193,12 @@ static __forceinline __m64 PackNormalTangent(__m128 encNormal, __m128 encTangent
 // normal & tangent by the primary bone. Returns the packed normal/tangent so the
 // caller can also emit it to a separate normal stream. [Black Ops binormal fix]
 template <int numWeights>
-static __forceinline __m64 Sse_SkinVertex(const GfxPackedVertex *src, const uint16_t *blend,
-                                   const DObjSkelMat *boneMatrix, __m64 *dst)
+static __forceinline SkinPackedTail Sse_SkinVertex(const GfxPackedVertex *src, const uint16_t *blend,
+                                   const DObjSkelMat *boneMatrix, SkinPackedTail *dst)
 {
     const __m128 *v = (const __m128 *)src;
     __m128 position = LoadSkinPosition(v[0]);
-    __m64 colorTexCoord = *(const __m64 *)&v[1].m128_u64[0];
+    SkinPackedTail colorTexCoord = LoadSkinPackedTail(&v[1].m128_u64[0]);
 
     const DObjSkelMat *bone0 = BoneAt(boneMatrix, blend[0]);
     __m128 pos0 = PackXyzW(TransformPoint(bone0, position), position);
@@ -151,11 +210,11 @@ static __forceinline __m64 Sse_SkinVertex(const GfxPackedVertex *src, const uint
         outPos = _mm_add_ps(outPos, _mm_mul_ps(DecodeWeight(blend[2 * w]), _mm_sub_ps(bonePos, pos0)));
     }
 
-    __m64 normalTangent = PackNormalTangent(SkinUnitVec(bone0, v[1].m128_u32[2]),
+    SkinPackedTail normalTangent = PackNormalTangent(SkinUnitVec(bone0, v[1].m128_u32[2]),
                                             SkinUnitVec(bone0, v[1].m128_u32[3]));
     _mm_stream_ps((float *)dst, outPos);
-    _mm_stream_pi(dst + 2, colorTexCoord);
-    _mm_stream_pi(dst + 3, normalTangent);
+    StoreSkinPackedTail(dst + 2, colorTexCoord);
+    StoreSkinPackedTail(dst + 3, normalTangent);
     return normalTangent;
 }
 
@@ -163,12 +222,12 @@ static __forceinline __m64 Sse_SkinVertex(const GfxPackedVertex *src, const uint
 // caller (a separate precomputed normal stream) and passed straight through.
 template <int numWeights>
 static __forceinline void Sse_SkinVertexSimple(const GfxPackedVertex *src, const uint16_t *blend,
-                                        const DObjSkelMat *boneMatrix, __m64 *dst,
-                                        __m64 normalTangent, GfxPackedVertexNormal *dstNormal)
+                                        const DObjSkelMat *boneMatrix, SkinPackedTail *dst,
+                                        SkinPackedTail normalTangent, GfxPackedVertexNormal *dstNormal)
 {
     const __m128 *v = (const __m128 *)src;
     __m128 position = LoadSkinPosition(v[0]);
-    __m64 colorTexCoord = *(const __m64 *)&v[1].m128_u64[0];
+    SkinPackedTail colorTexCoord = LoadSkinPackedTail(&v[1].m128_u64[0]);
 
     const DObjSkelMat *bone0 = BoneAt(boneMatrix, blend[0]);
     __m128 pos0 = PackXyzW(TransformPoint(bone0, position), position);
@@ -181,39 +240,39 @@ static __forceinline void Sse_SkinVertexSimple(const GfxPackedVertex *src, const
     }
 
     _mm_stream_ps((float *)dst, outPos);
-    _mm_stream_pi(dst + 2, colorTexCoord);
-    _mm_stream_pi(dst + 3, normalTangent);
-    _mm_stream_pi((__m64 *)dstNormal, normalTangent);
+    StoreSkinPackedTail(dst + 2, colorTexCoord);
+    StoreSkinPackedTail(dst + 3, normalTangent);
+    StoreSkinPackedTail(dstNormal, normalTangent);
 }
 
 // Rigid skin: single bone, no blend. Matches retail (raw binormal sign).
-static __forceinline __m64 Sse_SkinVertexRigid(const DObjSkelMat *bone, const GfxPackedVertex *src, __m64 *dst)
+static __forceinline SkinPackedTail Sse_SkinVertexRigid(const DObjSkelMat *bone, const GfxPackedVertex *src, SkinPackedTail *dst)
 {
     const __m128 *v = (const __m128 *)src;
     __m128 srcPos = v[0];
-    __m64 colorTexCoord = *(const __m64 *)&v[1].m128_u64[0];
+    SkinPackedTail colorTexCoord = LoadSkinPackedTail(&v[1].m128_u64[0]);
 
     __m128 outPos = PackXyzW(TransformPoint(bone, srcPos), srcPos);
-    __m64 normalTangent = PackNormalTangent(SkinUnitVec(bone, v[1].m128_u32[2]),
+    SkinPackedTail normalTangent = PackNormalTangent(SkinUnitVec(bone, v[1].m128_u32[2]),
                                             SkinUnitVec(bone, v[1].m128_u32[3]));
     _mm_stream_ps((float *)dst, outPos);
-    _mm_stream_pi(dst + 2, colorTexCoord);
-    _mm_stream_pi(dst + 3, normalTangent);
+    StoreSkinPackedTail(dst + 2, colorTexCoord);
+    StoreSkinPackedTail(dst + 3, normalTangent);
     return normalTangent;
 }
 
-static __forceinline void Sse_SkinVertexRigidSimple(const DObjSkelMat *bone, const GfxPackedVertex *src, __m64 *dst,
-                                             __m64 normalTangent, GfxPackedVertexNormal *dstNormal)
+static __forceinline void Sse_SkinVertexRigidSimple(const DObjSkelMat *bone, const GfxPackedVertex *src, SkinPackedTail *dst,
+                                             SkinPackedTail normalTangent, GfxPackedVertexNormal *dstNormal)
 {
     const __m128 *v = (const __m128 *)src;
     __m128 srcPos = v[0];
-    __m64 colorTexCoord = *(const __m64 *)&v[1].m128_u64[0];
+    SkinPackedTail colorTexCoord = LoadSkinPackedTail(&v[1].m128_u64[0]);
 
     __m128 outPos = PackXyzW(TransformPoint(bone, srcPos), srcPos);
     _mm_stream_ps((float *)dst, outPos);
-    _mm_stream_pi(dst + 2, colorTexCoord);
-    _mm_stream_pi(dst + 3, normalTangent);
-    _mm_stream_pi((__m64 *)dstNormal, normalTangent);
+    StoreSkinPackedTail(dst + 2, colorTexCoord);
+    StoreSkinPackedTail(dst + 3, normalTangent);
+    StoreSkinPackedTail(dstNormal, normalTangent);
 }
 
 // ---------------------------------------------------------------------------
@@ -234,10 +293,10 @@ static void SkinWeightBlock(const GfxPackedVertex *srcVerts, const uint16_t *ver
     int vertIndex = *pVertexIndex;
     for (int i = 0; i < vertCount; ++i)
     {
-        __m64 normalTangent = Sse_SkinVertex<numWeights>(&srcVerts[vertIndex], vertexBlend, boneMatrix,
-                                                         (__m64 *)&dstVerts[vertIndex]);
+        SkinPackedTail normalTangent = Sse_SkinVertex<numWeights>(&srcVerts[vertIndex], vertexBlend, boneMatrix,
+                                                         (SkinPackedTail *)&dstVerts[vertIndex]);
         if (dstVertNormals)
-            _mm_stream_pi((__m64 *)&dstVertNormals[vertIndex], normalTangent);
+            StoreSkinPackedTail(&dstVertNormals[vertIndex], normalTangent);
         vertexBlend += 2 * numWeights + 1;
         ++vertIndex;
     }
@@ -259,9 +318,9 @@ static void SkinWeightBlockInOut(const GfxPackedVertex *srcVerts, const uint16_t
     int vertIndex = *pVertexIndex;
     for (int i = 0; i < vertCount; ++i)
     {
-        __m64 normalTangent = *(const __m64 *)&srcVertNormals[vertIndex];
+        SkinPackedTail normalTangent = LoadSkinPackedTail(&srcVertNormals[vertIndex]);
         Sse_SkinVertexSimple<numWeights>(&srcVerts[vertIndex], vertexBlend, boneMatrix,
-                                         (__m64 *)&dstVerts[vertIndex], normalTangent, &dstVertNormals[vertIndex]);
+                                         (SkinPackedTail *)&dstVerts[vertIndex], normalTangent, &dstVertNormals[vertIndex]);
         vertexBlend += 2 * numWeights + 1;
         ++vertIndex;
     }
@@ -298,7 +357,7 @@ static void R_SkinXSurfaceWeightSse_Impl(const GfxPackedVertex *inVerts, const X
     if (vertexInfo->vertCount[3])
         SkinWeightBlock<3>(inVerts, blend, vertexInfo->vertCount[3], boneMatrix, outVerts, outNormals, &vertIndex);
 
-    _mm_empty();
+    ClearSkinMMXState();
 }
 
 static void R_SkinXSurfaceWeightSse(const GfxPackedVertex *inVerts, const XSurfaceVertexInfo *vertexInfo,
@@ -340,7 +399,7 @@ static void R_SkinXSurfaceWeightSseInOut(const GfxPackedVertex *inVerts, const X
     if (vertexInfo->vertCount[3])
         SkinWeightBlockInOut<3>(inVerts, blend, vertexInfo->vertCount[3], boneMatrix, srcVertNormals, dstVertNormals, outVerts, &vertIndex);
 
-    _mm_empty();
+    ClearSkinMMXState();
 }
 
 // ---------------------------------------------------------------------------
@@ -365,13 +424,13 @@ static void R_SkinXSurfaceRigidSse(const XSurface *surf, int totalVertCount,
         for (int i = 0; i < vertList->vertCount; ++i)
         {
             _mm_prefetch((const char *)&src[4], 0);
-            Sse_SkinVertexRigid(bone, src, (__m64 *)dst);
+            Sse_SkinVertexRigid(bone, src, (SkinPackedTail *)dst);
             ++src;
             ++dst;
         }
     }
     iassert(dst - dstVerts == totalVertCount);
-    _mm_empty();
+    ClearSkinMMXState();
 }
 
 static void R_SkinXSurfaceRigidSseOut(const XSurface *surf, int totalVertCount, const DObjSkelMat *boneMatrix,
@@ -393,19 +452,19 @@ static void R_SkinXSurfaceRigidSseOut(const XSurface *surf, int totalVertCount, 
         for (int i = 0; i < vertList->vertCount; ++i)
         {
             _mm_prefetch((const char *)&src[4], 0);
-            __m64 normalTangent = Sse_SkinVertexRigid(bone, src, (__m64 *)dst);
-            _mm_stream_pi((__m64 *)dstVertNormals, normalTangent);
+            SkinPackedTail normalTangent = Sse_SkinVertexRigid(bone, src, (SkinPackedTail *)dst);
+            StoreSkinPackedTail(dstVertNormals, normalTangent);
             ++src;
             ++dst;
             ++dstVertNormals;
         }
     }
     iassert(dst - dstVerts == totalVertCount);
-    _mm_empty();
+    ClearSkinMMXState();
 }
 
 static void R_SkinXSurfaceRigidSseInOut(const XSurface *surf, int totalVertCount, const DObjSkelMat *boneMatrix,
-                                        const __m64 *srcVertNormals, GfxPackedVertexNormal *dstVertNormals,
+                                        const SkinPackedTail *srcVertNormals, GfxPackedVertexNormal *dstVertNormals,
                                         GfxPackedVertex *dstVerts)
 {
     iassert(dstVerts);
@@ -424,7 +483,7 @@ static void R_SkinXSurfaceRigidSseInOut(const XSurface *surf, int totalVertCount
         for (int i = 0; i < vertList->vertCount; ++i)
         {
             _mm_prefetch((const char *)&src[4], 0);
-            Sse_SkinVertexRigidSimple(bone, src, (__m64 *)dst, *srcVertNormals, dstVertNormals);
+            Sse_SkinVertexRigidSimple(bone, src, (SkinPackedTail *)dst, *srcVertNormals, dstVertNormals);
             ++src;
             ++dst;
             ++srcVertNormals;
@@ -432,7 +491,7 @@ static void R_SkinXSurfaceRigidSseInOut(const XSurface *surf, int totalVertCount
         }
     }
     iassert(dst - dstVerts == totalVertCount);
-    _mm_empty();
+    ClearSkinMMXState();
 }
 
 // ---------------------------------------------------------------------------
@@ -452,7 +511,7 @@ void __cdecl R_SkinXSurfaceSkinnedSse(const XSurface *xsurf, const DObjSkelMat *
                                              skinVertNormalIn, skinVertNormalOut, skinVerticesOut);
             else
                 R_SkinXSurfaceRigidSseInOut(xsurf, xsurf->vertCount, boneMatrix,
-                                            (const __m64 *)skinVertNormalIn, skinVertNormalOut, skinVerticesOut);
+                                            (const SkinPackedTail *)skinVertNormalIn, skinVertNormalOut, skinVerticesOut);
         }
         else if (xsurf->deformed)
         {

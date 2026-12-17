@@ -121,8 +121,8 @@ int __cdecl MSG_ReadDeltaKeyByte(msg_t *msg, uint8_t key, int oldV);
 void __cdecl MSG_WriteDeltaKeyShort(msg_t *msg, __int16 key, __int16 oldV, __int16 newV);
 int __cdecl MSG_ReadDeltaKeyShort(msg_t *msg, __int16 key, int oldV);
 void __cdecl MSG_SetDefaultUserCmd(playerState_s *ps, usercmd_s *cmd);
-void __cdecl MSG_WriteDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from, const usercmd_s *to);
-void __cdecl MSG_ReadDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from, usercmd_s *to);
+void __cdecl MSG_WriteDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from, const usercmd_s *to, bool analogMove);
+void __cdecl MSG_ReadDeltaUsercmdKey(msg_t *msg, int key, const usercmd_s *from, usercmd_s *to, bool analogMove);
 void __cdecl MSG_ClearLastReferencedEntity(msg_t *msg);
 int __cdecl MSG_ReadEntityIndex(msg_t *msg, uint32_t indexBits);
 void __cdecl MSG_ReadDeltaField(

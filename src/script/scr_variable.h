@@ -1,6 +1,10 @@
 #pragma once
 #include "scr_stringlist.h"
 
+#include <cstddef>
+#include <cstring>
+#include <limits>
+
 #undef GetObject
 
 // LWSS: Custom enum typename
@@ -92,7 +96,7 @@ constexpr uint32_t SCR_MAX_SCRIPT_OBJECTS = VARIABLELIST_PARENT_SIZE - 1;
 
 //#define VAR_NAME_LOW_MASK 0xFF000000
 
-struct VariableStackBuffer // sizeof=0xC
+struct VariableStackBuffer // sizeof=0xC on Win32, 0x10 on native x64
 {
     const char *pos;
     uint16_t size;
@@ -101,9 +105,9 @@ struct VariableStackBuffer // sizeof=0xC
     uint8_t time;
     char buf[1];
 };
-static_assert(sizeof(VariableStackBuffer) == 0xC);
+static_assert(sizeof(VariableStackBuffer) == (sizeof(void *) == 8 ? 0x10 : 0xC));
 
-union VariableUnion // sizeof=0x4
+union VariableUnion // sizeof=0x4 on Win32, 0x8 on native x64
 {                                       // ...
     VariableUnion(float f)
     {
@@ -135,7 +139,51 @@ union VariableUnion // sizeof=0x4
     VariableStackBuffer *stackValue;
     uint32_t entityOffset;
 };
-static_assert(sizeof(VariableUnion) == 0x4);
+static_assert(sizeof(VariableUnion) == (sizeof(void *) == 8 ? 0x8 : 0x4));
+
+// VM wait stacks are native transient records, not disk or network layouts.
+// Keep the script type byte and the complete architecture-sized union together
+// so pointer-valued entries survive a native x64 wait/yield cycle.
+constexpr size_t SCR_VARIABLE_STACK_RECORD_SIZE = sizeof(uint8_t) + sizeof(VariableUnion);
+static_assert(SCR_VARIABLE_STACK_RECORD_SIZE == (sizeof(void *) == 8 ? 9 : 5));
+
+inline uint8_t *Scr_VariableStackRecord(VariableStackBuffer *stack, size_t index)
+{
+    return reinterpret_cast<uint8_t *>(stack->buf) + index * SCR_VARIABLE_STACK_RECORD_SIZE;
+}
+
+inline const uint8_t *Scr_VariableStackRecord(const VariableStackBuffer *stack, size_t index)
+{
+    return reinterpret_cast<const uint8_t *>(stack->buf) + index * SCR_VARIABLE_STACK_RECORD_SIZE;
+}
+
+inline void Scr_ReadVariableStackRecord(const VariableStackBuffer *stack, size_t index,
+                                        Vartype_t &type, VariableUnion &value)
+{
+    const uint8_t *record = Scr_VariableStackRecord(stack, index);
+    type = static_cast<Vartype_t>(record[0]);
+    std::memcpy(&value, record + sizeof(uint8_t), sizeof(value));
+}
+
+inline void Scr_WriteVariableStackRecord(VariableStackBuffer *stack, size_t index,
+                                         Vartype_t type, const VariableUnion &value)
+{
+    uint8_t *record = Scr_VariableStackRecord(stack, index);
+    record[0] = static_cast<uint8_t>(type);
+    std::memcpy(record + sizeof(uint8_t), &value, sizeof(value));
+}
+
+inline bool Scr_TryGetVariableStackBufferBytes(size_t recordCount, uint16_t &bufferBytes)
+{
+    constexpr size_t headerBytes = offsetof(VariableStackBuffer, buf);
+    constexpr size_t maxBytes = (std::numeric_limits<uint16_t>::max)();
+    if (headerBytes > maxBytes
+        || recordCount > (maxBytes - headerBytes) / SCR_VARIABLE_STACK_RECORD_SIZE)
+        return false;
+
+    bufferBytes = static_cast<uint16_t>(headerBytes + recordCount * SCR_VARIABLE_STACK_RECORD_SIZE);
+    return true;
+}
 
 struct VariableValue // sizeof=0x8
 {   
@@ -143,7 +191,7 @@ struct VariableValue // sizeof=0x8
     VariableUnion u;                    // ...
     Vartype_t type;                           // ...
 };
-static_assert(sizeof(VariableValue) == 0x8);
+static_assert(sizeof(VariableValue) == (sizeof(void *) == 8 ? 0x10 : 0x8));
 
 union ObjectInfo_u // sizeof=0x4
 {                                       // ...
@@ -224,7 +272,7 @@ struct VariableValueInternal // sizeof=0x1C
     VariableValueInternal_v v;          // ...
     uint32_t nextSibling;       // ...
 };
-static_assert(sizeof(VariableValueInternal) == 0x1C);
+static_assert(sizeof(VariableValueInternal) == (sizeof(void *) == 8 ? 0x20 : 0x1C));
 
 struct scrVarDebugPub_t // expanded T4-compatible child pool
 {                                       // ...
@@ -281,7 +329,7 @@ struct scr_classStruct_t // sizeof=0xC
     // padding byte
     const char *name;
 };
-static_assert(sizeof(scr_classStruct_t) == 0xC);
+static_assert(sizeof(scr_classStruct_t) == (sizeof(void *) == 8 ? 0x10 : 0x0C));
 
 struct VariableDebugInfo // sizeof=0x10
 {
@@ -290,7 +338,7 @@ struct VariableDebugInfo // sizeof=0x10
     const char *functionName;
     int varUsage;
 };
-static_assert(sizeof(VariableDebugInfo) == 0x10);
+static_assert(sizeof(VariableDebugInfo) == (sizeof(void *) == 8 ? 0x20 : 0x10));
 
 //void  TRACK_scr_variable(void);
 void __cdecl Scr_Cleanup();
@@ -355,6 +403,8 @@ Vartype_t GetValueType(uint32_t id);
 uint32_t GetObjectType(uint32_t id);
 void  Scr_SetClassMap(uint32_t classnum);
 int Scr_GetOffset(uint32_t classnum, const char* name);
+uint32_t Scr_FindCanonicalStringId(const char *name);
+uint32_t Scr_FindClassFieldVariable(uint32_t classnum, uint32_t canonicalFieldName);
 uint32_t FindEntityId(uint32_t entnum, uint32_t classnum);
 void  SetEmptyArray(uint32_t parentId);
 void  Scr_AddArrayKeys(uint32_t parentId);
@@ -447,7 +497,7 @@ struct ThreadDebugInfo // sizeof=0x8C
     float varUsage;                     // ...
     float endonUsage;                   // ...
 };
-static_assert(sizeof(ThreadDebugInfo) == 0x8C);
+static_assert(sizeof(ThreadDebugInfo) == (sizeof(void *) == 8 ? 0x110 : 0x8C));
 
 void  Scr_DumpScriptThreads(void);
 void  Scr_ShutdownVariables(void);
@@ -473,11 +523,11 @@ void  Scr_KillThread(uint32_t parentId);
 void  Scr_CheckLeakRange(uint32_t begin, uint32_t end);
 void  Scr_CheckLeaks(void);
 
-int  ThreadInfoCompare(_DWORD* info1, _DWORD* info2);
+int ThreadInfoCompare(const void *left, const void *right);
 //int  VariableInfoCompare(void const*, void const*);
-int VariableInfoFileNameCompare(_DWORD* info1, _DWORD* info2);
-int VariableInfoCountCompare(_DWORD* info1, _DWORD* info2);
-int VariableInfoFileLineCompare(_DWORD* info1, _DWORD* info2);
+int VariableInfoFileNameCompare(const void *info1, const void *info2);
+int VariableInfoCountCompare(const void *info1, const void *info2);
+int VariableInfoFileLineCompare(const void *info1, const void *info2);
 uint32_t  FindVariableIndexInternal2(uint32_t name, uint32_t index);
 uint32_t FindVariableIndexInternal(uint32_t parentId, uint32_t name);
 uint32_t  AllocVariable(void);

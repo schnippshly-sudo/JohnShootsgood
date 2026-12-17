@@ -1417,6 +1417,31 @@ void __cdecl CG_CompassDrawPlayer(
     }
 }
 
+// WaW's RoundCompass uses ownerdraw CG_PLAYER_COMPASS (189) on the authored
+// compass-face material. This rotates the face with view yaw while the rim and
+// objective/actor layers remain independently drawn by their own ownerdraws.
+void __cdecl CG_CompassDrawCampaignFace(
+    int32_t localClientNum,
+    const rectDef_s *parentRect,
+    const rectDef_s *rect,
+    Material *material,
+    float *color)
+{
+    const cg_s *cgameGlob = CG_GetLocalClientGlobals(localClientNum);
+    color[3] = CG_FadeCompass(localClientNum, cgameGlob->compassFadeTime, COMPASS_TYPE_PARTIAL);
+    if (color[3] == 0.0f)
+        return;
+
+    float x, y, w, h;
+    CG_CompassCalcDimensions(COMPASS_TYPE_PARTIAL, cgameGlob, parentRect, rect, &x, &y, &w, &h);
+    const float angle = compassRotation->current.enabled
+        ? AngleDelta(cgameGlob->refdefViewAngles[1], cgameGlob->compassNorthYaw)
+        : 0.0f;
+    CG_DrawRotatedPic(
+        &scrPlaceView[localClientNum], x, y, w, h,
+        rect->horzAlign, rect->vertAlign, angle, color, material);
+}
+
 void __cdecl CG_CompassDrawBorder(
     int32_t localClientNum,
     CompassType compassType,

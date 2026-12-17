@@ -13,6 +13,7 @@
 struct gentity_s;
 struct sentient_s;
 struct actor_s;
+struct weaponParms;
 
 // CoD4 campaign scripts are run from ClientBegin after the MP level has been
 // allocated. Preserve the SP loading state during that deferred first pass so
@@ -23,7 +24,7 @@ enum iw3_campaign_loading_t : int32_t
     IW3_CAMPAIGN_LOADING_LEVEL = 1,
 };
 
-struct entityHandler_t // sizeof=0x28
+struct entityHandler_t // sizeof=0x28 on Win32, 0x48 on native x64
 {
     void(__cdecl *think)(gentity_s *);
     void(__cdecl *reached)(gentity_s *);
@@ -36,7 +37,7 @@ struct entityHandler_t // sizeof=0x28
     int32_t methodOfDeath;
     int32_t splashMethodOfDeath;
 };
-static_assert(sizeof(entityHandler_t) == 0x28);
+static_assert(sizeof(entityHandler_t) == (sizeof(void *) == 8 ? 0x48 : 0x28));
 
 struct trigger_info_t // sizeof=0xC
 {                                       // ...
@@ -58,7 +59,7 @@ struct cached_tag_mat_t // sizeof=0x3C
 };
 static_assert(sizeof(cached_tag_mat_t) == 0x3C);
 
-struct level_locals_t // sizeof=0x2E6C
+struct level_locals_t // sizeof=0x2E88 on Win32, 0x30C0 on native x64
 {                                       // ...
     struct gclient_s *clients;                 // ...
     gentity_s *gentities;               // ...
@@ -130,7 +131,7 @@ struct level_locals_t // sizeof=0x2E6C
     // frame after that entry.
     int32_t campaignLoadingStartFrame;
 };
-static_assert(sizeof(level_locals_t) == 0x2E88);
+static_assert(sizeof(level_locals_t) == (sizeof(void *) == 8 ? 0x30C0 : 0x2E88));
 
 void __cdecl TRACK_g_main();
 int32_t __cdecl G_GetSavePersist();
@@ -154,6 +155,10 @@ void __cdecl G_CreateDObj(
     uint32_t handle,
     int32_t unusedLocalClientNum);
 DObj_s *__cdecl G_GetDObj(uint32_t handle, int32_t unusedLocalClientNum);
+// The bgame callbacks (level_bgs), typed as bgs_t declares them.
+XModel *__cdecl G_BgGetXModel(const char *name);
+void __cdecl G_BgCreateDObj(DObjModel_s *dobjModels, uint16_t numModels, XAnimTree_s *tree, int32_t handle,
+    int32_t localClientNum, clientInfo_t *ci);
 void G_LoadAnimTreeInstances();
 void G_PrintAllFastFileErrors();
 void __cdecl G_PrintFastFileErrors(const char *fastfile);
@@ -178,7 +183,7 @@ bool __cdecl DoPerFrameNotify(
     bool wasPreviously,
     uint16_t begin,
     uint16_t end);
-const dvar_s *ShowEntityInfo();
+void ShowEntityInfo();
 void __cdecl ShowEntityInfo_Items(gentity_s *ent);
 void __cdecl G_RunFrameForEntity(gentity_s *ent);
 void __cdecl G_TraceCapsule(
@@ -256,6 +261,7 @@ extern const dvar_t *g_useholdspawndelay;
 extern const dvar_t *g_TeamColor_Free;
 extern const dvar_t *g_debugPlayerAnimScript;
 extern const dvar_t *g_fogColorReadOnly;
+extern const dvar_t *g_fogMaxOpacityReadOnly;
 extern const dvar_t *g_dropUpSpeedBase;
 extern const dvar_t *g_listEntity;
 extern const dvar_t *g_inactivity;
@@ -306,5 +312,10 @@ extern level_locals_t level;
 extern bgs_t level_bgs;
 extern float g_iw3CampaignMapSunColor[3];
 extern float g_iw3CampaignMapSunDirection[3];
+
+// T4 gas weapons use the native stream/burn path, not IW3 bullets/projectiles.
+void G_T4FlameWeaponFire(gentity_s *attacker, weaponParms *wp);
+void G_T4Flame_RunFrame();
+void G_T4Flame_Reset();
 
 void T4Coop_PlayAnimationSoundNotetrack(unsigned int entityNum, const char *aliasName);

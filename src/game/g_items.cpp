@@ -1131,6 +1131,9 @@ void __cdecl SaveRegisteredWeapons()
         WeaponDef = BG_GetWeaponDef(weaponIndex);
         I_strncat(dest, 0x2000, (char *)WeaponDef->szInternalName);
     }
+    if (Dvar_GetBool("sv_iw3CampaignProtocolVerbose"))
+        Com_Printf(CON_CHANNEL_SERVER, "Campaign weapon list publish map=%s count=%u list=%s\n",
+            Dvar_GetString("mapname"), BG_GetNumWeapons() - 1, dest);
     SV_SetConfigstring(2258, dest);
 }
 #endif

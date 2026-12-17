@@ -35,7 +35,29 @@ enum netsrc_t : __int32
     NS_SERVER = 0x1,
     NS_MAXCLIENTS = 0x1,
     NS_PACKET = 0x2,
+    NS_LOCAL_CLIENT2 = 0x3,
+    NS_LOCAL_CLIENT3 = 0x4,
+    NS_LOCAL_CLIENT4 = 0x5,
+    NS_LOOPBACK_COUNT = 0x6,
 };
+
+// Secondary humans use dedicated in-process queues. NS_PACKET remains the bot observer queue.
+inline bool NET_IsSecondaryLocalSocket(netsrc_t socket)
+{
+    return socket >= NS_LOCAL_CLIENT2 && socket <= NS_LOCAL_CLIENT4;
+}
+
+inline netsrc_t NET_LocalClientSocket(int localClientNum)
+{
+    return localClientNum == 0 ? NS_CLIENT1 : static_cast<netsrc_t>(NS_LOCAL_CLIENT2 + localClientNum - 1);
+}
+
+inline int NET_LocalClientFromSocket(netsrc_t socket)
+{
+    if (socket == NS_CLIENT1)
+        return 0;
+    return NET_IsSecondaryLocalSocket(socket) ? socket - NS_LOCAL_CLIENT2 + 1 : -1;
+}
 inline netsrc_t &operator++(netsrc_t &e) {
     e = static_cast<netsrc_t>(static_cast<int>(e) + 1);
     return e;

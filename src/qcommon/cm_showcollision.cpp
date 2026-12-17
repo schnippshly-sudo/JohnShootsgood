@@ -617,6 +617,16 @@ BOOL __cdecl BoxOnPlaneSide(const float *emins, const float *emaxs, const cplane
 
     float v3;
     float v4;
+    uint8_t signbits = p->signbits;
+
+    // Rebuild the cached sign mask if a foreign-format plane carries a value
+    // outside the native three-bit range. The normal remains authoritative.
+    if (signbits > 7)
+    {
+        signbits = (p->normal[0] < 0.0f ? 1 : 0)
+            | (p->normal[1] < 0.0f ? 2 : 0)
+            | (p->normal[2] < 0.0f ? 4 : 0);
+    }
 
     // LWSS: Note that this is not generic-able. The maths are slightly changed for each case.
     // These are opposite per-line
@@ -625,7 +635,7 @@ BOOL __cdecl BoxOnPlaneSide(const float *emins, const float *emaxs, const cplane
     // ... 
     // v3 = MIN, MAX, MIN
     // v4 = MAX, MIN, MAX
-    switch (p->signbits)
+    switch (signbits)
     {
     case 0:
         v3 = (p->normal[0] * emaxs[0]) + (emaxs[1] * p->normal[1]) + (emaxs[2] * p->normal[2]); 

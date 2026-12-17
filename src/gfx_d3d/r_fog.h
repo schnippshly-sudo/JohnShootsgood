@@ -15,7 +15,7 @@ enum $CF43A0974C3EB2799D9079D7BDE5CE8D : __int32
 struct MemoryFile;
 
 void __cdecl R_ClearFogs();
-void __cdecl R_SetFogFromServer(float start, uint8_t r, uint8_t g, uint8_t b, float density);
+void __cdecl R_SetFogFromServer(float start, uint8_t r, uint8_t g, uint8_t b, float density, uint8_t maxOpacity = 255);
 void __cdecl R_SetT4VolumetricFog(float start, float density, float heightDensity, float baseHeight,
     float red, float green, float blue, float colorScale, float maxOpacity);
 bool __cdecl R_GetT4VolumetricFog(float *settings);

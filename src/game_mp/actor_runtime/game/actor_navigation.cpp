@@ -1,6 +1,7 @@
 #include "actor_navigation.h"
 #include <universal/com_files.h>
 #include <game_mp/g_main_mp.h>
+#include <game_mp/iw3_campaign_coop.h>
 #include "../game_mp/actor_mp.h"
 #include "actor_senses.h"
 #include <script/scr_stringlist.h>
@@ -9,6 +10,7 @@
 #include <game/game_public.h>
 #include "g_debug.h"
 #include "actor_dvars.h"
+#include "actor_badplace.h"
 #include <algorithm>
 #include <cmath>
 
@@ -462,6 +464,7 @@ LABEL_12:
         const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
         if (pathDiagnostics && pathDiagnostics->current.enabled)
         {
+            Path_LogActiveBadPlacesDiagnostic();
             char message[1024];
             Com_sprintf(message, sizeof(message),
                 "IW3 campaign A* exhausted: team %d startNode %d flags 0x%x at [%.1f %.1f %.1f], goalNode %d flags 0x%x at [%.1f %.1f %.1f], expanded %d nodes, examined %d links, rejected badplace %d disabled-node %d occupied-negotiation %d (allowNegotiation %d ignoreBadplaces %d).\n",
@@ -1658,26 +1661,108 @@ int __fastcall Path_FindPathFrom(
 
     pNodeTo = Path_NearestNode(vGoalPos, nodes, -2, 192.0, &nodeCount, 64, NEAREST_NODE_DO_HEIGHT_CHECK);
     if ( pNodeTo )
-        return Path_FindPathFromTo(
-                         pPath,
-                         eTeam,
-                         pNodeFrom,
-                         vStartPos,
-                         pNodeTo,
-                         vGoalPos,
-                         bAllowNegotiationLinks,
-                         bIgnoreBadplaces);
-    else
     {
-        const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
-        if (pathDiagnostics && pathDiagnostics->current.enabled)
-            Com_Printf(CON_CHANNEL_AI,
-                "IW3 campaign path rejected before A*: no goal node within 192 units for startNode %d at [%.1f %.1f %.1f], goal [%.1f %.1f %.1f], team %d, ignoreBadplaces %d.\n",
-                pNodeFrom ? Path_ConvertNodeToIndex(pNodeFrom) : -1,
-                vStartPos[0], vStartPos[1], vStartPos[2], vGoalPos[0], vGoalPos[1], vGoalPos[2],
-                eTeam, bIgnoreBadplaces);
-        return 0;
+        if (Path_FindPathFromTo(pPath, eTeam, pNodeFrom, vStartPos, pNodeTo, vGoalPos,
+                bAllowNegotiationLinks, bIgnoreBadplaces))
+            return 1;
+
+        // The closest endpoint can be in a disconnected island even when a
+        // slightly farther node in the same authored goal area is reachable.
+        // Keep the original CoD4 endpoint choice first, then try the bounded
+        // ordered alternatives instead of repeating the same failed A* each
+        // actor update. This is shared campaign navigation behavior; the
+        // authored final goal remains unchanged.
+        if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+        {
+            const int candidateCount = nodeCount < 16 ? nodeCount : 16;
+            for (int i = 0; i < candidateCount; ++i)
+            {
+                pathnode_t *candidate = nodes[i].node;
+                if (!candidate || candidate == pNodeTo
+                    || fabsf(candidate->constant.vOrigin[2] - vGoalPos[2]) > 64.0f)
+                    continue;
+
+                Path_Begin(pPath);
+                if (!Path_FindPathFromTo(pPath, eTeam, pNodeFrom, vStartPos, candidate,
+                        vGoalPos, bAllowNegotiationLinks, bIgnoreBadplaces))
+                    continue;
+
+                static int lastCampaignEndpointAlternativeTime = -10000;
+                if (level.time - lastCampaignEndpointAlternativeTime >= 1000)
+                {
+                    lastCampaignEndpointAlternativeTime = level.time;
+                    Com_Printf(CON_CHANNEL_AI,
+                        "IW3 campaign actor endpoint alternative: team=%d startNode=%d "
+                        "nearestNode=%d selectedNode=%d goal=[%.1f %.1f %.1f] candidates=%d.\n",
+                        eTeam, Path_ConvertNodeToIndex(pNodeFrom), Path_ConvertNodeToIndex(pNodeTo),
+                        Path_ConvertNodeToIndex(candidate), vGoalPos[0], vGoalPos[1], vGoalPos[2],
+                        candidateCount);
+                }
+                return 1;
+            }
+        }
     }
+
+    // CoD4 campaign animation goals can be authored off the player/actor graph
+    // (for example Price's dumpster push position). The actor path API rejects
+    // those goals outright when no node is within 192 units, even when a safe,
+    // same-floor graph node is nearby. Route through a reachable approach node
+    // and retain the original vGoalPos as Path.vFinalGoal so the actor still
+    // reaches the scripted animation position. Collision and floor checks keep
+    // this from turning a nearby node on another storey into a shortcut.
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    {
+        pathsort_t approachNodes[64]{};
+        int approachNodeCount = 0;
+        Path_NearestNode(vGoalPos, approachNodes, -2, 512.0, &approachNodeCount, 64,
+            NEAREST_NODE_DO_HEIGHT_CHECK);
+        for (int i = 0; i < approachNodeCount; ++i)
+        {
+            pathnode_t *approachNode = approachNodes[i].node;
+            if (!approachNode || approachNode == pNodeTo
+                || fabsf(approachNode->constant.vOrigin[2] - vGoalPos[2]) > 64.0f)
+                continue;
+
+            float tracedGoal[3]{};
+            float approachOrigin[3] = {
+                approachNode->constant.vOrigin[0],
+                approachNode->constant.vOrigin[1],
+                approachNode->constant.vOrigin[2]
+            };
+            float finalGoal[3] = { vGoalPos[0], vGoalPos[1], vGoalPos[2] };
+            if (!Path_PredictionTrace(approachOrigin, finalGoal,
+                    Com_CurrentEntityNoneNumber(), 0x820011, tracedGoal, 18.0f, 1)
+                || fabsf(tracedGoal[2] - vGoalPos[2]) > 48.0f)
+                continue;
+
+            Path_Begin(pPath);
+            if (!Path_FindPathFromTo(pPath, eTeam, pNodeFrom, vStartPos, approachNode,
+                    vGoalPos, bAllowNegotiationLinks, bIgnoreBadplaces))
+                continue;
+
+            static int lastCampaignEndpointFallbackTime = -10000;
+            if (level.time - lastCampaignEndpointFallbackTime >= 1000)
+            {
+                lastCampaignEndpointFallbackTime = level.time;
+                Com_Printf(CON_CHANNEL_AI,
+                    "IW3 campaign actor endpoint fallback: team=%d startNode=%d approachNode=%d "
+                    "approach=[%.1f %.1f %.1f] goal=[%.1f %.1f %.1f] candidates=%d.\n",
+                    eTeam, Path_ConvertNodeToIndex(pNodeFrom), Path_ConvertNodeToIndex(approachNode),
+                    approachOrigin[0], approachOrigin[1], approachOrigin[2],
+                    vGoalPos[0], vGoalPos[1], vGoalPos[2], approachNodeCount);
+            }
+            return 1;
+        }
+    }
+
+    const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
+    if (pathDiagnostics && pathDiagnostics->current.enabled)
+        Com_Printf(CON_CHANNEL_AI,
+            "IW3 campaign path rejected before A*: no usable goal node for startNode %d at [%.1f %.1f %.1f], goal [%.1f %.1f %.1f], team %d, ignoreBadplaces %d.\n",
+            pNodeFrom ? Path_ConvertNodeToIndex(pNodeFrom) : -1,
+            vStartPos[0], vStartPos[1], vStartPos[2], vGoalPos[0], vGoalPos[1], vGoalPos[2],
+            eTeam, bIgnoreBadplaces);
+    return 0;
 }
 
 int __fastcall Path_FindPathFromTo(
@@ -1860,18 +1945,57 @@ int __fastcall Path_FindPathFromNotCrossPlanes(
                             64,
                             NEAREST_NODE_DO_HEIGHT_CHECK);
     if ( pNodeTo )
-        return Path_FindPathFromToNotCrossPlanes(
-                         pPath,
-                         eTeam,
-                         pNodeFrom,
-                         vStartPos,
-                         pNodeTo,
-                         vGoalPos,
-                         vNormal,
-                         fDist,
-                         iPlaneCount,
-                         bAllowNegotiationLinks,
-                         bIgnoreBadplaces);
+    {
+        if (Path_FindPathFromToNotCrossPlanes(pPath, eTeam, pNodeFrom, vStartPos,
+                pNodeTo, vGoalPos, vNormal, fDist, iPlaneCount,
+                bAllowNegotiationLinks, bIgnoreBadplaces))
+            return 1;
+
+        // Suppression planes can split the node graph temporarily. The nearest
+        // legal goal node may sit on a different reachable component from the
+        // actor. Try the remaining ordered, legal endpoints near the same goal
+        // before declaring the route unavailable.
+        const int candidateCount = nodeCount < 16 ? nodeCount : 16;
+        for (int i = 0; i < candidateCount; ++i)
+        {
+            pathnode_t *candidate = nodes[i].node;
+            if (!candidate || candidate == pNodeTo
+                || fabsf(candidate->constant.vOrigin[2] - vGoalPos[2]) > 64.0f)
+                continue;
+
+            bool rejectedByPlane = false;
+            for (int plane = 0; plane < iPlaneCount; ++plane)
+            {
+                if (candidate->constant.vOrigin[0] * vNormal[plane][0]
+                        + candidate->constant.vOrigin[1] * vNormal[plane][1] > fDist[plane])
+                {
+                    rejectedByPlane = true;
+                    break;
+                }
+            }
+            if (rejectedByPlane)
+                continue;
+
+            Path_Begin(pPath);
+            if (!Path_FindPathFromToNotCrossPlanes(pPath, eTeam, pNodeFrom, vStartPos,
+                    candidate, vGoalPos, vNormal, fDist, iPlaneCount,
+                    bAllowNegotiationLinks, bIgnoreBadplaces))
+                continue;
+
+            static int lastSuppressionEndpointAlternativeTime = -10000;
+            if (level.time - lastSuppressionEndpointAlternativeTime >= 1000)
+            {
+                lastSuppressionEndpointAlternativeTime = level.time;
+                Com_Printf(CON_CHANNEL_AI,
+                    "IW3 campaign suppression endpoint alternative: team=%d startNode=%d "
+                    "nearestNode=%d selectedNode=%d goal=[%.1f %.1f %.1f] planes=%d candidates=%d.\n",
+                    eTeam, Path_ConvertNodeToIndex(pNodeFrom), Path_ConvertNodeToIndex(pNodeTo),
+                    Path_ConvertNodeToIndex(candidate), vGoalPos[0], vGoalPos[1], vGoalPos[2],
+                    iPlaneCount, candidateCount);
+            }
+            return 1;
+        }
+    }
     else
     {
         const dvar_s *pathDiagnostics = Dvar_FindVar("iw3_campaignPathDiagnostics");
@@ -1885,8 +2009,8 @@ int __fastcall Path_FindPathFromNotCrossPlanes(
                 iPlaneCount, eTeam, bIgnoreBadplaces);
             IW3Campaign_WritePathDiagnostic(message);
         }
-        return 0;
     }
+    return 0;
 }
 
 int __fastcall Path_FindPathFromToNotCrossPlanes(

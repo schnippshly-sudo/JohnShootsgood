@@ -91,7 +91,7 @@ int __cdecl SND_GetDriverCPUPercentage()
 
 void __cdecl SND_Set3DPosition(int index, const float *org)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
     float delta[3]; // [esp+Ch] [ebp-1Ch] BYREF
     int listenerIndex; // [esp+18h] [ebp-10h]
     float transformed[3]; // [esp+1Ch] [ebp-Ch] BYREF
@@ -146,7 +146,7 @@ bool __cdecl SND_Is2DChannelFree(int index)
 
 void __cdecl SND_Stop3DChannel(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     AIL_end_sample(milesGlob.handle_sample[index]);
     SND_ResetChannelInfo(index);
@@ -155,7 +155,7 @@ void __cdecl SND_Stop3DChannel(int index)
 
 void __cdecl SND_Pause3DChannel(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     AIL_stop_sample(milesGlob.handle_sample[index]);
     g_snd.chaninfo[index].paused = 1;
@@ -163,7 +163,7 @@ void __cdecl SND_Pause3DChannel(int index)
 
 void __cdecl SND_Unpause3DChannel(int index, int timeshift)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     if (!g_snd.chaninfo[index].startDelay)
     {
@@ -177,17 +177,17 @@ void __cdecl SND_Unpause3DChannel(int index, int timeshift)
 
 bool __cdecl SND_Is3DChannelFree(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     return !g_snd.chaninfo[index].paused && !g_snd.chaninfo[index].startDelay && g_snd.chaninfo[index].alias0 == 0;
 }
 
 void __cdecl SND_StopStreamChannel(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
-    iassert(milesGlob.handle_stream[index - SND_FIRST_STREAM_CHANNEL]);
-    iassert(milesGlob.handle_stream[index - SND_FIRST_STREAM_CHANNEL]->samp);
+    iassert(milesGlob.handle_stream[index - g_snd.first_stream_channel]);
+    iassert(milesGlob.handle_stream[index - g_snd.first_stream_channel]->samp);
 
     AIL_close_stream((HSTREAM)milesGlob.handle_sample[index]);
     milesGlob.handle_sample[index] = 0;
@@ -197,7 +197,7 @@ void __cdecl SND_StopStreamChannel(int index)
 
 void __cdecl SND_PauseStreamChannel(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     AIL_pause_stream((HSTREAM)milesGlob.handle_sample[index], 1);
     g_snd.chaninfo[index].paused = 1;
@@ -205,7 +205,7 @@ void __cdecl SND_PauseStreamChannel(int index)
 
 void __cdecl SND_UnpauseStreamChannel(int index, int timeshift)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     if (!g_snd.chaninfo[index].startDelay)
     {
@@ -219,7 +219,7 @@ void __cdecl SND_UnpauseStreamChannel(int index, int timeshift)
 
 bool __cdecl SND_IsStreamChannelFree(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     if (!milesGlob.handle_sample[index])
         return 1;
@@ -505,13 +505,13 @@ int __cdecl SND_StartAlias3DSample(SndStartAliasInfo *startAliasInfo, int *pChan
         *pChannel = index;
     if (index < 0)
         return -1;
-    if (index < 8 || index >= g_snd.max_3D_channels + 8)
+    if (index < g_snd.max_2D_channels || index >= g_snd.max_3D_channels + g_snd.max_2D_channels)
         MyAssertHandler(
             ".\\win32\\snd_driver.cpp",
             965,
             0,
             "%s\n\t(index) = %i",
-            "(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels)",
+            "(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels)",
             index);
     handle = milesGlob.handle_sample[index];
     sound = &startAliasInfo->alias0->soundFile->u.loadSnd->sound;
@@ -626,7 +626,7 @@ int __cdecl SND_StartAlias3DSample(SndStartAliasInfo *startAliasInfo, int *pChan
 
 void __cdecl SND_Set3DStreamPosition(int index, int listenerIndex, const float *org)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     float v3; // [esp+0h] [ebp-28h]
     float delta[3]; // [esp+Ch] [ebp-1Ch] BYREF
@@ -650,7 +650,7 @@ float __cdecl SND_GetStream3DVolumeFallOff(int index, int listenerIndex)
     const snd_alias_t *alias0; // [esp+2Ch] [ebp-8h]
     float mindist; // [esp+30h] [ebp-4h]
 
-    iassert(index >= ((0 + 8) + 32) && index < g_snd.max_stream_channels + ((0 + 8) + 32));
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.max_stream_channels + g_snd.first_stream_channel);
 
     alias0 = g_snd.chaninfo[index].alias0;
     alias1 = g_snd.chaninfo[index].alias1;
@@ -694,7 +694,7 @@ int __cdecl SND_StartAliasStreamOnChannel(SndStartAliasInfo *startAliasInfo, int
     iassert(SNDALIASFLAGS_GET_TYPE(startAliasInfo->alias0->flags) == SAT_STREAMED);
     iassert(startAliasInfo->alias1);
     iassert(SNDALIASFLAGS_GET_TYPE(startAliasInfo->alias1->flags) == SAT_STREAMED);
-    iassert((index >= ((0 + 8) + 32) && index < ((0 + 8) + 32) + g_snd.max_stream_channels));
+    iassert((index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels));
 
     bool fsInitialized = FS_Initialized();
     iassert(fsInitialized);
@@ -865,9 +865,9 @@ void __cdecl SND_UpdateEqs()
         handle = 0;
         if (channelIndex < 0 || channelIndex >= g_snd.max_2D_channels)
         {
-            if (channelIndex < 8 || channelIndex >= g_snd.max_3D_channels + 8)
+            if (channelIndex < g_snd.max_2D_channels || channelIndex >= g_snd.max_3D_channels + g_snd.max_2D_channels)
             {
-                if (channelIndex >= SND_FIRST_STREAM_CHANNEL && channelIndex < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels)
+                if (channelIndex >= g_snd.first_stream_channel && channelIndex < g_snd.first_stream_channel + g_snd.max_stream_channels)
                 {
                     if (SND_IsStreamChannelFree(channelIndex))
                         continue;
@@ -1053,7 +1053,7 @@ void __cdecl SND_Set2DChannelVolume(int index, float volume)
 
 float __cdecl SND_Get3DChannelVolume(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     float right; // [esp+4h] [ebp-8h] BYREF
     float left; // [esp+8h] [ebp-4h] BYREF
@@ -1067,7 +1067,7 @@ float __cdecl SND_Get3DChannelVolume(int index)
 
 void __cdecl SND_Set3DChannelVolume(int index, float volume)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     if (g_snd.chaninfo[index].soundFileInfo.srcChannelCount == 2)
     {
@@ -1082,7 +1082,7 @@ void __cdecl SND_Set3DChannelVolume(int index, float volume)
 
 float __cdecl SND_GetStreamChannelVolume(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     _SAMPLE *handle_sample; // [esp+4h] [ebp-Ch]
     float right; // [esp+8h] [ebp-8h] BYREF
@@ -1102,7 +1102,7 @@ float __cdecl SND_GetStreamChannelVolume(int index)
 
 void __cdecl SND_SetStreamChannelVolume(int index, float volume)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     float v2; // [esp+Ch] [ebp-8h]
     _SAMPLE *handle_sample; // [esp+10h] [ebp-4h]
@@ -1134,26 +1134,26 @@ void __cdecl SND_Set2DChannelPlaybackRate(int index, int rate)
 
 int __cdecl SND_Get3DChannelPlaybackRate(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
     return AIL_sample_playback_rate(milesGlob.handle_sample[index]);
 }
 
 void __cdecl SND_Set3DChannelPlaybackRate(int index, int rate)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
     AIL_set_sample_playback_rate(milesGlob.handle_sample[index], rate);
 }
 
 int __cdecl SND_GetStreamChannelPlaybackRate(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
     _SAMPLE *handle_sample = (_SAMPLE *)AIL_stream_sample_handle((HSTREAM)milesGlob.handle_sample[index]);
     return AIL_sample_playback_rate(handle_sample);
 }
 
 void __cdecl SND_SetStreamChannelPlaybackRate(int index, int rate)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
     _SAMPLE *handle_sample = (_SAMPLE *)AIL_stream_sample_handle((HSTREAM)milesGlob.handle_sample[index]);
     AIL_set_sample_playback_rate(handle_sample, rate);
 }
@@ -1166,13 +1166,13 @@ void __cdecl SND_Update2DChannelReverb(int index)
 
 void __cdecl SND_Update3DChannelReverb(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
     AIL_set_sample_reverb_levels(milesGlob.handle_sample[index], MSS_GetDryLevel(), MSS_GetWetLevel(g_snd.chaninfo[index].alias0));
 }
 
 void __cdecl SND_UpdateStreamChannelReverb(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
     AIL_set_sample_reverb_levels(
         (_SAMPLE *)AIL_stream_sample_handle((HSTREAM)milesGlob.handle_sample[index]),
         MSS_GetDryLevel(),
@@ -1191,7 +1191,7 @@ int __cdecl SND_Get2DChannelLength(int index)
 
 int __cdecl SND_Get3DChannelLength(int index)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     int length; 
     AIL_sample_ms_position(milesGlob.handle_sample[index], &length, 0);
@@ -1200,7 +1200,7 @@ int __cdecl SND_Get3DChannelLength(int index)
 
 int __cdecl SND_GetStreamChannelLength(int index)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     int length;
     AIL_stream_ms_position((HSTREAM)milesGlob.handle_sample[index], &length, 0);
@@ -1241,7 +1241,7 @@ void __cdecl SND_Set2DChannelFromSaveInfo(int index, snd_save_2D_sample_t *info)
 
 void __cdecl SND_Get3DChannelSaveInfo(int index, snd_save_3D_sample_t *info)
 {
-    iassert(index >= (0 + 8) && index < (0 + 8) + g_snd.max_3D_channels);
+    iassert(index >= g_snd.max_2D_channels && index < g_snd.max_2D_channels + g_snd.max_3D_channels);
 
     _SAMPLE *handle; // [esp+0h] [ebp-Ch]
     int offset; // [esp+4h] [ebp-8h] BYREF
@@ -1264,7 +1264,7 @@ void __cdecl SND_Get3DChannelSaveInfo(int index, snd_save_3D_sample_t *info)
 
 void __cdecl SND_GetStreamChannelSaveInfo(int index, snd_save_stream_t *info)
 {
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     float timescale; // [esp+8h] [ebp-34h]
     float *org; // [esp+14h] [ebp-28h]
@@ -1303,7 +1303,7 @@ void __cdecl SND_SetStreamChannelFromSaveInfo(int index, snd_save_stream_t *info
 {
     float volume; // [esp+4h] [ebp-4h]
 
-    iassert(index >= SND_FIRST_STREAM_CHANNEL && index < SND_FIRST_STREAM_CHANNEL + g_snd.max_stream_channels);
+    iassert(index >= g_snd.first_stream_channel && index < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     volume = info->volume * g_snd.volume;
     SND_SetStreamChannelVolume(index, volume);
@@ -1378,7 +1378,7 @@ void __cdecl SND_Update3DChannel(int i, int frametime)
     float distMax; // [esp+4Ch] [ebp-8h]
     snd_channel_info_t *chaninfo; // [esp+50h] [ebp-4h]
 
-    iassert(i >= (0 + 8) && i < (0 + 8) + g_snd.max_3D_channels);
+    iassert(i >= g_snd.max_2D_channels && i < g_snd.max_2D_channels + g_snd.max_3D_channels);
     chaninfo = &g_snd.chaninfo[i];
     if (!chaninfo->paused)
     {
@@ -1431,10 +1431,10 @@ void __cdecl SND_UpdateStreamChannel(int i, int frametime)
     const snd_alias_t *alias0; // [esp+18h] [ebp-8h]
     snd_channel_info_t *chaninfo; // [esp+1Ch] [ebp-4h]
 
-    iassert(i >= ((0 + 8) + 32) && i < ((0 + 8) + 32) + g_snd.max_stream_channels);
+    iassert(i >= g_snd.first_stream_channel && i < g_snd.first_stream_channel + g_snd.max_stream_channels);
 
     chaninfo = &g_snd.chaninfo[i];
-    if (!chaninfo->paused && (i >= 45 || SND_UpdateBackgroundVolume(i - 40, frametime)))
+    if (!chaninfo->paused && (i >= g_snd.first_stream_channel + 5 || SND_UpdateBackgroundVolume(i - g_snd.first_stream_channel, frametime)))
     {
         alias0 = chaninfo->alias0;
         alias1 = chaninfo->alias1;
@@ -1539,7 +1539,7 @@ void __cdecl SND_SetData(MssSoundCOD4 *mssSound, void *srcData)
     mssSound->info.initial_ptr = mssSound->data;
 }
 
-#ifdef KISAK_SP
+#if defined(KISAK_SP) || defined(KISAK_UNIFIED_RUNTIME)
 void SND_SetEqLerp(float lerp)
 {
     if (lerp < 0.0 || lerp > 1.0)

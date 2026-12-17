@@ -1,5 +1,7 @@
 #include "actor_fields.h"
 #include <cstddef>
+#include <cmath>
+#include <algorithm>
 #include <script/scr_vm.h>
 #include <game_mp/g_utils_mp.h>
 #include <script/scr_stringlist.h>
@@ -13,6 +15,7 @@
 #include <bgame/bg_local.h>
 #include <xanim/xanim.h>
 #include <database/db_t4_oat_adapter.h>
+#include "actor_senses.h"
 
 void __cdecl AIFIELD_NULLSUB(actor_s *pSelf, const actor_fields_s *pField)
 {
@@ -56,6 +59,303 @@ actor_fields_s aifield_delete =
 { NULL, 0, { 0 }, AF_INT, NULL, NULL };
 
 #define ACTOR_FIELD_OFFSET(member) static_cast<int>(offsetof(actor_s, member))
+
+namespace
+{
+bool ActorFieldIsIW4CampaignOnly(const char *name)
+{
+    return !I_stricmp(name, "relativedir")
+        || !I_stricmp(name, "gunblockedbywall")
+        || !I_stricmp(name, "alertlevelint")
+        || !I_stricmp(name, "script")
+        || !I_stricmp(name, "prevscript")
+        || !I_stricmp(name, "stairsstate")
+        || !I_stricmp(name, "lookaheadhitsstairs")
+        || !I_stricmp(name, "combatmode")
+        || !I_stricmp(name, "doingambush")
+        || !I_stricmp(name, "teammovewaittime")
+        || !I_stricmp(name, "combattime")
+        || !I_stricmp(name, "suppressedtime")
+        || !I_stricmp(name, "damageshield")
+        || !I_stricmp(name, "forceragdollimmediate");
+}
+
+bool ActorFieldAliasIsIW4CampaignOnly(const char *name)
+{
+    return !I_stricmp(name, "moveMode")
+        || !I_stricmp(name, "lookaheadDist");
+}
+
+int IW4Campaign_GetRelativeDir(const actor_s *actor)
+{
+    if (!actor || !actor->ent)
+        return 0;
+
+    const float velocityX = actor->Physics.vVelocity[0];
+    const float velocityY = actor->Physics.vVelocity[1];
+    if (velocityX * velocityX + velocityY * velocityY < 1.0f)
+        return 0;
+
+    const float moveYaw = RAD2DEG(atan2f(velocityY, velocityX));
+    const float relativeYaw = AngleNormalize180(moveYaw - actor->ent->r.currentAngles[1]);
+    int direction = static_cast<int>(floorf((relativeYaw + 22.5f) / 45.0f));
+    direction = (direction % 8 + 8) % 8;
+    return direction;
+}
+
+int IW4Campaign_IsGunBlockedByWall(actor_s *actor)
+{
+    if (!actor || !actor->ent)
+        return 0;
+
+    // MW2's animscripts use this read-only state to narrow the actor's aim
+    // blend when the muzzle cannot clear nearby world geometry. Reuse the
+    // SP actor muzzle tag and sight trace rather than exposing a constant or
+    // relying on script-authored state.
+    float eye[3];
+    float muzzle[3];
+    float muzzleForward[3];
+    if (!Actor_GetMuzzleInfo(actor, muzzle, muzzleForward))
+        return 0;
+
+    Actor_GetEyePosition(actor, eye);
+    if (Vec3DistanceSq(eye, muzzle) < 1.0f)
+        return 0;
+
+    return !Actor_CanSeePointFrom(actor, eye, muzzle, 0.0f, ENTITYNUM_NONE);
+}
+
+int IW4Campaign_GetAlertLevelInt(const actor_s *actor)
+{
+    if (!actor || !actor->inuse || !actor->sentient)
+        return 0;
+
+    if (Actor_GetTargetEntity(const_cast<actor_s *>(actor)))
+        return actor->hasThreateningEnemy ? 3 : 2;
+    if (actor->lastEnemySightPosValid)
+        return 2;
+
+    // MW2 scripts use 1 for a living actor that is not currently alert, 2
+    // for alert, and 3 for combat. Zero is reserved for actors not yet
+    // initialized by the actor runtime.
+    return 1;
+}
+
+const char *IW4Campaign_GetCombatModeName(IW4CampaignCombatMode mode)
+{
+    switch (mode)
+    {
+    case IW4CampaignCombatMode::Cover: return "cover";
+    case IW4CampaignCombatMode::NoCover: return "no_cover";
+    case IW4CampaignCombatMode::Ambush: return "ambush";
+    case IW4CampaignCombatMode::AmbushNodesOnly: return "ambush_nodes_only";
+    }
+    return "cover";
+}
+
+void __cdecl ActorScr_SetIW4CombatMode(actor_s *actor, const actor_fields_s *)
+{
+    if (!actor || !actor->inuse)
+    {
+        Scr_Error("combatmode requires a live actor", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    const uint32_t modeString = Scr_GetConstString(0, SCRIPTINSTANCE_SERVER);
+    const char *modeName = SL_ConvertToString(modeString, SCRIPTINSTANCE_SERVER);
+    IW4CampaignCombatMode mode;
+    if (!strcmp(modeName, "cover"))
+        mode = IW4CampaignCombatMode::Cover;
+    else if (!strcmp(modeName, "no_cover"))
+        mode = IW4CampaignCombatMode::NoCover;
+    else if (!strcmp(modeName, "ambush"))
+        mode = IW4CampaignCombatMode::Ambush;
+    else if (!strcmp(modeName, "ambush_nodes_only"))
+        mode = IW4CampaignCombatMode::AmbushNodesOnly;
+    else
+    {
+        Scr_Error("combatmode must be cover, no_cover, ambush, or ambush_nodes_only", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+
+    T4Actor_GetScriptExtension(actor)->iw4CombatMode = mode;
+}
+
+void __cdecl ActorScr_GetIW4CombatMode(actor_s *actor, const actor_fields_s *)
+{
+    if (!actor)
+        return;
+    const char *mode = IW4Campaign_GetCombatModeName(T4Actor_GetScriptExtension(actor)->iw4CombatMode);
+    Scr_AddString(const_cast<char *>(mode), SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetIW4DoingAmbush(actor_s *actor, const actor_fields_s *)
+{
+    if (!actor)
+        return;
+    const IW4CampaignCombatMode mode = T4Actor_GetScriptExtension(actor)->iw4CombatMode;
+    Scr_AddInt(mode == IW4CampaignCombatMode::Ambush
+        || mode == IW4CampaignCombatMode::AmbushNodesOnly ? 1 : 0, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_SetIW4CombatTime(actor_s *actor, const actor_fields_s *)
+{
+    if (!actor || !actor->inuse)
+    {
+        Scr_Error("combattime requires a live actor", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    T4Actor_GetScriptExtension(actor)->iw4CombatTime = Scr_GetFloat(0, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetIW4CombatTime(actor_s *actor, const actor_fields_s *)
+{
+    if (actor)
+        Scr_AddFloat(T4Actor_GetScriptExtension(actor)->iw4CombatTime, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_SetIW4SuppressedTime(actor_s *actor, const actor_fields_s *)
+{
+    if (!actor || !actor->inuse)
+    {
+        Scr_Error("suppressedtime requires a live actor", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    T4Actor_GetScriptExtension(actor)->iw4SuppressedTime = Scr_GetFloat(0, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetIW4SuppressedTime(actor_s *actor, const actor_fields_s *)
+{
+    if (actor)
+        Scr_AddFloat(T4Actor_GetScriptExtension(actor)->iw4SuppressedTime, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_SetIW4ForceRagdollImmediate(actor_s *actor, const actor_fields_s *)
+{
+    if (!actor || !actor->inuse)
+    {
+        Scr_Error("forceragdollimmediate requires a live actor", SCRIPTINSTANCE_SERVER);
+        return;
+    }
+    T4Actor_GetScriptExtension(actor)->iw4ForceRagdollImmediate = Scr_GetInt(0, SCRIPTINSTANCE_SERVER) != 0;
+}
+
+void __cdecl ActorScr_GetIW4ForceRagdollImmediate(actor_s *actor, const actor_fields_s *)
+{
+    if (actor)
+        Scr_AddInt(T4Actor_GetScriptExtension(actor)->iw4ForceRagdollImmediate ? 1 : 0, SCRIPTINSTANCE_SERVER);
+}
+
+int IW4Campaign_GetStairsState(const actor_s *actor)
+{
+    if (!actor || !actor->ent || actor->Physics.iTraceMask == 0)
+        return 0;
+
+    // IW4 marks stair collision surfaces with 0x200. Reuse the actor's own
+    // movement hull, collision mask and velocity so this field reflects the
+    // ground state the campaign movement code is currently resolving.
+    const float depth = actor->Physics.vVelocity[2] <= 0.0f
+        && actor->Physics.groundEntNum != ENTITYNUM_NONE
+        ? (actor->Physics.prone ? 10.0f : 18.0f)
+        : 0.25f;
+    float start[3] = {
+        actor->Physics.vOrigin[0], actor->Physics.vOrigin[1], actor->Physics.vOrigin[2] + 0.25f
+    };
+    float end[3] = {
+        actor->Physics.vOrigin[0], actor->Physics.vOrigin[1], actor->Physics.vOrigin[2] - depth
+    };
+    trace_t ground{};
+    G_TraceCapsule(&ground, start, actor->Physics.vMins, actor->Physics.vMaxs, end,
+        actor->ent->s.number, actor->Physics.iTraceMask);
+    if (ground.startsolid || ground.allsolid || ground.fraction >= 1.0f
+        || ground.normal[2] < 0.7f || (ground.surfaceFlags & 0x200) == 0)
+        return 0;
+
+    const float along = actor->Physics.vVelocity[0] * ground.normal[0]
+        + actor->Physics.vVelocity[1] * ground.normal[1];
+    if (ground.normal[2] >= 0.0f && along < -0.001f)
+        return 1;
+    if (ground.normal[2] >= 0.0f && along > 0.001f)
+        return 2;
+    return 0;
+}
+
+int IW4Campaign_LookaheadHitsStairs(const actor_s *actor)
+{
+    if (!actor || !actor->ent || actor->Physics.iTraceMask == 0
+        || actor->Path.wPathLen <= 0 || !std::isfinite(actor->Path.fLookaheadDist)
+        || actor->Path.fLookaheadDist <= 0.0f)
+        return 0;
+
+    const float distance = actor->Path.fLookaheadDist;
+    const int sampleCount = static_cast<int>(std::clamp(std::ceil(distance / 32.0f), 1.0f, 128.0f));
+    float zero[3] = { 0.0f, 0.0f, 0.0f };
+    for (int sample = 1; sample <= sampleCount; ++sample)
+    {
+        const float fraction = static_cast<float>(sample) / static_cast<float>(sampleCount);
+        float start[3];
+        float end[3];
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            const float point = actor->Physics.vOrigin[axis]
+                + actor->Path.lookaheadDir[axis] * distance * fraction;
+            start[axis] = point;
+            end[axis] = point;
+        }
+        start[2] += 18.0f;
+        end[2] -= 36.0f;
+        trace_t floor{};
+        G_TraceCapsule(&floor, start, zero, zero, end,
+            actor->ent->s.number, actor->Physics.iTraceMask);
+        if (!floor.startsolid && !floor.allsolid && floor.fraction < 1.0f
+            && floor.normal[2] >= 0.7f && (floor.surfaceFlags & 0x200) != 0)
+            return 1;
+    }
+    return 0;
+}
+
+void __cdecl ActorScr_GetAnimScript(actor_s *actor, const actor_fields_s *)
+{
+    if (actor && actor->pAnimScriptFunc && actor->pAnimScriptFunc->name)
+        Scr_AddConstString(actor->pAnimScriptFunc->name, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetPreviousAnimScript(actor_s *actor, const actor_fields_s *)
+{
+    if (!actor)
+        return;
+    const uint16_t name = T4Actor_GetScriptExtension(actor)->previousAnimScript;
+    if (name)
+        Scr_AddConstString(name, SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetStairsState(actor_s *actor, const actor_fields_s *)
+{
+    static const char *const states[] = { "none", "up", "down" };
+    const int state = IW4Campaign_GetStairsState(actor);
+    Scr_AddString(const_cast<char *>(states[state]), SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetLookaheadHitsStairs(actor_s *actor, const actor_fields_s *)
+{
+    Scr_AddInt(IW4Campaign_LookaheadHitsStairs(actor), SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetRelativeDir(actor_s *actor, const actor_fields_s *)
+{
+    Scr_AddInt(IW4Campaign_GetRelativeDir(actor), SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetGunBlockedByWall(actor_s *actor, const actor_fields_s *)
+{
+    Scr_AddInt(IW4Campaign_IsGunBlockedByWall(actor), SCRIPTINSTANCE_SERVER);
+}
+
+void __cdecl ActorScr_GetAlertLevelInt(actor_s *actor, const actor_fields_s *)
+{
+    Scr_AddInt(IW4Campaign_GetAlertLevelInt(actor), SCRIPTINSTANCE_SERVER);
+}
+}
 
 void __cdecl ActorScr_SetMaxHealth(actor_s *pSelf, const actor_fields_s *)
 {
@@ -174,7 +474,71 @@ void __cdecl ActorScr_GetUseable(actor_s *self, const actor_fields_s *)
     Scr_AddInt(IW3Campaign_IsActorUseable(self) ? 1 : 0);
 }
 
-const actor_fields_s aifields[90] =
+static void __cdecl ActorScr_GetEngageMinDist(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddFloat(T4Actor_GetScriptExtension(self)->engageMinDist, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorScr_GetEngageMinFalloffDist(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddFloat(T4Actor_GetScriptExtension(self)->engageMinFalloffDist, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorScr_GetEngageMaxDist(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddFloat(T4Actor_GetScriptExtension(self)->engageMaxDist, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorScr_GetEngageMaxFalloffDist(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddFloat(T4Actor_GetScriptExtension(self)->engageMaxFalloffDist, SCRIPTINSTANCE_SERVER);
+}
+
+static void __cdecl ActorScr_SetGoodShootPos(actor_s *self, const actor_fields_s *)
+{
+    if (Scr_GetType(0) == VAR_UNDEFINED)
+    {
+        self->goodShootPosScriptDefined = false;
+        return;
+    }
+
+    float value[3];
+    Scr_GetVector(0, value);
+    Vec3Copy(value, self->goodShootPos);
+    self->goodShootPosScriptDefined = true;
+}
+
+static void __cdecl ActorScr_GetGoodShootPos(actor_s *self, const actor_fields_s *)
+{
+    if (self->goodShootPosScriptDefined)
+        Scr_AddVector(self->goodShootPos);
+    else
+        Scr_AddUndefined();
+}
+
+static void __cdecl ActorScr_SetIW4DamageShield(actor_s *self, const actor_fields_s *)
+{
+    if (!self || !self->ent)
+    {
+        Scr_Error("damageShield requires a live actor entity");
+        return;
+    }
+
+    // MW2's magic_bullet_shield script drives the engine's nonlethal damage
+    // mode through this actor property. The shared CoD4 damage path already
+    // clamps damage to one health while FL_DEMI_GODMODE is set.
+    if (Scr_GetInt(0))
+        self->ent->flags |= FL_DEMI_GODMODE;
+    else
+        self->ent->flags &= ~FL_DEMI_GODMODE;
+}
+
+static void __cdecl ActorScr_GetIW4DamageShield(actor_s *self, const actor_fields_s *)
+{
+    Scr_AddBool(self && self->ent && (self->ent->flags & FL_DEMI_GODMODE) != 0);
+}
+
+const actor_fields_s aifields[] =
 {
   { "type", ACTOR_FIELD_OFFSET(species), { 4 }, AF_INT, ActorScr_SetSpecies, ActorScr_GetSpecies },
   { "isdog", ACTOR_FIELD_OFFSET(species), { 4 }, AF_INT, ActorScr_ReadOnly, ActorScr_GetIsDog },
@@ -221,6 +585,7 @@ const actor_fields_s aifields[90] =
   { "allowpain", ACTOR_FIELD_OFFSET(allowPain), { 1 }, AF_BYTE, NULL, NULL },
   { "allowdeath", ACTOR_FIELD_OFFSET(allowDeath), { 1 }, AF_BYTE, NULL, NULL },
   { "delayeddeath", ACTOR_FIELD_OFFSET(delayedDeath), { 1 }, AF_BYTE, NULL, NULL },
+  { "damageshield", 0, { 4 }, AF_INT, ActorScr_SetIW4DamageShield, ActorScr_GetIW4DamageShield },
   { "providecoveringfire", ACTOR_FIELD_OFFSET(provideCoveringFire), { 1 }, AF_BYTE, NULL, NULL },
   { "ignoretriggers", ACTOR_FIELD_OFFSET(ignoreTriggers), { 1 }, AF_BYTE, NULL, NULL },
   { "pushable", ACTOR_FIELD_OFFSET(pushable), { 1 }, AF_BYTE, NULL, NULL },
@@ -292,8 +657,12 @@ const actor_fields_s aifields[90] =
   { "nododgemove", ACTOR_FIELD_OFFSET(noDodgeMove), { 1 }, AF_BYTE, NULL, NULL },
   { "leanamount", ACTOR_FIELD_OFFSET(leanAmount), { 4 }, AF_FLOAT, NULL, NULL },
   { "isfacingmotion", ACTOR_FIELD_OFFSET(isFacingMotion), { 1 }, AF_BYTE, ActorScr_ReadOnly, NULL },
+  // MW2 animscripts read this IW4 spelling for the same actor orientation
+  // state exposed by CoD4 SP as isfacingmotion.
+  { "facemotion", ACTOR_FIELD_OFFSET(isFacingMotion), { 1 }, AF_BYTE, ActorScr_ReadOnly, NULL },
   { "badplaceawareness", ACTOR_FIELD_OFFSET(badPlaceAwareness), { 4 }, AF_FLOAT, ActorScr_Clamp_0_1, NULL },
-  { "goodshootpos", ACTOR_FIELD_OFFSET(goodShootPos), { 12 }, AF_VECTOR, NULL, NULL },
+  { "goodshootpos", ACTOR_FIELD_OFFSET(goodShootPos), { 12 }, AF_VECTOR,
+    ActorScr_SetGoodShootPos, ActorScr_GetGoodShootPos },
   { "goodshootposvalid", ACTOR_FIELD_OFFSET(goodShootPosValid), { 4 }, AF_INT, NULL, NULL },
   { "flashbangimmunity", ACTOR_FIELD_OFFSET(flashBangImmunity), { 4 }, AF_INT, NULL, NULL },
   { "lookaheaddir", ACTOR_FIELD_OFFSET(Path.lookaheadDir), { 12 }, AF_VECTOR, ActorScr_ReadOnly, NULL },
@@ -307,6 +676,23 @@ const actor_fields_s aifields[90] =
   { "animtranslationscale", ACTOR_FIELD_OFFSET(fAnimTranslationScale), { 4 }, AF_FLOAT, NULL, NULL },
   { "health", 0, { 4 }, AF_INT, ActorScr_SetHealth, ActorScr_GetHealth },
   { "maxhealth", 0, { 4 }, AF_INT, ActorScr_SetMaxHealth, ActorScr_GetMaxHealth },
+  { "engagemindist", 0, { 4 }, AF_FLOAT, ActorScr_ReadOnly, ActorScr_GetEngageMinDist },
+  { "engageminfalloffdist", 0, { 4 }, AF_FLOAT, ActorScr_ReadOnly, ActorScr_GetEngageMinFalloffDist },
+  { "engagemaxdist", 0, { 4 }, AF_FLOAT, ActorScr_ReadOnly, ActorScr_GetEngageMaxDist },
+  { "engagemaxfalloffdist", 0, { 4 }, AF_FLOAT, ActorScr_ReadOnly, ActorScr_GetEngageMaxFalloffDist },
+  { "relativedir", 0, { 4 }, AF_INT, ActorScr_ReadOnly, ActorScr_GetRelativeDir },
+  { "gunblockedbywall", 0, { 4 }, AF_INT, ActorScr_ReadOnly, ActorScr_GetGunBlockedByWall },
+  { "alertlevelint", 0, { 4 }, AF_INT, ActorScr_ReadOnly, ActorScr_GetAlertLevelInt },
+  { "script", 0, { 2 }, AF_STRING, ActorScr_ReadOnly, ActorScr_GetAnimScript },
+  { "prevscript", 0, { 2 }, AF_STRING, ActorScr_ReadOnly, ActorScr_GetPreviousAnimScript },
+  { "stairsstate", 0, { 2 }, AF_STRING, ActorScr_ReadOnly, ActorScr_GetStairsState },
+  { "lookaheadhitsstairs", 0, { 4 }, AF_INT, ActorScr_ReadOnly, ActorScr_GetLookaheadHitsStairs },
+  { "combatmode", 0, { 2 }, AF_STRING, ActorScr_SetIW4CombatMode, ActorScr_GetIW4CombatMode },
+  { "doingambush", 0, { 4 }, AF_INT, ActorScr_ReadOnly, ActorScr_GetIW4DoingAmbush },
+  { "teammovewaittime", ACTOR_FIELD_OFFSET(iTeamMoveWaitTime), { 4 }, AF_INT, ActorScr_ReadOnly, NULL },
+  { "combattime", 0, { 4 }, AF_FLOAT, ActorScr_SetIW4CombatTime, ActorScr_GetIW4CombatTime },
+  { "suppressedtime", 0, { 4 }, AF_FLOAT, ActorScr_SetIW4SuppressedTime, ActorScr_GetIW4SuppressedTime },
+  { "forceragdollimmediate", 0, { 4 }, AF_INT, ActorScr_SetIW4ForceRagdollImmediate, ActorScr_GetIW4ForceRagdollImmediate },
   { NULL, 0, { 0 }, AF_INT, NULL, NULL }
 };
 
@@ -535,7 +921,7 @@ void __cdecl ActorScr_SetTime(actor_s *pSelf, const actor_fields_s *pField)
         __debugbreak();
     }
     v2 = Scr_GetFloat(0, SCRIPTINSTANCE_SERVER) * 1000.0;
-    *(gentity_s **)((char *)&pSelf->ent + pField->ofs) = (gentity_s *)(int)(v2 + 9.313225746154785e-10);
+    *(int *)((char *)&pSelf->ent + pField->ofs) = (int)(v2 + 9.313225746154785e-10);
 }
 
 void __cdecl ActorScr_GetTime(actor_s *pSelf, const actor_fields_s *pField)
@@ -582,7 +968,7 @@ void __cdecl ActorScr_SetWeapon(actor_s *pSelf, const actor_fields_s *pField)
         Scr_ParamError(0, v2, SCRIPTINSTANCE_SERVER);
     }
     String = Scr_GetString(0, SCRIPTINSTANCE_SERVER);
-    *(gentity_s **)((char *)&pSelf->ent + pField->ofs) = (gentity_s *)G_GetWeaponIndexForName(String);
+    *(int *)((char *)&pSelf->ent + pField->ofs) = G_GetWeaponIndexForName(String);
 }
 
 void __cdecl ActorScr_GetWeapon(actor_s *pSelf, const actor_fields_s *pField)
@@ -1222,18 +1608,30 @@ void __cdecl Cmd_AI_DisplayValue(actor_s *pSelf, unsigned __int8 *pBase, const a
                     *(float *)&pBase[pField->ofs + 8]);
                 break;
             case AF_ENTITY:
-                if ( !*(unsigned int *)&pBase[pField->ofs] )
-                    goto LABEL_43;
-                i = (signed int)(*(unsigned int *)&pBase[pField->ofs] - (unsigned int)level.gentities) / 760;
-                if ( i >= MAX_GENTITIES
-                    && !Assert_MyHandler(
+                {
+                    gentity_s *const entity = *reinterpret_cast<gentity_s **>(&pBase[pField->ofs]);
+                    if (!entity)
+                        goto LABEL_43;
+
+                    const uintptr_t entityAddress = reinterpret_cast<uintptr_t>(entity);
+                    const uintptr_t entitiesAddress = reinterpret_cast<uintptr_t>(level.gentities);
+                    const uintptr_t entityArrayBytes = sizeof(gentity_s) * MAX_GENTITIES;
+                    if (entityAddress < entitiesAddress || entityAddress - entitiesAddress >= entityArrayBytes ||
+                        (entityAddress - entitiesAddress) % sizeof(gentity_s) != 0)
+                    {
+                        if (!Assert_MyHandler(
                                 "C:\\projects_pc\\cod\\codsrc\\src\\game\\actor_fields.cpp",
                                 894,
                                 0,
                                 "%s",
-                                "i >= 0 && i < MAX_GENTITIES") )
-                {
-                    __debugbreak();
+                                "entity points to a valid level.gentities element"))
+                        {
+                            __debugbreak();
+                        }
+                        goto LABEL_43;
+                    }
+
+                    i = static_cast<int>((entityAddress - entitiesAddress) / sizeof(gentity_s));
                 }
                 if ( !level.gentities[i].targetname )
                     goto LABEL_46;
@@ -1297,12 +1695,11 @@ LABEL_46:
                 }
                 break;
             case AF_CLIENT:
-                Com_Printf(
-                    0,
-                    "ent %i: %s = client %i\n",
-                    entnum,
-                    pField->name,
-                    (signed int)(*(unsigned int *)&pBase[pField->ofs] - (unsigned int)level.clients) / 10720);
+                {
+                    const gclient_s *const client = *reinterpret_cast<gclient_s **>(&pBase[pField->ofs]);
+                    const int clientNum = client ? static_cast<int>(client - level.clients) : -1;
+                    Com_Printf(0, "ent %i: %s = client %i\n", entnum, pField->name, clientNum);
+                }
                 break;
             case AF_PATHNODE:
                 pNode = *(pathnode_t **)&pBase[pField->ofs];
@@ -1599,8 +1996,14 @@ void __cdecl GScr_AddFieldsForActor()
 
     for ( f = aifields; f->name; ++f )
     {
+        if (ActorFieldIsIW4CampaignOnly(f->name) && !DB_IsIW4CampaignSession())
+            continue;
         if (!DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
-            && (!strcmp(f->name, "useable") || !strcmp(f->name, "name")))
+            && (!strcmp(f->name, "useable") || !strcmp(f->name, "name")
+                || !strcmp(f->name, "engagemindist")
+                || !strcmp(f->name, "engageminfalloffdist")
+                || !strcmp(f->name, "engagemaxdist")
+                || !strcmp(f->name, "engagemaxfalloffdist")))
             continue;
         if ( ((f - aifields) & 0xC000) != 0
             && !Assert_MyHandler(
@@ -1625,25 +2028,39 @@ void __cdecl GScr_AddFieldsForActor()
         Scr_AddClassField(0, (char *)f->name, (unsigned __int16)(f - aifields) | 0x8000, SCRIPTINSTANCE_SERVER);
     }
 
-    // CoD4 animscripts use camel-case direct entity spellings while the
-    // shared actor fields use lowercase WaW spellings. Keep both names bound
-    // to the same actor data so pain/death scripts read the hit that the
-    // actor runtime actually recorded.
+    // The parser canonicalizes script identifiers to lowercase. Keep aliases
+    // in that same form so compiled camel-case MW2/CoD4 field references map
+    // to the actor state recorded by the shared runtime.
     const struct ActorFieldAlias
     {
         const char *alias;
         const char *field;
     } aliases[] = {
         { "weapon", "aiweapon" },
-        { "damageTaken", "damagetaken" },
-        { "damageLocation", "damagelocation" },
-        { "damageYaw", "damageyaw" },
-        { "damageWeapon", "damageweapon" },
-        { "damageMod", "damagemod" },
-        { "maxHealth", "maxhealth" }
+        { "damagetaken", "damagetaken" },
+        { "damagelocation", "damagelocation" },
+        { "damageyaw", "damageyaw" },
+        { "damageweapon", "damageweapon" },
+        { "damagemod", "damagemod" },
+        { "maxhealth", "maxhealth" },
+        { "engagemindist", "engagemindist" },
+        { "engageminfalloffdist", "engageminfalloffdist" },
+        { "engagemaxdist", "engagemaxdist" },
+        { "engagemaxfalloffdist", "engagemaxfalloffdist" },
+        { "movemode", "movemode" },
+        { "lookaheaddist", "lookaheaddist" },
+        { "relativedir", "relativedir" },
+        { "gunblockedbywall", "gunblockedbywall" },
+        { "alertlevelint", "alertlevelint" }
     };
     for (const ActorFieldAlias &alias : aliases)
     {
+        if ((ActorFieldIsIW4CampaignOnly(alias.field) || ActorFieldAliasIsIW4CampaignOnly(alias.alias))
+            && !DB_IsIW4CampaignSession())
+            continue;
+        if (!DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)
+            && !strncmp(alias.field, "engage", 6))
+            continue;
         const actor_fields_s *field = FindFieldForName(aifields, alias.field);
         if (!field)
             continue;

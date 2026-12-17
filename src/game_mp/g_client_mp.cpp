@@ -3,6 +3,8 @@
 #endif
 
 #include <universal/q_shared.h>
+#include <qcommon/t5_world_dispatch.h>
+#include <universal/surfaceflags.h>
 #include "g_public_mp.h"
 #include "g_utils_mp.h"
 #include "iw3_campaign_coop.h"
@@ -12,10 +14,305 @@
 #include <server/sv_world.h>
 #include <script/scr_vm.h>
 #include <database/db_t4_oat_adapter.h>
+#include <qcommon/com_bsp.h>
+#include <qcommon/session_roster.h>
+#include <bgame/bg_local.h>
+#include "g_main_mp.h"
+#include "jsg_local_actor.h"
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+#include "actor_runtime/game/actor_navigation.h"
+#endif
 #include <cfloat>
 #include <cmath>
 
 void T4_ResetScoreMultiplier(unsigned int clientNum);
+namespace
+{
+bool s_iw3CampaignSpawnPending[MAX_CLIENTS]{};
+bool s_iw3CampaignSpawnPendingInitial[MAX_CLIENTS]{};
+int s_iw3CampaignInitialPartySpawnsRemaining = 0;
+int s_iw3CampaignInitialPartySpawnDeadline = -1;
+}
+
+// Shared initial-join and companion spawn selection. The only F.N.G.-specific
+// behavior is the opening-room formation; all later joins prefer a point
+// behind a nearby active participant. Every candidate is checked against the
+// live collision world, current participants, sentients, and local reachability.
+static void IW3Campaign_ConsumeInitialPartySpawn(const bool initialPartySpawn)
+{
+    if (initialPartySpawn && s_iw3CampaignInitialPartySpawnsRemaining > 0)
+        --s_iw3CampaignInitialPartySpawnsRemaining;
+    if (s_iw3CampaignInitialPartySpawnsRemaining == 0)
+        s_iw3CampaignInitialPartySpawnDeadline = -1;
+}
+
+bool IW3Campaign_FindParticipantSpawn(gentity_s *leader, int spawningClientNum,
+    bool initialPartySpawn, float *out)
+{
+#if defined(KISAK_T4_ACTOR_RUNTIME)
+    if (!leader || !leader->client || !leader->r.inuse || leader->health <= 0
+        || leader->client->ps.pm_type != PM_NORMAL || !out)
+        return false;
+
+    const char *mapName = Dvar_GetString("mapname");
+    const bool openingPartyWindow = initialPartySpawn
+        && s_iw3CampaignInitialPartySpawnsRemaining > 0
+        && s_iw3CampaignInitialPartySpawnDeadline >= level.time;
+    bool fngOpeningRoom = openingPartyWindow && mapName && !I_stricmp(mapName, "killhouse");
+    float openingYaw = leader->client->ps.viewangles[1];
+    if (fngOpeningRoom)
+    {
+        const gentity_s *insideStart = nullptr;
+        for (int entityNum = level.maxclients; entityNum < level.num_entities; ++entityNum)
+        {
+            const gentity_s &candidate = g_entities[entityNum];
+            if (!candidate.r.inuse || !candidate.targetname)
+                continue;
+            const char *targetname = SL_ConvertToString(candidate.targetname);
+            if (targetname && !I_stricmp(targetname, "inside_start"))
+            {
+                insideStart = &candidate;
+                break;
+            }
+        }
+        fngOpeningRoom = insideStart
+            && std::fabs(leader->r.currentOrigin[0] - insideStart->r.currentOrigin[0]) < 256.0f
+            && std::fabs(leader->r.currentOrigin[1] - insideStart->r.currentOrigin[1]) < 256.0f
+            && std::fabs(leader->r.currentOrigin[2] - insideStart->r.currentOrigin[2]) < 128.0f;
+    }
+
+    // The initial F.N.G. formation uses the authored view direction and keeps
+    // every candidate ahead of the active initial anchor but offset from the
+    // door centerline. The retail inside_start script relocates P1 after its
+    // info_player_start spawn, so the party formation follows the live anchor
+    // and its authored view angles rather than the obsolete map-start origin.
+    // Later joins always use the active anchor's current view and prefer behind it.
+    const float yaw = (fngOpeningRoom ? openingYaw : leader->client->ps.viewangles[1])
+        * 0.017453292519943295f;
+    const float forward[2] = {std::cos(yaw), std::sin(yaw)};
+    const float right[2] = {-std::sin(yaw), std::cos(yaw)};
+    const float genericDistances[] = {64.0f, 104.0f, 144.0f, 184.0f};
+    const float genericLateralOffsets[] = {0.0f, -44.0f, 44.0f, -88.0f, 88.0f};
+    const float openingDistances[] = {32.0f, 56.0f, 80.0f, 104.0f};
+    const float openingLateralOffsets[] = {-56.0f, 56.0f, -88.0f, 88.0f};
+    const float *distances = fngOpeningRoom ? openingDistances : genericDistances;
+    const float *lateralOffsets = fngOpeningRoom ? openingLateralOffsets : genericLateralOffsets;
+    const int distanceCount = fngOpeningRoom ? ARRAYSIZE(openingDistances) : ARRAYSIZE(genericDistances);
+    const int lateralCount = fngOpeningRoom ? ARRAYSIZE(openingLateralOffsets) : ARRAYSIZE(genericLateralOffsets);
+    for (int distanceIndex = 0; distanceIndex < distanceCount; ++distanceIndex)
+    {
+        const float distance = distances[distanceIndex];
+        for (int lateralIndex = 0; lateralIndex < lateralCount; ++lateralIndex)
+        {
+            const float lateral = lateralOffsets[lateralIndex];
+            const float sign = fngOpeningRoom ? 1.0f : -1.0f;
+            const float x = leader->r.currentOrigin[0] + forward[0] * distance * sign + right[0] * lateral;
+            const float y = leader->r.currentOrigin[1] + forward[1] * distance * sign + right[1] * lateral;
+            float start[3] = {x, y, leader->r.currentOrigin[2] + 48.0f};
+            float end[3] = {x, y, leader->r.currentOrigin[2] - 80.0f};
+            trace_t ground{};
+            G_TraceCapsule(&ground, start, (float *)vec3_origin, (float *)vec3_origin,
+                end, spawningClientNum, MASK_PLAYERSOLID);
+            if (ground.startsolid || ground.allsolid || ground.fraction >= 1.0f || ground.normal[2] < 0.7f)
+                continue;
+            float candidate[3] = {x, y, start[2] + (end[2] - start[2]) * ground.fraction + 1.0f};
+            trace_t clearance{};
+            G_TraceCapsule(&clearance, candidate, (float *)playerMins, (float *)playerMaxs,
+                candidate, spawningClientNum, MASK_PLAYERSOLID);
+            if (clearance.startsolid || clearance.allsolid)
+                continue;
+
+            bool separated = true;
+            for (int slot = 0; slot < level.maxclients; ++slot)
+            {
+                if (slot == spawningClientNum || !g_entities[slot].r.inuse || !g_entities[slot].client
+                    || level.clients[slot].sess.connected != CON_CONNECTED
+                    || level.clients[slot].ps.pm_type >= PM_DEAD)
+                    continue;
+                const float dx = candidate[0] - g_entities[slot].r.currentOrigin[0];
+                const float dy = candidate[1] - g_entities[slot].r.currentOrigin[1];
+                const float dz = candidate[2] - g_entities[slot].r.currentOrigin[2];
+                if (std::fabs(dz) < 72.0f && dx * dx + dy * dy < 56.0f * 56.0f)
+                {
+                    separated = false;
+                    break;
+                }
+            }
+            if (!separated)
+                continue;
+
+            for (int entityNum = level.maxclients; entityNum < level.num_entities && separated; ++entityNum)
+            {
+                const gentity_s &other = g_entities[entityNum];
+                if (!other.r.inuse || !other.sentient || other.health <= 0)
+                    continue;
+                const float dx = candidate[0] - other.r.currentOrigin[0];
+                const float dy = candidate[1] - other.r.currentOrigin[1];
+                const float dz = candidate[2] - other.r.currentOrigin[2];
+                if (std::fabs(dz) < 80.0f && dx * dx + dy * dy < 64.0f * 64.0f)
+                    separated = false;
+            }
+            if (!separated)
+                continue;
+
+            bool reachable = false;
+            if (fngOpeningRoom)
+            {
+                // The opening room has no guarantee of a navigable pathnode
+                // graph. Require a collision-clear body-width corridor instead
+                // so companions do not get assigned beyond its closed door.
+                trace_t localRoute{};
+                G_TraceCapsule(&localRoute, leader->r.currentOrigin,
+                    (float *)playerMins, (float *)playerMaxs, candidate,
+                    leader->s.number, MASK_PLAYERSOLID);
+                reachable = !localRoute.startsolid && !localRoute.allsolid && localRoute.fraction >= 0.98f;
+            }
+            else
+            {
+                path_t route{};
+                Path_Begin(&route);
+                route.eTeam = TEAM_ALLIES;
+                reachable = Path_FindPath(&route, TEAM_ALLIES, candidate, leader->r.currentOrigin, true);
+            }
+            if (!reachable)
+                continue;
+
+            Vec3Copy(candidate, out);
+            Com_Printf(CON_CHANNEL_SERVER,
+                "CoD4 campaign participant spawn candidate accepted: map=%s mode=%s anchor=%d participant=%d origin=[%.1f %.1f %.1f] ground=clear hull=clear party=clear npc=clear route=clear.\n",
+                mapName ? mapName : "<unknown>", fngOpeningRoom ? "fng-opening-front" : "nearby-behind",
+                leader->s.number, spawningClientNum, out[0], out[1], out[2]);
+            return true;
+        }
+    }
+#endif
+    return false;
+}
+
+// Choose the active party member closest to the group's center. A late join
+// must follow the current party cluster even if P1 has moved to another area.
+static gentity_s *IW3Campaign_SelectSpawnAnchor(const int spawningClientNum)
+{
+    float center[3] = {};
+    int activeCount = 0;
+    for (int slot = 0; slot < level.maxclients; ++slot)
+    {
+        if (slot == spawningClientNum || !g_entities[slot].r.inuse || !g_entities[slot].client
+            || level.clients[slot].sess.connected != CON_CONNECTED
+            || level.clients[slot].sess.sessionState != SESS_STATE_PLAYING
+            || level.clients[slot].ps.pm_type != PM_NORMAL || g_entities[slot].health <= 0)
+            continue;
+        for (int axis = 0; axis < 3; ++axis)
+            center[axis] += g_entities[slot].r.currentOrigin[axis];
+        ++activeCount;
+    }
+    if (!activeCount)
+        return nullptr;
+    for (float &component : center)
+        component /= static_cast<float>(activeCount);
+
+    gentity_s *best = nullptr;
+    float bestDistanceSquared = FLT_MAX;
+    for (int slot = 0; slot < level.maxclients; ++slot)
+    {
+        if (slot == spawningClientNum || !g_entities[slot].r.inuse || !g_entities[slot].client
+            || level.clients[slot].sess.connected != CON_CONNECTED
+            || level.clients[slot].sess.sessionState != SESS_STATE_PLAYING
+            || level.clients[slot].ps.pm_type != PM_NORMAL || g_entities[slot].health <= 0)
+            continue;
+        const float dx = g_entities[slot].r.currentOrigin[0] - center[0];
+        const float dy = g_entities[slot].r.currentOrigin[1] - center[1];
+        const float dz = g_entities[slot].r.currentOrigin[2] - center[2];
+        const float distanceSquared = dx * dx + dy * dy + dz * dz;
+        if (distanceSquared < bestDistanceSquared)
+        {
+            bestDistanceSquared = distanceSquared;
+            best = &g_entities[slot];
+        }
+    }
+    return best;
+}
+
+// Used by the Bot Warfare adapter before it allocates or retains a test client.
+bool IW3Campaign_FindCompanionSpawn(gentity_s *leader, float *out)
+{
+    const bool initialPartySpawn = s_iw3CampaignInitialPartySpawnsRemaining > 0
+        && s_iw3CampaignInitialPartySpawnDeadline >= level.time;
+    return IW3Campaign_FindParticipantSpawn(leader, ENTITYNUM_NONE, initialPartySpawn, out);
+}
+
+void G_EnterRetainedIW3CampaignCompanions()
+{
+    if (!DB_IsIW3CampaignSession() || sv.state != SS_GAME
+        || level.clients[0].sess.connected != CON_CONNECTED
+        || svs.clients[0].bIsTestClient)
+        return;
+
+    gentity_s *anchor = IW3Campaign_SelectSpawnAnchor(ENTITYNUM_NONE);
+    if (!anchor)
+        return;
+
+    // A retained test client has no network peer to acknowledge the new
+    // gamestate. Keep its slot bound until the authored intro permits a spawn.
+    for (int clientNum = 1; clientNum < level.maxclients; ++clientNum)
+    {
+        client_t &client = svs.clients[clientNum];
+        if (!client.bIsTestClient || client.header.state != CS_CONNECTED)
+            continue;
+
+        float spawnOrigin[3];
+        if (!IW3Campaign_FindCompanionSpawn(anchor, spawnOrigin))
+            return;
+
+        usercmd_s nullCommand{};
+        SV_SendClientGameState(&client);
+        SV_ClientEnterWorld(&client, &nullCommand);
+    }
+}
+
+void G_ProcessIW3CampaignPendingParticipantSpawns()
+{
+    if (!DB_IsIW3CampaignSession() || sv.state != SS_GAME)
+        return;
+
+    for (int clientNum = 1; clientNum < level.maxclients; ++clientNum)
+    {
+        if (!s_iw3CampaignSpawnPending[clientNum]
+            || svs.clients[clientNum].header.state != CS_ACTIVE
+            || level.clients[clientNum].sess.connected != CON_CONNECTED)
+            continue;
+
+        gentity_s *anchor = IW3Campaign_SelectSpawnAnchor(clientNum);
+        if (!anchor)
+            continue;
+
+        float origin[3];
+        const bool initialPartySpawn = s_iw3CampaignSpawnPendingInitial[clientNum];
+        if (!IW3Campaign_FindParticipantSpawn(anchor, clientNum, initialPartySpawn, origin))
+            continue;
+
+        float angles[3] = {0.0f, anchor->client->ps.viewangles[1], 0.0f};
+        gclient_s &client = level.clients[clientNum];
+        const int wasInitializing = level.initializing;
+        client.sess.sessionState = SESS_STATE_PLAYING;
+        client.sess.cs.team = TEAM_ALLIES;
+        client.ps.pm_type = PM_NORMAL;
+        if (svs.clients[clientNum].bIsTestClient)
+            SV_BotClearUsercmd(clientNum);
+        level.initializing = 1;
+        ClientSpawn(&g_entities[clientNum], origin, angles);
+        level.initializing = wasInitializing;
+        s_iw3CampaignSpawnPending[clientNum] = false;
+        s_iw3CampaignSpawnPendingInitial[clientNum] = false;
+        IW3Campaign_ConsumeInitialPartySpawn(initialPartySpawn);
+        CalculateRanks();
+        if (svs.clients[clientNum].bIsTestClient)
+            GScr_IW3CampaignBotWarfareClientSpawned(&g_entities[clientNum]);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "CoD4 campaign deferred participant spawn completed: client=%d origin=[%.1f %.1f %.1f].\n",
+            clientNum, origin[0], origin[1], origin[2]);
+    }
+}
 
 void __cdecl SetClientViewAngle(gentity_s *ent, const float *angle)
 {
@@ -261,11 +558,22 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     gentity_s *ent; // [esp+424h] [ebp-8h]
     const char *value; // [esp+428h] [ebp-4h]
     const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    const bool iw4Campaign = DB_IsIW4CampaignSession();
+
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+    if(clientNum<MAX_CLIENTS) g_jsgLocalActorSlots[clientNum]=g_jsgLocalActorConnecting;
+#endif
+
+    if (iw4Campaign && (clientNum != 0 || svs.clients[clientNum].header.netchan.remoteAddress.type != NA_LOOPBACK))
+        return const_cast<char *>("Team Player requires a single local player.");
 
     if (!scriptPersId)
         MyAssertHandler(".\\game_mp\\g_client_mp.cpp", 302, 0, "%s", "scriptPersId");
+    IW3Campaign_SetReviveUsePriority(clientNum, false);
     if (DB_IsT4CoopSession()) T4_ResetScoreMultiplier(clientNum);
     ent = &g_entities[clientNum];
+    s_iw3CampaignSpawnPending[clientNum] = false;
+    s_iw3CampaignSpawnPendingInitial[clientNum] = false;
     client = &level.clients[clientNum];
     ClientClearFields(client);
     memset((uint8_t *)client, 0, sizeof(gclient_s));
@@ -294,7 +602,7 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     G_InitGentity(ent);
     ent->handler = ENT_HANDLER_NULL;
     ent->client = client;
-    if (DB_IsT4CoopSession() || iw3CampaignCoop)
+    if (DB_IsT4CoopSession() || iw3CampaignCoop || iw4Campaign)
     {
         sentient_s *sentient = Sentient_Alloc();
         if (!sentient)
@@ -307,7 +615,7 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
         sentient->maxVisibleDist = 8192.0f;
         sentient->attackerAccuracy = 1.0f;
     }
-    if (DB_IsT4CoopSession() || iw3CampaignCoop)
+    if (DB_IsT4CoopSession() || iw3CampaignCoop || iw4Campaign)
     {
         // The CoD4 SP startup scripts read health before the campaign spawn.
         // Seed it at connect so maxhealth = health doesn't clamp to one.
@@ -330,11 +638,15 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     ClientUserinfoChanged(clientNum);
     SV_GetUserinfo(clientNum, userinfo, 1024);
     if (client->sess.localClient
-        || (value = Info_ValueForKey(userinfo, "password"), !*(_BYTE *)g_password->current.integer)
+        || (value = Info_ValueForKey(userinfo, "password"), !g_password->current.string[0])
         || !I_stricmp(g_password->current.string, "none")
         || !strcmp(g_password->current.string, value))
     {
-        if (!iw3CampaignCoop)
+        if (!iw3CampaignCoop && !iw4Campaign
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+            && !g_jsgLocalActorSlots[clientNum]
+#endif
+           )
             Scr_PlayerConnect(ent);
         CalculateRanks();
         return 0;
@@ -377,12 +689,81 @@ void __cdecl ClientBegin(int32_t clientNum)
     gclient_s *client; // [esp+0h] [ebp-4h]
 
     client = &level.clients[clientNum];
+    if (DB_IsIW4CampaignSession())
+    {
+        G_SetIW4CampaignDeathShield(clientNum, false);
+        float spawnOrigin[3], spawnAngles[3];
+        if (!G_GetIW3CampaignSpawnPoint(spawnOrigin, spawnAngles))
+            Com_Error(ERR_DROP, "IW4 campaign map %s has no authored info_player_start.", Dvar_GetString("mapname"));
+
+        client->sess.connected = CON_CONNECTED;
+        client->sess.sessionState = SESS_STATE_PLAYING;
+        client->sess.cs.team = TEAM_ALLIES;
+        client->sess.maxHealth = Dvar_GetInt("g_player_maxhealth");
+        client->ps.pm_type = PM_NORMAL;
+        const int wasInitializing = level.initializing;
+        level.initializing = 1;
+        ClientSpawn(&g_entities[clientNum], spawnOrigin, spawnAngles);
+        if (const dvar_s *diagnostics = Dvar_FindVar("iw4_campaignPlayerDiagnostics");
+            diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled)
+        {
+            gentity_s *player = &g_entities[clientNum];
+            const playerState_s &ps = player->client->ps;
+            const float traceStart[3] = {ps.origin[0], ps.origin[1], ps.origin[2] + 128.0f};
+            const float traceEnd[3] = {ps.origin[0], ps.origin[1], ps.origin[2] - 4096.0f};
+            trace_t movementTrace{};
+            G_TraceCapsule(&movementTrace, traceStart, player->r.mins, player->r.maxs,
+                traceEnd, player->s.number, MASK_PLAYERSOLID);
+            trace_t bspTrace{};
+            CM_BoxTrace(&bspTrace, traceStart, traceEnd, player->r.mins, player->r.maxs,
+                0, MASK_PLAYERSOLID);
+            trace_t staticModelTrace{};
+            staticModelTrace.fraction = 1.0f;
+            staticModelTrace.surfaceFlags = SURF_INVALID;
+            CM_PointTraceStaticModels(&staticModelTrace, traceStart, traceEnd, MASK_PLAYERSOLID);
+            Com_Printf(CON_CHANNEL_SERVER,
+                "IW4 campaign initial player probe: client=%d sourceSpawn=[%.2f %.2f %.2f] psOrigin=[%.2f %.2f %.2f] entityOrigin=[%.2f %.2f %.2f] angles=[%.2f %.2f %.2f] velocity=[%.2f %.2f %.2f] pmType=%d pmFlags=0x%x ground=%u linked=%d maxHealth=%d entHealth=%d psHealth=%d psMaxHealth=%d clipmask=0x%x contents=0x%x bounds=[%.1f %.1f %.1f]..[%.1f %.1f %.1f] cmStaticModels=%u; moveCapsule f=%.4f hit=%u contents=0x%x startsolid=%d allsolid=%d normal=[%.2f %.2f %.2f]; bspCapsule f=%.4f contents=0x%x startsolid=%d allsolid=%d normal=[%.2f %.2f %.2f]; staticModelPoint f=%.4f contents=0x%x startsolid=%d allsolid=%d normal=[%.2f %.2f %.2f].\n",
+                clientNum, spawnOrigin[0], spawnOrigin[1], spawnOrigin[2],
+                ps.origin[0], ps.origin[1], ps.origin[2],
+                player->r.currentOrigin[0], player->r.currentOrigin[1], player->r.currentOrigin[2],
+                ps.viewangles[0], ps.viewangles[1], ps.viewangles[2],
+                ps.velocity[0], ps.velocity[1], ps.velocity[2], ps.pm_type, ps.pm_flags,
+                ps.groundEntityNum, player->tagInfo ? 1 : 0,
+                player->client->sess.maxHealth, player->health,
+                ps.stats[STAT_HEALTH], ps.stats[STAT_MAX_HEALTH], player->clipmask, player->r.contents,
+                player->r.mins[0], player->r.mins[1], player->r.mins[2],
+                player->r.maxs[0], player->r.maxs[1], player->r.maxs[2], cm.numStaticModels,
+                movementTrace.fraction, Trace_GetEntityHitId(&movementTrace), movementTrace.contents,
+                movementTrace.startsolid, movementTrace.allsolid,
+                movementTrace.normal[0], movementTrace.normal[1], movementTrace.normal[2],
+                bspTrace.fraction, bspTrace.contents, bspTrace.startsolid, bspTrace.allsolid,
+                bspTrace.normal[0], bspTrace.normal[1], bspTrace.normal[2],
+                staticModelTrace.fraction, staticModelTrace.contents, staticModelTrace.startsolid,
+                staticModelTrace.allsolid, staticModelTrace.normal[0], staticModelTrace.normal[1],
+                staticModelTrace.normal[2]);
+        }
+        CalculateRanks();
+
+        // MW2 SP defers the authored map main until the local player exists.
+        // Re-enter the original SP loading window here so actors created by
+        // that main use loading-time spawn placement and visibility rules.
+        level.campaignLoading = IW3_CAMPAIGN_LOADING_LEVEL;
+        level.campaignLoadingStartFrame = level.framenum;
+        Scr_SetLoading(1);
+        // Retail maps/_load enumerates the spawned player and sets level.player.
+        ScopedServerBgsContext bgsContext(&level_bgs);
+        Scr_LoadLevel();
+        level.initializing = wasInitializing;
+        return;
+    }
     if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
     {
         float spawnOrigin[3];
         float spawnAngles[3];
         const int wasInitializing = level.initializing;
         const bool isBotWarfareTestClient = svs.clients[clientNum].bIsTestClient;
+        const bool isCampaignHost = clientNum == 0 && !isBotWarfareTestClient;
+        bool haveSafeSpawn = true;
 
         // Match the campaign host lifecycle: establish the participant at its
         // authored start in ClientBegin, then run the retail map main once.
@@ -394,32 +775,73 @@ void __cdecl ClientBegin(int32_t clientNum)
         client->sess.cs.team = TEAM_ALLIES;
         client->sess.maxHealth = Dvar_GetInt("g_player_maxhealth");
         client->ps.pm_type = PM_NORMAL;
+        G_ResetIW3CampaignDamageState(clientNum);
+
+        if (isCampaignHost)
+        {
+            for (int slot = 0; slot < MAX_CLIENTS; ++slot)
+            {
+                s_iw3CampaignSpawnPending[slot] = false;
+                s_iw3CampaignSpawnPendingInitial[slot] = false;
+            }
+            int expectedHumanMembers = Dvar_FindVar("iw3_campaign_expected_humans")
+                ? Dvar_GetInt("iw3_campaign_expected_humans")
+                : session::GetSessionRoster().PartyMemberCount(session::PartyRole::LocalHuman);
+            if (expectedHumanMembers < 1)
+                expectedHumanMembers = 1;
+            int expectedPartyMembers = expectedHumanMembers + Dvar_GetInt("iw3_campaign_bot_warfare_count");
+            if (expectedPartyMembers <= 0)
+                expectedPartyMembers = session::GetSessionRoster().PartyMemberCount();
+            if (expectedPartyMembers > level.maxclients)
+                expectedPartyMembers = level.maxclients;
+            s_iw3CampaignInitialPartySpawnsRemaining = expectedPartyMembers > 1
+                ? expectedPartyMembers - 1 : 0;
+            s_iw3CampaignInitialPartySpawnDeadline = s_iw3CampaignInitialPartySpawnsRemaining > 0
+                ? level.time + 120000 : -1;
+            Com_Printf(CON_CHANNEL_SERVER,
+                "Campaign initial participant formation armed: humans=%d companions=%d remainingSecondary=%d deadline=%d.\n",
+                expectedHumanMembers, Dvar_GetInt("iw3_campaign_bot_warfare_count"),
+                s_iw3CampaignInitialPartySpawnsRemaining, s_iw3CampaignInitialPartySpawnDeadline);
+        }
+        const bool initialPartySpawn = !isCampaignHost
+            && s_iw3CampaignInitialPartySpawnsRemaining > 0
+            && s_iw3CampaignInitialPartySpawnDeadline >= level.time;
         if (!G_GetIW3CampaignSpawnPoint(spawnOrigin, spawnAngles))
             Com_Error(ERR_DROP, "CoD4 campaign map %s cannot initialize its player without info_player_start.\n",
                 Dvar_GetString("mapname"));
 
-        if (isBotWarfareTestClient)
+        if (!isCampaignHost)
         {
-            // Spawn beside the first human campaign player, keeping a full
-            // player-width gap. If the host has not entered yet, retain the
-            // authored start and let the Bot Warfare script initialize later.
-            for (int hostNum = 0; hostNum < level.maxclients; ++hostNum)
+            haveSafeSpawn = false;
+            gentity_s *anchor = IW3Campaign_SelectSpawnAnchor(clientNum);
+            if (anchor)
+                haveSafeSpawn = IW3Campaign_FindParticipantSpawn(anchor, clientNum, initialPartySpawn, spawnOrigin);
+            if (anchor)
             {
-                if (hostNum == clientNum || svs.clients[hostNum].bIsTestClient
-                    || level.clients[hostNum].sess.connected != CON_CONNECTED
-                    || !g_entities[hostNum].r.inuse || !g_entities[hostNum].client)
-                    continue;
-                const float yaw = level.clients[hostNum].ps.viewangles[1] * 0.017453292519943295f;
-                // The campaign playerstate can still contain the pre-map
-                // snapshot origin during a map reload. The linked entity is
-                // the authoritative, collision-resolved spawn location.
-                spawnOrigin[0] = g_entities[hostNum].r.currentOrigin[0] - std::sin(yaw) * 72.0f;
-                spawnOrigin[1] = g_entities[hostNum].r.currentOrigin[1] + std::cos(yaw) * 72.0f;
-                spawnOrigin[2] = g_entities[hostNum].r.currentOrigin[2];
                 spawnAngles[0] = 0.0f;
-                spawnAngles[1] = level.clients[hostNum].ps.viewangles[1];
+                spawnAngles[1] = anchor->client->ps.viewangles[1];
                 spawnAngles[2] = 0.0f;
-                break;
+            }
+            if (!haveSafeSpawn)
+            {
+                if (isBotWarfareTestClient)
+                {
+                    Com_PrintWarning(CON_CHANNEL_SERVER,
+                        "Campaign companion: no nearby safe spawn is available; releasing its slot for a later retry.\n");
+                    SV_DropClient(&svs.clients[clientNum], "EXE_DISCONNECTED", false);
+                    return;
+                }
+
+                // Keep a human join connected as a spectator until the shared
+                // selector finds a safe local position. Never send a joining
+                // participant back to an obsolete mission-start spawn.
+                s_iw3CampaignSpawnPending[clientNum] = true;
+                s_iw3CampaignSpawnPendingInitial[clientNum] = initialPartySpawn;
+                client->sess.sessionState = SESS_STATE_SPECTATOR;
+                client->ps.pm_type = PM_SPECTATOR;
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "CoD4 campaign participant spawn deferred: client=%d awaits a safe nearby location.\n", clientNum);
+                return;
             }
         }
 
@@ -432,8 +854,10 @@ void __cdecl ClientBegin(int32_t clientNum)
             SV_BotClearUsercmd(clientNum);
         }
         ClientSpawn(&g_entities[clientNum], spawnOrigin, spawnAngles);
+        if (initialPartySpawn && haveSafeSpawn)
+            IW3Campaign_ConsumeInitialPartySpawn(true);
         CalculateRanks();
-        if (!isBotWarfareTestClient)
+        if (isCampaignHost)
         {
             // Retail CoD4 SP exposes the initialized local player as
             // level.player before it enters the authored map main. Many map
@@ -445,13 +869,14 @@ void __cdecl ClientBegin(int32_t clientNum)
             GScr_RunIW3CampaignLevelMain();
             GScr_StartupIW3CampaignBotWarfare();
         }
-        else
+        else if (isBotWarfareTestClient)
         {
             // This path registers a genuine NA_BOT test client with the
             // campaign Bot Warfare adapter after its player state exists.
             GScr_IW3CampaignBotWarfareClientSpawned(&g_entities[clientNum]);
         }
         level.initializing = wasInitializing;
+
         Com_Printf(CON_CHANNEL_SERVER,
             "CoD4 campaign player initialized in ClientBegin: client %d connected %d, session %d, team %d, pm_type %d, health %d, weapon %d, origin [%.1f %.1f %.1f].\n",
             clientNum, client->sess.connected, client->sess.sessionState, client->sess.cs.team, client->ps.pm_type,
@@ -461,7 +886,10 @@ void __cdecl ClientBegin(int32_t clientNum)
     client->sess.connected = CON_CONNECTED;
     client->ps.pm_type = PM_SPECTATOR;
     CalculateRanks();
-    Scr_Notify(&g_entities[clientNum], scr_const.begin, 0);
+    #if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+    if(!g_jsgLocalActorSlots[clientNum])
+    #endif
+        Scr_Notify(&g_entities[clientNum], scr_const.begin, 0);
     G_T4_SendCampaignObjectives(clientNum);
     if (svs.clients[clientNum].bIsTestClient)
     {
@@ -487,6 +915,36 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     int32_t savedSpawnCount; // [esp+138h] [ebp-8h]
     int32_t savedServerTime; // [esp+13Ch] [ebp-4h]
     const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
+    const bool campaignPlayer = iw3CampaignCoop || DB_IsIW4CampaignSession();
+
+    if (JSG_T5IsGameplayWorld())
+    {
+        Com_Printf(CON_CHANNEL_SERVER,"JSG actor %u controller=IW3/shared Pmove, equipment=IW3/compatibility for T5 world.\n",ent->s.number);
+        const gentity_s *source=nullptr;
+        for (int i=0;i<level.num_entities;++i)
+        {
+            const gentity_s &candidate=g_entities[i];
+            if (!candidate.r.inuse || !candidate.classname) continue;
+            const char *name=SL_ConvertToString(candidate.classname);
+            if (!name || (strcmp(name,"mp_tdm_spawn") && strcmp(name,"mp_tdm_spawn_allies_start") &&
+                          strcmp(name,"mp_tdm_spawn_axis_start") && strcmp(name,"mp_dm_spawn"))) continue;
+            if (std::abs(candidate.r.currentOrigin[0]-spawn_origin[0])<0.1f &&
+                std::abs(candidate.r.currentOrigin[1]-spawn_origin[1])<0.1f &&
+                std::abs(candidate.r.currentOrigin[2]-spawn_origin[2])<16.f)
+            { source=&candidate; break; }
+        }
+        trace_t clearance{};
+        G_TraceCapsule(&clearance,spawn_origin,(float *)playerMins,(float *)playerMaxs,
+                       spawn_origin,ent->s.number,MASK_PLAYERSOLID);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "T5 ClientSpawn source=%d class=%s origin=[%.3f %.3f %.3f] angles=[%.3f %.3f %.3f] clearance=%s contents=0x%08X.\n",
+            source ? int(source->s.number) : -1,
+            source ? SL_ConvertToString(source->classname) : "<unmatched>",
+            spawn_origin[0],spawn_origin[1],spawn_origin[2],spawn_angles[0],spawn_angles[1],spawn_angles[2],
+            clearance.startsolid || clearance.allsolid ? "blocked" : "clear",clearance.contents);
+        if (clearance.startsolid || clearance.allsolid)
+            Com_Error(ERR_DROP,"T5 authored player spawn has no standing clearance");
+    }
 
     index = ent - g_entities;
     client = ent->client;
@@ -508,15 +966,15 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     ent->s.groundEntityNum = ENTITYNUM_NONE;
     Scr_SetString(&ent->classname, scr_const.player);
     ent->clipmask = MASK_PLAYERSOLID;
-    if (iw3CampaignCoop)
+    if (campaignPlayer)
         ent->r.svFlags &= ~1u;
     else
         ent->r.svFlags |= 1u;
-    ent->takedamage = iw3CampaignCoop ? 1 : 0;
+    ent->takedamage = campaignPlayer ? 1 : 0;
     G_SetClientContents(ent);
-    ent->handler = iw3CampaignCoop ? ENT_HANDLER_CLIENT : ENT_HANDLER_CLIENT_SPECTATOR;
-    ent->flags = iw3CampaignCoop
-        ? static_cast<gentityFlags_t>(FL_SUPPORTS_LINKTO | 0x400u) // CoD4 SP FL_OBSTACLE
+    ent->handler = campaignPlayer ? ENT_HANDLER_CLIENT : ENT_HANDLER_CLIENT_SPECTATOR;
+    ent->flags = campaignPlayer
+        ? static_cast<gentityFlags_t>(FL_SUPPORTS_LINKTO | 0x400u) // Native campaign obstacle flag
         : FL_SUPPORTS_LINKTO;
     ent->r.mins[0] = -15.0f;
     ent->r.mins[1] = -15.0f;
@@ -526,17 +984,25 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     ent->r.maxs[2] = 70.0f;
     iFlags = client->ps.eFlags & 0x100002;
     memcpy(&savedSess, &client->sess, sizeof(savedSess));
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    const int savedController=client->ps.jsgController;
+    const int savedCharacter=client->ps.jsgCharacter;
+#endif
     savedSpawnCount = client->ps.stats[STAT_SPAWN_COUNT];
     savedServerTime = client->lastServerTime;
     ClientClearFields(client);
     memset((uint8_t *)client, 0, sizeof(gclient_s));
     memcpy(&client->sess, &savedSess, sizeof(client->sess));
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    client->ps.jsgController=savedController==JSG_CONTROLLER_T5?JSG_CONTROLLER_T5:JSG_CONTROLLER_IW3;
+    client->ps.jsgCharacter=savedCharacter==JSG_CHARACTER_T5?JSG_CHARACTER_T5:JSG_CHARACTER_IW3;
+#endif
     client->groundTiltEntNum = ENTITYNUM_NONE;
     client->lastServerTime = savedServerTime;
     client->spectatorClient = -1;
     client->ps.stats[STAT_SPAWN_COUNT] = savedSpawnCount + 1;
     client->ps.stats[STAT_MAX_HEALTH] = client->sess.maxHealth;
-    if (DB_IsT4CoopSession() || iw3CampaignCoop)
+    if (DB_IsT4CoopSession() || campaignPlayer)
     {
         // Honor maxhealth already set by the original player script. IW3 MP
         // normally supplies health from its competitive gametype instead.
@@ -544,12 +1010,13 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
         ent->health = client->sess.maxHealth;
         client->ps.stats[STAT_HEALTH] = ent->health;
     }
-    if (iw3CampaignCoop)
+    if (campaignPlayer)
         client->ps.pm_type = PM_NORMAL;
     client->ps.eFlags = iFlags;
     client->sess.cs.clientIndex = index;
     client->sess.cs.attachedVehEntNum = ENTITYNUM_NONE;
     client->ps.clientNum = index;
+    client->ps.thirdPersonShoulderLateral = 1.0f;
     client->ps.viewlocked_entNum = ENTITYNUM_NONE;
     SV_GetUsercmd(client - level.clients, &client->sess.cmd);
     if (iw3CampaignCoop && svs.clients[index].bIsTestClient)
@@ -573,7 +1040,7 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     client->ps.origin[0] = *spawn_origin;
     client->ps.origin[1] = spawn_origin[1];
     client->ps.origin[2] = spawn_origin[2];
-    if (iw3CampaignCoop && !ent->r.linked)
+    if (campaignPlayer && !ent->r.linked)
         SV_LinkEntity(ent);
     client->ps.pm_flags |= PMF_RESPAWNED;
     if (iw3CampaignCoop && svs.clients[index].bIsTestClient)
@@ -593,6 +1060,20 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     ClientThink_real(ent, &client->sess.cmd);
     level.clientIsSpawning = 0;
     BG_PlayerStateToEntityState(&client->ps, &ent->s, 1, 1u);
+    if (Com_IsIW2Bsp() && client->ps.stats[STAT_SPAWN_COUNT] == 1)
+    {
+        const float traceStart[3] = {spawn_origin[0], spawn_origin[1], spawn_origin[2] + 96.0f};
+        const float traceEnd[3] = {spawn_origin[0], spawn_origin[1], spawn_origin[2] - 256.0f};
+        trace_t spawnGround{};
+        G_TraceCapsule(&spawnGround, traceStart, (float *)vec3_origin, (float *)vec3_origin,
+            traceEnd, ent->s.number, MASK_PLAYERSOLID);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "IW2 spawn collision sample: slot=%d source=[%.2f %.2f %.2f] postThink=[%.2f %.2f %.2f] groundFraction=%.4f startsolid=%d allsolid=%d contents=0x%08X normal=[%.2f %.2f %.2f].\n",
+            ent->s.number, spawn_origin[0], spawn_origin[1], spawn_origin[2],
+            client->ps.origin[0], client->ps.origin[1], client->ps.origin[2],
+            spawnGround.fraction, spawnGround.startsolid, spawnGround.allsolid, spawnGround.contents,
+            spawnGround.normal[0], spawnGround.normal[1], spawnGround.normal[2]);
+    }
     if (DB_IsT4WorldWithIW3Gameplay() || DB_IsT4CoopSession())
     {
         const T4OatMapProviderView *mapView = DB_T4OatGetMapProviderView();
@@ -653,9 +1134,16 @@ void __cdecl ClientDisconnect(int32_t clientNum)
 
     client = &level.clients[clientNum];
     ent = &g_entities[clientNum];
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+    const bool jsgLocalActor=g_jsgLocalActorSlots[clientNum];
+#else
+    constexpr bool jsgLocalActor=false;
+#endif
+    s_iw3CampaignSpawnPending[clientNum] = false;
+    s_iw3CampaignSpawnPendingInitial[clientNum] = false;
     if (!ent->r.inuse)
         MyAssertHandler(".\\game_mp\\g_client_mp.cpp", 570, 0, "%s", "ent->r.inuse");
-    if (Scr_IsSystemActive() && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    if (!jsgLocalActor && Scr_IsSystemActive() && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
     {
         Scr_AddString("disconnect");
         Scr_AddString("-1");
@@ -676,12 +1164,15 @@ void __cdecl ClientDisconnect(int32_t clientNum)
         && svs.clients[clientNum].bIsTestClient)
         GScr_IW3CampaignBotWarfareClientDisconnected(ent);
     HudElem_ClientDisconnect(ent);
-    if (Scr_IsSystemActive() && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
+    if (!jsgLocalActor && Scr_IsSystemActive() && !Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")))
         Scr_PlayerDisconnect(ent);
     G_FreeEntity(ent);
     ent->client = client;
     ClientClearFields(client);
     client->sess.connected = CON_DISCONNECTED;
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+    g_jsgLocalActorSlots[clientNum]=false;
+#endif
     memset((uint8_t *)&client->sess.cs, 0, sizeof(client->sess.cs));
     CalculateRanks();
     if (ent->client != client)

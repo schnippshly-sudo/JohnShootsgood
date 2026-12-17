@@ -15,11 +15,22 @@ struct GfxLightingInfo // sizeof=0x2
     uint8_t reflectionProbeIndex; // ...
 };
 
+struct GfxStaticModelLightingStats
+{
+    uint32_t assignedCount;
+    uint32_t capacity;
+    uint32_t freeableCount;
+    uint32_t frameCount;
+    uint32_t allocationFailures;
+};
+
 
 void __cdecl R_SetModelLightingCoords(uint16_t handle, float *out);
 uint32_t __cdecl R_ModelLightingIndexFromHandle(uint16_t handle);
 void __cdecl R_GetPackedStaticModelLightingCoords(uint32_t smodelIndex, PackedLightingCoords *packedCoords);
+bool R_CanPackStaticModelLightingCoords();
 char __cdecl R_AllocStaticModelLighting(GfxStaticModelDrawInst *smodelDrawInst, uint32_t smodelIndex);
+void __cdecl R_GetStaticModelLightingStats(GfxStaticModelLightingStats *stats);
 uint32_t __cdecl R_AllocModelLighting_PrimaryLight(
     float *lightingOrigin,
     uint32_t dynEntId,

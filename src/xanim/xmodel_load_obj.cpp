@@ -1,5 +1,6 @@
 #include <universal/q_shared.h>
 #include "xmodel.h"
+#include "xmodel_collision_contract.h"
 #include <universal/com_math.h>
 #include <universal/com_memory.h>
 #include <universal/com_files.h>
@@ -46,7 +47,7 @@ void __cdecl XModelReadSurface_BuildCollisionTree(
     uint32_t leafEnd; // [esp+B8h] [ebp-E0h]
     float nodeMaxs[3]; // [esp+BCh] [ebp-DCh] BYREF
     uint32_t allocSize; // [esp+C8h] [ebp-D0h]
-    uint32_t alignedAddr; // [esp+CCh] [ebp-CCh]
+    uintptr_t alignedAddr; // native address of the 16-byte-aligned collision nodes
     unsigned __int8 *alloced; // [esp+D0h] [ebp-C8h]
     float combinedVolume; // [esp+D4h] [ebp-C4h]
     float thisVolume; // [esp+D8h] [ebp-C0h]
@@ -76,10 +77,11 @@ void __cdecl XModelReadSurface_BuildCollisionTree(
     iassert(!surface->deformed);
     iassert(vertListIndex >= 0 && vertListIndex < surface->vertListCount);
     vertList = &surface->vertList[vertListIndex];
-    tree = (XSurfaceCollisionTree*)Alloc(40);
+    tree = (XSurfaceCollisionTree*)Alloc(sizeof(XSurfaceCollisionTree));
     vertList->collisionTree = tree;
     iassert(surface->triCount > 0);
-    memset(&options, 0, 12);
+    // items, itemCount and itemSize: 12 bytes at 32-bit.
+    memset(&options, 0, offsetof(GenericAabbTreeOptions, maintainValidBounds));
     options.mins = 0;
     options.maxs = 0;
     options.maintainValidBounds = 1;
@@ -218,8 +220,12 @@ void __cdecl XModelReadSurface_BuildCollisionTree(
     allocSize = 16 * nodeCount + 15;
     v3 = (unsigned char*)Alloc(allocSize);
     alloced = v3;
-    alignedAddr = (uintptr_t)(v3 + 15) & 0xFFFFFFF0;
-    tree->nodes = (XSurfaceCollisionNode*)alignedAddr;
+    if (!xmodel::collision::TryAlignNodeBufferAddress(reinterpret_cast<uintptr_t>(v3), &alignedAddr))
+    {
+        Com_Error(ERR_FATAL, "XModel collision node address alignment overflow");
+        return;
+    }
+    tree->nodes = reinterpret_cast<XSurfaceCollisionNode *>(alignedAddr);
     if (((uintptr_t)tree->nodes & 0xF) != 0)
         MyAssertHandler(".\\r_xsurface_load_obj.cpp", 352, 0, "%s", "!(reinterpret_cast< uint32_t >( tree->nodes ) & 0x0F)");
     for (nodeIndex = 0; nodeIndex != nodeCount; ++nodeIndex)
@@ -440,10 +446,23 @@ void __cdecl XSurfaceTransfer(
 
 static void ReadBlend(XSurface *surface, int *partBits, XBlendLoadInfo *blend, unsigned char **pos)
 {
-    short boner = Buf_Read<short>(pos);
-    partBits[boner >> 5] |= 0x80000000 >> (boner & 0x1F);
+    // The blend bone index is a file-controlled 16-bit value that the
+    // retail reader consumed as a signed short and used directly as the
+    // partBits[4] subscript `partBits[boner >> 5]` — a negative or
+    // oversized index wrote outside the part bits in production builds
+    // (the guarding asserts compile out). Read through the cursor's
+    // bounded bone helper instead: an index at or beyond the active
+    // bone limit latches Failed() on the cursor (rejecting the file).
+    // The bounded helpers return the raw file value on a violation, so
+    // clamp to a benign in-range subscript before the write below —
+    // the loader rejects the file after the parse either way. Retail
+    // files only carry indices below the 128-bone model bound, so valid
+    // data parses identically.
+    const unsigned short boner = buf_cursor::ReadBone();
+    const unsigned short bone = buf_cursor::Failed() ? 0 : boner;
+    partBits[bone >> 5] |= 0x80000000 >> (bone & 0x1F);
 
-    blend->boneOffset = (boner << 6);
+    blend->boneOffset = (bone << 6);
     blend->boneWeight = Buf_Read<unsigned short>(pos);
 }
 
@@ -459,6 +478,7 @@ void __cdecl XModelReadSurface(XModel *model, unsigned char **pos, void *(__cdec
     XVertexInfo2 *vert2Out; // [esp+B0h] [ebp-690h]
     int boneIndex; // [esp+B4h] [ebp-68Ch]
     int numblends; // [esp+B8h] [ebp-688h]
+    int blendsRemaining; // blend-arena budget in 4-byte records (bounded)
     XBlendLoadInfo *blendOut; // [esp+BCh] [ebp-684h]
     int allocCount; // [esp+C0h] [ebp-680h]
     int blendBoneOffset; // [esp+C4h] [ebp-67Ch]
@@ -508,13 +528,32 @@ void __cdecl XModelReadSurface(XModel *model, unsigned char **pos, void *(__cdec
     {
         iassert(vertListCount < ARRAY_COUNT(rigidVertListArray));
 
+        // The assert above is compiled out of production builds. A file
+        // that declares more vert lists than the fixed retail table can
+        // hold would walk past the 129-slot stack array before the
+        // terminating zero read ever arrives, so fail the cursor for
+        // real: every subsequent read degrades to zero and the loader
+        // aborts through the ordinary malformed-input paths.
+        if (vertListCount >= (int)ARRAY_COUNT(rigidVertListArray))
+        {
+            buf_cursor::Fail();
+            break;
+        }
+
         rigidVertList = &rigidVertListArray[vertListCount];
         rigidVertList->vertCount = Buf_Read<unsigned short>(pos);
 
         if (!rigidVertList->vertCount)
             break;
 
-        localBoneIndex = Buf_Read<unsigned short>(pos);
+        // The rigid-list bone index later feeds the partBits[4]
+        // subscript `partBits[boneOffset >> 11]` below. Read it through
+        // the cursor's bounded bone helper; a violation latches Failed()
+        // (the file is rejected after the parse) and the clamp keeps the
+        // derived subscript in range meanwhile.
+        localBoneIndex = buf_cursor::ReadBone();
+        if (buf_cursor::Failed())
+            localBoneIndex = 0;
         rigidVertList->boneOffset = localBoneIndex << 6;
         rigidVertCount += rigidVertList->vertCount;
         ++vertListCount;
@@ -539,6 +578,11 @@ void __cdecl XModelReadSurface(XModel *model, unsigned char **pos, void *(__cdec
         numblends = Buf_Read<unsigned short>(pos);
     }
 
+    // The surfVerts arena below is sized for exactly numblends 4-byte
+    // blend records after the 64-byte vertex records. Per-vertex weight
+    // counts must sum to at most that budget; enforce it while reading.
+    blendsRemaining = numblends;
+
     size = (surface->vertCount << 6) + 4 * numblends;
     surfVerts = (XVertexBuffer*)Hunk_AllocateTempMemory(size, "XModelReadSurface");
     verts = &surfVerts->v;
@@ -548,12 +592,12 @@ void __cdecl XModelReadSurface(XModel *model, unsigned char **pos, void *(__cdec
         verts->normal[1] = Buf_Read<float>(pos);
         verts->normal[2] = Buf_Read<float>(pos);
 
-        if (r_modelVertColor->current.enabled)
-            Byte4CopyBgraToVertexColor(*pos, verts->color);
+        unsigned char colorBgra[4]{};
+        const bool haveColor = buf_cursor::ReadBytes(colorBgra, sizeof(colorBgra), sizeof(colorBgra));
+        if (r_modelVertColor->current.enabled && haveColor)
+            Byte4CopyBgraToVertexColor(colorBgra, verts->color);
         else
             *(_DWORD *)verts->color = -1;
-
-        *pos += 4;
 
         verts->texCoordX = Buf_Read<float>(pos);
         verts->texCoordY= Buf_Read<float>(pos);
@@ -587,14 +631,25 @@ void __cdecl XModelReadSurface(XModel *model, unsigned char **pos, void *(__cdec
         }
         else
         {
-            numWeights = Buf_Read<unsigned char>(pos);
+            // The weight count indexes the 4-slot weightCount[]
+            // histogram (the retail `numWeights < 4` assert compiles
+            // out of production builds) and the blend bone index feeds
+            // the partBits[4] subscript below. Both read through the
+            // cursor's bounded helpers; a violation latches Failed()
+            // (the file is rejected after the parse) and the clamp
+            // keeps the derived subscripts in range meanwhile.
+            numWeights = buf_cursor::ReadWeight();
+            if (buf_cursor::Failed())
+                numWeights = 0;
             verts->numWeights = numWeights;
 
             iassert(numWeights < 4);
 
             ++weightCount[numWeights];
 
-            blendBoneIndex = Buf_Read<unsigned short>(pos);
+            blendBoneIndex = buf_cursor::ReadBone();
+            if (buf_cursor::Failed())
+                blendBoneIndex = 0;
 
             surface->partBits[blendBoneIndex >> 5] |= 0x80000000 >> (blendBoneIndex & 0x1F);
             blendBoneOffset = blendBoneIndex << 6;
@@ -610,6 +665,23 @@ void __cdecl XModelReadSurface(XModel *model, unsigned char **pos, void *(__cdec
             if (numWeights)
             {
                 iassert(deformed);
+
+                // The blend arena carries exactly numblends blend
+                // records. A hostile file can declare per-vertex weight
+                // counts beyond the remaining budget and walk the blend
+                // writes past the allocation, so enforce the count
+                // bound: an overrun fails the cursor (rejecting the
+                // file) and skips the blends for this vertex, keeping
+                // every subsequent write inside the arena.
+                if (numWeights > blendsRemaining)
+                {
+                    buf_cursor::Fail();
+                    numWeights = 0;
+                }
+                else
+                {
+                    blendsRemaining -= numWeights;
+                }
 
                 for (i = 0; i < numWeights; ++i)
                 {
@@ -627,7 +699,12 @@ void __cdecl XModelReadSurface(XModel *model, unsigned char **pos, void *(__cdec
 
     for (vertIndex = 0; vertIndex < 3 * surface->triCount; ++vertIndex)
     {
-        surface->triIndices[vertIndex] = Buf_Read<unsigned short>(pos);
+        // Triangle indices are consumed as vertex offsets by the
+        // renderer. Read through the cursor's triangle helper so an
+        // index at or beyond vertCount latches Failed() (rejecting the
+        // file) instead of publishing an out-of-range index — the
+        // assert below compiles out of production builds.
+        surface->triIndices[vertIndex] = buf_cursor::ReadTri(surface->vertCount);
 
         iassert(surface->triIndices[vertIndex] < surface->vertCount);
     }
@@ -928,6 +1005,16 @@ XModelSurfs *__cdecl R_XModelSurfsLoadFile(
     iassert(buf);
 
     pos = buf;
+    buf_cursor::Activate(buf, fileSize);
+    buf_cursor::AnchorPos(&pos);
+    // Domain bounds for the surface reader below. XSurface::partBits is
+    // int[4], so every bone index the reader consumes must stay below
+    // 128 to keep `partBits[index >> 5]` inside the part bits (matching
+    // the model's 128-bone bound), and the per-vertex weight count
+    // indexes a 4-slot histogram, so it must stay below 4. The bounded
+    // bone/weight/triangle reads latch Failed() on the first violation.
+    buf_cursor::SetBoneLimit(128);
+    buf_cursor::SetWeightLimit(4);
     short version = Buf_Read<short>(&pos);
 
     if (version == 25)
@@ -936,11 +1023,26 @@ XModelSurfs *__cdecl R_XModelSurfsLoadFile(
 
         if (numsurfs == modelNumsurfs)
         {
+            if (numsurfs <= 0 || buf_cursor::Failed())
+            {
+                buf_cursor::Deactivate();
+                FS_FreeFile((char *)buf);
+                Com_PrintError(19, "ERROR: xmodelsurfs '%s' has invalid surface count\n", name);
+                return 0;
+            }
             size = sizeof(XSurface) * modelNumsurfs + sizeof(XModelSurfs);
             modelSurfs = (XModelSurfs*)Alloc(size);
             model->memUsage += size;
             modelSurfs->surfs = (XSurface*)&modelSurfs[1];
             XModelReadSurfaces(model, name, modelSurfs, modelSurfs->partBits, modelNumsurfs, &pos, Alloc);
+            if (buf_cursor::Failed())
+            {
+                buf_cursor::Deactivate();
+                FS_FreeFile((char *)buf);
+                Com_PrintError(19, "ERROR: xmodelsurfs '%s' has malformed surface data\n", name);
+                return 0;
+            }
+            buf_cursor::Deactivate();
             FS_FreeFile((char*)buf);
 
             iassert(modelSurfs);
@@ -948,6 +1050,7 @@ XModelSurfs *__cdecl R_XModelSurfsLoadFile(
         }
         else
         {
+            buf_cursor::Deactivate();
             FS_FreeFile((char*)buf);
             Com_PrintError(
                 CON_CHANNEL_ANIM,
@@ -960,6 +1063,7 @@ XModelSurfs *__cdecl R_XModelSurfsLoadFile(
     }
     else
     {
+        buf_cursor::Deactivate();
         FS_FreeFile((char*)buf);
         Com_PrintError(CON_CHANNEL_ANIM, "ERROR: xmodelsurfs '%s' out of date (version %d, expecting %d).\n", name, version, 25);
         return 0;
@@ -1022,6 +1126,21 @@ void __cdecl XModelLoadCollData(
 
     model->numCollSurfs = Buf_Read<int>(pos);
 
+    // The surf count drives `AllocColl(44 * numCollSurfs)` below; an
+    // attacker-sized count used to overflow the 32-bit size math into
+    // an undersized allocation before the per-surf writes ran. Each
+    // surf consumes at least one byte of the file, so a count larger
+    // than the remaining cursor span cannot be satisfiable — fail the
+    // cursor and let the loader reject the file.
+    const buf_cursor::BufCursor *cursor = buf_cursor::Current();
+    if (cursor == nullptr
+        || model->numCollSurfs < 0
+        || static_cast<size_t>(model->numCollSurfs) > static_cast<size_t>(cursor->end - cursor->current))
+    {
+        buf_cursor::Fail();
+        return;
+    }
+
     if (model->numCollSurfs)
     {
         model->collSurfs = (XModelCollSurf_s *)AllocColl(44 * model->numCollSurfs);
@@ -1032,6 +1151,18 @@ void __cdecl XModelLoadCollData(
             int numCollTris = Buf_Read<int>(pos);
 
             iassert(numCollTris);
+
+            // The tri count drives `AllocColl(sizeof(XModelCollTri_s) *
+            // numCollTris)`; the same remaining-span bound keeps the
+            // size math inside int range for any realizable file.
+            cursor = buf_cursor::Current();
+            if (cursor == nullptr
+                || numCollTris < 0
+                || static_cast<size_t>(numCollTris) > static_cast<size_t>(cursor->end - cursor->current))
+            {
+                buf_cursor::Fail();
+                return;
+            }
 
             surf->numCollTris = numCollTris;
             surf->collTris = (XModelCollTri_s *)AllocColl(sizeof(XModelCollTri_s) * numCollTris);
@@ -1109,30 +1240,21 @@ char __cdecl XModelLoadConfigFile(const char *name, unsigned __int8 **pos, XMode
     config->maxs[1] = Buf_Read<float>(pos);
     config->maxs[2] = Buf_Read<float>(pos);
 
-    char *str = (char *)*pos;
-    char *out = config->physicsPresetFilename;
-
-    char c;
-    do
+    if (!buf_cursor::ReadString(config->physicsPresetFilename, sizeof(config->physicsPresetFilename)))
     {
-        c = *str;
-        *out++ = *str++;
-    } while (c);
-    *pos += strlen((const char *)*pos) + 1;
+        Com_PrintError(19, "ERROR: xmodel '%s' has malformed physics preset filename\n", name);
+        return 0;
+    }
 
     for (int i = 0; i < 4; i++)
     {
         config->entries[i].dist = Buf_Read<float>(pos);
 
-        char *name = (char*)*pos;
-        char *entryfilename = config->entries[i].filename;
-
-        do
+        if (!buf_cursor::ReadString(config->entries[i].filename, sizeof(config->entries[i].filename)))
         {
-            c = *name;
-            *entryfilename++ = *name++;
-        } while (c);
-        *pos += strlen((const char *)*pos) + 1;
+            Com_PrintError(19, "ERROR: xmodel '%s' has malformed lod entry filename\n", name);
+            return 0;
+        }
     }
 
     config->collLod = Buf_Read<int>(pos);
@@ -1224,7 +1346,7 @@ XModel *__cdecl XModelLoadFile(char *name, void *(__cdecl *Alloc)(int), void *(_
     XModelConfig config; // [esp+234h] [ebp-1440h] BYREF
     XModelPartsLoad *modelParts; // [esp+166Ch] [ebp-8h]
     const char *v40; // [esp+1670h] [ebp-4h]
-    unsigned __int8 *v36;
+    buf_cursor::Checkpoint v36{};
 
     if (Com_IsLegacyXModelName(name))
     {
@@ -1255,15 +1377,26 @@ XModel *__cdecl XModelLoadFile(char *name, void *(__cdecl *Alloc)(int), void *(_
     }
 
     pos = (unsigned __int8 *)buf;
+    buf_cursor::Activate((const unsigned char *)buf, filelen);
+    buf_cursor::AnchorPos(&pos);
     if (!XModelLoadConfigFile(name, &pos, &config))
         goto LABEL_28;
 
     model = (XModel *)Alloc(sizeof(XModel));
     model->memUsage = sizeof(XModel);
     XModelLoadCollData(&pos, model, AllocColl, name);
+    // A count-bounds failure in the collision reader rejects the whole
+    // model file instead of continuing with a truncated collision set.
+    if (buf_cursor::Failed())
+        goto LABEL_28;
 
     model->numLods = 0;
-    v36 = pos;
+    // Cursor-owned checkpoint of the LOD-table start. The material second
+    // pass rewinds here through buf_cursor::SeekTo so the cursor, the
+    // bounded reads and the anchored *pos stay in lockstep; a raw
+    // `pos =` rewind would leave the cursor at the first-pass end and
+    // every second-pass read would parse at (or past) the wrong offset.
+    v36 = buf_cursor::Tell();
     numsurfs = 0;
     for (i = 0; i < 4; ++i)
     {
@@ -1278,12 +1411,22 @@ XModel *__cdecl XModelLoadFile(char *name, void *(__cdecl *Alloc)(int), void *(_
             numsurfs += modelLodInfo->numsurfs;
             for (j = 0; j < modelLodInfo->numsurfs; ++j)
             {
-                v40 = (const char *)pos;
-                pos += strlen((const char *)pos) + 1;
+                char surfName[128];
+                if (!buf_cursor::ReadString(surfName, sizeof(surfName)))
+                {
+                    buf_cursor::Deactivate();
+                    FS_FreeFile((char *)buf);
+                    Com_PrintError(19, "ERROR: xmodel '%s' has malformed surface name\n", name);
+                    return 0;
+                }
+                v40 = surfName;
             }
         }
         modelLodInfo->dist = (config.entries[i].dist == 0.0f) ? 1000000.0f : config.entries[i].dist;
     }
+
+    if (buf_cursor::Failed())
+        goto LABEL_28;
 
     iassert(model->numLods);
 
@@ -1312,22 +1455,25 @@ XModel *__cdecl XModelLoadFile(char *name, void *(__cdecl *Alloc)(int), void *(_
 
             boneInfos[i].radiusSquared = Vec3LengthSq(diff);
         }
+        if (buf_cursor::Failed())
+            goto LABEL_28;
         model->boneInfo = boneInfos;
         model->lodRampType = 0;
         if (XModelAllowLoadMesh())
         {
-            pos = v36;
+            if (!buf_cursor::SeekTo(v36))
+                goto LABEL_28;
             iassert(config.entries[0].filename[0]);
             model->numsurfs = numsurfs;
             model->surfs = (XSurface *)Alloc(sizeof(XSurface) * numsurfs);
-            model->materialHandles = (Material **)Alloc(4 * numsurfs);
+            model->materialHandles = (Material **)Alloc(sizeof(Material *) * numsurfs);
             surfIndex = 0;
             for (i = 0; i < 4; ++i)
             {
                 modelLodInfo = &model->lodInfo[i];
                 if (config.entries[i].filename[0])
                 {
-                    pos += 2;
+                    buf_cursor::Advance(2);
                     if (!XModelSurfsPrecache(model, config.entries[i].filename, Alloc, modelLodInfo->numsurfs, name, &outModelSurfs))
                         goto LABEL_28;
                     partBits = modelLodInfo->partBits;
@@ -1342,8 +1488,15 @@ XModel *__cdecl XModelLoadFile(char *name, void *(__cdecl *Alloc)(int), void *(_
 
                     for (j = 0; j < modelLodInfo->numsurfs; ++j)
                     {
-                        v40 = (const char *)pos;
-                        pos += strlen((const char *)pos) + 1;
+                        char materialSurfName[128];
+                        if (!buf_cursor::ReadString(materialSurfName, sizeof(materialSurfName)))
+                        {
+                            buf_cursor::Deactivate();
+                            FS_FreeFile((char *)buf);
+                            Com_PrintError(19, "ERROR: xmodel '%s' has malformed surface name\n", name);
+                            return 0;
+                        }
+                        v40 = materialSurfName;
                         if (!strcmp(v40, "$default"))
                             v40 = "$default3d";
                         v29 = "mc/";
@@ -1352,7 +1505,8 @@ XModel *__cdecl XModelLoadFile(char *name, void *(__cdecl *Alloc)(int), void *(_
                         model->materialHandles[surfIndex] = v6;
                         if (outModelSurfs.surfs[j].deformed)
                             model->lodRampType = 1;
-                        qmemcpy(&model->surfs[surfIndex++], &outModelSurfs.surfs[j], sizeof(model->surfs[surfIndex++]));
+                        qmemcpy(&model->surfs[surfIndex], &outModelSurfs.surfs[j], sizeof(model->surfs[surfIndex]));
+                        ++surfIndex;
                     }
                 }
             }
@@ -1372,6 +1526,10 @@ XModel *__cdecl XModelLoadFile(char *name, void *(__cdecl *Alloc)(int), void *(_
             R_GetXModelBounds(model, (const float (*)[3]) & diff[3], model->mins, model->maxs);
         }
 
+        if (buf_cursor::Failed())
+            goto LABEL_28;
+
+        buf_cursor::Deactivate();
         FS_FreeFile((char *)buf);
         iassert(config.maxs[0] >= 0.0f);
         model->radius = config.maxs[0];
@@ -1390,6 +1548,7 @@ XModel *__cdecl XModelLoadFile(char *name, void *(__cdecl *Alloc)(int), void *(_
     else
     {
     LABEL_28:
+        buf_cursor::Deactivate();
         FS_FreeFile((char *)buf);
         return 0;
     }
@@ -1462,11 +1621,10 @@ XModelPartsLoad *__cdecl XModelPartsLoadFile(XModel *model, const char *name, vo
     int numBones; // [esp+34h] [ebp-84h]
     char filename[64]; // [esp+38h] [ebp-80h] BYREF
     int numRootBones; // [esp+7Ch] [ebp-3Ch]
-    __int16 numChildBones; // [esp+80h] [ebp-38h]
+    uint16_t numChildBones; // [esp+80h] [ebp-38h]
     unsigned __int8 *buf = NULL; // [esp+84h] [ebp-34h] BYREF
     float *trans; // [esp+88h] [ebp-30h]
     __int16 version; // [esp+8Ch] [ebp-2Ch]
-    int len; // [esp+90h] [ebp-28h]
     int size; // [esp+94h] [ebp-24h]
     __int16 *quats; // [esp+98h] [ebp-20h]
     int fileSize; // [esp+9Ch] [ebp-1Ch]
@@ -1501,11 +1659,15 @@ XModelPartsLoad *__cdecl XModelPartsLoadFile(XModel *model, const char *name, vo
 
     iassert(buf);
     pos = buf;
+    buf_cursor::Activate(buf, fileSize);
+    buf_cursor::AnchorPos(&pos);
+    buf_cursor::SetBoneLimit(128);
 
     version = Buf_Read<unsigned short>(&pos);
 
     if (version != 25)
     {
+        buf_cursor::Deactivate();
         FS_FreeFile((char *)buf);
         Com_PrintError(CON_CHANNEL_ANIM, "ERROR: xmodelparts '%s' out of date (version %d, expecting %d).\n", name, version, 25);
         return 0;
@@ -1514,6 +1676,28 @@ XModelPartsLoad *__cdecl XModelPartsLoadFile(XModel *model, const char *name, vo
     numChildBones = Buf_Read<unsigned short>(&pos);
     numRootBones = Buf_Read<unsigned short>(&pos);
     numBones = numRootBones + numChildBones;
+    if (buf_cursor::Failed() || numBones < 0 || numBones >= 128)
+    {
+        buf_cursor::Deactivate();
+        FS_FreeFile((char *)buf);
+        Com_PrintError(19, "ERROR: xmodelparts '%s' has invalid bone count (%d)\n", name, numBones);
+        return 0;
+    }
+    {
+        const buf_cursor::BufCursor *cursor = buf_cursor::Current();
+        // Each child needs one parent index, three floats and four
+        // quaternion shorts. Every bone name needs at least its NUL byte,
+        // followed by one classification byte per bone and useBones.
+        const size_t minimumRemaining = static_cast<size_t>(numChildBones) * (1 + sizeof(float) * 3 + 4 * sizeof(short))
+            + static_cast<size_t>(numBones) * 2 + 1;
+        if (!cursor || static_cast<size_t>(cursor->end - cursor->current) < minimumRemaining)
+        {
+            buf_cursor::Deactivate();
+            FS_FreeFile((char *)buf);
+            Com_PrintError(19, "ERROR: xmodelparts '%s' is truncated for its bone count\n", name);
+            return 0;
+        }
+    }
     size = 2 * numBones;
     boneNames = (uint16_t *)Alloc(2 * numBones);
     model->memUsage += size;
@@ -1560,8 +1744,25 @@ XModelPartsLoad *__cdecl XModelPartsLoadFile(XModel *model, const char *name, vo
         i = numRootBones;
         while (i < numBones)
         {
-            index = *pos++;
+            index = buf_cursor::ReadBone8();
+            buf_cursor::AnchorPos(&pos);
             iassert(index < i);
+
+            // The assert above compiles out of production builds. The
+            // parent index is a file-controlled byte stored as the
+            // distance `i - index`; an index at or past the current
+            // bone would store a corrupted distance and poison the
+            // skeleton walk that consumes it. Enforce the bound for
+            // real: reject the file through the ordinary
+            // malformed-input path.
+            if (index >= i)
+            {
+                buf_cursor::Deactivate();
+                FS_FreeFile((char *)buf);
+                Com_PrintError(19, "ERROR: xmodelparts '%s' has malformed bone parent index\n", name);
+                return 0;
+            }
+
             *parentList = i - index;
 
             trans[0] = Buf_Read<float>(&pos);
@@ -1576,14 +1777,45 @@ XModelPartsLoad *__cdecl XModelPartsLoadFile(XModel *model, const char *name, vo
         }
         for (i = 0; i < numBones; ++i)
         {
-            len = strlen((const char *)pos) + 1;
-            prev = SL_GetStringOfSize((char *)pos, 0, len, MT_TYPE_MODEL_PART);
+            char nameBuf[128];
+            if (!buf_cursor::ReadString(nameBuf, sizeof(nameBuf)))
+            {
+                buf_cursor::Deactivate();
+                FS_FreeFile((char *)buf);
+                Com_PrintError(19, "ERROR: xmodelparts '%s' has malformed bone name\n", name);
+                return 0;
+            }
+            prev = SL_GetStringOfSize(nameBuf, 0, (int)strlen(nameBuf) + 1, MT_TYPE_MODEL_PART);
             boneNames[i] = prev;
-            pos += len;
         }
-        memcpy(modelParts->partClassification, (unsigned __int8 *)pos, numBones);
-        pos += numBones;
-        useBones = *pos++ != 0;
+        if (const buf_cursor::BufCursor *cursor = buf_cursor::Current())
+        {
+            if (static_cast<size_t>(cursor->end - cursor->current) < static_cast<size_t>(numBones + 1))
+            {
+                buf_cursor::Deactivate();
+                FS_FreeFile((char *)buf);
+                Com_PrintError(19, "ERROR: xmodelparts '%s' classification reads past end\n", name);
+                return 0;
+            }
+        }
+        // The remaining check above guarantees room for numBones bytes
+        // plus the trailing useBones weight, so this bulk read can only
+        // fail if the cursor already failed — in which case the
+        // destination is zero-filled and the load unwinds below.
+        (void)buf_cursor::ReadBytes(modelParts->partClassification, numBones, numBones);
+        useBones = (buf_cursor::ReadWeight() != 0);
+        // A cursor failure anywhere above (a truncated or malformed
+        // parts body) means every subsequent read latched zero-filled
+        // data. Reject the file instead of publishing a zero-degraded
+        // skeleton the retail path would treat as valid.
+        if (buf_cursor::Failed())
+        {
+            buf_cursor::Deactivate();
+            FS_FreeFile((char *)buf);
+            Com_PrintError(19, "ERROR: xmodelparts '%s' has malformed data\n", name);
+            return 0;
+        }
+        buf_cursor::Deactivate();
         FS_FreeFile((char *)buf);
         XModelCalcBasePose(modelParts);
         if (!useBones)
@@ -1592,6 +1824,7 @@ XModelPartsLoad *__cdecl XModelPartsLoadFile(XModel *model, const char *name, vo
     }
     else
     {
+        buf_cursor::Deactivate();
         FS_FreeFile((char *)buf);
         Com_PrintError(CON_CHANNEL_ANIM, "ERROR: xmodel '%s' has more than %d bones\n", name, 127);
         return 0;
