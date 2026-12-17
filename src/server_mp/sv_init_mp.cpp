@@ -1216,6 +1216,7 @@ void __cdecl SV_Init()
     sv_gametype = Dvar_RegisterString("g_gametype", "war", DVAR_SERVERINFO | DVAR_LATCH, "Current game type");
     Dvar_RegisterString("jsg_game_title", "iw3", DVAR_SERVERINFO | DVAR_LATCH,
         "Gameplay title: iw3 uses CoD4 multiplayer rules; t5 selects native Black Ops Team Deathmatch");
+    Dvar_RegisterBool("jsg_t5_native_scripts", false, DVAR_NOFLAG, "Enable experimental retail T5 script compilation");
     Dvar_RegisterInt("jsg_t5_score_limit", 7500, 100, 100000, DVAR_ARCHIVE | DVAR_SERVERINFO,
         "Native Black Ops Team Deathmatch score limit");
     Dvar_RegisterInt("jsg_t5_time_limit", 10, 0, 120, DVAR_ARCHIVE | DVAR_SERVERINFO,
@@ -1224,6 +1225,10 @@ void __cdecl SV_Init()
         "Native Black Ops multiplayer respawn delay in milliseconds");
     Dvar_RegisterInt("jsg_t5_intermission_time", 10, 1, 120, DVAR_ARCHIVE,
         "Native Black Ops match results display duration in seconds");
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    Dvar_RegisterInt("jsg_t5_bots", 3, 0, 16, DVAR_NOFLAG,
+        "Number of autonomous local T5 development clients");
+#endif
     Dvar_RegisterString("sv_keywords", (char *)"", DVAR_SERVERINFO, "Server keywords");
     Dvar_RegisterInt("protocol", 1, (DvarLimits)0x100000001LL, DVAR_SERVERINFO | DVAR_ROM, "Protocol version");
     sv_mapname = Dvar_RegisterString("mapname", (char *)"", DVAR_SERVERINFO | DVAR_ROM, "Current map name");

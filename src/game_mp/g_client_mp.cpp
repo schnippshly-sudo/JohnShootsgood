@@ -899,6 +899,8 @@ void __cdecl ClientBegin(int32_t clientNum)
         client->sess.maxHealth = 100;
         if (!G_T5NativeSpawnClient(clientNum))
         {
+            client->sess.sessionState = SESS_STATE_SPECTATOR;
+            client->ps.pm_type = PM_SPECTATOR;
             CalculateRanks();
             return;
         }

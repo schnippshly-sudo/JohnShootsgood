@@ -451,6 +451,7 @@ struct cgs_t // sizeof=0x3A24
     int32_t processedSnapshotNum;
     int32_t localServer;
     char gametype[32];
+    bool jsgT5Tdm;
     char szHostName[256];
     int32_t maxclients;
     char mapname[64];
@@ -708,6 +709,12 @@ void __cdecl CG_DrawCenterString(
     int32_t textStyle);
 void __cdecl CG_ClearOverheadFade(int32_t localClientNum);
 void __cdecl CG_Draw2D(int32_t localClientNum);
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+void CG_T5ResetTeamMenu(int localClientNum, bool open);
+bool CG_T5TeamMenuKeyEvent(int localClientNum, int key, bool down, bool firstPress);
+bool CG_T5TeamMenuMouseEvent(int localClientNum, int x, int y);
+void CG_T5TeamCommand();
+#endif
 void __cdecl CG_DrawChatMessages(int32_t localClientNum);
 void __cdecl CG_ScanForCrosshairEntity(int32_t localClientNum);
 void __cdecl CG_CheckTimedMenus(int32_t localClientNum);

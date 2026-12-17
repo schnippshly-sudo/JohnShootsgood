@@ -7,6 +7,9 @@
 #include "cg_public_mp.h"
 #include <qcommon/mem_track.h>
 #include <client/client.h>
+#include <qcommon/cmd.h>
+#include <ui/keycodes.h>
+#include <algorithm>
 #include <gfx_d3d/r_scene.h>
 #include <gfx_d3d/r_cinematic.h>
 #include <xanim/xmodel.h>
@@ -141,6 +144,127 @@ void __cdecl CG_ClearOverheadFade(int32_t localClientNum)
     memset(overheadFade[localClientNum], 0, sizeof(overheadFade[localClientNum]));
 }
 
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+static bool s_t5TeamMenuOpen[MAX_LOCAL_CLIENTS] = {};
+
+void CG_T5ResetTeamMenu(int localClientNum, bool open)
+{
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS) return;
+    if (s_t5TeamMenuOpen[localClientNum] && !open) CL_ShowSystemCursor(0);
+    s_t5TeamMenuOpen[localClientNum] = false;
+    if (!open || !CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm) return;
+    UiContext *dc = &cgDC[localClientNum];
+    if (Menus_FindByName(dc, "team_marinesopfor"))
+    {
+        s_t5TeamMenuOpen[localClientNum] = true;
+        CL_ShowSystemCursor(1);
+        Menus_OpenByName(dc, "team_marinesopfor");
+    }
+    else
+        Com_PrintWarning(CON_CHANNEL_SYSTEM, "T5 team menu is not registered.\n");
+}
+
+bool CG_T5TeamMenuKeyEvent(int localClientNum, int key, bool down, bool firstPress)
+{
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS || !s_t5TeamMenuOpen[localClientNum])
+        return false;
+    UiContext *dc = &cgDC[localClientNum];
+    if (dc->openMenuCount <= 0)
+    {
+        s_t5TeamMenuOpen[localClientNum] = false;
+        CL_ShowSystemCursor(0);
+        return false;
+    }
+    Menu_HandleKey(dc, dc->menuStack[dc->openMenuCount - 1], key, down);
+    return true;
+}
+
+bool CG_T5TeamMenuMouseEvent(int localClientNum, int x, int y)
+{
+    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS || !s_t5TeamMenuOpen[localClientNum])
+        return false;
+    UiContext *dc = &cgDC[localClientNum];
+    dc->cursor.x = x / scrPlaceFull.scaleVirtualToFull[0];
+    dc->cursor.y = y / scrPlaceFull.scaleVirtualToFull[1];
+    dc->isCursorVisible = dc->cursor.x >= 0 && dc->cursor.x <= 640 && dc->cursor.y >= 0 && dc->cursor.y <= 480;
+    CL_ShowSystemCursor(1);
+    if (dc->isCursorVisible && dc->openMenuCount) Display_MouseMove(dc);
+    return true;
+}
+
+bool CG_T5MenuResponse(UiContext *dc, const char *value)
+{
+    if (!dc || !value || dc->localClientNum < 0 || dc->localClientNum >= MAX_LOCAL_CLIENTS ||
+        dc != &cgDC[dc->localClientNum] || !s_t5TeamMenuOpen[dc->localClientNum]) return false;
+    const int client = dc->localClientNum;
+    const char *team = !strcmp(value, "axis") ? "axis" : !strcmp(value, "allies") ? "allies" :
+        !strcmp(value, "autoassign") ? "auto" : !strcmp(value, "spectator") ? "spectator" : nullptr;
+    if (team)
+    {
+        CL_AddReliableCommand(client, va("jsg_team %s", team));
+        Menus_CloseAll(dc);
+        if (strcmp(team, "spectator"))
+        {
+            if (!Menus_OpenByName(dc, "changeclass_offline"))
+            {
+                s_t5TeamMenuOpen[client] = false;
+                CL_ShowSystemCursor(0);
+            }
+        }
+        else { s_t5TeamMenuOpen[client] = false; CL_ShowSystemCursor(0); }
+        return true;
+    }
+    int classNumber = 0;
+    if (sscanf_s(value, "offline_class%d", &classNumber) == 1 && classNumber >= 1 && classNumber <= 10)
+    {
+        CL_AddReliableCommand(client, va("jsg_class %d", classNumber - 1));
+        s_t5TeamMenuOpen[client] = false;
+        CL_ShowSystemCursor(0);
+        Menus_CloseAll(dc);
+        return true;
+    }
+    if (!strcmp(value, "back"))
+    {
+        s_t5TeamMenuOpen[client] = false;
+        CL_ShowSystemCursor(0);
+        Menus_CloseAll(dc);
+        return true;
+    }
+    return false;
+}
+
+void CG_T5TeamCommand()
+{
+    const int localClientNum = 0;
+    if (CL_GetLocalClientConnectionState(localClientNum) == CA_ACTIVE
+        && CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm && Cmd_Argc() == 1)
+    {
+        CG_T5ResetTeamMenu(localClientNum, true);
+        return;
+    }
+    char command[1024];
+    Cmd_ArgsBuffer(0, command, sizeof(command));
+    CL_ForwardCommandToServer(localClientNum, command);
+}
+
+static void CG_DrawT5TdmHud(int localClientNum)
+{
+    cg_s *cg = CG_GetLocalClientGlobals(localClientNum);
+    const cgs_t *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
+    const ScreenPlacement *place = &scrPlaceView[localClientNum];
+    Font_s *font = UI_GetFontHandle(place, 0, 0.3f);
+    const float panel[4] = {0.04f, 0.05f, 0.05f, 0.78f};
+    const float white[4] = {0.93f, 0.94f, 0.90f, 1.0f};
+    const int remaining = cgs->gameEndTime > 0 ? (std::max)(0, cgs->gameEndTime - cg->time) / 1000 : 0;
+    UI_FillRect(place, -81, 8, 162, 25, 2, 1, panel);
+    UI_DrawText(place, va("%d   %d:%02d   %d", cg->teamScores[TEAM_AXIS], remaining / 60,
+        remaining % 60, cg->teamScores[TEAM_ALLIES]), 128, font, -70, 26, 2, 1, 0.30f, white, 3);
+    if (cg->nextSnap && cg->nextSnap->ps.pm_type == PM_INTERMISSION)
+        s_t5TeamMenuOpen[localClientNum] = false;
+    if (s_t5TeamMenuOpen[localClientNum]) Menu_PaintAll(&cgDC[localClientNum]);
+    CG_DrawSay(localClientNum);
+}
+#endif
 void __cdecl CG_Draw2D(int32_t localClientNum)
 {
     bool drawHud; // [esp+37h] [ebp-Dh]
@@ -150,6 +274,14 @@ void __cdecl CG_Draw2D(int32_t localClientNum)
 
     const cg_s *cgameGlob;
 
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm)
+    {
+        if (cg_draw2D->current.enabled && hud_drawhud->current.enabled)
+            CG_DrawT5TdmHud(localClientNum);
+        return;
+    }
+#endif
     cgameGlob = CG_GetLocalClientGlobals(localClientNum);
 
     if (cg_draw2D->current.enabled)

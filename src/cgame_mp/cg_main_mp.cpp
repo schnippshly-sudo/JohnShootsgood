@@ -4,6 +4,9 @@
 
 #include <universal/q_shared.h>
 #include <qcommon/t5_world_dispatch.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <database/db_t5_frontend_ui.h>
+#endif
 #include <win32/win_local.h>
 #include "cg_local_mp.h"
 #include "cg_public_mp.h"
@@ -1886,6 +1889,9 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
     CL_GetLocalClientConnection(localClientNum);
     memset(cgs, 0, sizeof(cgs_t));
     memset(cgameGlob, 0, sizeof(cg_s));
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    DB_T5ResetUi();
+#endif
     memset(&cgDC[localClientNum], 0, sizeof(UiContext));
     memset(cg_entitiesStorage[localClientNum], 0, sizeof(cg_entitiesStorage[localClientNum]));
     memset(cg_weaponsStorage[localClientNum], 0, sizeof(weaponInfo_s[128]));
@@ -2039,7 +2045,11 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
         Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: graphics registration complete; loading the selected game HUD.\n",
             JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
     CG_LoadingString(localClientNum, "clients");
-    CG_LoadHudMenu(localClientNum);
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    const bool t5NativeMenus = CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm;
+    if (!t5NativeMenus)
+#endif
+        CG_LoadHudMenu(localClientNum);
     if (externalWorldMap)
         Com_Printf(CON_CHANNEL_CLIENT, "%s IW3 cgame: HUD load complete; initializing client entities.\n",
             JSG_T5IsGameplayWorld() ? "T5" : DB_IsIW4WorldSession(cgs->mapname) ? "IW4" : "T4");
@@ -2099,6 +2109,15 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
     s_cgameContextInitialized[localClientNum] = true;
     CG_LogCampaignSecondCGameOwnership("complete", localClientNum);
     R_EndRemoteScreenUpdate();
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // Native UI uploads use the D3D device after the loading screen releases
+    // the render thread.
+    if (t5NativeMenus)
+    {
+        CG_LoadHudMenu(localClientNum);
+        CG_T5ResetTeamMenu(localClientNum, true);
+    }
+#endif
 }
 
 clientConnection_t *__cdecl CL_GetLocalClientConnection(int32_t localClientNum)
@@ -2264,6 +2283,14 @@ void __cdecl CG_LoadHudMenu(int32_t localClientNum)
     MenuList *menuList; // [esp+8h] [ebp-8h]
     cgs_t *cgs;
 
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm)
+    {
+        menuList = DB_T5BuildIngameMenus();
+        if (menuList) UI_AddMenuList(&cgDC[localClientNum], menuList);
+        return;
+    }
+#endif
     if (DB_IsT4CoopSession() && DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS))
     {
         if (!DB_T4OatFrontendLoaded())
@@ -2463,6 +2490,9 @@ void __cdecl CG_FreeWeapons(int32_t localClientNum)
 
 void __cdecl CG_Shutdown(int32_t localClientNum)
 {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    CG_T5ResetTeamMenu(localClientNum, false);
+#endif
     centity_s *cent; // [esp+Ch] [ebp-Ch]
     int32_t entnum; // [esp+14h] [ebp-4h]
 

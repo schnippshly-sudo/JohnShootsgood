@@ -20,6 +20,7 @@ extern void __cdecl IW4Campaign_NotifyOnCommandGlobal();
 #include <gfx_d3d/t5_gameplay_session.h>
 #include <gfx_d3d/t5_gameplay_world.h>
 #include <qcommon/t5_script_namespace.h>
+#include <qcommon/t5_world_dispatch.h>
 void Scr_T5LoadFX();
 void Scr_T5Hash();
 void Scr_T5GetDvar();
@@ -8082,6 +8083,17 @@ void __cdecl GScr_LoadScripts()
     g_scr_data.delete_ = GScr_LoadScriptAndLabel("codescripts/delete", "main", 1);
     g_scr_data.initstructs = GScr_LoadScriptAndLabel("codescripts/struct", "initstructs", 1);
     g_scr_data.createstruct = GScr_LoadScriptAndLabel("codescripts/struct", "createstruct", 1);
+    if (G_T5NativeTDMActive() && !Dvar_GetBool("jsg_t5_native_scripts"))
+    {
+        // The retail script graph currently requires T5 remote-control state
+        // that the shared VM cannot provide. Keep the TDM controller as the
+        // lifecycle owner until the native script callbacks can run.
+        g_scr_data.gametype = {};
+        g_scr_data.levelscript = 0;
+        Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+            "Native T5 TDM using JSG lifecycle; retail script compilation is experimental.\n");
+    }
+    else
     if (DB_IsIW4CampaignSession())
     {
         // IW4 campaign supplies its level entry point in maps/, like IW3
@@ -8288,7 +8300,7 @@ void __cdecl GScr_LoadScripts()
     if (T5GameplaySession::Active())
     {
         const auto &callbacks=g_scr_data.gametype;
-        if (!g_scr_data.levelscript)
+        if (!g_scr_data.levelscript && (!G_T5NativeTDMActive() || GScr_T5NativeTDMCallbacksLoaded()))
             Com_Error(ERR_DROP,"T5 gameplay script profile has no compiled level entry");
         if (G_T5NativeTDMActive() && !GScr_T5NativeTDMCallbacksLoaded())
         {
@@ -8297,7 +8309,7 @@ void __cdecl GScr_LoadScripts()
                 callbacks.playerlaststand)
                 Com_Error(ERR_DROP,"Native T5 TDM unexpectedly retained IW3 gametype callbacks");
             Com_Printf(CON_CHANNEL_SERVER,
-                "T5 native-world map entry compiled without IW3 gametype callbacks; the JSG TDM controller owns this lifecycle.\n");
+                "T5 TDM has no IW3 gametype callbacks; the JSG lifecycle controller owns this match.\n");
         }
         else
         {

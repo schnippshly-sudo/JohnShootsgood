@@ -284,7 +284,11 @@ void __cdecl CG_InitConsoleCommands()
     Cmd_AddCommandInternal("stats", 0, &stats_VAR);
     Cmd_AddCommandInternal("say", 0, &say_VAR);
     Cmd_AddCommandInternal("say_team", 0, &say_team_VAR);
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    Cmd_AddCommandInternal("team", CG_T5TeamCommand, &team_VAR);
+#else
     Cmd_AddCommandInternal("team", 0, &team_VAR);
+#endif
     Cmd_AddCommandInternal("follow", 0, &follow_VAR);
     Cmd_AddCommandInternal("callvote", 0, &callvote_VAR);
     Cmd_AddCommandInternal("vote", 0, &vote_VAR);

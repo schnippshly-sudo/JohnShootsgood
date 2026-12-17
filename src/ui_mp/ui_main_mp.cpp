@@ -20,6 +20,9 @@
 #include <stringed/stringed_hooks.h>
 #include <database/database.h>
 #include <database/db_t4_oat_adapter.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <database/db_t5_frontend_ui.h>
+#endif
 #include <universal/com_files.h>
 #include <universal/com_sndalias.h>
 #include <sound/snd_public.h>
@@ -722,6 +725,9 @@ void __cdecl UI_DrawTextWithCursor(
 
 Font_s *__cdecl UI_GetFontHandle(const ScreenPlacement *scrPlace, int fontEnum, float scale)
 {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (Font_s *font = DB_T5UiFontForIndex(fontEnum)) return font;
+#endif
     float scalea; // [esp+10h] [ebp+10h]
 
     switch (fontEnum)

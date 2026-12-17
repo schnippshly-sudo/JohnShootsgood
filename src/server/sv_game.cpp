@@ -844,6 +844,17 @@ void __cdecl SV_SetGametype()
 
     Dvar_RegisterString("g_gametype", "war", DVAR_SERVERINFO | DVAR_LATCH, "Game Type");
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // The title is latched by the console just like the gametype. Commit it
+    // before choosing a validator, including on a fast restart.
+    const dvar_t *gameTitle = Dvar_FindVar("jsg_game_title");
+    if (gameTitle)
+    {
+        const bool wasT5 = !I_stricmp(gameTitle->current.string, "t5");
+        Dvar_MakeLatchedValueCurrent((dvar_s *)gameTitle);
+        if (wasT5 && I_stricmp(gameTitle->current.string, "t5")
+            && sv_gametype && !I_stricmp(sv_gametype->current.string, "tdm"))
+            Dvar_SetString((dvar_s *)sv_gametype, (char *)"war");
+    }
     // The native BO1 TDM script owns its own gametype namespace. Running the
     // shared IW3 list validator here rejects "tdm" and silently rewrites the
     // selected title back to a CoD4 mode (notably on map_restart). T5 currently

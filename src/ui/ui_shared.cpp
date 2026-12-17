@@ -9,6 +9,11 @@
 #include <database/database.h>
 #include <cgame/cg_local.h>
 
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <database/db_t5_frontend_ui.h>
+bool CG_T5MenuResponse(UiContext *dc, const char *value);
+#endif
+
 #include <algorithm>
 #include <limits>
 #include <universal/profile.h>
@@ -2118,6 +2123,15 @@ void __cdecl Script_Play(UiContext *dc, itemDef_s *item, const char **args)
 
 void __cdecl Script_ScriptMenuResponse(UiContext *dc, itemDef_s *item, const char **args)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    const char *t5Args = *args;
+    char t5Value[1024];
+    if (String_Parse(&t5Args, t5Value, sizeof(t5Value)) && CG_T5MenuResponse(dc, t5Value))
+    {
+        *args = t5Args;
+        return;
+    }
+#endif
     const char *v4; // eax
     int iIndex; // [esp+0h] [ebp-410h]
     const char *pszName; // [esp+4h] [ebp-40Ch]
@@ -2162,6 +2176,21 @@ void __cdecl Item_RunScript(UiContext *dc, itemDef_s *item, char *s)
         {
             if (out[0] != 59 || out[1])
             {
+                // T5 table expressions are not supported by the shared script
+                // interpreter yet. Consume the complete command so its arguments
+                // cannot be mistaken for subsequent UI commands.
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+                if (DB_T5IsUiMenu(item->parent) && !I_stricmp(out, "setDvarStringUsingTable"))
+                {
+                    bool quoted = false;
+                    while (*p && (*p != ';' || quoted))
+                    {
+                        if (*p == '"') quoted = !quoted;
+                        ++p;
+                    }
+                    continue;
+                }
+#endif
                 v3 = 0;
 				for (i = 0; i < sizeof(commandList) / sizeof(commandList[0]); ++i)
                 {
@@ -4085,6 +4114,10 @@ void __cdecl Item_Action(UiContext *dc, itemDef_s *item)
 static int Menu_SetCursorItemKeyboardFocus(UiContext *dc, menuDef_t *menu, int itemIndex)
 {
     itemDef_s *item = menu->items[itemIndex];
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    // Native T5 menus interleave decorative text and images with actions.
+    if (DB_T5IsUiMenu(menu) && (!item || !item->action || !*item->action)) return 0;
+#endif
     float focusX = item->window.rect.x + item->window.rect.w * 0.5f;
     float focusY = item->window.rect.y + item->window.rect.h * 0.5f;
 
@@ -5400,6 +5433,11 @@ void __cdecl Item_Text_Paint(UiContext *dc, itemDef_s *item)
     {
         textPtr = (char *)item->text;
     }
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    else if ((textPtr = const_cast<char *>(DB_T5UiItemText(dc->localClientNum, item))) != nullptr)
+    {
+    }
+#endif
     else if (item->textExp.numEntries)
     {
         textPtr = GetExpressionResultString(dc->localClientNum, &item->textExp);
@@ -7000,6 +7038,9 @@ void __cdecl UI_AddMenu(UiContext *dc, menuDef_t *menu)
     bool isExternalFrontendMenu = false;
 #if defined(KISAK_MP) && defined(KISAK_UNIFIED_RUNTIME)
     isExternalFrontendMenu = DB_T4OatFrontendLoaded();
+#endif
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    isExternalFrontendMenu = isExternalFrontendMenu || DB_T5IsUiMenu(menu);
 #endif
     if (IsFastFileLoad() && !isExternalFrontendMenu
         && DB_FindXAssetHeader(ASSET_TYPE_MENU, menu->window.name).menu != menu)

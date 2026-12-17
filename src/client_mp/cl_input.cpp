@@ -426,6 +426,9 @@ int __cdecl CL_MouseEvent(int x, int y, int dx, int dy)
     }
     else
     {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        if (CG_T5TeamMenuMouseEvent(0, x, y)) return 0;
+#endif
         LocalClientGlobals = CL_GetLocalClientGlobals(0);
         if ((clientUIActives[0].keyCatchers & KEYCATCH_UI) == 0
             || UI_GetActiveMenu(0) == UIMENU_SCOREBOARD

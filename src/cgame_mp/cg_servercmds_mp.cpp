@@ -159,6 +159,8 @@ void __cdecl CG_ParseServerInfo(int32_t localClientNum)
     cgs = CG_GetLocalClientStaticGlobals(localClientNum);
     I_strncpyz(cgs->szHostName, Info_ValueForKey(info, "sv_hostname"), sizeof(cgs->szHostName));
     I_strncpyz(cgs->gametype, Info_ValueForKey(info, "g_gametype"), sizeof(cgs->gametype));
+    cgs->jsgT5Tdm = !I_stricmp(Info_ValueForKey(info, "jsg_game_title"), "t5")
+        && !I_stricmp(cgs->gametype, "tdm");
     if (!cgs->localServer)
         Dvar_SetStringByName("g_gametype", cgs->gametype);
     cgs->maxclients = atoi(Info_ValueForKey(info, "sv_maxclients"));

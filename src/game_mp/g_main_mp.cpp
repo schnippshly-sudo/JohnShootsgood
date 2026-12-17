@@ -162,6 +162,7 @@ namespace
     bool s_t5NativeMatchEnded = false;
     int s_t5NativeMatchStartTime = 0;
     int s_t5NativeMatchEndTime = 0;
+    int s_t5NativeMatchDeadline = 0;
     int s_t5NativeRespawnAt[MAX_CLIENTS]{};
     int s_t5NativeClass[MAX_CLIENTS]{};
     unsigned int s_t5NativeSpawnCursor[2]{};
@@ -271,7 +272,7 @@ bool G_T5NativeSelectSpawn(int clientNum, team_t team, float *origin, float *ang
             const float dx = spawn.r.currentOrigin[0] - g_entities[other].r.currentOrigin[0];
             const float dy = spawn.r.currentOrigin[1] - g_entities[other].r.currentOrigin[1];
             const float dz = spawn.r.currentOrigin[2] - g_entities[other].r.currentOrigin[2];
-            nearestEnemySquared = std::min(nearestEnemySquared, dx * dx + dy * dy + dz * dz);
+            nearestEnemySquared = (std::min)(nearestEnemySquared, dx * dx + dy * dy + dz * dz);
         }
         if (!best || nearestEnemySquared > bestSafety)
         {
@@ -291,7 +292,7 @@ bool G_T5NativeSelectSpawn(int clientNum, team_t team, float *origin, float *ang
 
 bool G_T5NativeSpawnClient(int clientNum)
 {
-    if (!s_t5NativeTDMActive || clientNum < 0 || clientNum >= level.maxclients
+    if (!s_t5NativeTDMActive || s_t5NativeMatchEnded || clientNum < 0 || clientNum >= level.maxclients
         || !g_entities[clientNum].r.inuse || !g_entities[clientNum].client
         || level.clients[clientNum].sess.connected != CON_CONNECTED)
         return false;
@@ -336,9 +337,25 @@ bool G_T5NativeSpawnClient(int clientNum)
 
 bool G_T5NativeSetTeam(int clientNum, team_t team)
 {
-    if (!s_t5NativeTDMActive || clientNum < 0 || clientNum >= level.maxclients
-        || (team != TEAM_AXIS && team != TEAM_ALLIES) || !g_entities[clientNum].client)
+    if (!s_t5NativeTDMActive || s_t5NativeMatchEnded || clientNum < 0 || clientNum >= level.maxclients
+        || (team != TEAM_AXIS && team != TEAM_ALLIES && team != TEAM_SPECTATOR) || !g_entities[clientNum].client)
         return false;
+    if (team == TEAM_SPECTATOR)
+    {
+        gentity_s &ent = g_entities[clientNum];
+        ent.client->sess.cs.team = TEAM_SPECTATOR;
+        ent.client->sess.sessionState = SESS_STATE_SPECTATOR;
+        ent.client->ps.pm_type = PM_SPECTATOR;
+        ent.takedamage = 0;
+        s_t5NativeRespawnAt[clientNum] = 0;
+        if (ent.sentient) ent.sentient->eTeam = TEAM_SPECTATOR;
+        if (ent.r.linked) SV_UnlinkEntity(&ent);
+        CalculateRanks();
+        return true;
+    }
+    if (g_entities[clientNum].client->sess.cs.team == team
+        && g_entities[clientNum].client->sess.sessionState == SESS_STATE_PLAYING)
+        return true;
     g_entities[clientNum].client->sess.cs.team = team;
     if (g_entities[clientNum].sentient)
         g_entities[clientNum].sentient->eTeam = team;
@@ -349,7 +366,7 @@ bool G_T5NativeSetTeam(int clientNum, team_t team)
 
 bool G_T5NativeSetClass(int clientNum, int classIndex)
 {
-    if (!s_t5NativeTDMActive || clientNum < 0 || clientNum >= level.maxclients
+    if (!s_t5NativeTDMActive || s_t5NativeMatchEnded || clientNum < 0 || clientNum >= level.maxclients
         || classIndex < 0 || classIndex >= 10 || !g_entities[clientNum].client)
         return false;
     s_t5NativeClass[clientNum] = classIndex;
@@ -393,8 +410,165 @@ void G_T5NativeRecordDeath(gentity_s *victim, gentity_s *attacker)
             attacker->client->sess.score, level.teamScores[attacker->client->sess.cs.team]);
     }
     victim->client->sess.sessionState = SESS_STATE_DEAD;
+    Com_Printf(CON_CHANNEL_SERVER, "Native T5 TDM death: victim=%d respawnAt=%d deaths=%d.\n",
+        victimNum, s_t5NativeRespawnAt[victimNum], victim->client->sess.deaths);
     CalculateRanks();
 }
+
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+namespace
+{
+    struct T5BotNavigation
+    {
+        bool owned = false;
+        int port = 0;
+        int goal = -1;
+        int nextDecision = 0;
+        unsigned random = 1;
+        float lastOrigin[3]{};
+        int lastProgress = 0;
+    };
+    T5BotNavigation s_t5Bots[MAX_CLIENTS];
+
+    unsigned G_T5BotRandom(T5BotNavigation &bot)
+    {
+        bot.random = bot.random * 1664525u + 1013904223u;
+        return bot.random;
+    }
+
+    bool G_T5BotCanWalk(int clientNum, float yaw)
+    {
+        const auto &ent = g_entities[clientNum];
+        const float radians = yaw * (3.14159265358979323846f / 180.0f);
+        const float mins[3] = {-15, -15, 0}, maxs[3] = {15, 15, 70};
+        float start[3] = {ent.r.currentOrigin[0], ent.r.currentOrigin[1], ent.r.currentOrigin[2] + 4};
+        float end[3] = {start[0] + cosf(radians) * 96, start[1] + sinf(radians) * 96, start[2]};
+        trace_t sweep{};
+        G_TraceCapsule(&sweep, start, mins, maxs, end, clientNum, MASK_PLAYERSOLID);
+        if (sweep.startsolid || sweep.allsolid || sweep.fraction < 0.99f) return false;
+        float floor[3] = {end[0], end[1], end[2] - 48};
+        trace_t ground{};
+        G_TraceCapsule(&ground, end, mins, maxs, floor, clientNum, MASK_PLAYERSOLID);
+        return !ground.startsolid && !ground.allsolid && ground.fraction < 1 && ground.normal[2] >= 0.7f;
+    }
+
+    int G_T5BotPickGoal(int clientNum, T5BotNavigation &bot)
+    {
+        const auto &origin = g_entities[clientNum].r.currentOrigin;
+        int chosen = -1, count = 0;
+        for (int i = level.maxclients; i < level.num_entities; ++i)
+        {
+            const auto &spawn = g_entities[i];
+            if (!spawn.r.inuse || (!G_T5NativeSpawnHasTeam(spawn, TEAM_AXIS) &&
+                                  !G_T5NativeSpawnHasTeam(spawn, TEAM_ALLIES))) continue;
+            const float x = spawn.r.currentOrigin[0] - origin[0];
+            const float y = spawn.r.currentOrigin[1] - origin[1];
+            if (x*x + y*y < 256*256 || fabsf(spawn.r.currentOrigin[2] - origin[2]) > 80) continue;
+            if (G_T5BotRandom(bot) % ++count == 0) chosen = i;
+        }
+        return chosen;
+    }
+
+    void G_T5NativeRunBots()
+    {
+        // Spawn after server loading has finished. SV_SpawnServer reconnects
+        // all clients after its initial frames, which would strand early bots.
+        if (!SV_Loaded() || !SV_T5LocalVisibilityActive() || !svs.clients || level.maxclients < 2 ||
+            svs.clients[0].header.state != CS_ACTIVE || svs.clients[0].bIsTestClient) return;
+        const int desired = (std::min)(Dvar_GetInt("jsg_t5_bots"), level.maxclients - 1);
+        int count = 0;
+        for (int i = 1; i < level.maxclients; ++i)
+        {
+            auto &bot = s_t5Bots[i];
+            const auto &client = svs.clients[i];
+            if (!bot.owned || !client.bIsTestClient || client.header.netchan.remoteAddress.type != NA_BOT ||
+                client.header.netchan.remoteAddress.port != bot.port)
+            {
+                bot = {};
+                continue;
+            }
+            if (++count > desired)
+            {
+                SV_DropClient(&svs.clients[i], "EXE_DISCONNECTED", false);
+                bot = {};
+                continue;
+            }
+            auto &ent = g_entities[i];
+            if (Dvar_GetInt("developer") && level.framenum % 100 == 0)
+            {
+                Com_Printf(CON_CHANNEL_SERVER, "T5 bot position: slot=%d time=%d origin=[%.1f %.1f %.1f] goal=%d cmd=%d/%d move=%d pm=%d.\n",
+                    i, level.time, ent.r.currentOrigin[0], ent.r.currentOrigin[1], ent.r.currentOrigin[2], bot.goal,
+                    ent.client ? ent.client->ps.commandTime : -1, ent.client ? ent.client->sess.cmd.serverTime : -1,
+                    ent.client ? ent.client->sess.cmd.forwardmove : 0, ent.client ? ent.client->ps.pm_type : -1);
+            }
+            if (!ent.client || ent.client->sess.sessionState != SESS_STATE_PLAYING ||
+                ent.client->ps.pm_type != PM_NORMAL || ent.health <= 0)
+            {
+                SV_BotSetUsercmdMovement(i, 0, 0);
+                continue;
+            }
+            if (level.time < bot.nextDecision) continue;
+            bot.nextDecision = level.time + 250;
+            const float dx = ent.r.currentOrigin[0] - bot.lastOrigin[0];
+            const float dy = ent.r.currentOrigin[1] - bot.lastOrigin[1];
+            if (dx*dx + dy*dy > 32*32)
+            {
+                Vec3Copy(ent.r.currentOrigin, bot.lastOrigin);
+                bot.lastProgress = level.time;
+            }
+            if (bot.goal < 0 || bot.goal >= level.num_entities || !g_entities[bot.goal].r.inuse ||
+                level.time - bot.lastProgress > 2500)
+            {
+                bot.goal = G_T5BotPickGoal(i, bot);
+                bot.lastProgress = level.time;
+                Vec3Copy(ent.r.currentOrigin, bot.lastOrigin);
+            }
+            float yaw = ent.client->ps.viewangles[1];
+            if (bot.goal >= 0)
+            {
+                const auto &goal = g_entities[bot.goal].r.currentOrigin;
+                const float x = goal[0] - ent.r.currentOrigin[0], y = goal[1] - ent.r.currentOrigin[1];
+                if (x*x + y*y < 72*72) { bot.goal = -1; continue; }
+                yaw = atan2f(y, x) * (180.0f / 3.14159265358979323846f);
+            }
+            const float side = (G_T5BotRandom(bot) & 1) ? 1.0f : -1.0f;
+            bool moving = false;
+            for (float turn : {0.0f, 45.0f, -45.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f})
+            {
+                const float candidate = yaw + side * turn;
+                if (!G_T5BotCanWalk(i, candidate)) continue;
+                float angles[3] = {0, candidate, 0};
+                SetClientViewAngle(&ent, angles);
+                moving = true;
+                break;
+            }
+            SV_BotSetUsercmdMovement(i, moving ? 100 : 0, 0);
+        }
+        // A restart retires the old roster into zombie slots. Wait for their
+        // normal timeout so the replacement clients can reuse those slots.
+        if (count < desired)
+            for (int i = 1; i < level.maxclients; ++i)
+                if (svs.clients[i].bIsTestClient && svs.clients[i].header.state == CS_ZOMBIE) return;
+        while (count < desired)
+        {
+            gentity_s *ent = SV_AddTestClient();
+            if (!ent) break;
+            const int slot = ent->s.number;
+            if (slot <= 0 || slot >= level.maxclients) break;
+            auto &bot = s_t5Bots[slot];
+            bot = {};
+            bot.owned = true;
+            bot.port = svs.clients[slot].header.netchan.remoteAddress.port;
+            bot.random = static_cast<unsigned>(slot * 7919 + level.time + 1);
+            bot.lastProgress = level.time;
+            Vec3Copy(ent->r.currentOrigin, bot.lastOrigin);
+            Com_Printf(CON_CHANNEL_SERVER, "T5 development bot joined: slot=%d team=%d.\n",
+                slot, ent->client ? ent->client->sess.cs.team : TEAM_BAD);
+            ++count;
+        }
+    }
+}
+#endif
 
 void G_T5NativeRunFrame()
 {
@@ -402,6 +576,9 @@ void G_T5NativeRunFrame()
         return;
     if (!s_t5NativeMatchEnded)
     {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        G_T5NativeRunBots();
+#endif
         for (int clientNum = 0; clientNum < level.maxclients; ++clientNum)
         {
             if (s_t5NativeRespawnAt[clientNum] > 0 && level.time >= s_t5NativeRespawnAt[clientNum]
@@ -412,11 +589,11 @@ void G_T5NativeRunFrame()
                     s_t5NativeRespawnAt[clientNum] = level.time + 250;
             }
         }
-        const int scoreLimit = std::max(1, Dvar_GetInt("jsg_t5_score_limit"));
-        const int timeLimit = Dvar_GetInt("jsg_t5_time_limit");
+        const int scoreLimit = (std::max)(1, Dvar_GetInt("jsg_t5_score_limit"));
+
         const bool scoreReached = level.teamScores[TEAM_AXIS] >= scoreLimit
             || level.teamScores[TEAM_ALLIES] >= scoreLimit;
-        const bool timeExpired = timeLimit > 0 && level.time - s_t5NativeMatchStartTime >= timeLimit * 60000;
+        const bool timeExpired = s_t5NativeMatchDeadline > 0 && level.time >= s_t5NativeMatchDeadline;
         if (!scoreReached && !timeExpired)
             return;
 
@@ -449,11 +626,12 @@ void G_T5NativeRunFrame()
         return;
     }
 
-    const int intermissionTime = std::max(1, Dvar_GetInt("jsg_t5_intermission_time"));
+    const int intermissionTime = (std::max)(1, Dvar_GetInt("jsg_t5_intermission_time"));
     if (level.time - s_t5NativeMatchEndTime >= intermissionTime * 1000)
     {
         s_t5NativeTDMActive = false;
-        ExitLevel();
+        Com_Printf(CON_CHANNEL_SERVER, "Restarting T5 TDM on %s.\n", Dvar_GetString("mapname"));
+        Cbuf_AddText(0, "map_restart\n");
     }
 }
 const dvar_t *g_TeamName_Allies;
@@ -2047,14 +2225,21 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     memset(s_t5NativeRespawnAt, 0, sizeof(s_t5NativeRespawnAt));
     memset(s_t5NativeClass, 0, sizeof(s_t5NativeClass));
     memset(s_t5NativeSpawnCursor, 0, sizeof(s_t5NativeSpawnCursor));
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    for (auto &bot : s_t5Bots) bot = {};
+#endif
     s_t5NativeMatchEnded = false;
     s_t5NativeMatchStartTime = levelTime;
+    s_t5NativeMatchDeadline = 0;
     s_t5NativeMatchEndTime = 0;
     s_t5NativeTDMActive = G_T5NativeTDMRequested();
     if (s_t5NativeTDMActive && I_stricmp(Dvar_GetString("g_gametype"), "tdm"))
         Com_Error(ERR_DROP, "Native T5 multiplayer currently supports Team Deathmatch (g_gametype tdm) only");
     if (s_t5NativeTDMActive)
     {
+        const int minutes = Dvar_GetInt("jsg_t5_time_limit");
+        s_t5NativeMatchDeadline = minutes > 0 ? levelTime + minutes * 60000 : 0;
+        SV_SetConfigstring(CS_GAMEENDTIME, va("%d", s_t5NativeMatchDeadline));
         Com_Printf(CON_CHANNEL_SERVER,
             "Selected native T5 Team Deathmatch rules independently of world '%s'.\n",
             Dvar_GetString("mapname"));

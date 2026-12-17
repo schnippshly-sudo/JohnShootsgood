@@ -776,7 +776,8 @@ void __cdecl player_die(
     SV_CheckThread();
     if (!self->client)
         MyAssertHandler(".\\game_mp\\g_combat_mp.cpp", 312, 0, "%s", "self->client");
-    if (Com_GetServerDObj(self->client->ps.clientNum)
+    const bool hasPlayerObject = Com_GetServerDObj(self->client->ps.clientNum) != nullptr;
+    if ((hasPlayerObject || (G_T5NativeTDMActive() && !GScr_T5NativeTDMCallbacksLoaded()))
         && (self->client->ps.pm_type < PM_NOCLIP || self->client->ps.pm_type == PM_LASTSTAND)
         && (self->client->ps.otherFlags & 2) == 0)
     {
@@ -807,7 +808,7 @@ void __cdecl player_die(
 
         self->client->ps.pm_type = (self->client->ps.pm_type == PM_NORMAL_LINKED) ? PM_DEAD_LINKED : PM_DEAD;
 
-        deathAnimDuration = BG_AnimScriptEvent(&self->client->ps, ANIM_ET_DEATH, 0, 1);
+        deathAnimDuration = hasPlayerObject ? BG_AnimScriptEvent(&self->client->ps, ANIM_ET_DEATH, 0, 1) : 0;
         self->client->ps.stats[STAT_HEALTH] = 0;
         Scr_PlayerKilled(
             self,
@@ -1213,6 +1214,46 @@ void __cdecl G_DamageClient(
             }
         }
 #endif
+        if (G_T5NativeTDMActive() && !GScr_T5NativeTDMCallbacksLoaded())
+        {
+            // The fallback owns damage until the retail gametype callbacks can
+            // run. The shared MP path normally delegates health to that script.
+            gentity_s *damageAttacker = attacker ? attacker : &g_entities[ENTITYNUM_WORLD];
+            gentity_s *damageInflictor = inflictor ? inflictor : &g_entities[ENTITYNUM_WORLD];
+            if (targ->client->sess.sessionState != SESS_STATE_PLAYING
+                || (damageAttacker != targ && damageAttacker->client
+                    && damageAttacker->client->sess.cs.team == targ->client->sess.cs.team)
+                || (targ->flags & FL_GODMODE))
+                return;
+            if ((targ->flags & FL_DEMI_GODMODE) && damage >= targ->health)
+                damage = targ->health - 1;
+            if (damage <= 0)
+                return;
+            targ->client->damage_blood += damage;
+            if (dir)
+            {
+                Vec3NormalizeTo(dir, targ->client->damage_from);
+                targ->client->damage_fromWorld = 0;
+            }
+            else
+            {
+                Vec3Copy(targ->r.currentOrigin, targ->client->damage_from);
+                targ->client->damage_fromWorld = 1;
+            }
+            targ->health -= damage;
+            DamageNotify(scr_const.damage, targ, damageAttacker, const_cast<float *>(dir),
+                const_cast<float *>(point), damage, mod, dflags, modelIndex, 0);
+            if (targ->health <= 0)
+                player_die(targ, damageInflictor, damageAttacker, damage, mod, weapon, dir, hitLoc, timeOffset);
+            else
+            {
+                auto pain = entityHandlers[targ->handler].pain;
+                if (pain)
+                    pain(targ, damageAttacker, damage, point, mod, dir, hitLoc, weapon);
+            }
+            targ->client->ps.stats[STAT_HEALTH] = (std::max)(0, targ->health);
+            return;
+        }
         Scr_PlayerDamage(targ, inflictor, attacker, damage, dflags, mod, weapon, point, dir, hitLoc, timeOffset, modelIndex);
     }
 }

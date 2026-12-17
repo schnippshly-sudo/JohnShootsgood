@@ -1482,6 +1482,12 @@ void __cdecl CL_KeyEvent(int32_t localClientNum, int32_t key, int32_t down, uint
     }
 
     clientUIActive_t *clUI = CL_GetLocalClientUIGlobals(localClientNum);
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_MP)
+    if (!(clUI->keyCatchers & (KEYCATCH_CONSOLE | KEYCATCH_SCRIPT | KEYCATCH_UI))
+        && !CL_IsConsoleKey(key)
+        && CG_T5TeamMenuKeyEvent(localClientNum, key, down != 0, keys[key].repeats == 1))
+        return;
+#endif
     if (JSG_ClientInputDiagnosticsEnabled())
         Com_Printf(CON_CHANNEL_SYSTEM,
             "IW3 inputdiag key event: local=%d key=%s(%d) down=%d repeat=%d catcher=0x%x binding=%s conn=%d\n",

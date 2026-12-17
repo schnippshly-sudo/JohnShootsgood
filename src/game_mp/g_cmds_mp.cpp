@@ -1234,12 +1234,14 @@ void __cdecl ClientCommand(int32_t clientNum)
                     selectedTeam = TEAM_ALLIES;
                 else if (!I_stricmp(selection, "auto"))
                     selectedTeam = G_T5NativeChooseTeam(clientNum);
-                if (selectedTeam == TEAM_AXIS || selectedTeam == TEAM_ALLIES)
+                else if (!I_stricmp(selection, "spectator"))
+                    selectedTeam = TEAM_SPECTATOR;
+                if (selectedTeam == TEAM_AXIS || selectedTeam == TEAM_ALLIES || selectedTeam == TEAM_SPECTATOR)
                 {
                     if (G_T5NativeSetTeam(clientNum, selectedTeam))
                         Com_Printf(CON_CHANNEL_SERVER,
                             "Native T5 TDM team selection: client=%d team=%s.\n", clientNum,
-                            selectedTeam == TEAM_AXIS ? "axis" : "allies");
+                            selectedTeam == TEAM_AXIS ? "axis" : selectedTeam == TEAM_ALLIES ? "allies" : "spectator");
                 }
                 else
                 {

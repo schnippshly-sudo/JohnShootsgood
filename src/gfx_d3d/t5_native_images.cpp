@@ -91,6 +91,7 @@ namespace
         switch (format)
         {
         case D3DFMT_A8R8G8B8: case D3DFMT_X8R8G8B8: case D3DFMT_G16R16: bytes = 4; break;
+        case D3DFMT_R8G8B8: bytes = 3; break;
         case D3DFMT_R5G6B5: case D3DFMT_A8L8: bytes = 2; break;
         case D3DFMT_L8: case D3DFMT_A8: bytes = 1; break;
         case D3DFMT_A16B16G16R16F: bytes = 8; break;
@@ -107,12 +108,12 @@ namespace
     uint16_t U16(const unsigned char *p) { uint16_t v; std::memcpy(&v, p, 2); return v; }
     uint32_t U32(const unsigned char *p) { uint32_t v; std::memcpy(&v, p, 4); return v; }
     // Validate sizes before handing the stream to OAT, which allocates from
-    // the dimensions in the header. This milestone accepts DXT1/3/5 IWI files.
+    // the dimensions in the header before passing supported formats to OAT.
     void ValidateIwi(const std::string &data)
     {
         const auto *p = reinterpret_cast<const unsigned char *>(data.data());
         Require(data.size() >= 48 && !std::memcmp(p, "IWi", 3) && p[3] == 13, "Expected IWI v13");
-        Require(p[4] >= 11 && p[4] <= 13, "Unsupported IWI format");
+        Require((p[4] >= 1 && p[4] <= 5) || (p[4] >= 11 && p[4] <= 13), "Unsupported IWI format");
         const unsigned w = U16(p + 6), h = U16(p + 8), d = U16(p + 10);
         Require(w && h && w <= 8192 && h <= 8192 && d == 1 && !(p[5] & 8), "Unsupported IWI dimensions");
         const bool cube = (p[5] & 4) != 0;
@@ -121,8 +122,11 @@ namespace
         size_t size = 48;
         for (int l = int(levels) - 1; l >= 0; --l)
         {
-            auto layout = GetLayout(p[4] == 11 ? D3DFMT_DXT1 : p[4] == 12 ? D3DFMT_DXT3 : D3DFMT_DXT5,
-                                    std::max(1u, w >> l), std::max(1u, h >> l));
+            const D3DFORMAT formats[] = {D3DFMT_UNKNOWN, D3DFMT_A8R8G8B8, D3DFMT_R8G8B8,
+                D3DFMT_A8L8, D3DFMT_L8, D3DFMT_A8};
+            const D3DFORMAT format = p[4] <= 5 ? formats[p[4]] :
+                p[4] == 11 ? D3DFMT_DXT1 : p[4] == 12 ? D3DFMT_DXT3 : D3DFMT_DXT5;
+            auto layout = GetLayout(format, std::max(1u, w >> l), std::max(1u, h >> l));
             size += layout.row * layout.rows * (cube ? 6 : 1);
             if (l < 8) Require(size == U32(p + 16 + 4 * l), "Invalid IWI mip size table");
         }

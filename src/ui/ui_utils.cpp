@@ -5,6 +5,9 @@
 #include <universal/q_parse.h>
 #include <universal/profile.h>
 #include <unordered_map>
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <database/db_t5_frontend_ui.h>
+#endif
 
 static std::unordered_map<const int *, int> s_secondaryMenuIntegers;
 static std::unordered_map<const rectDef_s *, rectDef_s> s_secondaryMenuRects;
@@ -107,6 +110,9 @@ void __cdecl Menu_SetCursorItem(int localClientNum, menuDef_t *menu, int cursorI
 int __cdecl Item_IsVisible(int localClientNum, itemDef_s *item)
 {
     PROF_SCOPED("Item_IsVisible");
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (!DB_T5UiItemVisible(localClientNum, item)) return 0;
+#endif
 
     if (!Window_IsVisible(localClientNum, &item->window))
         return 0;
