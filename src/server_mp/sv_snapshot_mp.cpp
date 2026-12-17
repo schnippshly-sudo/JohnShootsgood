@@ -28,6 +28,19 @@ int svsHeaderValid;
 msg_t g_archiveMsg;
 uint8_t tempServerMsgBuf[131072];
 
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+static bool SV_T5LocalSnapshotClientAllowed(int clientNum)
+{
+    if (!sv_maxclients || !svs.clients || clientNum < 0
+        || clientNum >= sv_maxclients->current.integer || clientNum >= MAX_CLIENTS)
+        return false;
+    const client_t &client = svs.clients[clientNum];
+    if (clientNum == 0)
+        return client.header.netchan.remoteAddress.type == NA_LOOPBACK;
+    return client.bIsTestClient && client.header.netchan.remoteAddress.type == NA_BOT;
+}
+#endif
+
 void __cdecl SV_WriteSnapshotToClient(client_t *client, msg_t *msg)
 {
     int v2; // edx
@@ -1279,10 +1292,8 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
     if(SV_T5LocalVisibilityActive())
     {
-        const bool localTestClient=clientNum==1 && sv_maxclients && sv_maxclients->current.integer==2 &&
-            svs.clients[1].bIsTestClient && svs.clients[1].header.netchan.remoteAddress.type==NA_BOT;
-        if((clientNum!=0 && !localTestClient) || !sv_maxclients || sv_maxclients->current.integer<1 ||
-           sv_maxclients->current.integer>2 ||
+        if(!SV_T5LocalSnapshotClientAllowed(clientNum) || !sv_maxclients || sv_maxclients->current.integer<1 ||
+           sv_maxclients->current.integer>MAX_CLIENTS ||
            sv.num_entities<0 || sv.num_entities>MAX_GENTITIES)
             Com_Error(ERR_DROP,"Invalid T5 local snapshot bounds");
         static const bool profile=std::getenv("JSG_T5_PROFILE_SNAPSHOT")!=nullptr;
@@ -1297,7 +1308,8 @@ void __cdecl SV_AddEntitiesVisibleFromPoint(float *org, int clientNum, snapshotE
             const int priorCount=eNums->numSnapshotEntities;
             if(ent->s.number!=e) Com_Error(ERR_DROP,"Invalid linked T5 entity number");
             if(profile) ++linked;
-            const bool eligible=T5LocalSnapshotIncludes(e,clientNum,ent->r.svFlags,ent->r.clientMask[0],ent->r.broadcastTime,svs.time);
+            const bool eligible=T5LocalSnapshotIncludes(e,clientNum,ent->r.svFlags,
+                ent->r.clientMask[0],ent->r.clientMask[1],ent->r.broadcastTime,svs.time);
             if(eligible)
             {
                 const int previous=eNums->numSnapshotEntities;
@@ -1521,12 +1533,13 @@ void __cdecl SV_AddCachedEntitiesVisibleFromPoint(
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
     if(SV_T5LocalVisibilityActive())
     {
-        if(clientNum!=0 || from_num_entities<0 || from_num_entities>MAX_GENTITIES)
+        if(!SV_T5LocalSnapshotClientAllowed(clientNum) || from_num_entities<0 || from_num_entities>MAX_GENTITIES)
             Com_Error(ERR_DROP,"Invalid T5 local cached snapshot bounds");
         for(int e=0;e<from_num_entities;++e)
         {
             const auto &ent=svs.cachedSnapshotEntities[(e+from_first_entity)%0x4000];
-            if(T5LocalSnapshotIncludes(ent.s.number,clientNum,ent.r.svFlags,ent.r.clientMask[0],0,svs.time))
+            if(T5LocalSnapshotIncludes(ent.s.number,clientNum,ent.r.svFlags,
+                ent.r.clientMask[0],ent.r.clientMask[1],0,svs.time))
                 SV_AddArchivedEntToSnapshot(e,eNums);
         }
         return;

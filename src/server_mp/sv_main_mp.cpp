@@ -364,6 +364,16 @@ void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed)
     }
 }
 
+void __cdecl SV_BotToggleUsercmdButton(int clientNum, int button)
+{
+    if (!BotUsercmdSlotCanReceive(clientNum) || !button)
+        return;
+
+    BotUsercmdState &state = s_botUsercmdStates[clientNum];
+    state.controlled = true;
+    state.buttons ^= button;
+}
+
 bool __cdecl SV_BotSetUsercmdWeapon(int clientNum, int weaponIndex)
 {
     if (!BotUsercmdSlotCanReceive(clientNum) || weaponIndex < 0 || weaponIndex > 255)

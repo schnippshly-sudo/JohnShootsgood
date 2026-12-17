@@ -147,6 +147,15 @@ void __cdecl G_FreeEntities();
 bool __cdecl G_ExitAfterConnectPaths();
 int32_t __cdecl G_IsServerGameSystem(int32_t clientNum);
 void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, int32_t savepersist);
+bool G_T5NativeTDMActive();
+team_t G_T5NativeChooseTeam(int clientNum);
+bool G_T5NativeSelectSpawn(int clientNum, team_t team, float *origin, float *angles);
+bool G_T5NativeSpawnClient(int clientNum);
+bool G_T5NativeSetTeam(int clientNum, team_t team);
+bool G_T5NativeSetClass(int clientNum, int classIndex);
+int G_T5NativeGetClass(int clientNum);
+void G_T5NativeRecordDeath(gentity_s *victim, gentity_s *attacker);
+void G_T5NativeRunFrame();
 const dvar_s *G_RegisterDvars();
 void __cdecl G_CreateDObj(
     DObjModel_s *dobjModels,

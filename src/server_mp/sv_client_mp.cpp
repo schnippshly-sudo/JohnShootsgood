@@ -2003,11 +2003,20 @@ bool SV_AddCampaignLocalClient(int localClientNum, int qport)
 gentity_s *__cdecl SV_AddTestClient()
 {
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
-    if(SV_T5LocalVisibilityActive() &&
-       (!UnifiedRuntime_IsLocalDevelopmentSession() || !sv_maxclients ||
-        sv_maxclients->current.integer!=2 || !svs.clients ||
-        svs.clients[0].header.netchan.remoteAddress.type!=NA_LOOPBACK ||
-        svs.clients[1].header.state!=CS_FREE)) return nullptr;
+    if(SV_T5LocalVisibilityActive())
+    {
+        if(!UnifiedRuntime_IsLocalDevelopmentSession() || !sv_maxclients ||
+           sv_maxclients->current.integer<1 || sv_maxclients->current.integer>MAX_CLIENTS ||
+           !svs.clients || svs.clients[0].header.netchan.remoteAddress.type!=NA_LOOPBACK)
+            return nullptr;
+        for(int clientNum=1;clientNum<sv_maxclients->current.integer;++clientNum)
+        {
+            const client_t &existing=svs.clients[clientNum];
+            if(existing.header.state>=CS_CONNECTED &&
+               (!existing.bIsTestClient || existing.header.netchan.remoteAddress.type!=NA_BOT))
+                return nullptr;
+        }
+    }
 #endif
     netadr_t v1; // [esp-14h] [ebp-458h]
     client_t *client; // [esp+0h] [ebp-444h]

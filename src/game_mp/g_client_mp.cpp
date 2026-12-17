@@ -559,6 +559,7 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     const char *value; // [esp+428h] [ebp-4h]
     const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
     const bool iw4Campaign = DB_IsIW4CampaignSession();
+    const bool t5NativeTDM = G_T5NativeTDMActive();
 
 #if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
     if(clientNum<MAX_CLIENTS) g_jsgLocalActorSlots[clientNum]=g_jsgLocalActorConnecting;
@@ -602,29 +603,35 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     G_InitGentity(ent);
     ent->handler = ENT_HANDLER_NULL;
     ent->client = client;
-    if (DB_IsT4CoopSession() || iw3CampaignCoop || iw4Campaign)
+    if (DB_IsT4CoopSession() || iw3CampaignCoop || iw4Campaign || t5NativeTDM)
     {
         sentient_s *sentient = Sentient_Alloc();
         if (!sentient)
-            Com_Error(ERR_DROP, "No sentient available for co-op player %u.\n", clientNum);
+            Com_Error(ERR_DROP, "No sentient available for gameplay client %u.\n", clientNum);
         ent->sentient = sentient;
         sentient->ent = ent;
         // SP player sentients start on the allied side before the connecting
         // callback runs. The MP session team is a separate network/UI field.
-        sentient->eTeam = TEAM_ALLIES;
+        sentient->eTeam = t5NativeTDM ? G_T5NativeChooseTeam(clientNum) : TEAM_ALLIES;
         sentient->maxVisibleDist = 8192.0f;
         sentient->attackerAccuracy = 1.0f;
     }
-    if (DB_IsT4CoopSession() || iw3CampaignCoop || iw4Campaign)
+    if (DB_IsT4CoopSession() || iw3CampaignCoop || iw4Campaign || t5NativeTDM)
     {
         // The CoD4 SP startup scripts read health before the campaign spawn.
         // Seed it at connect so maxhealth = health doesn't clamp to one.
-        const int maxHealth = Dvar_GetInt("g_player_maxhealth");
+        const int maxHealth = t5NativeTDM ? 100 : Dvar_GetInt("g_player_maxhealth");
         client->sess.maxHealth = maxHealth;
         client->ps.stats[STAT_MAX_HEALTH] = maxHealth;
         client->ps.stats[STAT_HEALTH] = maxHealth;
         ent->maxHealth = maxHealth;
         ent->health = maxHealth;
+    }
+    if (t5NativeTDM)
+    {
+        client->sess.cs.team = G_T5NativeChooseTeam(clientNum);
+        client->ps.jsgController = JSG_CONTROLLER_T5;
+        client->ps.jsgCharacter = JSG_CHARACTER_T5;
     }
     ent->s.clientNum = clientNum;
     client->sess.cs.clientIndex = clientNum;
@@ -643,6 +650,7 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
         || !strcmp(g_password->current.string, value))
     {
         if (!iw3CampaignCoop && !iw4Campaign
+            && (!t5NativeTDM || GScr_T5NativeTDMCallbacksLoaded())
 #if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
             && !g_jsgLocalActorSlots[clientNum]
 #endif
@@ -883,6 +891,26 @@ void __cdecl ClientBegin(int32_t clientNum)
             g_entities[clientNum].health, client->ps.weapon, client->ps.origin[0], client->ps.origin[1], client->ps.origin[2]);
         return;
     }
+    if (G_T5NativeTDMActive())
+    {
+        client->sess.connected = CON_CONNECTED;
+        if (client->sess.cs.team != TEAM_AXIS && client->sess.cs.team != TEAM_ALLIES)
+            client->sess.cs.team = G_T5NativeChooseTeam(clientNum);
+        client->sess.maxHealth = 100;
+        if (!G_T5NativeSpawnClient(clientNum))
+        {
+            CalculateRanks();
+            return;
+        }
+        if (Scr_IsSystemActive())
+            Scr_Notify(&g_entities[clientNum], scr_const.begin, 0);
+        CalculateRanks();
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Native T5 TDM ClientBegin completed: slot=%d team=%d class=%d health=%d pm_type=%d.\n",
+            clientNum, client->sess.cs.team, G_T5NativeGetClass(clientNum),
+            g_entities[clientNum].health, client->ps.pm_type);
+        return;
+    }
     client->sess.connected = CON_CONNECTED;
     client->ps.pm_type = PM_SPECTATOR;
     CalculateRanks();
@@ -916,10 +944,15 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     int32_t savedServerTime; // [esp+13Ch] [ebp-4h]
     const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
     const bool campaignPlayer = iw3CampaignCoop || DB_IsIW4CampaignSession();
+    const bool t5NativeTDM = G_T5NativeTDMActive();
 
     if (JSG_T5IsGameplayWorld())
     {
-        Com_Printf(CON_CHANNEL_SERVER,"JSG actor %u controller=IW3/shared Pmove, equipment=IW3/compatibility for T5 world.\n",ent->s.number);
+        Com_Printf(CON_CHANNEL_SERVER,
+            "JSG client %u world=T5 rules=%s controller=%s; native equipment consumer=%s.\n",
+            ent->s.number, t5NativeTDM ? "T5 Team Deathmatch" : "IW3 compatibility",
+            t5NativeTDM ? "T5" : "IW3/shared",
+            t5NativeTDM ? "pending" : "IW3 compatibility");
         const gentity_s *source=nullptr;
         for (int i=0;i<level.num_entities;++i)
         {
@@ -966,13 +999,14 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     ent->s.groundEntityNum = ENTITYNUM_NONE;
     Scr_SetString(&ent->classname, scr_const.player);
     ent->clipmask = MASK_PLAYERSOLID;
-    if (campaignPlayer)
+    const bool playablePlayer = campaignPlayer || t5NativeTDM;
+    if (playablePlayer)
         ent->r.svFlags &= ~1u;
     else
         ent->r.svFlags |= 1u;
-    ent->takedamage = campaignPlayer ? 1 : 0;
+    ent->takedamage = playablePlayer ? 1 : 0;
     G_SetClientContents(ent);
-    ent->handler = campaignPlayer ? ENT_HANDLER_CLIENT : ENT_HANDLER_CLIENT_SPECTATOR;
+    ent->handler = playablePlayer ? ENT_HANDLER_CLIENT : ENT_HANDLER_CLIENT_SPECTATOR;
     ent->flags = campaignPlayer
         ? static_cast<gentityFlags_t>(FL_SUPPORTS_LINKTO | 0x400u) // Native campaign obstacle flag
         : FL_SUPPORTS_LINKTO;
@@ -1002,7 +1036,7 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     client->spectatorClient = -1;
     client->ps.stats[STAT_SPAWN_COUNT] = savedSpawnCount + 1;
     client->ps.stats[STAT_MAX_HEALTH] = client->sess.maxHealth;
-    if (DB_IsT4CoopSession() || campaignPlayer)
+    if (DB_IsT4CoopSession() || campaignPlayer || t5NativeTDM)
     {
         // Honor maxhealth already set by the original player script. IW3 MP
         // normally supplies health from its competitive gametype instead.
@@ -1010,7 +1044,7 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
         ent->health = client->sess.maxHealth;
         client->ps.stats[STAT_HEALTH] = ent->health;
     }
-    if (campaignPlayer)
+    if (playablePlayer)
         client->ps.pm_type = PM_NORMAL;
     client->ps.eFlags = iFlags;
     client->sess.cs.clientIndex = index;
@@ -1040,7 +1074,7 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     client->ps.origin[0] = *spawn_origin;
     client->ps.origin[1] = spawn_origin[1];
     client->ps.origin[2] = spawn_origin[2];
-    if (campaignPlayer && !ent->r.linked)
+    if (playablePlayer && !ent->r.linked)
         SV_LinkEntity(ent);
     client->ps.pm_flags |= PMF_RESPAWNED;
     if (iw3CampaignCoop && svs.clients[index].bIsTestClient)

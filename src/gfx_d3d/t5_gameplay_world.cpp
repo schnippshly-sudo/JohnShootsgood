@@ -287,7 +287,7 @@ bool T5GameplayWorld::Load(const std::string &mapName,std::string &error)
         std::string detail;
         const bool found=provider.Resolve(context,T5::ASSET_TYPE_RAWFILE,fx,nativeFx,detail);
         Com_Printf(CON_CHANNEL_SERVER,
-            "T5 script provider raw=%s found=%u zone=%llu; native execution is opt-in. IW3 compatibility entry remains separate. %s\n",
+            "T5 script source raw=%s found=%u zone=%llu; gameplay title selects the entry path independently of the bound world. %s\n",
             fx.c_str(),found?1u:0u,static_cast<unsigned long long>(nativeFx.handle.zoneId),detail.c_str());
         // Opt-in private inspection. Never publish extracted retail script contents.
         if(const char *directory=std::getenv("JSG_T5_SCRIPT_AUDIT_DIR"); directory && *directory)
@@ -553,7 +553,7 @@ bool T5GameplaySession::Begin(const std::string &mapName,std::string &error)
     auto world=std::make_shared<T5GameplayWorld>();
     if(!world->Load(descriptor.map.mapName,error)) return false;
     std::atomic_store(&sessionWorld,std::move(world));
-    Com_Printf(CON_CHANNEL_SERVER,"JSG session %s: %s. T5 native rules, scripts and equipment remain unavailable.\n",
+    Com_Printf(CON_CHANNEL_SERVER,"JSG world %s: %s. Gameplay rules and equipment resolve independently from the selected world.\n",
               descriptor.map.mapName.c_str(),JsgOwnership::Describe(descriptor.ownership).c_str());
     return true;
 }

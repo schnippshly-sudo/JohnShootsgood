@@ -843,6 +843,17 @@ void __cdecl SV_SetGametype()
     char *s; // [esp+44h] [ebp-4h]
 
     Dvar_RegisterString("g_gametype", "war", DVAR_SERVERINFO | DVAR_LATCH, "Game Type");
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // The native BO1 TDM script owns its own gametype namespace. Running the
+    // shared IW3 list validator here rejects "tdm" and silently rewrites the
+    // selected title back to a CoD4 mode (notably on map_restart). T5 currently
+    // exposes BO1 Team Deathmatch as its first playable mode, on either world.
+    if (!I_stricmp(Dvar_GetString("jsg_game_title"), "t5"))
+    {
+        Dvar_SetString((dvar_s *)sv_gametype, (char *)"tdm");
+        return;
+    }
+#endif
     if (com_sv_running->current.enabled && G_GetSavePersist())
         I_strncpyz(gametype, sv.gametype, 64);
     else

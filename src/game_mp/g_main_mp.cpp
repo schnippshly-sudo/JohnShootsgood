@@ -72,6 +72,11 @@ extern int g_campaignCancelSpawnerTestHandle;
 #include <qcommon/threads.h>
 #include <xanim/dobj.h>
 #include <xanim/dobj_utils.h>
+#include <algorithm>
+#include <cfloat>
+#include <cmath>
+#include <cstring>
+#include <vector>
 
 #include <universal/com_files.h>
 #include <universal/com_math.h>
@@ -150,6 +155,307 @@ const dvar_t *g_friendlyfireDist;
 const dvar_t *g_dropUpSpeedRand;
 const dvar_t *g_maxclients;
 const dvar_t *player_MGUseRadius;
+
+namespace
+{
+    bool s_t5NativeTDMActive = false;
+    bool s_t5NativeMatchEnded = false;
+    int s_t5NativeMatchStartTime = 0;
+    int s_t5NativeMatchEndTime = 0;
+    int s_t5NativeRespawnAt[MAX_CLIENTS]{};
+    int s_t5NativeClass[MAX_CLIENTS]{};
+    unsigned int s_t5NativeSpawnCursor[2]{};
+
+    bool G_T5NativeTDMRequested()
+    {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        return !I_stricmp(Dvar_GetString("jsg_game_title"), "t5");
+#else
+        return false;
+#endif
+    }
+
+    bool G_T5NativeSpawnHasTeam(const gentity_s &spawn, team_t team)
+    {
+        if (!spawn.classname)
+            return false;
+        const char *name = SL_ConvertToString(spawn.classname);
+        if (!name)
+            return false;
+        if (team == TEAM_AXIS && !strcmp(name, "mp_tdm_spawn_axis_start"))
+            return true;
+        if (team == TEAM_ALLIES && !strcmp(name, "mp_tdm_spawn_allies_start"))
+            return true;
+        return !strcmp(name, "mp_tdm_spawn") || !strcmp(name, "mp_dm_spawn");
+    }
+
+    bool G_T5NativeSpawnIsTeamSpecific(const gentity_s &spawn, team_t team)
+    {
+        if (!spawn.classname)
+            return false;
+        const char *name = SL_ConvertToString(spawn.classname);
+        return name && ((team == TEAM_AXIS && !strcmp(name, "mp_tdm_spawn_axis_start"))
+            || (team == TEAM_ALLIES && !strcmp(name, "mp_tdm_spawn_allies_start")));
+    }
+}
+
+bool G_T5NativeTDMActive()
+{
+    return s_t5NativeTDMActive;
+}
+
+team_t G_T5NativeChooseTeam(int clientNum)
+{
+    int axisCount = 0;
+    int alliesCount = 0;
+    for (int i = 0; i < level.maxclients; ++i)
+    {
+        if (i == clientNum || level.clients[i].sess.connected == CON_DISCONNECTED
+            || level.clients[i].sess.cs.team == TEAM_SPECTATOR)
+            continue;
+        if (level.clients[i].sess.cs.team == TEAM_AXIS)
+            ++axisCount;
+        else if (level.clients[i].sess.cs.team == TEAM_ALLIES)
+            ++alliesCount;
+    }
+    return axisCount <= alliesCount ? TEAM_AXIS : TEAM_ALLIES;
+}
+
+bool G_T5NativeSelectSpawn(int clientNum, team_t team, float *origin, float *angles)
+{
+    if (!s_t5NativeTDMActive || !origin || !angles || (team != TEAM_AXIS && team != TEAM_ALLIES))
+        return false;
+
+    std::vector<const gentity_s *> teamSpawns;
+    std::vector<const gentity_s *> fallbackSpawns;
+    for (int i = level.maxclients; i < level.num_entities; ++i)
+    {
+        const gentity_s &spawn = g_entities[i];
+        if (!spawn.r.inuse || !G_T5NativeSpawnHasTeam(spawn, team))
+            continue;
+        if (G_T5NativeSpawnIsTeamSpecific(spawn, team))
+            teamSpawns.push_back(&spawn);
+        else
+            fallbackSpawns.push_back(&spawn);
+    }
+    const bool initialSpawn = clientNum >= 0 && clientNum < level.maxclients
+        && level.clients[clientNum].ps.stats[STAT_SPAWN_COUNT] == 0;
+    const std::vector<const gentity_s *> &spawns = initialSpawn && !teamSpawns.empty()
+        ? teamSpawns : !fallbackSpawns.empty() ? fallbackSpawns : teamSpawns;
+    if (spawns.empty())
+        return false;
+
+    const int teamSlot = team == TEAM_AXIS ? 0 : 1;
+    const unsigned int first = s_t5NativeSpawnCursor[teamSlot]++ % static_cast<unsigned int>(spawns.size());
+    const float mins[3] = {-15.0f, -15.0f, 0.0f};
+    const float maxs[3] = {15.0f, 15.0f, 70.0f};
+    const gentity_s *best = nullptr;
+    float bestSafety = -1.0f;
+    for (unsigned int offset = 0; offset < spawns.size(); ++offset)
+    {
+        const gentity_s &spawn = *spawns[(first + offset) % spawns.size()];
+        trace_t clearance{};
+        G_TraceCapsule(&clearance, spawn.r.currentOrigin, mins, maxs,
+            spawn.r.currentOrigin, clientNum, MASK_PLAYERSOLID);
+        if (clearance.startsolid || clearance.allsolid)
+            continue;
+
+        float nearestEnemySquared = FLT_MAX;
+        for (int other = 0; other < level.maxclients; ++other)
+        {
+            if (other == clientNum || !g_entities[other].r.inuse || !g_entities[other].client
+                || level.clients[other].sess.connected != CON_CONNECTED
+                || level.clients[other].sess.sessionState != SESS_STATE_PLAYING
+                || level.clients[other].sess.cs.team == team || g_entities[other].health <= 0)
+                continue;
+            const float dx = spawn.r.currentOrigin[0] - g_entities[other].r.currentOrigin[0];
+            const float dy = spawn.r.currentOrigin[1] - g_entities[other].r.currentOrigin[1];
+            const float dz = spawn.r.currentOrigin[2] - g_entities[other].r.currentOrigin[2];
+            nearestEnemySquared = std::min(nearestEnemySquared, dx * dx + dy * dy + dz * dz);
+        }
+        if (!best || nearestEnemySquared > bestSafety)
+        {
+            best = &spawn;
+            bestSafety = nearestEnemySquared;
+        }
+    }
+    if (!best)
+        return false;
+
+    Vec3Copy(best->r.currentOrigin, origin);
+    Vec3Copy(best->r.currentAngles, angles);
+    angles[0] = 0.0f;
+    angles[2] = 0.0f;
+    return true;
+}
+
+bool G_T5NativeSpawnClient(int clientNum)
+{
+    if (!s_t5NativeTDMActive || clientNum < 0 || clientNum >= level.maxclients
+        || !g_entities[clientNum].r.inuse || !g_entities[clientNum].client
+        || level.clients[clientNum].sess.connected != CON_CONNECTED)
+        return false;
+
+    gentity_s *ent = &g_entities[clientNum];
+    gclient_s *client = ent->client;
+    team_t team = client->sess.cs.team;
+    if (team != TEAM_AXIS && team != TEAM_ALLIES)
+        team = G_T5NativeChooseTeam(clientNum);
+
+    float origin[3], angles[3];
+    client->sess.cs.team = team;
+    client->sess.sessionState = SESS_STATE_PLAYING;
+    client->sess.maxHealth = 100;
+    client->ps.pm_type = PM_NORMAL;
+    client->ps.jsgController = JSG_CONTROLLER_T5;
+    client->ps.jsgCharacter = JSG_CHARACTER_T5;
+    if (ent->sentient)
+        ent->sentient->eTeam = team;
+    if (!G_T5NativeSelectSpawn(clientNum, team, origin, angles))
+    {
+        client->sess.sessionState = SESS_STATE_SPECTATOR;
+        client->ps.pm_type = PM_SPECTATOR;
+        Com_PrintWarning(CON_CHANNEL_SERVER,
+            "Native T5 TDM cannot spawn client %d: no clear authored %s spawn is available.\n",
+            clientNum, team == TEAM_AXIS ? "Axis" : "Allies");
+        return false;
+    }
+
+    const int wasInitializing = level.initializing;
+    level.initializing = 1;
+    ClientSpawn(ent, origin, angles);
+    level.initializing = wasInitializing;
+    s_t5NativeRespawnAt[clientNum] = 0;
+    CalculateRanks();
+    Com_Printf(CON_CHANNEL_SERVER,
+        "Native T5 TDM client spawned: slot=%d team=%s class=%d controller=T5 character=T5 origin=[%.1f %.1f %.1f].\n",
+        clientNum, team == TEAM_AXIS ? "axis" : "allies", s_t5NativeClass[clientNum],
+        ent->client->ps.origin[0], ent->client->ps.origin[1], ent->client->ps.origin[2]);
+    return true;
+}
+
+bool G_T5NativeSetTeam(int clientNum, team_t team)
+{
+    if (!s_t5NativeTDMActive || clientNum < 0 || clientNum >= level.maxclients
+        || (team != TEAM_AXIS && team != TEAM_ALLIES) || !g_entities[clientNum].client)
+        return false;
+    g_entities[clientNum].client->sess.cs.team = team;
+    if (g_entities[clientNum].sentient)
+        g_entities[clientNum].sentient->eTeam = team;
+    if (g_entities[clientNum].client->sess.connected == CON_CONNECTED)
+        return G_T5NativeSpawnClient(clientNum);
+    return true;
+}
+
+bool G_T5NativeSetClass(int clientNum, int classIndex)
+{
+    if (!s_t5NativeTDMActive || clientNum < 0 || clientNum >= level.maxclients
+        || classIndex < 0 || classIndex >= 10 || !g_entities[clientNum].client)
+        return false;
+    s_t5NativeClass[clientNum] = classIndex;
+    return true;
+}
+
+int G_T5NativeGetClass(int clientNum)
+{
+    return clientNum >= 0 && clientNum < MAX_CLIENTS ? s_t5NativeClass[clientNum] : 0;
+}
+
+void G_T5NativeRecordDeath(gentity_s *victim, gentity_s *attacker)
+{
+    if (!s_t5NativeTDMActive || !victim || !victim->client)
+        return;
+    const int victimNum = static_cast<int>(victim - g_entities);
+    if (victimNum < 0 || victimNum >= level.maxclients)
+        return;
+
+    s_t5NativeRespawnAt[victimNum] = level.time + Dvar_GetInt("jsg_t5_respawn_delay");
+    const bool scriptOwnsMatchScoring = GScr_T5NativeTDMCallbacksLoaded();
+    if (!scriptOwnsMatchScoring)
+        ++victim->client->sess.deaths;
+    const bool opposingPlayer = !scriptOwnsMatchScoring && attacker && attacker != victim && attacker->client
+        && attacker->client->sess.connected == CON_CONNECTED
+        && (attacker->client->sess.cs.team == TEAM_AXIS || attacker->client->sess.cs.team == TEAM_ALLIES)
+        && attacker->client->sess.cs.team != victim->client->sess.cs.team;
+    if (opposingPlayer)
+    {
+        ++attacker->client->sess.kills;
+        attacker->client->sess.score += 100;
+        level.teamScores[attacker->client->sess.cs.team] += 100;
+        const int scoreCommand = attacker->client->sess.cs.team == TEAM_AXIS ? 71 : 72;
+        SV_GameSendServerCommand(-1, SV_CMD_CAN_IGNORE,
+            va("%c %i", scoreCommand, level.teamScores[attacker->client->sess.cs.team]));
+        level.bUpdateScoresForIntermission = 1;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Native T5 TDM score: killer=%d victim=%d team=%s playerScore=%d teamScore=%d.\n",
+            attacker->s.number, victimNum,
+            attacker->client->sess.cs.team == TEAM_AXIS ? "axis" : "allies",
+            attacker->client->sess.score, level.teamScores[attacker->client->sess.cs.team]);
+    }
+    victim->client->sess.sessionState = SESS_STATE_DEAD;
+    CalculateRanks();
+}
+
+void G_T5NativeRunFrame()
+{
+    if (!s_t5NativeTDMActive || GScr_T5NativeTDMCallbacksLoaded())
+        return;
+    if (!s_t5NativeMatchEnded)
+    {
+        for (int clientNum = 0; clientNum < level.maxclients; ++clientNum)
+        {
+            if (s_t5NativeRespawnAt[clientNum] > 0 && level.time >= s_t5NativeRespawnAt[clientNum]
+                && level.clients[clientNum].sess.connected == CON_CONNECTED
+                && level.clients[clientNum].sess.sessionState == SESS_STATE_DEAD)
+            {
+                if (!G_T5NativeSpawnClient(clientNum))
+                    s_t5NativeRespawnAt[clientNum] = level.time + 250;
+            }
+        }
+        const int scoreLimit = std::max(1, Dvar_GetInt("jsg_t5_score_limit"));
+        const int timeLimit = Dvar_GetInt("jsg_t5_time_limit");
+        const bool scoreReached = level.teamScores[TEAM_AXIS] >= scoreLimit
+            || level.teamScores[TEAM_ALLIES] >= scoreLimit;
+        const bool timeExpired = timeLimit > 0 && level.time - s_t5NativeMatchStartTime >= timeLimit * 60000;
+        if (!scoreReached && !timeExpired)
+            return;
+
+        const int winner = level.teamScores[TEAM_AXIS] == level.teamScores[TEAM_ALLIES]
+            ? 0 : level.teamScores[TEAM_AXIS] > level.teamScores[TEAM_ALLIES] ? -1 : -2;
+        char mapWinner[1024];
+        SV_GetConfigstring(CS_MULTI_MAPWINNER, mapWinner, sizeof(mapWinner));
+        Info_SetValueForKey(mapWinner, "winner", va("%d", winner));
+        SV_SetConfigstring(CS_MULTI_MAPWINNER, mapWinner);
+        s_t5NativeMatchEnded = true;
+        s_t5NativeMatchEndTime = level.time;
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Native T5 TDM match ended: winner=%s axis=%d allies=%d duration=%dms.\n",
+            winner == -1 ? "axis" : winner == -2 ? "allies" : "tie",
+            level.teamScores[TEAM_AXIS], level.teamScores[TEAM_ALLIES],
+            level.time - s_t5NativeMatchStartTime);
+        for (int clientNum = 0; clientNum < level.maxclients; ++clientNum)
+        {
+            gclient_s &client = level.clients[clientNum];
+            if (client.sess.connected != CON_CONNECTED)
+                continue;
+            client.sess.sessionState = SESS_STATE_INTERMISSION;
+            client.ps.pm_type = PM_INTERMISSION;
+            g_entities[clientNum].takedamage = 0;
+            if (g_entities[clientNum].r.linked)
+                SV_UnlinkEntity(&g_entities[clientNum]);
+            BG_PlayerStateToEntityState(&client.ps, &g_entities[clientNum].s, 1, 1u);
+            SendScoreboard(&g_entities[clientNum]);
+        }
+        return;
+    }
+
+    const int intermissionTime = std::max(1, Dvar_GetInt("jsg_t5_intermission_time"));
+    if (level.time - s_t5NativeMatchEndTime >= intermissionTime * 1000)
+    {
+        s_t5NativeTDMActive = false;
+        ExitLevel();
+    }
+}
 const dvar_t *g_TeamName_Allies;
 const dvar_t *g_debugBullets;
 const dvar_t *g_synchronousClients;
@@ -1738,6 +2044,21 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     Swap_Init();
     EntHandle::Init();
     memset((uint8_t *)&level, 0, sizeof(level));
+    memset(s_t5NativeRespawnAt, 0, sizeof(s_t5NativeRespawnAt));
+    memset(s_t5NativeClass, 0, sizeof(s_t5NativeClass));
+    memset(s_t5NativeSpawnCursor, 0, sizeof(s_t5NativeSpawnCursor));
+    s_t5NativeMatchEnded = false;
+    s_t5NativeMatchStartTime = levelTime;
+    s_t5NativeMatchEndTime = 0;
+    s_t5NativeTDMActive = G_T5NativeTDMRequested();
+    if (s_t5NativeTDMActive && I_stricmp(Dvar_GetString("g_gametype"), "tdm"))
+        Com_Error(ERR_DROP, "Native T5 multiplayer currently supports Team Deathmatch (g_gametype tdm) only");
+    if (s_t5NativeTDMActive)
+    {
+        Com_Printf(CON_CHANNEL_SERVER,
+            "Selected native T5 Team Deathmatch rules independently of world '%s'.\n",
+            Dvar_GetString("mapname"));
+    }
     if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
         || (DB_IsT4CoopSession() && DB_HasGameplayCapability(MAP_CAPABILITY_HUMAN_ACTORS)))
     {
@@ -2078,7 +2399,8 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
     if (DB_IsIW4WorldSession() && !iw4Campaign)
         Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: loading CoD4 Team Deathmatch scripts.\n");
-    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign)
+    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign
+        && (!s_t5NativeTDMActive || GScr_T5NativeTDMCallbacksLoaded()))
         Scr_LoadGameType();
     if (DB_IsIW4WorldSession() && !iw4Campaign)
         Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: CoD4 Team Deathmatch scripts loaded.\n");
@@ -2107,14 +2429,15 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         Com_Printf(CON_CHANNEL_SERVER, "T4 co-op game init: retail map startup returned to G_InitGame.\n");
     if (DB_IsT4WorldWithIW3Gameplay())
         Com_Printf(CON_CHANNEL_SERVER, "T4 DM gameplay scripts: map script load complete; starting CoD4 gametype.\n");
-    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign)
+    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign && !s_t5NativeTDMActive)
         GScr_StartupIW3MultiplayerBotWarfare();
     if (DB_IsIW4WorldSession() && !iw4Campaign)
         Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: CoD4 gametype startup callback begins.\n");
     // WaW's SP/co-op startup loads CodeCallback_StartGameType but does not
     // invoke it. The map main owns Zombies initialization; only IW3 MP runs
     // the competitive gametype startup callback here.
-    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign)
+    if (!DB_IsT4CoopSession() && !iw3CampaignCoop && !iw4Campaign
+        && (!s_t5NativeTDMActive || GScr_T5NativeTDMCallbacksLoaded()))
         Scr_StartupGameType();
     if (DB_IsIW4WorldSession() && !iw4Campaign)
         Com_Printf(CON_CHANNEL_SERVER, "IW4 startup checkpoint: CoD4 gametype startup callback returned.\n");
@@ -3517,6 +3840,7 @@ void __cdecl G_RunFrame(int32_t levelTime)
             ++ent;
         }
     }
+    G_T5NativeRunFrame();
     CheckTeamStatus();
     if (g_oldVoting->current.enabled)
         CheckVote();

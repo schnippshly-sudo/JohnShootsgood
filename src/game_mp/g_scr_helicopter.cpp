@@ -879,6 +879,33 @@ void __cdecl T4Coop_GetOccupantSeat(scr_entref_t entref)
     Scr_AddUndefined();
 }
 
+void __cdecl T5Native_GetSeatOccupant(scr_entref_t entref)
+{
+    gentity_s *vehicle = GScr_GetVehicle(entref);
+    if (Scr_GetNumParam() != 1)
+    {
+        Scr_Error("getseatoccupant requires one seat index");
+        return;
+    }
+
+    const int seat = Scr_GetInt(0);
+    if (seat < 0 || seat >= VEHICLE_RIDESLOTS_COUNT)
+    {
+        Scr_ParamError(0, "getseatoccupant received a seat not represented by this vehicle runtime");
+        return;
+    }
+
+    const int occupantEntNum = vehicle->scr_vehicle->boneIndex.riderSlots[seat].entNum;
+    if (occupantEntNum == ENTITYNUM_NONE || occupantEntNum < 0 || occupantEntNum >= MAX_GENTITIES
+        || !g_entities[occupantEntNum].r.inuse)
+    {
+        Scr_AddUndefined();
+        return;
+    }
+
+    Scr_AddEntity(&g_entities[occupantEntNum]);
+}
+
 void __cdecl T4Coop_GetVehicleOccupants(scr_entref_t entref)
 {
     gentity_s *vehicle = GScr_GetVehicle(entref);

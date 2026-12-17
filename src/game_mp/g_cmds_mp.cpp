@@ -10,6 +10,7 @@
 #include <script/scr_vm.h>
 #include <database/db_t4_oat_adapter.h>
 #include <qcommon/t5_world_dispatch.h>
+#include "g_main_mp.h"
 
 
 void __cdecl SendScoreboard(gentity_s *ent)
@@ -76,12 +77,19 @@ void __cdecl SendScoreboard(gentity_s *ent)
         I_strncpyz(&msg[msgLen], entry, 1400 - msgLen);
         msgLen += entryLen;
     }
-    Com_sprintf(entry, 0x598u, "scr_%s_scorelimit", g_gametype->current.string);
-    scoreLimit = Dvar_GetInt(entry);
-    if (!scoreLimit)
+    if (G_T5NativeTDMActive())
     {
-        Com_sprintf(entry, 0x598u, "scr_%s_roundlimit", g_gametype->current.string);
+        scoreLimit = Dvar_GetInt("jsg_t5_score_limit");
+    }
+    else
+    {
+        Com_sprintf(entry, 0x598u, "scr_%s_scorelimit", g_gametype->current.string);
         scoreLimit = Dvar_GetInt(entry);
+        if (!scoreLimit)
+        {
+            Com_sprintf(entry, 0x598u, "scr_%s_roundlimit", g_gametype->current.string);
+            scoreLimit = Dvar_GetInt(entry);
+        }
     }
     entryLen = Com_sprintf(
         entry,
@@ -1213,6 +1221,44 @@ void __cdecl ClientCommand(int32_t clientNum)
     if (ent->client)
     {
         SV_Cmd_ArgvBuffer(0, cmd, 1024);
+        if (G_T5NativeTDMActive())
+        {
+            char selection[64];
+            if (!I_stricmp(cmd, "team") || !I_stricmp(cmd, "jsg_team"))
+            {
+                SV_Cmd_ArgvBuffer(1, selection, sizeof(selection));
+                team_t selectedTeam = TEAM_BAD;
+                if (!I_stricmp(selection, "axis"))
+                    selectedTeam = TEAM_AXIS;
+                else if (!I_stricmp(selection, "allies"))
+                    selectedTeam = TEAM_ALLIES;
+                else if (!I_stricmp(selection, "auto"))
+                    selectedTeam = G_T5NativeChooseTeam(clientNum);
+                if (selectedTeam == TEAM_AXIS || selectedTeam == TEAM_ALLIES)
+                {
+                    if (G_T5NativeSetTeam(clientNum, selectedTeam))
+                        Com_Printf(CON_CHANNEL_SERVER,
+                            "Native T5 TDM team selection: client=%d team=%s.\n", clientNum,
+                            selectedTeam == TEAM_AXIS ? "axis" : "allies");
+                }
+                else
+                {
+                    Com_Printf(CON_CHANNEL_SERVER, "Native T5 TDM team command: team <axis|allies|auto>.\n");
+                }
+                return;
+            }
+            if (!I_stricmp(cmd, "class") || !I_stricmp(cmd, "jsg_class"))
+            {
+                SV_Cmd_ArgvBuffer(1, selection, sizeof(selection));
+                const int classIndex = atoi(selection);
+                if (G_T5NativeSetClass(clientNum, classIndex))
+                    Com_Printf(CON_CHANNEL_SERVER,
+                        "Native T5 class selection stored: client=%d class=%d.\n", clientNum, classIndex);
+                else
+                    Com_Printf(CON_CHANNEL_SERVER, "Native T5 class command: class <0-9>.\n");
+                return;
+            }
+        }
         if (!I_stricmp(cmd, "sl"))
         {
             Cmd_SetSoundLength_f();

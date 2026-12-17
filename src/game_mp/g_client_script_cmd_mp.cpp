@@ -2273,7 +2273,7 @@ void __cdecl PlayerCmd_botaction(scr_entref_t entref)
         return;
 
     const char *action = Scr_GetString(0);
-    if (!action || (action[0] != '+' && action[0] != '-'))
+    if (!action || (action[0] != '+' && action[0] != '-' && action[0] != '~'))
         return;
 
     const char *name = action + 1;
@@ -2291,7 +2291,11 @@ void __cdecl PlayerCmd_botaction(scr_entref_t entref)
     else if (!strcmp(name, "frag")) button = BUTTON_FRAG;
     else if (!strcmp(name, "smoke")) button = BUTTON_SMOKE;
 
-    if (button)
+    if (!button)
+        return;
+    if (action[0] == '~')
+        SV_BotToggleUsercmdButton(player->s.number, button);
+    else
         SV_BotSetUsercmdButton(player->s.number, button, action[0] == '+');
 }
 
@@ -2305,10 +2309,34 @@ void __cdecl PlayerCmd_botstop(scr_entref_t entref)
 void __cdecl PlayerCmd_botmovement(scr_entref_t entref)
 {
     gentity_s *player = BotCommand_GetPlayer(entref);
-    if (!player || Scr_GetNumParam() < 2)
+    const int parameterCount = Scr_GetNumParam();
+    if (!player || parameterCount < 1 || parameterCount > 2)
         return;
 
+    if (parameterCount == 1)
+    {
+        if (Scr_GetType(0) != VAR_INTEGER || Scr_GetInt(0) != 0)
+        {
+            Scr_ParamError(0, "botmovementoverride with one parameter accepts only false");
+            return;
+        }
+        SV_BotSetUsercmdMovement(player->s.number, 0, 0);
+        return;
+    }
     SV_BotSetUsercmdMovement(player->s.number, Scr_GetInt(0), Scr_GetInt(1));
+}
+
+void __cdecl PlayerCmd_botmantle(scr_entref_t entref)
+{
+    gentity_s *player = BotCommand_GetPlayer(entref);
+    if (!player)
+        return;
+    if (Scr_GetNumParam() != 1)
+    {
+        Scr_Error("botmantleoverride requires one boolean");
+        return;
+    }
+    SV_BotSetUsercmdButton(player->s.number, BUTTON_JUMP, Scr_GetInt(0) != 0);
 }
 
 void __cdecl PlayerCmd_campaignbotmode(scr_entref_t entref)
@@ -6229,8 +6257,12 @@ const BuiltinMethodDef methods[] =
   { "updatedmscores", &PlayerCmd_UpdateDMScores, 0 },
   { "setrank", &PlayerCmd_SetRank, 0 },
   { "botaction", &PlayerCmd_botaction, 0 },
+  { "botbuttonoverride", &PlayerCmd_botaction, 0 },
   { "botstop", &PlayerCmd_botstop, 0 },
+  { "botclearoverride", &PlayerCmd_botstop, 0 },
   { "botmovement", &PlayerCmd_botmovement, 0 },
+  { "botmovementoverride", &PlayerCmd_botmovement, 0 },
+  { "botmantleoverride", &PlayerCmd_botmantle, 0 },
   { "campaignbotmode", &PlayerCmd_campaignbotmode, 0 },
   { "campaignbotleader", &PlayerCmd_campaignbotleader, 0 },
   { "campaignbotcanmove", &PlayerCmd_campaignbotcanmove, 0 },

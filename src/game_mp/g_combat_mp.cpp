@@ -14,6 +14,7 @@
 #include <database/db_t4_oat_adapter.h>
 #include <game/bullet.h>
 #include "iw3_campaign_coop.h"
+#include "g_main_mp.h"
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include "actor_runtime/game_mp/actor_mp.h"
 #include <script/scr_stringlist.h>
@@ -819,6 +820,7 @@ void __cdecl player_die(
             hitLoc,
             psTimeOffset,
             deathAnimDuration);
+        G_T5NativeRecordDeath(self, attacker);
         const int victimClientNum = static_cast<int>(self - g_entities);
         const int attackerClientNum = attacker->client ? static_cast<int>(attacker - g_entities) : -1;
         if ((victimClientNum >= 0 && victimClientNum < level.maxclients && svs.clients[victimClientNum].bIsTestClient)

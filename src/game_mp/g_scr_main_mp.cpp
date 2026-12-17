@@ -29,6 +29,7 @@ void Scr_T5SetDvar();
 static int s_t5NativeFxMain=0;
 #endif
 #include "g_public_mp.h"
+#include "g_main_mp.h"
 #include "g_campaign_checkpoint_mp.h"
 #include "g_animscripted_mp.h"
 #include <game/g_vehicle_path.h>
@@ -7264,9 +7265,57 @@ bool GScr_RunIW3CampaignLevelMain()
     return true;
 }
 
+namespace
+{
+    bool s_t5NativeTDMCallbacksLoaded = false;
+}
+
+bool GScr_T5NativeTDMCallbacksLoaded()
+{
+    return s_t5NativeTDMCallbacksLoaded;
+}
+
 void __cdecl GScr_LoadGameTypeScript()
 {
     char filename[68]; // [esp+0h] [ebp-48h] BYREF
+
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (G_T5NativeTDMActive())
+    {
+        g_scr_data.gametype = {};
+        s_t5NativeTDMCallbacksLoaded = false;
+        if (!T5GameplaySession::Active())
+        {
+            Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+                "Native T5 TDM is using the JSG rule controller in an IW3 world; no T5 map script provider is active.\n");
+            return;
+        }
+
+        // Compile the original BO1 TDM entry and callback registration from
+        // the active native T5 zones. These calls remain namespaced away from
+        // IW3 script symbols by T5NativeScript::CompileScope.
+        T5NativeScript::CompileScope native;
+        g_scr_data.gametype.main = GScr_LoadScriptAndLabel(
+            "t5_native/maps/mp/gametypes/tdm", "main", 1);
+        const char *callback = "t5_native/maps/mp/gametypes/_callbacksetup";
+        g_scr_data.gametype.startupgametype = GScr_LoadScriptAndLabel(
+            callback, "CodeCallback_StartGameType", 1);
+        g_scr_data.gametype.playerconnect = GScr_LoadScriptAndLabel(
+            callback, "CodeCallback_PlayerConnect", 1);
+        g_scr_data.gametype.playerdisconnect = GScr_LoadScriptAndLabel(
+            callback, "CodeCallback_PlayerDisconnect", 1);
+        g_scr_data.gametype.playerdamage = GScr_LoadScriptAndLabel(
+            callback, "CodeCallback_PlayerDamage", 1);
+        g_scr_data.gametype.playerkilled = GScr_LoadScriptAndLabel(
+            callback, "CodeCallback_PlayerKilled", 1);
+        g_scr_data.gametype.playerlaststand = GScr_LoadScriptAndLabel(
+            callback, "CodeCallback_PlayerLastStand", 1);
+        s_t5NativeTDMCallbacksLoaded = true;
+        Com_Printf(CON_CHANNEL_PARSERSCRIPT,
+            "Original T5 TDM and player lifecycle callbacks compiled from native zone scripts.\n");
+        return;
+    }
+#endif
 
     Com_sprintf(filename, 0x40u, "maps/mp/gametypes/%s", g_gametype->current.string);
     g_scr_data.gametype.main = GScr_LoadScriptAndLabel(filename, "main", 1);
@@ -7998,6 +8047,7 @@ void G_FinishIW3CampaignActorAnimationScripts()
 
 void __cdecl GScr_LoadScripts()
 {
+    s_t5NativeTDMCallbacksLoaded = false;
     s_t4UnimplementedScriptSymbols.clear();
     s_t4IncludedScriptFunctions.clear();
     s_t4BotWarfareAdapterHandle = 0;
@@ -8238,14 +8288,28 @@ void __cdecl GScr_LoadScripts()
     if (T5GameplaySession::Active())
     {
         const auto &callbacks=g_scr_data.gametype;
-        if (!g_scr_data.levelscript || !callbacks.main || !callbacks.startupgametype ||
-            !callbacks.playerconnect || !callbacks.playerdisconnect ||
-            !callbacks.playerdamage || !callbacks.playerkilled || !callbacks.playerlaststand)
-            Com_Error(ERR_DROP,"T5 gameplay script profile has incomplete compiled callbacks");
-        Com_Printf(CON_CHANNEL_SERVER,
-            "T5 script handles compiled: level=%d gametype=%d start=%d connect=%d disconnect=%d damage=%d killed=%d laststand=%d.\n",
-            g_scr_data.levelscript,callbacks.main,callbacks.startupgametype,callbacks.playerconnect,
-            callbacks.playerdisconnect,callbacks.playerdamage,callbacks.playerkilled,callbacks.playerlaststand);
+        if (!g_scr_data.levelscript)
+            Com_Error(ERR_DROP,"T5 gameplay script profile has no compiled level entry");
+        if (G_T5NativeTDMActive() && !GScr_T5NativeTDMCallbacksLoaded())
+        {
+            if (callbacks.main || callbacks.startupgametype || callbacks.playerconnect ||
+                callbacks.playerdisconnect || callbacks.playerdamage || callbacks.playerkilled ||
+                callbacks.playerlaststand)
+                Com_Error(ERR_DROP,"Native T5 TDM unexpectedly retained IW3 gametype callbacks");
+            Com_Printf(CON_CHANNEL_SERVER,
+                "T5 native-world map entry compiled without IW3 gametype callbacks; the JSG TDM controller owns this lifecycle.\n");
+        }
+        else
+        {
+            if (!callbacks.main || !callbacks.startupgametype || !callbacks.playerconnect ||
+                !callbacks.playerdisconnect || !callbacks.playerdamage || !callbacks.playerkilled ||
+                !callbacks.playerlaststand)
+                Com_Error(ERR_DROP,"T5 compatibility script profile has incomplete compiled callbacks");
+            Com_Printf(CON_CHANNEL_SERVER,
+                "T5 compatibility script handles compiled: level=%d gametype=%d start=%d connect=%d disconnect=%d damage=%d killed=%d laststand=%d.\n",
+                g_scr_data.levelscript,callbacks.main,callbacks.startupgametype,callbacks.playerconnect,
+                callbacks.playerdisconnect,callbacks.playerdamage,callbacks.playerkilled,callbacks.playerlaststand);
+        }
     }
 #endif
     Scr_PostCompileScripts();
@@ -21808,6 +21872,14 @@ void(__cdecl *__cdecl Scr_GetMethod(const char **pName, int *type))(scr_entref_t
             if (!strcmp(*pName, missing.name))
                 return missing.handler;
     }
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // T5 _flashgrenades queries a vehicle's requested rider slot. This is the
+    // inverse of the T4 getoccupantseat helper above and resolves through the
+    // live shared vehicle rider-slot table; it is intentionally unavailable
+    // outside a T5 world until a T5 vehicle-data adapter exists.
+    if (JSG_T5IsGameplayWorld() && !strcmp(*pName, "getseatoccupant"))
+        return T5Native_GetSeatOccupant;
+#endif
     // WaW frequently calls shared GSC helpers with entity-method syntax
     // (for example, self player_flag_wait(...)). Keep those as real script
     // method calls so their function frames can use wait/notify semantics.

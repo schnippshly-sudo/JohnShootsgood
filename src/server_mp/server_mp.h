@@ -898,6 +898,7 @@ void __cdecl SV_UpdatePerformanceFrame(float time);
 void __cdecl SV_BotUserMove(client_t *cl);
 void __cdecl SV_BotSetUsercmdMovement(int clientNum, int forward, int right);
 void __cdecl SV_BotSetUsercmdButton(int clientNum, int button, bool pressed);
+void __cdecl SV_BotToggleUsercmdButton(int clientNum, int button);
 bool __cdecl SV_BotSetUsercmdWeapon(int clientNum, int weaponIndex);
 void __cdecl SV_BotClearUsercmd(int clientNum);
 void __cdecl SV_BotResetUsercmd(int clientNum);

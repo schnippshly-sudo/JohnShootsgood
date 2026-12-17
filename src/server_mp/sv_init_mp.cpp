@@ -48,15 +48,22 @@ bool SV_T5ConfigureLocalVisibility(std::string &error)
     { error="Set jsg_t5_local_visibility 1 to opt into local visibility"; return false; }
     if(!UnifiedRuntime_IsLocalDevelopmentSession() || !com_dedicated || com_dedicated->current.integer)
     { error="T5 local visibility requires a non-dedicated local development session"; return false; }
-    if(!sv_maxclients || sv_maxclients->current.integer<1 || sv_maxclients->current.integer>2 ||
+    if(!sv_maxclients || sv_maxclients->current.integer<1 || sv_maxclients->current.integer>MAX_CLIENTS ||
        sv_maxclients->latched.integer!=sv_maxclients->current.integer)
-    { error="T5 local visibility requires one local client and at most one server test client"; return false; }
+    { error="T5 local visibility requires a stable client limit within the engine capacity"; return false; }
     if(svs.clients && svs.clients[0].header.state>=CS_CONNECTED &&
        svs.clients[0].header.netchan.remoteAddress.type!=NA_LOOPBACK)
     { error="T5 local visibility cannot retain a non-loopback client"; return false; }
-    if(svs.clients && sv_maxclients->current.integer==2 && svs.clients[1].header.state>=CS_CONNECTED &&
-       (!svs.clients[1].bIsTestClient || svs.clients[1].header.netchan.remoteAddress.type!=NA_BOT))
-    { error="T5 local visibility cannot retain a second human client"; return false; }
+    if(svs.clients)
+    {
+        for(int clientNum=1;clientNum<sv_maxclients->current.integer;++clientNum)
+        {
+            const client_t &client=svs.clients[clientNum];
+            if(client.header.state>=CS_CONNECTED &&
+               (!client.bIsTestClient || client.header.netchan.remoteAddress.type!=NA_BOT))
+            { error="T5 local visibility accepts only server-created bots after the local player"; return false; }
+        }
+    }
     t5LocalVisibility.store(true);
     error.clear();
     return true;
@@ -731,9 +738,11 @@ void __cdecl SV_SpawnServer(char *mapname)
     if(t5WorldSession)
     {
         T5GameplaySession::Descriptor profile;
+        const bool nativeT5Rules = !I_stricmp(Dvar_GetString("jsg_game_title"), "t5");
+        const char *requiredGametype = nativeT5Rules ? "tdm" : "war";
         if(!T5GameplaySession::Describe(mapname,profile,t5Error) ||
-           !sv_gametype || strcmp(sv_gametype->current.string,profile.gameType))
-            Com_Error(ERR_DROP,"T5 gameplay requires the war gametype");
+           !sv_gametype || I_stricmp(sv_gametype->current.string,requiredGametype))
+            Com_Error(ERR_DROP,"T5 world session requires g_gametype %s for the selected gameplay title",requiredGametype);
         if(!T5GameplaySession::Begin(mapname,t5Error))
             Com_Error(ERR_DROP,"Native T5 world load failed: %s",t5Error.c_str());
         if(!SV_T5ConfigureLocalVisibility(t5Error))
@@ -750,7 +759,8 @@ void __cdecl SV_SpawnServer(char *mapname)
             T5GameplaySession::End();
             Com_Error(ERR_DROP,"T5 gameplay startup blocked for %s: %s",mapname,t5Error.c_str());
         }
-        Com_Printf(CON_CHANNEL_SERVER,"Selected native T5 world %s with IW3 multiplayer rules.\n",mapname);
+        Com_Printf(CON_CHANNEL_SERVER,"Selected native T5 world %s with %s multiplayer rules.\n",mapname,
+            nativeT5Rules ? "native T5 TDM" : "IW3 compatibility");
     }
 #endif
 
@@ -1204,6 +1214,16 @@ void __cdecl SV_Init()
     Unified_RuntimeReassertMapCommands();
 #endif
     sv_gametype = Dvar_RegisterString("g_gametype", "war", DVAR_SERVERINFO | DVAR_LATCH, "Current game type");
+    Dvar_RegisterString("jsg_game_title", "iw3", DVAR_SERVERINFO | DVAR_LATCH,
+        "Gameplay title: iw3 uses CoD4 multiplayer rules; t5 selects native Black Ops Team Deathmatch");
+    Dvar_RegisterInt("jsg_t5_score_limit", 7500, 100, 100000, DVAR_ARCHIVE | DVAR_SERVERINFO,
+        "Native Black Ops Team Deathmatch score limit");
+    Dvar_RegisterInt("jsg_t5_time_limit", 10, 0, 120, DVAR_ARCHIVE | DVAR_SERVERINFO,
+        "Native Black Ops Team Deathmatch time limit in minutes; zero disables the limit");
+    Dvar_RegisterInt("jsg_t5_respawn_delay", 3000, 0, 30000, DVAR_ARCHIVE,
+        "Native Black Ops multiplayer respawn delay in milliseconds");
+    Dvar_RegisterInt("jsg_t5_intermission_time", 10, 1, 120, DVAR_ARCHIVE,
+        "Native Black Ops match results display duration in seconds");
     Dvar_RegisterString("sv_keywords", (char *)"", DVAR_SERVERINFO, "Server keywords");
     Dvar_RegisterInt("protocol", 1, (DvarLimits)0x100000001LL, DVAR_SERVERINFO | DVAR_ROM, "Protocol version");
     sv_mapname = Dvar_RegisterString("mapname", (char *)"", DVAR_SERVERINFO | DVAR_ROM, "Current map name");
