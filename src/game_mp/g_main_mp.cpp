@@ -572,13 +572,18 @@ namespace
 
 void G_T5NativeRunFrame()
 {
-    if (!s_t5NativeTDMActive || GScr_T5NativeTDMCallbacksLoaded())
+    if (!s_t5NativeTDMActive)
+        return;
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // Bot navigation is independently owned. Script callbacks may own the
+    // match lifecycle without suppressing the local client updates.
+    if (!s_t5NativeMatchEnded)
+        G_T5NativeRunBots();
+#endif
+    if (GScr_T5NativeTDMCallbacksLoaded())
         return;
     if (!s_t5NativeMatchEnded)
     {
-#if defined(KISAK_UNIFIED_T5_PROVIDER)
-        G_T5NativeRunBots();
-#endif
         for (int clientNum = 0; clientNum < level.maxclients; ++clientNum)
         {
             if (s_t5NativeRespawnAt[clientNum] > 0 && level.time >= s_t5NativeRespawnAt[clientNum]

@@ -5246,6 +5246,7 @@ void __cdecl Item_Paint(UiContext *dc, itemDef_s *item)
                     item->window.background = UI_RegisterItemBackground(lowerCaseName, item->imageTrack);
                 }
                 fadeCycle = (float)parent->fadeCycle;
+                DB_T5UiUpdateItemMaterial(item);
                 Window_Paint(dc, &item->window, parent->fadeAmount, parent->fadeInAmount, parent->fadeClamp, fadeCycle);
                 if (g_debugMode)
                 {

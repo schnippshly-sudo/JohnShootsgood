@@ -16,14 +16,17 @@
 #include <ui/ui_shared.h>
 #include <cgame_mp/cg_local_mp.h>
 #include <qcommon/qcommon.h>
+#include <universal/q_parse.h>
 
 #include <algorithm>
+#include <cstring>
 #include <deque>
 #include <filesystem>
 #include <memory>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace
@@ -47,6 +50,8 @@ namespace
     std::unordered_set<std::string> failedMaterials;
     std::unordered_map<const itemDef_s *, const T5::ExpressionStatement *> visibility;
     std::unordered_map<const itemDef_s *, const T5::ExpressionStatement *> textExpressions;
+    std::unordered_map<itemDef_s *, const T5::ExpressionStatement *> imageExpressions;
+    std::unordered_map<itemDef_s *, std::string> lastImages;
     std::unordered_map<const itemDef_s *, std::string> lastText;
     std::unordered_map<std::string, const char *> localized;
     std::unique_ptr<T5NativeImages> images;
@@ -62,6 +67,7 @@ namespace
     std::shared_ptr<const T5GameplayWorld> uiWorld;
     DBT5OatAssetProvider *uiProvider = nullptr;
     std::string uiNamespace;
+    std::vector<std::string> expressionFunctions;
 
     const char *Store(std::string text)
     {
@@ -92,9 +98,36 @@ namespace
         DBT5AssetView materialView, imageView;
         if (!Resolve(T5::ASSET_TYPE_MATERIAL, name.c_str(), materialView)) return nullptr;
         source = materialView.As<T5::Material>();
-        if (!source->textureCount || !source->textureTable || !source->textureTable[0].u.image ||
-            !source->textureTable[0].u.image->name ||
-            !Resolve(T5::ASSET_TYPE_IMAGE, source->textureTable[0].u.image->name, imageView)) return nullptr;
+        if (!source->textureCount || !source->textureTable) return nullptr;
+        // The authored pass names its texture by hash. The first table entry
+        // is not necessarily the texture sampled by the unlit UI pass.
+        const T5::MaterialTextureDef *binding = nullptr;
+        const T5::MaterialTechniqueSet *techSet = source->techniqueSet;
+        DBT5AssetView techniqueView;
+        if (techSet && techSet->name && Resolve(T5::ASSET_TYPE_TECHNIQUE_SET, techSet->name, techniqueView))
+            techSet = techniqueView.As<T5::MaterialTechniqueSet>();
+        const auto *tech = techSet ? techSet->techniques[T5::TECHNIQUE_UNLIT] : nullptr;
+        if (tech && tech->passCount == 1)
+        {
+            const auto &pass = tech->passArray[0];
+            const unsigned count = unsigned(pass.perPrimArgCount) + pass.perObjArgCount + pass.stableArgCount;
+            for (unsigned i = 0; pass.args && i < count; ++i)
+            {
+                const auto &arg = pass.args[i];
+                if (arg.type != T5::MTL_ARG_MATERIAL_PIXEL_SAMPLER || arg.dest != 0) continue;
+                for (unsigned j = 0; j < source->textureCount; ++j)
+                    if (source->textureTable[j].nameHash == arg.u.nameHash)
+                        binding = &source->textureTable[j];
+                break;
+            }
+        }
+        if (!binding)
+            for (unsigned i = 0; i < source->textureCount; ++i)
+                if (source->textureTable[i].semantic == T5::TS_2D ||
+                    source->textureTable[i].semantic == T5::TS_COLOR_MAP)
+                { binding = &source->textureTable[i]; break; }
+        if (!binding || binding->semantic == T5::TS_WATER_MAP || !binding->u.image ||
+            !binding->u.image->name || !Resolve(T5::ASSET_TYPE_IMAGE, binding->u.image->name, imageView)) return nullptr;
         try
         {
             std::string root, error;
@@ -104,6 +137,7 @@ namespace
             entry->owner = materialView;
             if (!images) images = std::make_unique<T5NativeImages>(dx.device, root,
                 std::filesystem::temp_directory_path() / "JohnShootsgood" / "T5Ui");
+            R_SyncRenderThread();
             const auto &upload = images->Upload(imageView);
             const auto *image = imageView.As<T5::GfxImage>();
             if (image->mapType != T5::MAPTYPE_2D) return nullptr;
@@ -116,15 +150,25 @@ namespace
             entry->material = *rgp.whiteMaterial;
             entry->material.info.name = entry->name.c_str();
             entry->state = rgp.whiteMaterial->stateBitsTable[0];
+            const unsigned stateIndex = static_cast<unsigned char>(source->stateBitsEntry[T5::TECHNIQUE_UNLIT]);
+            if (source->stateBitsTable && stateIndex < source->stateBitsCount)
+            {
+                entry->state.loadBits[0] = source->stateBitsTable[stateIndex].loadBits.raw[0];
+                entry->state.loadBits[1] = source->stateBitsTable[stateIndex].loadBits.raw[1];
+            }
             entry->material.stateBitsTable = &entry->state;
             entry->material.stateBitsCount = 1;
             std::fill_n(entry->material.stateBitsEntry, TECHNIQUE_COUNT, 0);
             entry->binding = rgp.whiteMaterial->textureTable[0];
+            std::memcpy(&entry->binding.samplerState, &binding->samplerState, 1);
             entry->binding.u.image = &entry->image;
             entry->material.textureTable = &entry->binding;
             entry->material.textureCount = 1;
             auto *result = &entry->material;
             materials.emplace(name, std::move(entry));
+            Com_Printf(CON_CHANNEL_GFX, "T5 UI material %s: image=%s technique=%s state=%08x/%08x sampler=%02x.\n",
+                name.c_str(), image->name, techSet && techSet->name ? techSet->name : "<none>",
+                result->stateBitsTable[0].loadBits[0], result->stateBitsTable[0].loadBits[1], result->textureTable[0].samplerState);
             return result;
         }
         catch (const std::exception &error)
@@ -181,6 +225,9 @@ namespace
         std::copy_n(s.foreColor, 4, d.foreColor); std::copy_n(s.backColor, 4, d.backColor);
         std::copy_n(s.borderColor, 4, d.borderColor); std::copy_n(s.outlineColor, 4, d.outlineColor);
         d.background = ConvertMaterial(s.background);
+        // A missing material must not reach the shared draw path as a null
+        // handle, which would draw the engine's default checkerboard.
+        if (d.style == 3 && !d.background) d.style = 0;
     }
 
     void AppendAction(std::string &script, const char *action)
@@ -222,6 +269,22 @@ namespace
         return value;
     }
 
+    int UiOperator(int op)
+    {
+        if (op < 24 || expressionFunctions.empty()) return op;
+        const size_t index = static_cast<size_t>(op - 24);
+        if (index >= expressionFunctions.size()) return -1;
+        const char *name = expressionFunctions[index].c_str();
+        // Translate the supported shared UI operations using the title's
+        // function table. Unknown functions remain unsupported.
+        for (const auto &entry : {
+            std::pair{"dvarint", 30}, std::pair{"dvarbool", 31}, std::pair{"dvarfloat", 32},
+            std::pair{"dvarstring", 33}, std::pair{"team", 43}, std::pair{"locstring", 64},
+            std::pair{"localvarint", 65}, std::pair{"localvarstring", 68}})
+            if (!_stricmp(name, entry.first)) return entry.second;
+        return -1;
+    }
+
     // T5 stores expressions in postfix form. Evaluate the string and dvar
     // operations used by the in-game selection menus against current dvars.
     bool EvaluateString(const T5::ExpressionStatement &expression, std::string &result)
@@ -242,7 +305,7 @@ namespace
             }
             else if (r.type == T5::RPN_CMD_IDX)
             {
-                const int op = r.data.cmdIdx;
+                const int op = UiOperator(r.data.cmdIdx);
                 if (op == 33 || op == 68)
                 {
                     if (stack.empty()) return false;
@@ -341,14 +404,8 @@ namespace
         {
             d.type = d.action ? 1 : 0;
             const auto *image = s->typeData.imageDef;
-            std::string name;
-            DBT5AssetView view;
-            if (image && EvaluateString(image->materialExp, name) &&
-                Resolve(T5::ASSET_TYPE_MATERIAL, name.c_str(), view))
-            {
-                d.window.background = ConvertMaterial(view.As<T5::Material>());
-                if (d.window.background) d.window.style = 3;
-            }
+            if (image && image->materialExp.numRpn > 0)
+                imageExpressions.emplace(&d, &image->materialExp);
             break;
         }
         case T5::ITEM_TYPE_TEXT: d.type = d.action ? 1 : 0; break;
@@ -462,6 +519,27 @@ MenuList *DB_T5BuildIngameMenus()
         uiProvider = standaloneProvider.get();
     }
     leases = uiProvider->RetainNamespace(uiNamespace);
+    // Serialized function indices are defined by the title's raw function
+    // list and can differ from the shared engine's operator numbers.
+    {
+        DBT5AssetView functions;
+        std::string contents, error;
+        if (Resolve(T5::ASSET_TYPE_RAWFILE, "expressions/functions.txt", functions) &&
+            uiProvider->ReadRawFile(functions, contents, error))
+        {
+            const char *input = contents.c_str();
+            Com_BeginParseSession("T5 expressions/functions.txt");
+            while (const char *token = Com_Parse(&input)->token)
+            {
+                if (!*token) break;
+                expressionFunctions.emplace_back(token);
+            }
+            Com_EndParseSession();
+            Com_Printf(CON_CHANNEL_UI, "T5 UI expression function list loaded (%u entries).\n",
+                static_cast<unsigned>(expressionFunctions.size()));
+        }
+        else Com_PrintWarning(CON_CHANNEL_UI, "T5 UI expression function list unavailable: %s\n", error.c_str());
+    }
     R_SyncRenderThread();
     std::vector<menuDef_t *> converted;
     for (const char *name : {"team_marinesopfor", "changeclass_offline", "changeclass", "changeclass_marines", "changeclass_opfor"})
@@ -514,6 +592,25 @@ const char *DB_T5UiItemText(int localClientNum, itemDef_s *item)
     return previous.c_str();
 }
 
+void DB_T5UiUpdateItemMaterial(itemDef_s *item)
+{
+    const auto found = imageExpressions.find(item);
+    if (found == imageExpressions.end()) return;
+    std::string name;
+    const bool evaluated = EvaluateString(*found->second, name);
+    auto previous = lastImages.find(item);
+    if (previous != lastImages.end() && previous->second == name) return;
+    lastImages[item] = name;
+    item->window.background = nullptr;
+    item->window.style = 0;
+    if (!evaluated) return;
+    if (name.empty()) return;
+    DBT5AssetView view;
+    if (Resolve(T5::ASSET_TYPE_MATERIAL, name.c_str(), view))
+        item->window.background = ConvertMaterial(view.As<T5::Material>());
+    if (item->window.background) item->window.style = 3;
+}
+
 bool DB_T5UiItemVisible(int localClientNum, const itemDef_s *item)
 {
     const auto found = visibility.find(item);
@@ -544,7 +641,7 @@ bool DB_T5UiItemVisible(int localClientNum, const itemDef_s *item)
             continue;
         }
         if (r.type != T5::RPN_CMD_IDX) return false;
-        const int op = r.data.cmdIdx;
+        const int op = UiOperator(r.data.cmdIdx);
         if (op == 30 || op == 31 || op == 32 || op == 33 || op == 43 || op == 65 || op == 68)
         {
             if (stack.empty() || !stack.back().string) return false;
@@ -612,8 +709,8 @@ void DB_T5ResetUi()
     if (menuList) delete[] menuList->menus;
     menuList.reset();
     for (auto &menu : menus) delete[] menu->items;
-    visibility.clear(); textExpressions.clear(); lastText.clear(); localized.clear();
+    visibility.clear(); textExpressions.clear(); imageExpressions.clear(); lastImages.clear(); lastText.clear(); localized.clear();
     menus.clear(); items.clear(); lists.clear(); keys.clear(); strings.clear();
     fonts.clear(); materials.clear(); failedMaterials.clear(); images.reset(); leases.clear();
-    uiProvider = nullptr; uiNamespace.clear(); standaloneProvider.reset(); uiWorld.reset();
+    expressionFunctions.clear(); uiProvider = nullptr; uiNamespace.clear(); standaloneProvider.reset(); uiWorld.reset();
 }

@@ -12,3 +12,4 @@ Font_s *DB_T5UiFontForIndex(int index);
 bool DB_T5IsUiMenu(const menuDef_t *menu);
 bool DB_T5UiItemVisible(int localClientNum, const itemDef_s *item);
 const char *DB_T5UiItemText(int localClientNum, itemDef_s *item);
+void DB_T5UiUpdateItemMaterial(itemDef_s *item);
