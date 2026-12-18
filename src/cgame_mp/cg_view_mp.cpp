@@ -1557,6 +1557,28 @@ void __cdecl CG_CalcViewValues(int32_t localClientNum)
     }
     CG_CorrectCampaignLinkedCamera(cgameGlob);
     CG_ApplyT4ScriptCameraTween(cgameGlob, localClientNum);
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (localClientNum == 0 && CG_GetLocalClientStaticGlobals(0)->jsgT5Tdm)
+    {
+        const dvar_s *diagnostics = Dvar_FindVar("iw3_inputDiagnostics");
+        static int nextSampleTime = 0;
+        if (diagnostics && diagnostics->type == DVAR_TYPE_BOOL && diagnostics->current.enabled
+            && cgameGlob->time >= nextSampleTime && cgameGlob->nextSnap)
+        {
+            nextSampleTime = cgameGlob->time + 250;
+            const auto &server = cgameGlob->nextSnap->ps;
+            const auto &pred = cgameGlob->predictedPlayerState;
+            Com_Printf(CON_CHANNEL_CLIENT,
+                "JSG T5 camera: time=%d pm=%d flags=%x controller=%d server=[%.2f %.2f %.2f] "
+                "pred=[%.2f %.2f %.2f] eye=[%.2f %.2f %.2f] angles=[%.2f %.2f %.2f]\n",
+                cgameGlob->time, server.pm_type, server.pm_flags, server.jsgController,
+                server.origin[0], server.origin[1], server.origin[2],
+                pred.origin[0], pred.origin[1], pred.origin[2],
+                cgameGlob->refdef.vieworg[0], cgameGlob->refdef.vieworg[1], cgameGlob->refdef.vieworg[2],
+                cgameGlob->refdefViewAngles[0], cgameGlob->refdefViewAngles[1], cgameGlob->refdefViewAngles[2]);
+        }
+    }
+#endif
     if (localClientNum == 0 && DB_IsT4WorldSession())
     {
         R_T4Preview_SetPlayerCamera(

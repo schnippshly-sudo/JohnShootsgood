@@ -19,6 +19,7 @@
 #include <universal/q_parse.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -468,9 +469,26 @@ namespace
         std::copy_n(s->focusColor, 4, d.focusColor); std::copy_n(s->disableColor, 4, d.disableColor);
         d.itemCount = s->itemCount;
         d.items = d.itemCount ? new itemDef_s *[d.itemCount]{} : nullptr;
+        std::unordered_set<std::string> teamChoices;
         for (int i = 0; i < d.itemCount; ++i)
         {
             auto *item=d.items[i]=Item(s->items[i], &d, d.fontIndex);
+            if (item && s->window.name && !strcmp(s->window.name, "team_marinesopfor") && item->action)
+            {
+                for (const char *choice : {"axis", "allies", "autoassign", "spectator"})
+                {
+                    const std::string response = std::string("scriptMenuResponse \"") + choice + "\"";
+                    if (!strstr(item->action, response.c_str())) continue;
+                    if (teamChoices.insert(choice).second)
+                    {
+                        visibility.erase(item);
+                        item->dvarFlags &= ~0xF;
+                        item->window.dynamicFlags[0] |= 4;
+                    }
+                    else item->window.dynamicFlags[0] &= ~4;
+                    break;
+                }
+            }
             if(!item || !s->window.name || strcmp(s->window.name,"changeclass") || !item->action) continue;
             const char *action=item->action;
             const bool supported=strstr(action,"scriptMenuResponse \"smg_mp,0\"") ||
@@ -558,8 +576,45 @@ MenuList *DB_T5BuildIngameMenus()
         }
         else Com_PrintWarning(CON_CHANNEL_UI, "T5 UI expression function list unavailable: %s\n", error.c_str());
     }
+    if (std::getenv("JSG_T5_HUD_INVENTORY"))
+    {
+        for (const auto &zone : uiProvider->ListZones(uiNamespace))
+            for (const auto &asset : uiProvider->EnumerateAssets(zone.zoneId))
+            {
+                std::string name = asset.identity.normalizedName;
+                if ((asset.identity.generationAssetType == T5::ASSET_TYPE_MENU ||
+                     asset.identity.generationAssetType == T5::ASSET_TYPE_RAWFILE) &&
+                    (name.find("hud") != std::string::npos || name.find("compass") != std::string::npos ||
+                     name.find("scoreboard") != std::string::npos))
+                    Com_Printf(CON_CHANNEL_UI, "T5 HUD asset type=%u zone=%s name=%s\n",
+                        asset.identity.generationAssetType, zone.zoneName.c_str(), asset.rawName.c_str());
+            }
+    }
     R_SyncRenderThread();
     std::vector<menuDef_t *> converted;
+    std::unordered_set<std::string> registeredNames;
+    // The native multiplayer HUD loader registers these authored menu lists.
+    // The HUD element renderer and game rules determine which elements paint.
+    for (const char *name : {"ui_mp/hud_hardcore.txt", "ui_mp/hud_spectator.txt",
+             "ui_mp/hud.txt", "ui_mp/hud_tdm.txt", "ui_mp/hud_popups.txt", "ui_mp/hud_demo.txt"})
+    {
+        DBT5AssetView view;
+        if (!Resolve(T5::ASSET_TYPE_MENULIST, name, view)) continue;
+        const auto *list = view.As<T5::MenuList>();
+        if (!list || list->menuCount < 0 || list->menuCount > 512 || (list->menuCount && !list->menus))
+            continue;
+        for (int i = 0; i < list->menuCount; ++i)
+        {
+            const auto *source = list->menus[i];
+            if (!source || !source->window.name) continue;
+            std::string key = source->window.name;
+            std::transform(key.begin(), key.end(), key.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+            if (!registeredNames.insert(key).second) continue;
+            if (auto *menu = Menu(source)) converted.push_back(menu);
+        }
+        Com_Printf(CON_CHANNEL_UI, "T5 HUD menu list %s loaded from zone %llu (%d menus).\n",
+            name, static_cast<unsigned long long>(view.handle.zoneId), list->menuCount);
+    }
     for (const char *name : {"team_marinesopfor", "changeclass_offline", "changeclass", "changeclass_marines", "changeclass_opfor"})
     {
         DBT5AssetView view;

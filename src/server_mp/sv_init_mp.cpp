@@ -47,9 +47,8 @@ bool SV_T5ConfigureLocalVisibility(std::string &error)
     { error="No native T5 world or gameplay is selected"; return false; }
     if(!Dvar_GetBool("jsg_t5_local_visibility"))
     { error="Set jsg_t5_local_visibility 1 to opt into local visibility"; return false; }
-    if((!UnifiedRuntime_IsLocalDevelopmentSession() && !UnifiedRuntime_IsBackgroundAutomation()) ||
-       !com_dedicated || com_dedicated->current.integer)
-    { error="T5 local visibility requires a non-dedicated local development session"; return false; }
+    if(!com_dedicated || com_dedicated->current.integer)
+    { error="T5 local visibility requires a non-dedicated session"; return false; }
     if(!sv_maxclients || sv_maxclients->current.integer<1 || sv_maxclients->current.integer>MAX_CLIENTS ||
        sv_maxclients->latched.integer!=sv_maxclients->current.integer)
     { error="T5 local visibility requires a stable client limit within the engine capacity"; return false; }
@@ -748,6 +747,10 @@ void __cdecl SV_SpawnServer(char *mapname)
             Com_Error(ERR_DROP,"T5 world session requires g_gametype %s for the selected gameplay title",requiredGametype);
         if(!T5GameplaySession::Begin(mapname,t5Error))
             Com_Error(ERR_DROP,"Native T5 world load failed: %s",t5Error.c_str());
+        // Native T5 currently supports a local player and server-created bots.
+        // The visibility service independently rejects remote clients.
+        if(nativeT5Rules && com_dedicated && !com_dedicated->current.integer)
+            Dvar_SetBoolByName("jsg_t5_local_visibility", true);
         if(!SV_T5ConfigureLocalVisibility(t5Error))
         {
             T5GameplaySession::End();
@@ -765,8 +768,10 @@ void __cdecl SV_SpawnServer(char *mapname)
         Com_Printf(CON_CHANNEL_SERVER,"Selected native T5 world %s with %s multiplayer rules.\n",mapname,
             nativeT5Rules ? "native T5 TDM" : "IW3 compatibility");
     }
-    else if(!I_stricmp(Dvar_GetString("jsg_game_title"),"t5") && Dvar_GetBool("jsg_t5_local_visibility"))
+    else if(!I_stricmp(Dvar_GetString("jsg_game_title"),"t5"))
     {
+        if(com_dedicated && !com_dedicated->current.integer)
+            Dvar_SetBoolByName("jsg_t5_local_visibility", true);
         if(I_stricmp(sv_gametype->current.string,"tdm") || !SV_T5ConfigureLocalVisibility(t5Error))
             Com_Error(ERR_DROP,"T5 gameplay on %s requires local TDM visibility: %s",mapname,t5Error.c_str());
     }

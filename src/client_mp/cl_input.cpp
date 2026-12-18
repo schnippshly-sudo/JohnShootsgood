@@ -415,6 +415,9 @@ int __cdecl CL_MouseEvent(int x, int y, int dx, int dy)
 {
     clientActive_t *LocalClientGlobals; // [esp+0h] [ebp-8h]
 
+    if (JSG_InputDiagnosticsEnabled() && (dx || dy))
+        Com_Printf(CON_CHANNEL_SYSTEM, "JSG mouse event x=%d y=%d dx=%d dy=%d catcher=0x%x\n",
+            x, y, dx, dy, clientUIActives[0].keyCatchers);
     if (DevGui_IsActive())
     {
         DevGui_MouseEvent(dx, dy);

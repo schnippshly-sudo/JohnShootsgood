@@ -357,8 +357,8 @@ void AppendSharedSettings(std::string &commandLine)
 
 bool IsSupportedMap(const std::string &mapName, int *mode = nullptr)
 {
-	// Native Nuketown is restricted to the existing local development route.
-	if (g_localDevelopmentSession && T5ReviewedMaps::Find(mapName))
+	// Reviewed T5 maps share the MP runtime with the other gameplay titles.
+	if (T5ReviewedMaps::Find(mapName))
 	{
 		if (mode) *mode = KISAK_UNIFIED_MODE_MP;
 		return true;

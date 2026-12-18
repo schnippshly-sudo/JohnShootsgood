@@ -2288,6 +2288,14 @@ void __cdecl CG_LoadHudMenu(int32_t localClientNum)
     {
         menuList = DB_T5BuildIngameMenus();
         if (menuList) UI_AddMenuList(&cgDC[localClientNum], menuList);
+        if (auto *compass = Menus_FindByName(&cgDC[localClientNum],
+                CL_GetLocalClientActiveCount() == 1 ? "Compass" : "Compass_mp"))
+        {
+            auto *cgs = CG_GetLocalClientStaticGlobals(localClientNum);
+            cgs->compassWidth = compass->window.rect.w;
+            cgs->compassHeight = compass->window.rect.h;
+            cgs->compassY = compass->window.rect.y;
+        }
         return;
     }
 #endif

@@ -1485,7 +1485,7 @@ void __cdecl CL_KeyEvent(int32_t localClientNum, int32_t key, int32_t down, uint
 #if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_MP)
     if (!(clUI->keyCatchers & (KEYCATCH_CONSOLE | KEYCATCH_SCRIPT | KEYCATCH_UI))
         && !CL_IsConsoleKey(key)
-        && CG_T5TeamMenuKeyEvent(localClientNum, key, down != 0, keys[key].repeats == 1))
+        && down && CG_T5TeamMenuKeyEvent(localClientNum, key, true, keys[key].repeats == 1))
         return;
 #endif
     if (JSG_ClientInputDiagnosticsEnabled())
