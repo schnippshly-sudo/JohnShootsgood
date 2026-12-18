@@ -2168,7 +2168,8 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 	else if (g_localDevelopmentSession && T5ReviewedMaps::Find(initialMap))
 	{
 		const auto *entry=T5ReviewedMaps::Find(initialMap);
-		const std::string commands[]={"developer 1","set sv_maxclients 1",
+		const std::string commands[]={"developer 1","set sv_maxclients 4",
+			"set jsg_game_title t5","set g_gametype tdm",
 			"set jsg_t5_local_visibility 1",std::string("map ")+entry->map};
 		for(const auto &command:commands)
 		{
@@ -2179,7 +2180,7 @@ int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int)
 				return 1;
 			}
 		}
-		Log("Queued local T5 world with IW3 compatibility rules: "+initialMap);
+		Log("Queued local T5 Team Deathmatch: "+initialMap);
 	}
 	else if (!initialMap.empty())
 		g_active->api->queueMap(initialMap.c_str(), FALSE);

@@ -1240,7 +1240,13 @@ void __cdecl G_DamageClient(
                 Vec3Copy(targ->r.currentOrigin, targ->client->damage_from);
                 targ->client->damage_fromWorld = 1;
             }
+            const int previousHealth = targ->health;
             targ->health -= damage;
+            if (Dvar_GetBool("jsg_t5_combat_debug"))
+                Com_Printf(CON_CHANNEL_SERVER,
+                    "T5 damage: attacker=%d victim=%d weapon=%u health=%d->%d damage=%d time=%d.\n",
+                    damageAttacker->s.number, targ->s.number, weapon, previousHealth,
+                    (std::max)(0, targ->health), damage, level.time);
             DamageNotify(scr_const.damage, targ, damageAttacker, const_cast<float *>(dir),
                 const_cast<float *>(point), damage, mod, dflags, modelIndex, 0);
             if (targ->health <= 0)

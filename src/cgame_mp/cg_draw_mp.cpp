@@ -301,9 +301,50 @@ static void CG_DrawT5TdmHud(int localClientNum)
     UI_FillRect(place, -81, 8, 162, 25, 2, 1, panel);
     UI_DrawText(place, va("%d   %d:%02d   %d", cg->teamScores[TEAM_AXIS], remaining / 60,
         remaining % 60, cg->teamScores[TEAM_ALLIES]), 128, font, -70, 26, 2, 1, 0.30f, white, 3);
+    if (cg->predictedPlayerState.pm_type < PM_DEAD && !s_t5TeamMenuOpen[localClientNum])
+    {
+        const auto &ps = cg->predictedPlayerState;
+        if (ps.weapon && ps.weapon < BG_GetNumWeapons())
+        {
+            const auto *weapon = BG_GetWeaponDef(ps.weapon);
+            CG_DrawCrosshair(localClientNum);
+            UI_DrawText(place, va("%d / %d", ps.ammoclip[weapon->iClipIndex], ps.ammo[weapon->iAmmoIndex]),
+                64, font, -105, -25, 3, 3, 0.42f, white, 3);
+        }
+    }
     if (cg->nextSnap && cg->nextSnap->ps.pm_type == PM_INTERMISSION)
-        s_t5TeamMenuOpen[localClientNum] = false;
-    if (s_t5TeamMenuOpen[localClientNum]) Menu_PaintAll(&cgDC[localClientNum]);
+    {
+        if (s_t5TeamMenuOpen[localClientNum]) CG_T5ResetTeamMenu(localClientNum, false);
+        const team_t team = cg->bgs.clientinfo[cg->clientNum].team;
+        const char *result = cg->teamScores[TEAM_AXIS] == cg->teamScores[TEAM_ALLIES] ? "DRAW" :
+            ((cg->teamScores[TEAM_AXIS] > cg->teamScores[TEAM_ALLIES]) == (team == TEAM_AXIS))
+                ? "VICTORY" : "DEFEAT";
+        UI_FillRect(place, -130, 80, 260, 68, 2, 1, panel);
+        UI_DrawText(place, result, 128, font, -42, 108, 2, 1, 0.55f, white, 3);
+        UI_DrawText(place, "TEAM DEATHMATCH COMPLETE", 128, font, -110, 134, 2, 1, 0.30f, white, 3);
+    }
+    if (s_t5TeamMenuOpen[localClientNum])
+    {
+        // Reuse the input and layout of the existing menu while displaying
+        // the T5 factions. Restore shared menu definitions after painting.
+        auto *dc = &cgDC[localClientNum];
+        std::vector<std::pair<itemDef_s *, const char *>> labels;
+        if (dc->openMenuCount > 0)
+        {
+            auto *menu = dc->menuStack[dc->openMenuCount - 1];
+            if (menu->window.name && !strcmp(menu->window.name, "team_marinesopfor"))
+                for (int i = 0; i < menu->itemCount; ++i)
+                {
+                    auto *item = menu->items[i];
+                    if (!item || !item->action || !strstr(item->action, "scriptMenuResponse")) continue;
+                    const char *label = strstr(item->action, "allies") ? "CIA" :
+                        strstr(item->action, "axis") ? "Spetsnaz" : nullptr;
+                    if (label) { labels.emplace_back(item, item->text); item->text = label; }
+                }
+        }
+        Menu_PaintAll(dc);
+        for (const auto &label : labels) label.first->text = label.second;
+    }
     CG_DrawSay(localClientNum);
 }
 #endif

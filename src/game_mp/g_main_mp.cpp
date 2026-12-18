@@ -464,6 +464,17 @@ namespace
         unsigned random = 1;
         float lastOrigin[3]{};
         int lastProgress = 0;
+        int target = -1;
+        int targetSeenAt = -1;
+        int readyAt = 0;
+        int burstEnd = 0;
+        int nextBurst = 0;
+        int reloadUntil = 0;
+        int spawnCount = -1;
+        int steerSide = 1;
+        int steerUntil = 0;
+        float lastSeen[3]{};
+        float aimOffset[2]{};
     };
     T5BotNavigation s_t5Bots[MAX_CLIENTS];
     cmd_function_s s_t5StageBotCommand;
@@ -499,6 +510,12 @@ namespace
         TeleportPlayer(player,origin,angles);
         Com_Printf(CON_CHANNEL_SERVER,"T5 staged local view at %.1f %.1f %.1f yaw %.1f pitch %.1f.\n",
             origin[0],origin[1],origin[2],angles[1],angles[0]);
+        const auto &ps=player->client->ps;
+        const auto *weapon=ps.weapon && ps.weapon<BG_GetNumWeapons()?BG_GetWeaponDef(ps.weapon):nullptr;
+        Com_Printf(CON_CHANNEL_SERVER,"T5 local combat state: weapon=%u clip=%d reserve=%d capacity=%d start=%d maximum=%d state=%d time=%d delay=%d health=%d.\n",
+            ps.weapon,weapon?ps.ammoclip[weapon->iClipIndex]:-1,weapon?ps.ammo[weapon->iAmmoIndex]:-1,
+            weapon?weapon->iClipSize:-1,weapon?weapon->iStartAmmo:-1,weapon?weapon->iMaxAmmo:-1,
+            ps.weaponstate,ps.weaponTime,ps.weaponDelay,player->health);
     }
 
     // Position existing server-owned bots for local framebuffer review.
@@ -573,6 +590,222 @@ namespace
         return chosen;
     }
 
+    float G_T5BotDistanceSquared(const float *a, const float *b)
+    {
+        const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+        return x*x + y*y + z*z;
+    }
+
+    bool G_T5BotEnemy(int self, int other)
+    {
+        if (other < 0 || other >= level.maxclients || other == self) return false;
+        const auto &ent = g_entities[other];
+        if (!ent.r.inuse || !ent.client || ent.health <= 0 ||
+            ent.client->sess.connected != CON_CONNECTED ||
+            ent.client->sess.sessionState != SESS_STATE_PLAYING ||
+            ent.client->ps.pm_type != PM_NORMAL) return false;
+        const auto team = ent.client->sess.cs.team;
+        return (team == TEAM_AXIS || team == TEAM_ALLIES)
+            && team != g_entities[self].client->sess.cs.team;
+    }
+
+    bool G_T5BotVisible(int self, int other, float *point)
+    {
+        const auto &enemy = g_entities[other];
+        Vec3Copy(enemy.client->ps.origin, point);
+        point[2] += enemy.client->ps.viewHeightCurrent * 0.76f;
+        float eye[3];
+        G_GetPlayerViewOrigin(&g_entities[self].client->ps, eye);
+        return G_LocationalTracePassed(eye, point, self, other, MASK_SHOT, nullptr) != 0;
+    }
+
+    float G_T5BotTurn(float current, float desired, float maxStep)
+    {
+        return AngleNormalize180(current + (std::max)(-maxStep,
+            (std::min)(maxStep, AngleDelta(desired, current))));
+    }
+
+    void G_T5BotCombatInput(int slot, bool attack, bool ads, bool reload)
+    {
+        SV_BotSetUsercmdButton(slot, BUTTON_ATTACK, attack);
+        SV_BotSetUsercmdButton(slot, BUTTON_ADS, ads);
+        SV_BotSetUsercmdButton(slot, BUTTON_RELOAD, reload);
+    }
+
+    void G_T5BotThink(int slot, T5BotNavigation &bot)
+    {
+        auto &ent = g_entities[slot];
+        auto &ps = ent.client->ps;
+        const int now = level.time;
+        if (bot.spawnCount != ps.stats[STAT_SPAWN_COUNT])
+        {
+            bot.spawnCount = ps.stats[STAT_SPAWN_COUNT];
+            bot.target = bot.goal = -1;
+            bot.targetSeenAt = -1;
+            bot.readyAt = bot.burstEnd = bot.nextBurst = bot.reloadUntil = 0;
+            bot.steerUntil = bot.nextDecision = 0;
+            bot.lastProgress = now;
+            Vec3Copy(ps.origin, bot.lastOrigin);
+        }
+        if (now < bot.nextDecision) return;
+        bot.nextDecision = now + 100;
+
+        // Adapted from the available T5 Bot Warfare difficulty timings.
+        // Values are controller settings while retail bot AI remains unavailable.
+        struct Difficulty { int reactionMin, reactionMax, fireMin, fireMax; float turn, error; };
+        static const Difficulty difficulties[] = {
+            {1200, 1600, 900, 1000, 10, 3.0f},
+            {800, 1200, 600, 800, 16, 1.8f},
+            {400, 700, 400, 600, 22, 1.1f},
+            {100, 300, 300, 500, 28, 0.6f}
+        };
+        const auto &difficulty = difficulties[(std::max)(0, (std::min)(3, Dvar_GetInt("jsg_t5_bot_difficulty")))];
+
+        // Retain a visible target unless another is substantially closer.
+        int target = -1;
+        float best = 1800.0f * 1800.0f, aimPoint[3]{};
+        for (int i = 0; i < level.maxclients; ++i)
+        {
+            if (!G_T5BotEnemy(slot, i)) continue;
+            const float dist = G_T5BotDistanceSquared(ps.origin, g_entities[i].client->ps.origin);
+            const float weighted = i == bot.target ? dist * 0.72f : dist;
+            if (weighted >= best) continue;
+            float point[3];
+            if (!G_T5BotVisible(slot, i, point)) continue;
+            best = weighted;
+            target = i;
+            Vec3Copy(point, aimPoint);
+        }
+        if (target >= 0)
+        {
+            if (target != bot.target || bot.targetSeenAt < 0 || now - bot.targetSeenAt > 500)
+            {
+                bot.readyAt = now + difficulty.reactionMin +
+                    int(G_T5BotRandom(bot) % (difficulty.reactionMax - difficulty.reactionMin + 1));
+                bot.burstEnd = 0;
+                bot.nextBurst = bot.readyAt;
+                bot.aimOffset[0] = (float(int((G_T5BotRandom(bot) >> 16) % 201) - 100) / 100.0f) * difficulty.error;
+                bot.aimOffset[1] = (float(int((G_T5BotRandom(bot) >> 16) % 201) - 100) / 100.0f) * difficulty.error;
+            }
+            bot.target = target;
+            bot.targetSeenAt = now;
+            Vec3Copy(g_entities[target].client->ps.origin, bot.lastSeen);
+            bot.goal = -1;
+        }
+        else if (bot.target >= 0 && (!G_T5BotEnemy(slot, bot.target) ||
+            bot.targetSeenAt < 0 || now - bot.targetSeenAt > 2500))
+        {
+            bot.target = -1;
+            bot.targetSeenAt = -1;
+            bot.goal = -1;
+        }
+
+        const float dx = ps.origin[0] - bot.lastOrigin[0], dy = ps.origin[1] - bot.lastOrigin[1];
+        if (dx*dx + dy*dy > 24*24)
+        {
+            Vec3Copy(ps.origin, bot.lastOrigin);
+            bot.lastProgress = now;
+        }
+        if (target < 0 && bot.target < 0 && (bot.goal < 0 || bot.goal >= level.num_entities ||
+            !g_entities[bot.goal].r.inuse || now - bot.lastProgress > 2500))
+        {
+            bot.goal = G_T5BotPickGoal(slot, bot);
+            bot.lastProgress = now;
+            Vec3Copy(ps.origin, bot.lastOrigin);
+        }
+
+        float desiredYaw = ps.viewangles[1], desiredPitch = 0;
+        if (target >= 0)
+        {
+            float eye[3];
+            G_GetPlayerViewOrigin(&ps, eye);
+            const float x = aimPoint[0] - eye[0], y = aimPoint[1] - eye[1], z = aimPoint[2] - eye[2];
+            desiredYaw = atan2f(y, x) * (180.0f / 3.14159265358979323846f) + bot.aimOffset[1];
+            desiredPitch = -atan2f(z, sqrtf(x*x + y*y)) * (180.0f / 3.14159265358979323846f) + bot.aimOffset[0];
+        }
+        else if (bot.target >= 0 || bot.goal >= 0)
+        {
+            const float *goal = bot.target >= 0 ? bot.lastSeen : g_entities[bot.goal].r.currentOrigin;
+            const float x = goal[0] - ps.origin[0], y = goal[1] - ps.origin[1];
+            if (x*x + y*y > 64*64)
+                desiredYaw = atan2f(y, x) * (180.0f / 3.14159265358979323846f);
+        }
+        float angles[3] = {
+            G_T5BotTurn(ps.viewangles[0], desiredPitch, difficulty.turn * 0.6f),
+            G_T5BotTurn(ps.viewangles[1], desiredYaw, difficulty.turn), 0.0f
+        };
+        SetClientViewAngle(&ent, angles);
+
+        const int clipIndex = ps.weapon ? BG_ClipForWeapon(ps.weapon) : -1;
+        const WeaponDef *weapon = ps.weapon ? BG_GetWeaponDef(ps.weapon) : nullptr;
+        const int clip = clipIndex >= 0 ? ps.ammoclip[clipIndex] : 0;
+        const int reserve = weapon ? ps.ammo[weapon->iAmmoIndex] : 0;
+        const bool reloading = ps.weaponstate >= WEAPON_RELOADING && ps.weaponstate <= WEAPON_RELOAD_END;
+        if (reloading) bot.reloadUntil = now + 200;
+        if (!reloading && reserve > 0 && (clip == 0 || (target < 0 && weapon && clip <= weapon->iClipSize / 2))
+            && now >= bot.reloadUntil)
+            bot.reloadUntil = now + 200;
+        const bool reload = now < bot.reloadUntil && !reloading;
+        const bool aligned = target >= 0 && fabsf(AngleDelta(desiredYaw, angles[1])) < 5.0f
+            && fabsf(AngleDelta(desiredPitch, angles[0])) < 5.0f;
+        bool attack = false;
+        if (aligned && now >= bot.readyAt && clip > 0 && !reloading && !reload)
+        {
+            if (now >= bot.nextBurst && now >= bot.burstEnd)
+            {
+                bot.burstEnd = now + difficulty.fireMin +
+                    int(G_T5BotRandom(bot) % (difficulty.fireMax - difficulty.fireMin + 1));
+                bot.nextBurst = bot.burstEnd + 150 + int(G_T5BotRandom(bot) % 180);
+            }
+            attack = now < bot.burstEnd;
+        }
+        G_T5BotCombatInput(slot, attack, target >= 0, reload);
+
+        // Move independently of the view direction while engaging.
+        float moveYaw = desiredYaw;
+        bool wantMove = false;
+        if (target >= 0)
+        {
+            wantMove = true;
+            if (G_T5BotDistanceSquared(ps.origin, g_entities[target].client->ps.origin) <= 450*450)
+            {
+                if (now >= bot.steerUntil)
+                {
+                    bot.steerSide = (G_T5BotRandom(bot) & 0x10000u) ? 1 : -1;
+                    bot.steerUntil = now + 900;
+                }
+                moveYaw = angles[1] + bot.steerSide * 90.0f;
+            }
+        }
+        else if (bot.target >= 0 || bot.goal >= 0)
+        {
+            const float *goal = bot.target >= 0 ? bot.lastSeen : g_entities[bot.goal].r.currentOrigin;
+            const float x = goal[0] - ps.origin[0], y = goal[1] - ps.origin[1];
+            wantMove = x*x + y*y > 72*72;
+            if (!wantMove && bot.target < 0) bot.goal = -1;
+        }
+        int forward = 0, right = 0;
+        if (wantMove)
+        {
+            const int side = bot.steerSide ? bot.steerSide : 1;
+            for (float turn : {0.0f, 35.0f, -35.0f, 70.0f, -70.0f, 110.0f, -110.0f, 180.0f})
+            {
+                const float candidate = moveYaw + side * turn;
+                if (!G_T5BotCanWalk(slot, candidate)) continue;
+                if (turn != 0 && now >= bot.steerUntil)
+                {
+                    bot.steerSide = turn > 0 ? side : -side;
+                    bot.steerUntil = now + 700;
+                }
+                const float relative = AngleDelta(candidate, angles[1]) * (3.14159265358979323846f / 180.0f);
+                forward = int(cosf(relative) * 100);
+                right = int(-sinf(relative) * 100);
+                break;
+            }
+        }
+        SV_BotSetUsercmdMovement(slot, forward, right);
+    }
+
     void G_T5NativeRunBots()
     {
         // Spawn after server loading has finished. SV_SpawnServer reconnects
@@ -598,62 +831,29 @@ namespace
                 continue;
             }
             auto &ent = g_entities[i];
-            if (Dvar_GetInt("developer") && level.framenum % 100 == 0)
+            if (Dvar_GetBool("jsg_t5_combat_debug") && level.framenum % 100 == 0)
             {
                 Com_Printf(CON_CHANNEL_SERVER, "T5 bot position: slot=%d time=%d origin=[%.1f %.1f %.1f] goal=%d cmd=%d/%d move=%d pm=%d.\n",
                     i, level.time, ent.r.currentOrigin[0], ent.r.currentOrigin[1], ent.r.currentOrigin[2], bot.goal,
                     ent.client ? ent.client->ps.commandTime : -1, ent.client ? ent.client->sess.cmd.serverTime : -1,
                     ent.client ? ent.client->sess.cmd.forwardmove : 0, ent.client ? ent.client->ps.pm_type : -1);
             }
-            if (!ent.client || ent.client->sess.sessionState != SESS_STATE_PLAYING ||
+            if (!ent.client || !ent.r.inuse || ent.client->sess.sessionState != SESS_STATE_PLAYING ||
                 ent.client->ps.pm_type != PM_NORMAL || ent.health <= 0)
             {
                 SV_BotSetUsercmdMovement(i, 0, 0);
+                G_T5BotCombatInput(i, false, false, false);
                 continue;
             }
             if(bot.stageMode>=0)
             {
+                G_T5BotCombatInput(i, false, false, false);
                 SV_BotSetUsercmdMovement(i,bot.stageMode==0?0:100,0);
                 SV_BotSetUsercmdButton(i,BUTTON_SPRINT,bot.stageMode==2);
                 SV_BotSetUsercmdButton(i,BUTTON_CROUCH,bot.stageMode==3);
                 continue;
             }
-            if (level.time < bot.nextDecision) continue;
-            bot.nextDecision = level.time + 250;
-            const float dx = ent.r.currentOrigin[0] - bot.lastOrigin[0];
-            const float dy = ent.r.currentOrigin[1] - bot.lastOrigin[1];
-            if (dx*dx + dy*dy > 32*32)
-            {
-                Vec3Copy(ent.r.currentOrigin, bot.lastOrigin);
-                bot.lastProgress = level.time;
-            }
-            if (bot.goal < 0 || bot.goal >= level.num_entities || !g_entities[bot.goal].r.inuse ||
-                level.time - bot.lastProgress > 2500)
-            {
-                bot.goal = G_T5BotPickGoal(i, bot);
-                bot.lastProgress = level.time;
-                Vec3Copy(ent.r.currentOrigin, bot.lastOrigin);
-            }
-            float yaw = ent.client->ps.viewangles[1];
-            if (bot.goal >= 0)
-            {
-                const auto &goal = g_entities[bot.goal].r.currentOrigin;
-                const float x = goal[0] - ent.r.currentOrigin[0], y = goal[1] - ent.r.currentOrigin[1];
-                if (x*x + y*y < 72*72) { bot.goal = -1; continue; }
-                yaw = atan2f(y, x) * (180.0f / 3.14159265358979323846f);
-            }
-            const float side = (G_T5BotRandom(bot) & 1) ? 1.0f : -1.0f;
-            bool moving = false;
-            for (float turn : {0.0f, 45.0f, -45.0f, 90.0f, -90.0f, 135.0f, -135.0f, 180.0f})
-            {
-                const float candidate = yaw + side * turn;
-                if (!G_T5BotCanWalk(i, candidate)) continue;
-                float angles[3] = {0, candidate, 0};
-                SetClientViewAngle(&ent, angles);
-                moving = true;
-                break;
-            }
-            SV_BotSetUsercmdMovement(i, moving ? 100 : 0, 0);
+            G_T5BotThink(i, bot);
         }
         // A restart retires the old roster into zombie slots. Wait for their
         // normal timeout so the replacement clients can reuse those slots.
@@ -747,7 +947,9 @@ void G_T5NativeRunFrame()
     {
         s_t5NativeTDMActive = false;
         Com_Printf(CON_CHANNEL_SERVER, "Restarting T5 TDM on %s.\n", Dvar_GetString("mapname"));
-        Cbuf_AddText(0, "map_restart\n");
+        // A full same-map load reconnects the local client and retires the
+        // previous synthetic roster before the next match starts.
+        Cbuf_AddText(0, va("map %s\n", Dvar_GetString("mapname")));
     }
 }
 const dvar_t *g_TeamName_Allies;
@@ -2478,14 +2680,14 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     level.currentEntityThink = -1;
     level.scriptPrintChannel = 24;
     const bool iw4Campaign = DB_IsIW4CampaignSession();
-    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || iw4Campaign)
+    if (Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname")) || iw4Campaign || JSG_T5IsGameplayWorld())
     {
-        // Campaign maps do not run the MP gametype's setmapcenter script.
+        // Campaign and native T5 maps do not run the MP gametype's setmapcenter script.
         // The client clears its network origin center on every gamestate, so
-        // carrying the prior MP map's center across a campaign map load
-        // decodes actor and vehicle snapshots at unrelated world positions.
-        static float campaignMapCenter[3] = { 0.0f, 0.0f, 0.0f };
-        SV_SetMapCenter(campaignMapCenter);
+        // carrying the prior MP map's center across the load decodes snapshots
+        // at unrelated world positions.
+        static float defaultMapCenter[3] = { 0.0f, 0.0f, 0.0f };
+        SV_SetMapCenter(defaultMapCenter);
     }
     srand(randomSeed);
     Rand_Init(randomSeed);

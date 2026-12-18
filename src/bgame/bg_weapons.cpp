@@ -390,8 +390,10 @@ namespace
         out->szDisplayName=copy(variant->szDisplayName);
         out->szOverlayName=empty;
         out->szModeName=empty;
-        out->szAmmoName=copy(variant->szAmmoName);
-        out->szClipName=copy(variant->szClipName);
+        // Empty native names cannot identify independent ammunition pools in
+        // the shared registry. Keep those pools scoped to this T5 weapon.
+        out->szAmmoName=copy(variant->szAmmoName && *variant->szAmmoName ? variant->szAmmoName : name);
+        out->szClipName=copy(variant->szClipName && *variant->szClipName ? variant->szClipName : name);
         out->szSharedAmmoCapName=copy(source->szSharedAmmoCapName);
         out->szAltWeaponName=empty;
         std::fill(std::begin(out->szXAnims),std::end(out->szXAnims),empty);
@@ -408,9 +410,17 @@ namespace
             OFFHAND_CLASS_FRAG_GRENADE:OFFHAND_CLASS_FLASH_GRENADE):OFFHAND_CLASS_NONE;
         out->stance=static_cast<weapStance_t>(source->stance);
         out->playerAnimType=source->playerAnimType;
-        out->iStartAmmo=source->iStartAmmo;
-        out->iMaxAmmo=source->iMaxAmmo;
         out->iClipSize=variant->iClipSize;
+        // T5 can express ammunition counts in magazines. The shared player
+        // simulation stores individual rounds.
+        auto ammoRounds=[&](int count) {
+            const int64_t rounds=static_cast<int64_t>(count) *
+                (source->ammoCountClipRelative ? out->iClipSize : 1);
+            return static_cast<int>(std::clamp<int64_t>(rounds,0,32767));
+        };
+        out->iStartAmmo=ammoRounds(source->iStartAmmo);
+        out->iMaxAmmo=ammoRounds(source->iMaxAmmo);
+        out->bClipOnly=source->bClipOnly;
         out->shotCount=source->shotCount;
         out->iSharedAmmoCap=source->iSharedAmmoCap;
         out->damage=source->damage;
@@ -505,9 +515,10 @@ namespace
             if(source->parallelBounce) std::copy_n(source->parallelBounce,ARRAY_COUNT(out->parallelBounce),out->parallelBounce);
             if(source->perpendicularBounce) std::copy_n(source->perpendicularBounce,ARRAY_COUNT(out->perpendicularBounce),out->perpendicularBounce);
         }
-        Com_Printf(CON_CHANNEL_PLAYERWEAP,"T5 weapon simulation %s variantZone=%llu world=%s\n",name,
+        Com_Printf(CON_CHANNEL_PLAYERWEAP,"T5 weapon simulation %s variantZone=%llu world=%s clip=%d start=%d max=%d clipRelative=%d ammoName=%s clipName=%s\n",name,
             static_cast<unsigned long long>(weapon.variant.handle.zoneId),
-            weapon.worldModel.handle.identity.normalizedName.c_str());
+            weapon.worldModel.handle.identity.normalizedName.c_str(),out->iClipSize,out->iStartAmmo,out->iMaxAmmo,
+            source->ammoCountClipRelative,out->szAmmoName,out->szClipName);
         return out;
     }
 #endif

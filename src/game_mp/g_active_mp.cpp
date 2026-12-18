@@ -364,6 +364,11 @@ void __cdecl HandleClientEvent(gclient_s *client, gentity_s *ent, int32_t event,
     case EV_FIRE_WEAPON:
     case EV_FIRE_WEAPON_LASTSHOT:
     case EV_FIRE_WEAPON_MG42:
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        if (G_T5NativeTDMActive() && Dvar_GetBool("jsg_t5_combat_debug") && ent->client)
+            Com_Printf(CON_CHANNEL_SERVER, "T5 fire: attacker=%d weapon=%u time=%d.\n",
+                ent->s.number, ent->client->ps.weapon, level.time);
+#endif
         if (g_antilag->current.enabled)
             FireWeapon(ent, client->lastServerTime);
         else

@@ -47,7 +47,8 @@ bool SV_T5ConfigureLocalVisibility(std::string &error)
     { error="No native T5 world or gameplay is selected"; return false; }
     if(!Dvar_GetBool("jsg_t5_local_visibility"))
     { error="Set jsg_t5_local_visibility 1 to opt into local visibility"; return false; }
-    if(!UnifiedRuntime_IsLocalDevelopmentSession() || !com_dedicated || com_dedicated->current.integer)
+    if((!UnifiedRuntime_IsLocalDevelopmentSession() && !UnifiedRuntime_IsBackgroundAutomation()) ||
+       !com_dedicated || com_dedicated->current.integer)
     { error="T5 local visibility requires a non-dedicated local development session"; return false; }
     if(!sv_maxclients || sv_maxclients->current.integer<1 || sv_maxclients->current.integer>MAX_CLIENTS ||
        sv_maxclients->latched.integer!=sv_maxclients->current.integer)
@@ -1235,6 +1236,10 @@ void __cdecl SV_Init()
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
     Dvar_RegisterInt("jsg_t5_bots", 3, 0, 16, DVAR_NOFLAG,
         "Number of autonomous local T5 development clients");
+    Dvar_RegisterInt("jsg_t5_bot_difficulty", 1, 0, 3, DVAR_ARCHIVE,
+        "T5 bot difficulty: 0 easy, 1 normal, 2 hard, 3 veteran");
+    Dvar_RegisterBool("jsg_t5_combat_debug", false, DVAR_NOFLAG,
+        "Log native T5 firing and applied player damage");
 #endif
     Dvar_RegisterString("sv_keywords", (char *)"", DVAR_SERVERINFO, "Server keywords");
     Dvar_RegisterInt("protocol", 1, (DvarLimits)0x100000001LL, DVAR_SERVERINFO | DVAR_ROM, "Protocol version");

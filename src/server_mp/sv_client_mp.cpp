@@ -2005,7 +2005,7 @@ gentity_s *__cdecl SV_AddTestClient()
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
     if(SV_T5LocalVisibilityActive())
     {
-        if(!UnifiedRuntime_IsLocalDevelopmentSession() || !sv_maxclients ||
+        if((!UnifiedRuntime_IsLocalDevelopmentSession() && !UnifiedRuntime_IsBackgroundAutomation()) || !sv_maxclients ||
            sv_maxclients->current.integer<1 || sv_maxclients->current.integer>MAX_CLIENTS ||
            !svs.clients || svs.clients[0].header.netchan.remoteAddress.type!=NA_LOOPBACK)
             return nullptr;
