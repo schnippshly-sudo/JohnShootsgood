@@ -19,6 +19,7 @@
 #include <universal/q_parse.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -467,7 +468,24 @@ namespace
         std::copy_n(s->focusColor, 4, d.focusColor); std::copy_n(s->disableColor, 4, d.disableColor);
         d.itemCount = s->itemCount;
         d.items = d.itemCount ? new itemDef_s *[d.itemCount]{} : nullptr;
-        for (int i = 0; i < d.itemCount; ++i) d.items[i] = Item(s->items[i], &d, d.fontIndex);
+        for (int i = 0; i < d.itemCount; ++i)
+        {
+            auto *item=d.items[i]=Item(s->items[i], &d, d.fontIndex);
+            if(!item || !s->window.name || strcmp(s->window.name,"changeclass") || !item->action) continue;
+            const char *action=item->action;
+            const bool supported=strstr(action,"scriptMenuResponse \"smg_mp,0\"") ||
+                strstr(action,"scriptMenuResponse \"assault_mp,0\"") || strstr(action,"scriptMenuResponse \"back\"");
+            if(supported)
+            {
+                // The native online menu gates these defaults on rank and
+                // player data. Both are available in the local TDM ruleset.
+                visibility.erase(item);
+                item->dvarFlags &= ~0xF;
+                item->window.dynamicFlags[0] |= 4;
+            }
+            else if(strstr(action,"scriptMenuResponse"))
+                item->window.dynamicFlags[0] &= ~4;
+        }
         auto *result = menu.get();
         menus.emplace_back(std::move(menu));
         return result;
@@ -553,6 +571,14 @@ MenuList *DB_T5BuildIngameMenus()
         if (auto *menu = Menu(view.As<T5::menuDef_t>()))
         {
             converted.push_back(menu);
+            if (std::getenv("JSG_T5_MENU_INVENTORY"))
+                for (int i=0;i<menu->itemCount;++i)
+                {
+                    const auto *item=menu->items[i];
+                    if (item && item->action && *item->action)
+                        Com_Printf(CON_CHANNEL_UI,"T5 menu action %s[%d] %s text=%s flags=%x dvarFlags=%x\n",
+                            name,i,item->action,item->text?item->text:"<expression>",item->window.dynamicFlags[0],item->dvarFlags);
+                }
             Com_Printf(CON_CHANNEL_UI, "T5 UI menu %s loaded from zone %llu (%d items).\n",
                 name, static_cast<unsigned long long>(view.handle.zoneId), menu->itemCount);
         }

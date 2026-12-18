@@ -1726,6 +1726,24 @@ static void PmoveT5(pmove_t *pm)
         cmd.forward=pm->cmd.forwardmove; cmd.right=pm->cmd.rightmove;
         cmd.jump=(pm->cmd.buttons & BUTTON_JUMP)!=0;
         cmd.crouch=(pm->cmd.buttons & (BUTTON_CROUCH|BUTTON_TEMP_STANCE))!=0;
+        // Run shared weapon simulation on the same fixed movement ticks.
+        // Prediction and the authoritative server both enter through this path.
+        pml_t pml{};
+        pml.msec=cmd.time-state.commandTime;
+        pml.frametime=float(pml.msec)*0.001f;
+        pml.walking=state.walking;
+        Vec3Copy(ps->origin,pml.previous_origin);
+        Vec3Copy(ps->velocity,pml.previous_velocity);
+        pm->cmd.serverTime=cmd.time;
+        if((pm->cmd.buttons & (BUTTON_ATTACK|BUTTON_PRONE))==0)
+            ps->pm_flags &= ~PMF_RESPAWNED;
+        ps->eFlags &= ~0x40u;
+        if((ps->pm_flags & PMF_RESPAWNED)==0
+            && (!ps->weaponstate || ps->weaponstate==WEAPON_FIRING)
+            && PM_WeaponAmmoAvailable(ps) && (pm->cmd.buttons & BUTTON_ATTACK))
+            ps->eFlags |= 0x40u;
+        PM_UpdateAimDownSightFlag(pm,&pml);
+        state.pmFlags=ps->pm_flags;
         const unsigned before=state.eventSequence;
         const T5Player::State previous=state;
         const bool stepped=T5Player::Step(state,cmd,trace);
@@ -1738,7 +1756,19 @@ static void PmoveT5(pmove_t *pm)
         }
         if(state.eventSequence!=before && state.lastEvent==T5Player::State::Event::Jump)
             BG_AddPredictableEventToPlayerstate(EV_JUMP,0,ps);
+        ps->origin[0]=state.origin.x; ps->origin[1]=state.origin.y; ps->origin[2]=state.origin.z;
+        ps->velocity[0]=state.velocity.x; ps->velocity[1]=state.velocity.y; ps->velocity[2]=state.velocity.z;
+        ps->commandTime=state.commandTime; ps->pm_flags=state.pmFlags; ps->pm_time=state.pmTime;
+        ps->groundEntityNum=state.walking?ground:ENTITYNUM_NONE;
+        pml.walking=state.walking;
+        pml.groundPlane=state.walking;
+        PM_DropTimers(ps,&pml);
+        PM_Weapon(pm,&pml);
+        state.pmFlags=ps->pm_flags;
+        state.pmTime=ps->pm_time;
+        pm->oldcmd=pm->cmd;
     }
+    pm->cmd.serverTime=finalTime;
     ps->origin[0]=state.origin.x; ps->origin[1]=state.origin.y; ps->origin[2]=state.origin.z;
     ps->velocity[0]=state.velocity.x; ps->velocity[1]=state.velocity.y; ps->velocity[2]=state.velocity.z;
     ps->commandTime=state.commandTime; ps->pm_flags=state.pmFlags; ps->pm_time=state.pmTime;

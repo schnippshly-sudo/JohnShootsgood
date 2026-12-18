@@ -515,7 +515,7 @@ const NetField playerStateFields[154] = // LWSS: edit SV_GetAnalyzeEntityFields(
   { NETF_PL(campaignLinkAngles[1]), 0, 0u },
   { NETF_PL(campaignLinkAngles[2]), 0, 0u },
   { NETF_PL(jsgController), 1, 0u },
-  { NETF_PL(jsgCharacter), 1, 0u }
+  { NETF_PL(jsgCharacter), 2, 0u }
 };
 
 #define NETF_ARC(x) NETF_BASE(archivedEntity_s, s.x)

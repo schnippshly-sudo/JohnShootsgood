@@ -9,7 +9,9 @@
 #include <client/client.h>
 #include <qcommon/cmd.h>
 #include <ui/keycodes.h>
+#include <ui/ui_shared.h>
 #include <algorithm>
+#include <cstring>
 #include <gfx_d3d/r_scene.h>
 #include <gfx_d3d/r_cinematic.h>
 #include <xanim/xmodel.h>
@@ -175,7 +177,42 @@ bool CG_T5TeamMenuKeyEvent(int localClientNum, int key, bool down, bool firstPre
         CL_ShowSystemCursor(0);
         return false;
     }
-    Menu_HandleKey(dc, dc->menuStack[dc->openMenuCount - 1], key, down);
+    auto *menu=dc->menuStack[dc->openMenuCount-1];
+    const bool teamMenu=menu->window.name && !strcmp(menu->window.name,"team_marinesopfor");
+    const bool classMenu=menu->window.name && !strcmp(menu->window.name,"changeclass");
+    auto selectable=[&](int i) {
+        if(i<0 || i>=menu->itemCount) return false;
+        auto *item=menu->items[i];
+        if(!item || !item->action || !Item_IsVisible(localClientNum,item)) return false;
+        const char *a=item->action;
+        if(teamMenu) return strstr(a,"scriptMenuResponse")!=nullptr;
+        if(classMenu) return strstr(a,"scriptMenuResponse \"smg_mp,0\"") ||
+            strstr(a,"scriptMenuResponse \"assault_mp,0\"") || strstr(a,"scriptMenuResponse \"back\"");
+        return false;
+    };
+    if((teamMenu || classMenu) && (key==K_UPARROW || key==K_DOWNARROW || key==K_TAB ||
+        key==K_KP_UPARROW || key==K_KP_DOWNARROW || key==K_ENTER || key==K_KP_ENTER))
+    {
+        if(!down || !firstPress) return true;
+        int cursor=menu->cursorItem[localClientNum];
+        const bool enter=key==K_ENTER || key==K_KP_ENTER;
+        const int step=(key==K_UPARROW || key==K_KP_UPARROW)?-1:1;
+        if(enter && selectable(cursor)) { Item_Action(dc,menu->items[cursor]); return true; }
+        for(int n=0;n<menu->itemCount;++n)
+        {
+            cursor=(cursor<0 || cursor>=menu->itemCount)?(step>0?0:menu->itemCount-1):
+                (cursor+step+menu->itemCount)%menu->itemCount;
+            if(!selectable(cursor)) continue;
+            auto *item=menu->items[cursor];
+            Item_SetFocus(dc,item,item->window.rect.x+item->window.rect.w*0.5f,
+                item->window.rect.y+item->window.rect.h*0.5f);
+            Menu_SetCursorItem(localClientNum,menu,cursor);
+            if(enter) Item_Action(dc,item);
+            break;
+        }
+        return true;
+    }
+    Menu_HandleKey(dc,menu,key,down);
     return true;
 }
 
@@ -205,7 +242,7 @@ bool CG_T5MenuResponse(UiContext *dc, const char *value)
         Menus_CloseAll(dc);
         if (strcmp(team, "spectator"))
         {
-            if (!Menus_OpenByName(dc, "changeclass_offline"))
+            if (!Menus_OpenByName(dc, "changeclass"))
             {
                 s_t5TeamMenuOpen[client] = false;
                 CL_ShowSystemCursor(0);
@@ -214,13 +251,18 @@ bool CG_T5MenuResponse(UiContext *dc, const char *value)
         else { s_t5TeamMenuOpen[client] = false; CL_ShowSystemCursor(0); }
         return true;
     }
-    int classNumber = 0;
-    if (sscanf_s(value, "offline_class%d", &classNumber) == 1 && classNumber >= 1 && classNumber <= 10)
+    const int classIndex=!strcmp(value,"assault_mp,0")?0:!strcmp(value,"smg_mp,0")?1:-1;
+    if (classIndex>=0)
     {
-        CL_AddReliableCommand(client, va("jsg_class %d", classNumber - 1));
+        CL_AddReliableCommand(client, va("jsg_class %d",classIndex));
         s_t5TeamMenuOpen[client] = false;
         CL_ShowSystemCursor(0);
         Menus_CloseAll(dc);
+        return true;
+    }
+    if(strstr(value,",0"))
+    {
+        Com_PrintWarning(CON_CHANNEL_UI,"This native T5 class is not yet supported: %s\n",value);
         return true;
     }
     if (!strcmp(value, "back"))

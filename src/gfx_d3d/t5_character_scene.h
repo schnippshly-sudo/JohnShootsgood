@@ -6,9 +6,14 @@ struct IDirect3DDevice9;
 constexpr unsigned T5_CHARACTER_CAPACITY=64;
 struct T5CharacterFrame
 {
-    int entity=0, time=0;
+    int entity=0, time=0, appearance=1;
     float origin[3]{}, angles[3]{};
-    bool crouched=false, airborne=false;
+    bool crouched=false, airborne=false, aiming=false;
+    bool viewWeapon=false;
+    float rotation[4]{0,0,0,1}, ads=0;
+    int weaponAnim=0, weaponTime=0;
+    // Native weapon identity from the equipped snapshot weapon.
+    char weaponName[64]{};
 };
 
 #if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)

@@ -155,6 +155,10 @@ struct T5NativePose::Impl
     std::vector<T5BonePose> bindAbsolute;
     std::unordered_map<std::string,unsigned char> bones;
     std::vector<T5PoseNotify> notifies;
+    std::vector<int> componentBones;
+    int attachment=-1;
+    std::vector<T5BonePose> parentBind;
+    DBT5AssetHandle parentHandle;
     bool ready=false;
 };
 
@@ -173,7 +177,9 @@ bool T5NativePose::Bind(DBT5OatAssetProvider &provider,const DBT5AssetView &mode
     if(!Readable(m,sizeof(*m)) || !Readable(a,sizeof(*a)) || !m->numBones ||
        m->numRootBones>m->numBones || !Readable(m->boneNames,size_t(m->numBones)*2) ||
        !Readable(m->baseMat,size_t(m->numBones)*sizeof(T5::DObjAnimMat)) ||
-       !Readable(m->parentList,m->numBones-m->numRootBones))
+       !Readable(m->parentList,m->numBones-m->numRootBones) ||
+       !Readable(m->quats,size_t(m->numBones-m->numRootBones)*sizeof(T5::XModelQuat)) ||
+       !Readable(m->trans,size_t(m->numBones-m->numRootBones)*3*sizeof(float)))
     { error="Invalid native T5 model skeleton"; return false; }
     if(!ValidateStreams(*a,error)) return false;
     if(!Readable(a->notify,size_t(a->notifyCount)*sizeof(T5::XAnimNotifyInfo)))
@@ -208,13 +214,43 @@ bool T5NativePose::Bind(DBT5OatAssetProvider &provider,const DBT5AssetView &mode
             impl->parents[n]=int(n-offset);
         }
         const int parent=impl->parents[n];
-        if(parent<0) impl->bindLocal[n]=absolute[n];
+        if(parent<0) impl->bindLocal[n]={};
         else
         {
-            const auto inverse=Inverse(absolute[parent].rotation);
-            impl->bindLocal[n].rotation=Normalize(Multiply(inverse,absolute[n].rotation));
-            impl->bindLocal[n].translation=Rotate(inverse,Sub(absolute[n].translation,absolute[parent].translation));
+            // DObjCalcBaseAnim and CalcSkelNonRootBones use the model's
+            // local channels. The inverse-skinning base matrices can differ
+            // from these channels on first-person arm models.
+            const unsigned k=n-m->numRootBones;
+            static_assert(sizeof(T5::XModelQuat)==8);
+            const auto *packed=reinterpret_cast<const int16_t *>(m->quats+k);
+            for(unsigned j=0;j<4;++j) impl->bindLocal[n].rotation[j]=float(packed[j])/32767.f;
+            impl->bindLocal[n].rotation=Normalize(impl->bindLocal[n].rotation);
+            for(unsigned j=0;j<3;++j) impl->bindLocal[n].translation[j]=m->trans[3*k+j];
         }
+    }
+    if(const char *dir=std::getenv("JSG_T5_CHARACTER_OUTPUT"); dir && *dir && m->quats && m->trans &&
+       std::getenv("JSG_T5_CHARACTER_INVENTORY"))
+    {
+        float maxRotation=0,maxTranslation=0;
+        std::vector<T5BonePose> reconstructed(m->numBones);
+        for(unsigned n=0;n<m->numBones;++n)
+        {
+            const int p=impl->parents[n];
+            reconstructed[n]=impl->bindLocal[n];
+            if(p>=0)
+            {
+                reconstructed[n].rotation=Normalize(Multiply(reconstructed[p].rotation,impl->bindLocal[n].rotation));
+                reconstructed[n].translation=Add(reconstructed[p].translation,Rotate(reconstructed[p].rotation,impl->bindLocal[n].translation));
+            }
+            float dot=0,delta=0;
+            for(unsigned j=0;j<4;++j) dot+=absolute[n].rotation[j]*reconstructed[n].rotation[j];
+            for(unsigned j=0;j<3;++j) delta+=std::abs(absolute[n].translation[j]-reconstructed[n].translation[j]);
+            maxRotation=(std::max)(maxRotation,1.f-std::abs(dot));
+            maxTranslation=(std::max)(maxTranslation,delta);
+        }
+        std::ofstream(std::filesystem::path(dir)/"bind-validation.log",std::ios::app)
+            <<m->name<<" animation="<<a->name<<" rotationError="<<maxRotation
+            <<" translationError="<<maxTranslation<<'\n';
     }
     impl->mapping.fill(255);
     for(unsigned n=0;n<a->boneCount[T5::PART_TYPE_ALL];++n)
@@ -240,6 +276,68 @@ bool T5NativePose::Bind(DBT5OatAssetProvider &provider,const DBT5AssetView &mode
     error.clear(); return true;
 }
 
+bool T5NativePose::BindComponent(DBT5OatAssetProvider &provider,const DBT5AssetView &model,
+                                const T5NativePose &parent,const std::string &attachment,std::string &error,bool rigid)
+{
+    if(!parent.impl->ready) { error="T5 component parent is not bound"; return false; }
+    if(!Bind(provider,model,parent.impl->animation,error)) return false;
+    impl->componentBones.assign(impl->parents.size(),-1);
+    for(const auto &entry:impl->bones)
+    {
+        if(rigid) break;
+        const auto found=parent.impl->bones.find(entry.first);
+        if(found!=parent.impl->bones.end()) impl->componentBones[entry.second]=found->second;
+    }
+    if(!attachment.empty())
+    {
+        size_t index;
+        if(!parent.BoneIndex(attachment,index))
+        { error="T5 attachment tag is missing: "+attachment; impl->ready=false; return false; }
+        impl->attachment=int(index);
+    }
+    bool mapped=false;
+    for(int index:impl->componentBones) mapped|=index>=0;
+    if(!mapped && impl->attachment<0)
+    { error="T5 component has no shared bones or attachment tag"; impl->ready=false; return false; }
+    for(size_t i=0;i<impl->parents.size();++i)
+        if(impl->parents[i]<0 && impl->componentBones[i]<0 && impl->attachment<0)
+        { error="T5 component root requires an attachment tag"; impl->ready=false; return false; }
+    impl->parentBind=parent.impl->bindAbsolute;
+    impl->parentHandle=parent.impl->model.handle;
+    error.clear(); return true;
+}
+
+bool T5NativePose::ComponentPose(const T5NativePose &parent,const std::vector<T5BonePose> &parentWorld,
+                                 std::vector<T5BonePose> &world,std::string &error,
+                                 const std::vector<T5BonePose> *animatedLocal) const
+{
+    world.clear();
+    if(!impl->ready || !parent.impl->ready || !(impl->parentHandle==parent.impl->model.handle) ||
+       parentWorld.size()!=impl->parentBind.size() || impl->componentBones.size()!=impl->parents.size() ||
+       (animatedLocal && animatedLocal->size()!=impl->parents.size()))
+    { error="Invalid T5 component pose"; return false; }
+    world.resize(impl->parents.size());
+    auto compose=[](const T5BonePose &a,const T5BonePose &b) {
+        T5BonePose result;
+        result.rotation=Normalize(Multiply(a.rotation,b.rotation));
+        result.translation=Add(a.translation,Rotate(a.rotation,b.translation));
+        return result;
+    };
+    for(size_t i=0;i<world.size();++i)
+    {
+        const int shared=impl->componentBones[i],p=impl->parents[i];
+        if(shared>=0)
+        {
+            // Native DObj assemblies merge duplicate bone names into the
+            // parent skeleton. Each model retains its own inverse bind.
+            world[i]=parentWorld[shared];
+        }
+        else if(p>=0) world[i]=compose(world[p],animatedLocal?(*animatedLocal)[i]:impl->bindLocal[i]);
+        else world[i]=compose(parentWorld[impl->attachment],animatedLocal?(*animatedLocal)[i]:impl->bindLocal[i]);
+    }
+    error.clear(); return true;
+}
+
 bool T5NativePose::Sample(float time,std::vector<T5BonePose> &local,std::string &error) const
 {
     local.clear();
@@ -261,6 +359,21 @@ bool T5NativePose::Sample(float time,std::vector<T5BonePose> &local,std::string 
         if(s.transWeight>0) for(unsigned j=0;j<3;++j) local[n].translation[j]+=s.trans[j]/s.transWeight;
     }
     error.clear(); return true;
+}
+
+bool T5NativePose::BlendTracks(const std::vector<T5BonePose> &base,const std::vector<T5BonePose> &layer,
+                               float weight,std::vector<T5BonePose> &result) const
+{
+    if(!impl->ready || base.size()!=impl->parents.size()) return false;
+    std::vector<T5BonePose> blended;
+    if(!Blend(base,layer,weight,blended)) return false;
+    result=base;
+    for(unsigned n=0;n<impl->parts.boneCount[T5::PART_TYPE_ALL];++n)
+    {
+        const unsigned bone=impl->mapping[n];
+        if(bone<result.size()) result[bone]=blended[bone];
+    }
+    return true;
 }
 
 bool T5NativePose::ModelSpace(const std::vector<T5BonePose> &local,std::vector<T5BonePose> &world,std::string &error) const
@@ -445,6 +558,15 @@ bool T5NativePose::Blend(const std::vector<T5BonePose> &a,const std::vector<T5Bo
         for(unsigned j=0;j<3;++j) result[n].translation[j]=(1-weight)*a[n].translation[j]+weight*b[n].translation[j];
     }
     return true;
+}
+
+void T5NativePose::Transform(const T5BonePose &parent,std::vector<T5BonePose> &bones)
+{
+    for(auto &bone:bones)
+    {
+        bone.translation=Add(parent.translation,Rotate(parent.rotation,bone.translation));
+        bone.rotation=Normalize(Multiply(parent.rotation,bone.rotation));
+    }
 }
 
 void T5RunNativePoseProbe(DBT5OatAssetProvider &provider,const DBT5ResolutionContext &context)

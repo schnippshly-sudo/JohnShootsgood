@@ -19,6 +19,7 @@
 #include <bgame/bg_local.h>
 #include "g_main_mp.h"
 #include "jsg_local_actor.h"
+#include <qcommon/jsg_t5_appearance.h>
 #if defined(KISAK_T4_ACTOR_RUNTIME)
 #include "actor_runtime/game/actor_navigation.h"
 #endif
@@ -1031,7 +1032,7 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     memcpy(&client->sess, &savedSess, sizeof(client->sess));
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
     client->ps.jsgController=savedController==JSG_CONTROLLER_T5?JSG_CONTROLLER_T5:JSG_CONTROLLER_IW3;
-    client->ps.jsgCharacter=savedCharacter==JSG_CHARACTER_T5?JSG_CHARACTER_T5:JSG_CHARACTER_IW3;
+    client->ps.jsgCharacter=JSG_IsT5Appearance(savedCharacter)?savedCharacter:JSG_CHARACTER_IW3;
 #endif
     client->groundTiltEntNum = ENTITYNUM_NONE;
     client->lastServerTime = savedServerTime;

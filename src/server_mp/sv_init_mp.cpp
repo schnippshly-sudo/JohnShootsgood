@@ -43,7 +43,8 @@ bool SV_T5LocalVisibilityActive() { return t5LocalVisibility.load(); }
 
 bool SV_T5ConfigureLocalVisibility(std::string &error)
 {
-    if(!T5GameplaySession::Active()) { error="No native T5 world is bound"; return false; }
+    if(!T5GameplaySession::Active() && I_stricmp(Dvar_GetString("jsg_game_title"),"t5"))
+    { error="No native T5 world or gameplay is selected"; return false; }
     if(!Dvar_GetBool("jsg_t5_local_visibility"))
     { error="Set jsg_t5_local_visibility 1 to opt into local visibility"; return false; }
     if(!UnifiedRuntime_IsLocalDevelopmentSession() || !com_dedicated || com_dedicated->current.integer)
@@ -683,6 +684,7 @@ void __cdecl SV_SpawnServer(char *mapname)
 
         SV_ShutdownGameProgs();
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
+        SV_T5ClearLocalVisibility();
         if (T5GameplaySession::Active())
         {
             R_SyncRenderThread();
@@ -761,6 +763,11 @@ void __cdecl SV_SpawnServer(char *mapname)
         }
         Com_Printf(CON_CHANNEL_SERVER,"Selected native T5 world %s with %s multiplayer rules.\n",mapname,
             nativeT5Rules ? "native T5 TDM" : "IW3 compatibility");
+    }
+    else if(!I_stricmp(Dvar_GetString("jsg_game_title"),"t5") && Dvar_GetBool("jsg_t5_local_visibility"))
+    {
+        if(I_stricmp(sv_gametype->current.string,"tdm") || !SV_T5ConfigureLocalVisibility(t5Error))
+            Com_Error(ERR_DROP,"T5 gameplay on %s requires local TDM visibility: %s",mapname,t5Error.c_str());
     }
 #endif
 
@@ -1444,6 +1451,7 @@ void __cdecl SV_Shutdown(const char *finalmsg)
                 CL_Disconnect(client);
         }
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
+        SV_T5ClearLocalVisibility();
         if (T5GameplaySession::Active())
         {
             R_SyncRenderThread();

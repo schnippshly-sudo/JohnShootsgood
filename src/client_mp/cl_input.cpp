@@ -372,7 +372,7 @@ static void JSG_BackgroundInput_f()
         return;
     if (Cmd_Argc() != 3)
     {
-        Com_Printf(CON_CHANNEL_SYSTEM, "Usage: jsg_input <forward|back|left|right|jump|sprint|crouch|prone|attack|reload|use> <milliseconds>, or jsg_input stop\n");
+        Com_Printf(CON_CHANNEL_SYSTEM, "Usage: jsg_input <forward|back|left|right|jump|sprint|crouch|prone|attack|aim|reload|use> <milliseconds>, or jsg_input stop\n");
         return;
     }
     const int duration = atoi(Cmd_Argv(2));
@@ -388,10 +388,12 @@ static void JSG_BackgroundInput_f()
     else if (!I_stricmp(action, "crouch")) s_jsgButtons = BUTTON_CROUCH;
     else if (!I_stricmp(action, "prone")) s_jsgButtons = BUTTON_PRONE;
     else if (!I_stricmp(action, "attack")) s_jsgButtons = BUTTON_ATTACK;
+    else if (!I_stricmp(action, "aim")) s_jsgButtons = BUTTON_ADS;
     else if (!I_stricmp(action, "reload")) s_jsgButtons = BUTTON_RELOAD;
     else if (!I_stricmp(action, "use")) s_jsgButtons = BUTTON_USE;
     else return;
     s_jsgInputUntil = Sys_Milliseconds() + duration;
+    Com_Printf(CON_CHANNEL_SYSTEM,"JSG local input action=%s duration=%d buttons=0x%08x.\n",action,duration,s_jsgButtons);
 }
 
 void __cdecl TRACK_cl_input()
@@ -819,6 +821,12 @@ usercmd_s *__cdecl CL_CreateCmd(usercmd_s *result, int localClientNum)
             s_jsgInputUntil = s_jsgForward = s_jsgRight = s_jsgButtons = 0;
         else
         {
+            static int lastJsgInputTrace=0;
+            if(lastJsgInputTrace!=s_jsgInputUntil)
+            {
+                Com_Printf(CON_CHANNEL_SYSTEM,"JSG local input applied buttons=0x%08x.\n",s_jsgButtons);
+                lastJsgInputTrace=s_jsgInputUntil;
+            }
             if (s_jsgForward) cmd.forwardmove = s_jsgForward;
             if (s_jsgRight) cmd.rightmove = s_jsgRight;
             cmd.buttons |= s_jsgButtons;

@@ -26,6 +26,9 @@
 #include <gfx_d3d/r_model.h>
 #include <gfx_d3d/r_t4_preview.h>
 #include <game_mp/iw3_campaign_coop.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_character_scene.h>
+#endif
 #elif KISAK_SP
 #include "cg_servercmds.h"
 #include "cg_ents.h"
@@ -258,6 +261,19 @@ void __cdecl CG_RegisterWeapon(int32_t localClientNum, uint32_t weaponNum)
         iassert(weaponNum + WEAPON_HINT_OFFSET <= LAST_WEAPON_HINT);
         weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponNum);
         weapDef = BG_GetWeaponDef(weaponNum);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        if(weapDef->szInternalName && !strncmp(weapDef->szInternalName,"t5:",3))
+        {
+            if(!weapInfo->registered)
+            {
+                memset(weapInfo,0,sizeof(*weapInfo));
+                weapInfo->registered=1;
+                weapInfo->item=&bg_itemlist[weaponNum];
+                weapInfo->iPrevAnim=-1;
+            }
+            return;
+        }
+#endif
         registrationAttempt = !weapInfo->registered;
         if (registrationAttempt && localClientNum == 1 && CL_IsCampaignSplitScreenEnabled()
             && CG_CampaignSplitScreenDiagnosticsEnabled())
@@ -445,6 +461,10 @@ void __cdecl CG_UpdateWeaponViewmodels(int32_t localClientNum)
     for (weaponIndex = 1; weaponIndex < BG_GetNumWeapons(); ++weaponIndex)
     {
         weaponInfo_s *weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        const auto *nativeDef=BG_GetWeaponDef(weaponIndex);
+        if(nativeDef && nativeDef->szInternalName && !strncmp(nativeDef->szInternalName,"t5:",3)) continue;
+#endif
         const uint8_t requestedModel = cgameGlob->nextSnap->ps.weaponmodels[weaponIndex];
         if (weapInfo->weapModelIdx != requestedModel)
         {
@@ -1072,6 +1092,10 @@ void __cdecl CG_UpdateViewWeaponAnim(int32_t localClientNum)
         {
             CG_RegisterWeapon(localClientNum, weaponIndex);
             weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+            const auto *nativeDef=BG_GetWeaponDef(weaponIndex);
+            if(nativeDef && nativeDef->szInternalName && !strncmp(nativeDef->szInternalName,"t5:",3)) return;
+#endif
             if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled()
                 && CG_CampaignSplitScreenDiagnosticsEnabled())
             {
@@ -1991,6 +2015,16 @@ void __cdecl CG_AddViewWeapon(int32_t localClientNum)
             }
             else
             {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+                // Native T5 views have no IW3 viewModelDObj. The usual
+                // CG_CalcViewValues initialization is inside that DObj path.
+                const auto *nativeDef=BG_GetWeaponDef(weaponIndex);
+                if(nativeDef && nativeDef->szInternalName && !strncmp(nativeDef->szInternalName,"t5:",3))
+                {
+                    memcpy(cgameGlob->viewModelAxis,cgameGlob->refdef.viewaxis,9*sizeof(float));
+                    Vec3Copy(cgameGlob->refdef.vieworg,cgameGlob->viewModelAxis[3]);
+                }
+#endif
 #ifdef KISAK_SP
                 CalculateWeaponPosition_BobOffset(cgameGlob);
                 CalculateWeaponPosition_Sway(cgameGlob);
@@ -2076,6 +2110,26 @@ void __cdecl CG_AddViewWeapon(int32_t localClientNum)
                 vGunSpeed[2] = ws.vGunSpeed[2];
 
                 placement.scale = 1.0f;
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+                if(weapDef->szInternalName && !strncmp(weapDef->szInternalName,"t5:",3))
+                {
+                    if(drawgun)
+                    {
+                        T5CharacterFrame frame{};
+                        frame.viewWeapon=true;
+                        frame.appearance=ps->jsgCharacter;
+                        frame.time=cgameGlob->time;
+                        frame.weaponAnim=ps->weapAnim;
+                        frame.weaponTime=ps->weaponTime;
+                        frame.ads=ps->fWeaponPosFrac;
+                        memcpy(frame.origin,placement.base.origin,sizeof(frame.origin));
+                        memcpy(frame.rotation,placement.base.quat,sizeof(frame.rotation));
+                        I_strncpyz(frame.weaponName,weapDef->szInternalName+3,sizeof(frame.weaponName));
+                        R_QueueT5Character(localClientNum,frame);
+                    }
+                    return;
+                }
+#endif
                 CG_AddPlayerWeapon(localClientNum, &placement, ps, &cgameGlob->predictedPlayerEntity, drawgun);
 #endif
             }

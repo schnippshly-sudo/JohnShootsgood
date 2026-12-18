@@ -1257,7 +1257,7 @@ void __cdecl ClientCommand(int32_t clientNum)
                     Com_Printf(CON_CHANNEL_SERVER,
                         "Native T5 class selection stored: client=%d class=%d.\n", clientNum, classIndex);
                 else
-                    Com_Printf(CON_CHANNEL_SERVER, "Native T5 class command: class <0-9>.\n");
+                    Com_Printf(CON_CHANNEL_SERVER, "Native T5 class command: class <0-1>.\n");
                 return;
             }
         }

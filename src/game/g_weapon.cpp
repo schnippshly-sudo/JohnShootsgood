@@ -745,7 +745,11 @@ int __cdecl G_GivePlayerWeapon(playerState_s *pPS, int iWeaponIndex, uint8_t alt
         return 0;
     if (weapDef->weapClass == WEAPCLASS_NON_PLAYER)
         return 0;
-    if (!weapDef->gunXModel[altModelIndex])
+    if (!weapDef->gunXModel[altModelIndex]
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        && !(altModelIndex==0 && weapDef->szInternalName && !strncmp(weapDef->szInternalName,"t5:",3))
+#endif
+    )
         return 0;
     if (level.clientIsSpawning)
         MyAssertHandler(
@@ -845,7 +849,12 @@ void __cdecl G_SelectWeaponIndex(int clientNum, int iWeaponIndex)
 {
 #ifdef KISAK_MP
     if(JSG_T5IsGameplayWorld())
-        Com_Printf(CON_CHANNEL_SERVER,"JSG equipment selection client=%d index=%d owner=IW3/compatibility.\n",clientNum,iWeaponIndex);
+    {
+        const auto *def=iWeaponIndex>0 && iWeaponIndex<BG_GetNumWeapons()?BG_GetWeaponDef(iWeaponIndex):nullptr;
+        const char *name=def && def->szInternalName?def->szInternalName:"";
+        Com_Printf(CON_CHANNEL_SERVER,"JSG equipment selection client=%d index=%d owner=%s name=%s.\n",
+            clientNum,iWeaponIndex,!strncmp(name,"t5:",3)?"T5":"IW3",name);
+    }
     if (iWeaponIndex == 0 && clientNum >= 0 && clientNum < MAX_CLIENTS
         && Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"))
         && SV_IsCampaignPlayerBotModeSlotEnabled(clientNum))

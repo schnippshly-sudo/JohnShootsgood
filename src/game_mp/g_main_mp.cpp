@@ -6,10 +6,12 @@ extern int g_campaignCancelSpawnerTestHandle;
 
 #include <universal/q_shared.h>
 #include <qcommon/t5_gameplay_profile.h>
+#include <qcommon/jsg_t5_appearance.h>
 #include <qcommon/t5_world_dispatch.h>
 #include <server_mp/t5_snapshot_probe.h>
 #include <server_mp/t5_local_visibility.h>
 #include <cstdlib>
+#include <cmath>
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
 #include <gfx_d3d/t5_gameplay_session.h>
 #endif
@@ -303,13 +305,29 @@ bool G_T5NativeSpawnClient(int clientNum)
     if (team != TEAM_AXIS && team != TEAM_ALLIES)
         team = G_T5NativeChooseTeam(clientNum);
 
+    // Supported primary choices follow the native Assault and SMG classes.
+    // Keep the generation in every registered equipment identity.
+    if(svs.clients && svs.clients[clientNum].bIsTestClient)
+        s_t5NativeClass[clientNum]=clientNum&1;
+    const char *loadout=s_t5NativeClass[clientNum]==1?"t5:mp5k_mp":"t5:m16_mp";
+    const uint32_t weapon=BG_GetWeaponIndexForName(loadout,G_RegisterWeapon);
+    const char *equipment[]={"t5:asp_mp","t5:frag_grenade_mp","t5:flash_grenade_mp"};
+    uint32_t equipmentIndices[ARRAY_COUNT(equipment)]{};
+    for(unsigned i=0;i<ARRAY_COUNT(equipment);++i)
+        equipmentIndices[i]=BG_GetWeaponIndexForName(equipment[i],G_RegisterWeapon);
+    if(!weapon || std::find(std::begin(equipmentIndices),std::end(equipmentIndices),0u)!=std::end(equipmentIndices))
+    {
+        Com_PrintWarning(CON_CHANNEL_SERVER,"Native T5 loadout unavailable: %s\n",loadout);
+        return false;
+    }
+
     float origin[3], angles[3];
     client->sess.cs.team = team;
     client->sess.sessionState = SESS_STATE_PLAYING;
     client->sess.maxHealth = 100;
     client->ps.pm_type = PM_NORMAL;
     client->ps.jsgController = JSG_CONTROLLER_T5;
-    client->ps.jsgCharacter = JSG_CHARACTER_T5;
+    client->ps.jsgCharacter = team==TEAM_AXIS?JSG_T5_APPEARANCE_SPETSNAZ:JSG_T5_APPEARANCE_CIA;
     if (ent->sentient)
         ent->sentient->eTeam = team;
     if (!G_T5NativeSelectSpawn(clientNum, team, origin, angles))
@@ -326,6 +344,21 @@ bool G_T5NativeSpawnClient(int clientNum)
     level.initializing = 1;
     ClientSpawn(ent, origin, angles);
     level.initializing = wasInitializing;
+    G_GivePlayerWeapon(&client->ps,weapon,0);
+    G_InitializeAmmo(ent,weapon,0,0);
+    for(const uint32_t index:equipmentIndices)
+    {
+        G_GivePlayerWeapon(&client->ps,index,0);
+        G_InitializeAmmo(ent,index,0,0);
+    }
+    client->ps.offhandSecondary=PLAYER_OFFHAND_SECONDARY_FLASH;
+    // Spawn selection must also initialize the authoritative player state.
+    // The reliable selection only updates the client and synthetic bot input.
+    client->ps.weapon=weapon;
+    client->ps.weaponstate=WEAPON_READY;
+    Com_BitSetAssert(client->ps.weaponold,weapon,16);
+    PM_StartWeaponAnim(&client->ps,WEAP_IDLE);
+    G_SelectWeaponIndex(clientNum,weapon);
     s_t5NativeRespawnAt[clientNum] = 0;
     CalculateRanks();
     Com_Printf(CON_CHANNEL_SERVER,
@@ -367,9 +400,12 @@ bool G_T5NativeSetTeam(int clientNum, team_t team)
 bool G_T5NativeSetClass(int clientNum, int classIndex)
 {
     if (!s_t5NativeTDMActive || s_t5NativeMatchEnded || clientNum < 0 || clientNum >= level.maxclients
-        || classIndex < 0 || classIndex >= 10 || !g_entities[clientNum].client)
+        || classIndex < 0 || classIndex > 1 || !g_entities[clientNum].client)
         return false;
+    const bool changed=s_t5NativeClass[clientNum]!=classIndex;
     s_t5NativeClass[clientNum] = classIndex;
+    if(changed && g_entities[clientNum].client->sess.sessionState==SESS_STATE_PLAYING)
+        return G_T5NativeSpawnClient(clientNum);
     return true;
 }
 
@@ -421,6 +457,7 @@ namespace
     struct T5BotNavigation
     {
         bool owned = false;
+        int stageMode = -1;
         int port = 0;
         int goal = -1;
         int nextDecision = 0;
@@ -429,6 +466,73 @@ namespace
         int lastProgress = 0;
     };
     T5BotNavigation s_t5Bots[MAX_CLIENTS];
+    cmd_function_s s_t5StageBotCommand;
+    cmd_function_s s_t5StageViewCommand;
+    cmd_function_s s_t5StageDeathCommand;
+    bool s_t5StageBotRegistered=false;
+
+    void G_T5StageDeath_f()
+    {
+        if(!UnifiedRuntime_IsBackgroundAutomation() || !Dvar_GetInt("developer") ||
+           !s_t5NativeTDMActive || !SV_T5LocalVisibilityActive() || !svs.clients ||
+           svs.clients[0].header.state!=CS_ACTIVE ||
+           svs.clients[0].header.netchan.remoteAddress.type!=NA_LOOPBACK ||
+           !g_entities[0].r.inuse || !g_entities[0].client ||
+           g_entities[0].client->sess.sessionState!=SESS_STATE_PLAYING) return;
+        Cmd_Kill_f(&g_entities[0]);
+    }
+
+    void G_T5StageView_f()
+    {
+        if(!UnifiedRuntime_IsBackgroundAutomation() || !Dvar_GetInt("developer") ||
+           !s_t5NativeTDMActive || !SV_T5LocalVisibilityActive() || Cmd_Argc()!=6 ||
+           !svs.clients || svs.clients[0].header.state!=CS_ACTIVE ||
+           svs.clients[0].header.netchan.remoteAddress.type!=NA_LOOPBACK) return;
+        auto *player=&g_entities[0];
+        if(!player->r.inuse || !player->client || player->client->sess.sessionState!=SESS_STATE_PLAYING) return;
+        float origin[3],angles[3]={};
+        for(int i=0;i<3;++i) origin[i]=static_cast<float>(atof(Cmd_Argv(i+1)));
+        angles[1]=static_cast<float>(atof(Cmd_Argv(4)));
+        angles[0]=static_cast<float>(atof(Cmd_Argv(5)));
+        for(float v:origin) if(!std::isfinite(v) || fabsf(v)>1000000.f) return;
+        for(float v:angles) if(!std::isfinite(v)) return;
+        TeleportPlayer(player,origin,angles);
+        Com_Printf(CON_CHANNEL_SERVER,"T5 staged local view at %.1f %.1f %.1f yaw %.1f pitch %.1f.\n",
+            origin[0],origin[1],origin[2],angles[1],angles[0]);
+    }
+
+    // Position existing server-owned bots for local framebuffer review.
+    void G_T5StageBot_f()
+    {
+        if(!UnifiedRuntime_IsBackgroundAutomation() || !Dvar_GetInt("developer") ||
+           !s_t5NativeTDMActive || !SV_T5LocalVisibilityActive() || Cmd_Argc()<3) return;
+        const int slot=atoi(Cmd_Argv(1));
+        if(slot<=0 || slot>=level.maxclients || !svs.clients || !s_t5Bots[slot].owned ||
+           !svs.clients[slot].bIsTestClient || !g_entities[slot].client) return;
+        auto &bot=s_t5Bots[slot];
+        if(Cmd_Argc()==3 && !I_stricmp(Cmd_Argv(2),"release"))
+        {
+            bot.stageMode=-1;
+            SV_BotSetUsercmdButton(slot,BUTTON_SPRINT,false);
+            SV_BotSetUsercmdButton(slot,BUTTON_CROUCH,false);
+            bot.nextDecision=0;
+            return;
+        }
+        if(Cmd_Argc()!=7) return;
+        float origin[3],angles[3]={0,0,0};
+        for(int i=0;i<3;++i) origin[i]=static_cast<float>(atof(Cmd_Argv(i+2)));
+        angles[1]=static_cast<float>(atof(Cmd_Argv(5)));
+        for(float v:origin) if(!std::isfinite(v) || fabsf(v)>1000000.f) return;
+        if(!std::isfinite(angles[1])) return;
+        const char *mode=Cmd_Argv(6);
+        int selected=!I_stricmp(mode,"idle")?0:!I_stricmp(mode,"walk")?1:
+            !I_stricmp(mode,"run")?2:!I_stricmp(mode,"crouch")?3:-1;
+        if(selected<0 || g_entities[slot].client->sess.sessionState!=SESS_STATE_PLAYING) return;
+        bot.stageMode=selected;
+        TeleportPlayer(&g_entities[slot],origin,angles);
+        Com_Printf(CON_CHANNEL_SERVER,"T5 staged bot %d mode=%s at %.1f %.1f %.1f yaw %.1f.\n",
+            slot,mode,origin[0],origin[1],origin[2],angles[1]);
+    }
 
     unsigned G_T5BotRandom(T5BotNavigation &bot)
     {
@@ -505,6 +609,13 @@ namespace
                 ent.client->ps.pm_type != PM_NORMAL || ent.health <= 0)
             {
                 SV_BotSetUsercmdMovement(i, 0, 0);
+                continue;
+            }
+            if(bot.stageMode>=0)
+            {
+                SV_BotSetUsercmdMovement(i,bot.stageMode==0?0:100,0);
+                SV_BotSetUsercmdButton(i,BUTTON_SPRINT,bot.stageMode==2);
+                SV_BotSetUsercmdButton(i,BUTTON_CROUCH,bot.stageMode==3);
                 continue;
             }
             if (level.time < bot.nextDecision) continue;
@@ -2242,6 +2353,15 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         Com_Error(ERR_DROP, "Native T5 multiplayer currently supports Team Deathmatch (g_gametype tdm) only");
     if (s_t5NativeTDMActive)
     {
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+        if(UnifiedRuntime_IsBackgroundAutomation() && !s_t5StageBotRegistered)
+        {
+            Cmd_AddCommandInternal("jsg_t5_stage_bot",G_T5StageBot_f,&s_t5StageBotCommand);
+            Cmd_AddCommandInternal("jsg_t5_stage_view",G_T5StageView_f,&s_t5StageViewCommand);
+            Cmd_AddCommandInternal("jsg_t5_stage_death",G_T5StageDeath_f,&s_t5StageDeathCommand);
+            s_t5StageBotRegistered=true;
+        }
+#endif
         const int minutes = Dvar_GetInt("jsg_t5_time_limit");
         s_t5NativeMatchDeadline = minutes > 0 ? levelTime + minutes * 60000 : 0;
         SV_SetConfigstring(CS_GAMEENDTIME, va("%d", s_t5NativeMatchDeadline));

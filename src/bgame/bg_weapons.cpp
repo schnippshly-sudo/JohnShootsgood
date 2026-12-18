@@ -1,3 +1,13 @@
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#define NOMINMAX
+#include <windows.h>
+#ifndef ARCH_x64
+#define ARCH_x64
+#endif
+#define XBlock T5OatZoneBlock
+#include <Game/T5/T5.h>
+#undef XBlock
+#endif
 #include <universal/q_shared.h>
 #include <algorithm>
 #include "bg_public.h"
@@ -10,6 +20,9 @@
 #include <universal/com_files.h>
 #include <database/db_t4_oat_adapter.h>
 #include <database/db_iw4_render_view.h>
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <gfx_d3d/t5_character_assets.h>
+#endif
 
 #ifdef KISAK_MP
 #include <game_mp/g_main_mp.h>
@@ -324,6 +337,180 @@ namespace
         }
         return BG_BuildIW4CampaignWeaponDef(source);
     }
+
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    // Project supported native definitions into the shared simulation. Models
+    // and animation assets remain owned by T5.
+    WeaponDef *BG_LoadT5NativeWeapon(const char *name)
+    {
+        std::string error;
+        auto assets=T5CharacterAssets::Acquire(error);
+        T5NativeWeaponAssets weapon;
+        if(!assets || !assets->ResolveWeapon(name+3,weapon,error))
+        {
+            Com_PrintWarning(CON_CHANNEL_PLAYERWEAP,"T5 weapon %s: %s\n",name,error.c_str());
+            return nullptr;
+        }
+        const auto *variant=weapon.variant.As<T5::WeaponVariantDef>();
+        const auto *source=variant->weapDef;
+        const bool bullet=source && source->weapType==T5::WEAPTYPE_BULLET &&
+            source->inventoryType==T5::WEAPINVENTORY_PRIMARY &&
+            (source->weapClass==T5::WEAPCLASS_RIFLE || source->weapClass==T5::WEAPCLASS_SMG ||
+             source->weapClass==T5::WEAPCLASS_PISTOL);
+        const bool grenade=source && source->weapType==T5::WEAPTYPE_GRENADE &&
+            source->weapClass==T5::WEAPCLASS_GRENADE && source->inventoryType==T5::WEAPINVENTORY_OFFHAND &&
+            (source->offhandClass==T5::OFFHAND_CLASS_FRAG_GRENADE ||
+             source->offhandClass==T5::OFFHAND_CLASS_FLASH_GRENADE);
+        if(!source || (!bullet && !grenade) ||
+           source->fireType<0 || source->fireType>=T5::WEAPON_FIRETYPE_STACKED ||
+           (bullet && (source->impactType<0 || source->impactType>T5::IMPACT_TYPE_BULLET_AP)) ||
+           (grenade && source->impactType!=T5::IMPACT_TYPE_NONE && source->impactType!=T5::IMPACT_TYPE_GRENADE_BOUNCE &&
+            source->impactType!=T5::IMPACT_TYPE_GRENADE_EXPLODE) ||
+           (grenade && (source->stickiness!=T5::WEAPSTICKINESS_NONE ||
+            source->projExplosion<0 || source->projExplosion>=T5::WEAPPROJEXP_NUM)) ||
+           !variant->szAmmoName || !variant->szClipName || (bullet && !source->locationDamageMultipliers))
+        {
+            Com_PrintWarning(CON_CHANNEL_PLAYERWEAP,
+                "Unsupported native T5 weapon %s: type=%d class=%d inventory=%d fire=%d impact=%d offhand=%d stickiness=%d explosion=%d ammo=%d clip=%d\n",
+                name,source?int(source->weapType):-1,source?int(source->weapClass):-1,
+                source?int(source->inventoryType):-1,source?int(source->fireType):-1,
+                source?int(source->impactType):-1,source?int(source->offhandClass):-1,
+                source?int(source->stickiness):-1,source?int(source->projExplosion):-1,
+                variant->szAmmoName!=nullptr,variant->szClipName!=nullptr);
+            return nullptr;
+        }
+        auto *out=reinterpret_cast<WeaponDef *>(Hunk_AllocLow(sizeof(WeaponDef),"T5 shared weapon simulation",9));
+        std::memset(out,0,sizeof(*out));
+        InitWeaponDef(out);
+        static const char empty[]="";
+        auto copy=[&](const char *value) {
+            return BG_CopyIW4WeaponString(value?value:empty,empty,"T5 weapon string");
+        };
+        out->szInternalName=copy(name);
+        out->szDisplayName=copy(variant->szDisplayName);
+        out->szOverlayName=empty;
+        out->szModeName=empty;
+        out->szAmmoName=copy(variant->szAmmoName);
+        out->szClipName=copy(variant->szClipName);
+        out->szSharedAmmoCapName=copy(source->szSharedAmmoCapName);
+        out->szAltWeaponName=empty;
+        std::fill(std::begin(out->szXAnims),std::end(out->szXAnims),empty);
+        out->weapType=bullet?WEAPTYPE_BULLET:WEAPTYPE_GRENADE;
+        out->weapClass=grenade?WEAPCLASS_GRENADE:source->weapClass==T5::WEAPCLASS_RIFLE?WEAPCLASS_RIFLE:
+            source->weapClass==T5::WEAPCLASS_SMG?WEAPCLASS_SMG:WEAPCLASS_PISTOL;
+        out->penetrateType=static_cast<PenetrateType>(source->penetrateType);
+        out->impactType=grenade?(source->impactType==T5::IMPACT_TYPE_NONE?IMPACT_TYPE_NONE:
+            source->impactType==T5::IMPACT_TYPE_GRENADE_BOUNCE?IMPACT_TYPE_GRENADE_BOUNCE:
+            IMPACT_TYPE_GRENADE_EXPLODE):static_cast<ImpactType>(source->impactType);
+        out->inventoryType=grenade?WEAPINVENTORY_OFFHAND:WEAPINVENTORY_PRIMARY;
+        out->fireType=static_cast<weapFireType_t>(source->fireType);
+        out->offhandClass=grenade?(source->offhandClass==T5::OFFHAND_CLASS_FRAG_GRENADE?
+            OFFHAND_CLASS_FRAG_GRENADE:OFFHAND_CLASS_FLASH_GRENADE):OFFHAND_CLASS_NONE;
+        out->stance=static_cast<weapStance_t>(source->stance);
+        out->playerAnimType=source->playerAnimType;
+        out->iStartAmmo=source->iStartAmmo;
+        out->iMaxAmmo=source->iMaxAmmo;
+        out->iClipSize=variant->iClipSize;
+        out->shotCount=source->shotCount;
+        out->iSharedAmmoCap=source->iSharedAmmoCap;
+        out->damage=source->damage;
+        out->playerDamage=source->playerDamage;
+        out->minDamage=source->minDamage;
+        out->minPlayerDamage=source->minPlayerDamage;
+        out->fMinDamageRange=source->fMinDamageRange;
+        out->fMaxDamageRange=source->fMaxDamageRange;
+        out->iMeleeDamage=source->iMeleeDamage;
+        out->iDamageType=source->iDamageType;
+        out->iFireDelay=source->iFireDelay;
+        out->iFireTime=source->iFireTime;
+        out->iRechamberTime=source->iRechamberTime;
+        out->iRechamberBoltTime=source->iRechamberBoltTime;
+        out->iHoldFireTime=source->iHoldFireTime;
+        out->iMeleeTime=source->iMeleeTime;
+        out->iMeleeDelay=source->iMeleeDelay;
+        out->iReloadTime=variant->iReloadTime;
+        out->iReloadEmptyTime=variant->iReloadEmptyTime;
+        out->iReloadAddTime=source->iReloadAddTime;
+        out->iReloadStartTime=source->iReloadStartTime;
+        out->iReloadStartAddTime=source->iReloadStartAddTime;
+        out->iReloadEndTime=source->iReloadEndTime;
+        out->iDropTime=source->iDropTime;
+        out->iRaiseTime=source->iRaiseTime;
+        out->iFirstRaiseTime=source->iFirstRaiseTime;
+        out->iAdsTransInTime=variant->iAdsTransInTime;
+        out->iAdsTransOutTime=variant->iAdsTransOutTime;
+        out->fAdsZoomFov=variant->fAdsZoomFov1;
+        out->fAdsZoomInFrac=variant->fAdsZoomInFrac;
+        out->fAdsZoomOutFrac=variant->fAdsZoomOutFrac;
+        out->fOOPosAnimLength[0]=variant->fOOPosAnimLength[0];
+        out->fOOPosAnimLength[1]=variant->fOOPosAnimLength[1];
+        out->autoAimRange=source->autoAimRange;
+        out->aimAssistRange=source->aimAssistRange;
+        out->aimAssistRangeAds=variant->fAimAssistRangeAds;
+        out->aimPadding=source->aimPadding;
+        out->enemyCrosshairRange=source->enemyCrosshairRange;
+        out->moveSpeedScale=source->moveSpeedScale;
+        out->adsMoveSpeedScale=source->adsMoveSpeedScale;
+        out->sprintDurationScale=source->sprintDurationScale;
+        out->fHipSpreadStandMin=source->fHipSpreadStandMin;
+        out->fHipSpreadDuckedMin=source->fHipSpreadDuckedMin;
+        out->fHipSpreadProneMin=source->fHipSpreadProneMin;
+        out->hipSpreadStandMax=source->hipSpreadStandMax;
+        out->hipSpreadDuckedMax=source->hipSpreadDuckedMax;
+        out->hipSpreadProneMax=source->hipSpreadProneMax;
+        out->fHipSpreadDecayRate=source->fHipSpreadDecayRate;
+        out->fHipSpreadFireAdd=source->fHipSpreadFireAdd;
+        out->fHipSpreadTurnAdd=source->fHipSpreadTurnAdd;
+        out->fHipSpreadMoveAdd=source->fHipSpreadMoveAdd;
+        out->fAdsSpread=source->fAdsSpread;
+        out->fAdsAimPitch=source->fAdsAimPitch;
+        out->fAdsCrosshairInFrac=source->fAdsCrosshairInFrac;
+        out->fAdsCrosshairOutFrac=source->fAdsCrosshairOutFrac;
+        out->bRifleBullet=source->bRifleBullet;
+        out->armorPiercing=source->armorPiercing;
+        out->bBoltAction=source->bBoltAction;
+        out->aimDownSight=source->aimDownSight;
+        out->bRechamberWhileAds=source->bRechamberWhileAds;
+        out->bNoPartialReload=source->bNoPartialReload;
+        out->bSegmentedReload=source->bSegmentedReload;
+        out->blocksProne=source->blocksProne;
+        out->silenced=variant->bSilenced;
+        if(source->locationDamageMultipliers)
+            std::copy_n(source->locationDamageMultipliers,ARRAY_COUNT(out->locationDamageMultipliers),
+                        std::begin(out->locationDamageMultipliers));
+        if(grenade)
+        {
+            out->fuseTime=source->fuseTime;
+            out->aiFuseTime=source->aiFuseTime;
+            out->iExplosionRadius=source->iExplosionRadius;
+            out->iExplosionRadiusMin=source->iExplosionRadiusMin;
+            out->iExplosionInnerDamage=source->iExplosionInnerDamage;
+            out->iExplosionOuterDamage=source->iExplosionOuterDamage;
+            out->damageConeAngle=source->damageConeAngle;
+            out->iProjectileSpeed=source->iProjectileSpeed;
+            out->iProjectileSpeedUp=source->iProjectileSpeedUp;
+            out->iProjectileSpeedForward=source->iProjectileSpeedForward;
+            out->iProjectileActivateDist=source->iProjectileActivateDist;
+            out->projLifetime=source->projLifetime;
+            out->timeToAccelerate=source->timeToAccelerate;
+            out->projectileCurvature=source->projectileCurvature;
+            out->projExplosion=static_cast<weapProjExposion_t>(source->projExplosion);
+            out->bProjImpactExplode=source->bProjImpactExplode;
+            out->stickiness=WEAPSTICKINESS_NONE;
+            out->hasDetonator=source->hasDetonator;
+            out->timedDetonation=source->timedDetonation;
+            out->rotate=source->rotate;
+            out->holdButtonToThrow=source->holdButtonToThrow;
+            out->freezeMovementWhenFiring=source->freezeMovementWhenFiring;
+            if(source->parallelBounce) std::copy_n(source->parallelBounce,ARRAY_COUNT(out->parallelBounce),out->parallelBounce);
+            if(source->perpendicularBounce) std::copy_n(source->perpendicularBounce,ARRAY_COUNT(out->perpendicularBounce),out->perpendicularBounce);
+        }
+        Com_Printf(CON_CHANNEL_PLAYERWEAP,"T5 weapon simulation %s variantZone=%llu world=%s\n",name,
+            static_cast<unsigned long long>(weapon.variant.handle.zoneId),
+            weapon.worldModel.handle.identity.normalizedName.c_str());
+        return out;
+    }
+#endif
 #endif
 
     WeaponDef *BG_BuildT4GameplayWeaponDef(const char *requestedName)
@@ -1000,6 +1187,7 @@ uint32_t __cdecl BG_GetWeaponIndexForName(const char *name, void(__cdecl *regWea
         // must not discard a successfully adapted IW4 definition.
         const bool hasIW4CampaignWeapon = DB_IsIW4CampaignSession();
         if (IsFastFileLoad() && !hasT4Weapon && !hasIW4CampaignWeapon
+            && std::strncmp(name,"t5:",3)!=0
             && (DB_FindXAssetHeader(ASSET_TYPE_WEAPON, name), DB_IsXAssetDefault(ASSET_TYPE_WEAPON, name)))
         {
             return 0;
@@ -1116,6 +1304,9 @@ int32_t __cdecl BG_IsAimDownSightWeapon(uint32_t weaponIndex)
 
 bool __cdecl BG_CanPlayerHaveWeapon(uint32_t weaponIndex)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(weaponIndex && !std::strncmp(BG_GetWeaponDef(weaponIndex)->szInternalName,"t5:",3)) return true;
+#endif
     return BG_GetWeaponDef(weaponIndex)->gunXModel != 0;
 }
 
@@ -5221,6 +5412,9 @@ WeaponDef *__cdecl BG_LoadWeaponDef(const char *name)
 {
     s_lastWeaponDefLoadOwnsFileStrings = false;
 
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if(name && !std::strncmp(name,"t5:",3)) return BG_LoadT5NativeWeapon(name);
+#endif
 #ifdef KISAK_MP
     // MW2 campaign assets are owned by the IW4 OAT zones, not the IW3 XAsset
     // database or the CoD4 load-object path. Translate their layout-neutral

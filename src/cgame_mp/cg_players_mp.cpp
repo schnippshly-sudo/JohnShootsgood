@@ -16,6 +16,7 @@
 #include <script/scr_const.h>
 #include <gfx_d3d/r_scene.h>
 #include <gfx_d3d/t5_character_scene.h>
+#include <qcommon/jsg_t5_appearance.h>
 #include <gfx_d3d/r_model_skin.h>
 #include <xanim/xmodel.h>
 #include <xanim/xmodel_surface.h>
@@ -656,15 +657,23 @@ void __cdecl CG_Player(int32_t localClientNum, centity_s *cent)
         if (!v3 || cgameGlob->renderingThirdPerson)
         {
 #if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
-            if(p_nextState->lerp.u.player.jsgCharacter==JSG_CHARACTER_T5)
+            if(JSG_IsT5Appearance(p_nextState->lerp.u.player.jsgCharacter))
             {
                 T5CharacterFrame frame{};
                 frame.entity=p_nextState->number;
                 frame.time=cgameGlob->time;
+                frame.appearance=p_nextState->lerp.u.player.jsgCharacter;
                 memcpy(frame.origin,cent->pose.origin,sizeof(frame.origin));
                 memcpy(frame.angles,cent->pose.angles,sizeof(frame.angles));
                 frame.crouched=(p_nextState->lerp.eFlags&4)!=0;
+                frame.aiming=(p_nextState->lerp.eFlags&0x40000)!=0;
                 frame.airborne=p_nextState->groundEntityNum==ENTITYNUM_NONE;
+                if(p_nextState->weapon>0 && p_nextState->weapon<BG_GetNumWeapons())
+                {
+                    const auto *weapon=BG_GetWeaponDef(p_nextState->weapon);
+                    if(weapon && weapon->szInternalName && !strncmp(weapon->szInternalName,"t5:",3))
+                        I_strncpyz(frame.weaponName,weapon->szInternalName+3,sizeof(frame.weaponName));
+                }
                 R_QueueT5Character(localClientNum,frame);
                 return;
             }

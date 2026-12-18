@@ -34,7 +34,15 @@ public:
     T5NativePose();
     ~T5NativePose();
     bool Bind(DBT5OatAssetProvider &provider,const DBT5AssetView &model,const DBT5AssetView &animation,std::string &error);
+    bool BindComponent(DBT5OatAssetProvider &provider,const DBT5AssetView &model,
+                       const T5NativePose &parent,const std::string &attachment,std::string &error,bool rigid=false);
+    bool ComponentPose(const T5NativePose &parent,const std::vector<T5BonePose> &parentWorld,
+                       std::vector<T5BonePose> &world,std::string &error,
+                       const std::vector<T5BonePose> *animatedLocal=nullptr) const;
     bool Sample(float normalizedTime,std::vector<T5BonePose> &local,std::string &error) const;
+    // Blend only bones authored in this clip onto an existing pose.
+    bool BlendTracks(const std::vector<T5BonePose> &base,const std::vector<T5BonePose> &layer,float weight,
+                     std::vector<T5BonePose> &result) const;
     bool ModelSpace(const std::vector<T5BonePose> &local,std::vector<T5BonePose> &world,std::string &error) const;
     // Returns authored notifications crossed in the forward interval (from,to].
     bool Notifies(float from,float to,std::vector<T5PoseNotify> &events,std::string &error) const;
@@ -45,6 +53,7 @@ public:
                       T5SkinnedSurfaces &surfaces,std::string &error) const;
     static bool Blend(const std::vector<T5BonePose> &a,const std::vector<T5BonePose> &b,float weight,
                       std::vector<T5BonePose> &result);
+    static void Transform(const T5BonePose &parent,std::vector<T5BonePose> &bones);
 private:
     struct Impl;
     std::unique_ptr<Impl> impl;

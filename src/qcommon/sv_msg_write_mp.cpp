@@ -150,7 +150,7 @@ const NetField playerEntityStateFields[59] =
   { NETF(lerp.apos.trTime), 32, 1u },
   { NETF(lerp.apos.trDuration), 32, 1u },
 #ifdef KISAK_UNIFIED_RUNTIME
-  { NETF(lerp.u.player.jsgCharacter), 1, 0u },
+  { NETF(lerp.u.player.jsgCharacter), 2, 0u },
 #else
   { NETF(lerp.u.anonymous.data[2]), 32, 1u },
 #endif

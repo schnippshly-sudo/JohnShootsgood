@@ -229,7 +229,8 @@ struct T5NativeImages::Impl
             Require(texture.GetWidth() == w && texture.GetHeight() == height &&
                     unsigned(texture.GetFaceCount()) == faces, "IWI and native image dimensions disagree");
             const auto decodedFormat = static_cast<D3DFORMAT>(texture.GetFormat()->GetD3DFormat());
-            Require(format == D3DFMT_UNKNOWN || format == decodedFormat, "IWI and native image formats disagree");
+            // IWI storage may differ from the load definition's GPU format.
+            // Upload the validated IWI subresources using their decoded format.
             format = decodedFormat;
             levels = texture.HasMipMaps() ? unsigned(texture.GetMipMapCount()) : 1;
         }
