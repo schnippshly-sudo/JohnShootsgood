@@ -1497,7 +1497,7 @@ static int MSG_GetPlayerStateFieldCount()
 {
 #ifdef KISAK_UNIFIED_RUNTIME
     // Unified peers exchange the appended controller owner and campaign fields.
-    return 154;
+    return 156;
 #else
     // Ordinary MP sends its original 141-field playerstate. IW3 campaign
     // playerstates append six fields, including the scripted first-person

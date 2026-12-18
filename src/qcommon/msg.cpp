@@ -68,7 +68,7 @@ netField_t hudElemFields[43] =
 
 
 #define NETF_PL(x) NETF_BASE(playerState_s, x)
-const netField_t playerStateFields[149] =
+const netField_t playerStateFields[] =
 {
   { NETF_PL(commandTime), 32},
   { NETF_PL(pm_type), 8},
@@ -218,7 +218,9 @@ const netField_t playerStateFields[149] =
   { NETF_PL(campaignLinkAngles[1]), 0 },
   { NETF_PL(campaignLinkAngles[2]), 0 },
   { NETF_PL(jsgController), 1 },
-  { NETF_PL(jsgCharacter), 1 },
+  { NETF_PL(jsgCharacter), 2 },
+  { NETF_PL(jsgT5Selection), 3 },
+  { NETF_PL(jsgT5SelectionAck), 8 },
 };
 
 

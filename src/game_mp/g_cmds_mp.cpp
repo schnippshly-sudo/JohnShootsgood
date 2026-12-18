@@ -1236,9 +1236,11 @@ void __cdecl ClientCommand(int32_t clientNum)
                     selectedTeam = G_T5NativeChooseTeam(clientNum);
                 else if (!I_stricmp(selection, "spectator"))
                     selectedTeam = TEAM_SPECTATOR;
+                bool accepted = false;
                 if (selectedTeam == TEAM_AXIS || selectedTeam == TEAM_ALLIES || selectedTeam == TEAM_SPECTATOR)
                 {
-                    if (G_T5NativeSetTeam(clientNum, selectedTeam))
+                    accepted = G_T5NativeSetTeam(clientNum, selectedTeam);
+                    if (accepted)
                         Com_Printf(CON_CHANNEL_SERVER,
                             "Native T5 TDM team selection: client=%d team=%s.\n", clientNum,
                             selectedTeam == TEAM_AXIS ? "axis" : selectedTeam == TEAM_ALLIES ? "allies" : "spectator");
@@ -1247,17 +1249,20 @@ void __cdecl ClientCommand(int32_t clientNum)
                 {
                     Com_Printf(CON_CHANNEL_SERVER, "Native T5 TDM team command: team <axis|allies|auto>.\n");
                 }
+                G_T5NativeSelectionReply(clientNum, accepted);
                 return;
             }
             if (!I_stricmp(cmd, "class") || !I_stricmp(cmd, "jsg_class"))
             {
                 SV_Cmd_ArgvBuffer(1, selection, sizeof(selection));
-                const int classIndex = atoi(selection);
-                if (G_T5NativeSetClass(clientNum, classIndex))
+                const int classIndex = !strcmp(selection, "0") ? 0 : !strcmp(selection, "1") ? 1 : -1;
+                const bool accepted = G_T5NativeSetClass(clientNum, classIndex);
+                if (accepted)
                     Com_Printf(CON_CHANNEL_SERVER,
                         "Native T5 class selection stored: client=%d class=%d.\n", clientNum, classIndex);
                 else
                     Com_Printf(CON_CHANNEL_SERVER, "Native T5 class command: class <0-1>.\n");
+                G_T5NativeSelectionReply(clientNum, accepted);
                 return;
             }
         }

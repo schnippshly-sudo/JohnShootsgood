@@ -26,6 +26,7 @@
 #include <stringed/stringed_hooks.h>
 #include <database/db_t4_oat_adapter.h>
 #include <universal/profile.h>
+#include <unified/unified_runtime_internal.h>
 
 static void CG_DrawCampaignFullscreenCinematic(int localClientNum)
 {
@@ -148,90 +149,67 @@ void __cdecl CG_ClearOverheadFade(int32_t localClientNum)
 
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
 static bool s_t5TeamMenuOpen[MAX_LOCAL_CLIENTS] = {};
+struct T5MenuSelection
+{
+    bool pending;
+    bool classChoice;
+    int ack;
+    int sentTime;
+    const char *menu;
+};
+static T5MenuSelection s_t5Selection[MAX_LOCAL_CLIENTS] = {};
+
+static void CG_T5CloseSelection(int client)
+{
+    s_t5TeamMenuOpen[client] = false;
+    s_t5Selection[client] = {};
+    CL_ShowSystemCursor(0);
+    Menus_CloseAll(&cgDC[client]);
+}
+
+static bool CG_T5OpenSelection(int client, const char *name)
+{
+    UiContext *dc = &cgDC[client];
+    Menus_CloseAll(dc);
+    if (!Menus_FindByName(dc, name) || !Menus_OpenByName(dc, name)) return false;
+    s_t5TeamMenuOpen[client] = true;
+    s_t5Selection[client].menu = name;
+    CL_ShowSystemCursor(1);
+    return true;
+}
 
 void CG_T5ResetTeamMenu(int localClientNum, bool open)
 {
     if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS) return;
-    if (s_t5TeamMenuOpen[localClientNum] && !open) CL_ShowSystemCursor(0);
-    s_t5TeamMenuOpen[localClientNum] = false;
-    if (!open || !CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm) return;
-    UiContext *dc = &cgDC[localClientNum];
-    if (Menus_FindByName(dc, "team_marinesopfor"))
-    {
-        s_t5TeamMenuOpen[localClientNum] = true;
-        CL_ShowSystemCursor(1);
-        Menus_OpenByName(dc, "team_marinesopfor");
-    }
-    else
-        Com_PrintWarning(CON_CHANNEL_SYSTEM, "T5 team menu is not registered.\n");
+    if (s_t5TeamMenuOpen[localClientNum]) CG_T5CloseSelection(localClientNum);
+    s_t5Selection[localClientNum] = {};
+    if (open && CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm)
+        CG_T5OpenSelection(localClientNum, "team_marinesopfor");
 }
 
-bool CG_T5TeamMenuKeyEvent(int localClientNum, int key, bool down, bool firstPress)
+bool CG_T5TeamMenuKeyEvent(int client, int key, bool down, bool firstPress)
 {
-    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS || !s_t5TeamMenuOpen[localClientNum])
-        return false;
-    UiContext *dc = &cgDC[localClientNum];
-    if (dc->openMenuCount <= 0)
+    if (client < 0 || client >= MAX_LOCAL_CLIENTS || !s_t5TeamMenuOpen[client]) return false;
+    UiContext *dc = &cgDC[client];
+    if (down && firstPress && key == K_ESCAPE && s_t5Selection[client].menu &&
+        !strcmp(s_t5Selection[client].menu, "changeclass"))
     {
-        s_t5TeamMenuOpen[localClientNum] = false;
-        CL_ShowSystemCursor(0);
-        return false;
-    }
-    auto *menu=dc->menuStack[dc->openMenuCount-1];
-    const bool teamMenu=menu->window.name && !strcmp(menu->window.name,"team_marinesopfor");
-    const bool classMenu=menu->window.name && !strcmp(menu->window.name,"changeclass");
-    auto selectable=[&](int i) {
-        if(i<0 || i>=menu->itemCount) return false;
-        auto *item=menu->items[i];
-        if(!item || !item->action || !Item_IsVisible(localClientNum,item)) return false;
-        const char *a=item->action;
-        if(teamMenu) return strstr(a,"scriptMenuResponse")!=nullptr;
-        if(classMenu) return strstr(a,"scriptMenuResponse \"smg_mp,0\"") ||
-            strstr(a,"scriptMenuResponse \"assault_mp,0\"") || strstr(a,"scriptMenuResponse \"back\"");
-        return false;
-    };
-    if((teamMenu || classMenu) && (key==K_UPARROW || key==K_DOWNARROW || key==K_TAB ||
-        key==K_KP_UPARROW || key==K_KP_DOWNARROW || key==K_ENTER || key==K_KP_ENTER))
-    {
-        if(!down || !firstPress) return true;
-        int cursor=menu->cursorItem[localClientNum];
-        const bool enter=key==K_ENTER || key==K_KP_ENTER;
-        const int step=(key==K_UPARROW || key==K_KP_UPARROW)?-1:1;
-        if(enter && selectable(cursor)) { Item_Action(dc,menu->items[cursor]); return true; }
-        for(int n=0;n<menu->itemCount;++n)
-        {
-            cursor=(cursor<0 || cursor>=menu->itemCount)?(step>0?0:menu->itemCount-1):
-                (cursor+step+menu->itemCount)%menu->itemCount;
-            if(!selectable(cursor)) continue;
-            auto *item=menu->items[cursor];
-            Item_SetFocus(dc,item,item->window.rect.x+item->window.rect.w*0.5f,
-                item->window.rect.y+item->window.rect.h*0.5f);
-            Menu_SetCursorItem(localClientNum,menu,cursor);
-            if(enter) Item_Action(dc,item);
-            break;
-        }
+        CG_T5CloseSelection(client);
         return true;
     }
-    Menu_HandleKey(dc,menu,key,down);
+    if (dc->openMenuCount > 0 && !s_t5Selection[client].pending)
+        Menu_HandleKey(dc, dc->menuStack[dc->openMenuCount-1], key, down);
     return true;
 }
 
-bool CG_T5TeamMenuMouseEvent(int localClientNum, int x, int y)
+bool CG_T5TeamMenuMouseEvent(int client, int x, int y)
 {
-    if (localClientNum < 0 || localClientNum >= MAX_LOCAL_CLIENTS || !s_t5TeamMenuOpen[localClientNum])
-        return false;
-    UiContext *dc = &cgDC[localClientNum];
-    if (dc->openMenuCount <= 0)
-    {
-        s_t5TeamMenuOpen[localClientNum] = false;
-        CL_ShowSystemCursor(0);
-        return false;
-    }
+    if (client < 0 || client >= MAX_LOCAL_CLIENTS || !s_t5TeamMenuOpen[client]) return false;
+    UiContext *dc = &cgDC[client];
     dc->cursor.x = x / scrPlaceFull.scaleVirtualToFull[0];
     dc->cursor.y = y / scrPlaceFull.scaleVirtualToFull[1];
     dc->isCursorVisible = dc->cursor.x >= 0 && dc->cursor.x <= 640 && dc->cursor.y >= 0 && dc->cursor.y <= 480;
-    CL_ShowSystemCursor(1);
-    if (dc->isCursorVisible && dc->openMenuCount) Display_MouseMove(dc);
+    if (dc->isCursorVisible && dc->openMenuCount && !s_t5Selection[client].pending) Display_MouseMove(dc);
     return true;
 }
 
@@ -240,43 +218,30 @@ bool CG_T5MenuResponse(UiContext *dc, const char *value)
     if (!dc || !value || dc->localClientNum < 0 || dc->localClientNum >= MAX_LOCAL_CLIENTS ||
         dc != &cgDC[dc->localClientNum] || !s_t5TeamMenuOpen[dc->localClientNum]) return false;
     const int client = dc->localClientNum;
+    auto &request = s_t5Selection[client];
+    if (request.pending) return true;
     const char *team = !strcmp(value, "axis") ? "axis" : !strcmp(value, "allies") ? "allies" :
         !strcmp(value, "autoassign") ? "auto" : !strcmp(value, "spectator") ? "spectator" : nullptr;
-    if (team)
+    const int classIndex = !strcmp(value, "assault_mp,0") ? 0 : !strcmp(value, "smg_mp,0") ? 1 : -1;
+    if (team || classIndex >= 0)
     {
-        CL_AddReliableCommand(client, va("jsg_team %s", team));
-        Menus_CloseAll(dc);
-        if (strcmp(team, "spectator"))
-        {
-            if (!Menus_OpenByName(dc, "changeclass"))
-            {
-                s_t5TeamMenuOpen[client] = false;
-                CL_ShowSystemCursor(0);
-            }
-        }
-        else { s_t5TeamMenuOpen[client] = false; CL_ShowSystemCursor(0); }
-        return true;
-    }
-    const int classIndex=!strcmp(value,"assault_mp,0")?0:!strcmp(value,"smg_mp,0")?1:-1;
-    if (classIndex>=0)
-    {
-        CL_AddReliableCommand(client, va("jsg_class %d",classIndex));
-        Com_Printf(CON_CHANNEL_UI, "T5 class selected: client=%d class=%d; closing team menu.\n", client, classIndex);
-        s_t5TeamMenuOpen[client] = false;
-        CL_ShowSystemCursor(0);
-        Menus_CloseAll(dc);
-        return true;
-    }
-    if(strstr(value,",0"))
-    {
-        Com_PrintWarning(CON_CHANNEL_UI,"This native T5 class is not yet supported: %s\n",value);
+        const cg_s *cg = CG_GetLocalClientGlobals(client);
+        if (!cg->nextSnap) return true;
+        request.pending = true;
+        request.classChoice = !team;
+        request.ack = cg->nextSnap->ps.jsgT5SelectionAck;
+        request.sentTime = cg->time;
+        CL_AddReliableCommand(client, team ? va("jsg_team %s", team) : va("jsg_class %d", classIndex));
         return true;
     }
     if (!strcmp(value, "back"))
     {
-        s_t5TeamMenuOpen[client] = false;
-        CL_ShowSystemCursor(0);
-        Menus_CloseAll(dc);
+        CG_T5CloseSelection(client);
+        return true;
+    }
+    if (strstr(value, ",0"))
+    {
+        Com_PrintWarning(CON_CHANNEL_UI, "This native T5 class is not yet supported: %s\n", value);
         return true;
     }
     return false;
@@ -284,42 +249,78 @@ bool CG_T5MenuResponse(UiContext *dc, const char *value)
 
 void CG_T5TeamCommand()
 {
-    const int localClientNum = 0;
-    if (CL_GetLocalClientConnectionState(localClientNum) == CA_ACTIVE
-        && CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm && Cmd_Argc() == 1)
+    const int client = 0;
+    if ((UnifiedRuntime_IsLocalDevelopmentSession() || UnifiedRuntime_IsBackgroundAutomation()) && Cmd_Argc() == 3 && !strcmp(Cmd_Argv(1), "ui"))
     {
-        CG_T5ResetTeamMenu(localClientNum, true);
+        UiContext *dc = &cgDC[client];
+        const char *choice = Cmd_Argv(2);
+        if (!s_t5TeamMenuOpen[client] || !dc->openMenuCount) return;
+        auto *menu = dc->menuStack[dc->openMenuCount-1];
+        for (int i = 0; i < menu->itemCount; ++i)
+        {
+            auto *item = menu->items[i];
+            if (item && item->action && strstr(item->action, va("scriptMenuResponse \"%s\"", choice))
+                && Item_IsVisible(client, item))
+            {
+                Item_Action(dc, item);
+                return;
+            }
+        }
+        Com_PrintWarning(CON_CHANNEL_UI, "T5 menu choice is unavailable: %s\n", choice);
+        return;
+    }
+    if (CL_GetLocalClientConnectionState(client) == CA_ACTIVE
+        && CG_GetLocalClientStaticGlobals(client)->jsgT5Tdm && Cmd_Argc() == 1)
+    {
+        CG_T5ResetTeamMenu(client, true);
         return;
     }
     char command[1024];
     Cmd_ArgsBuffer(0, command, sizeof(command));
-    CL_ForwardCommandToServer(localClientNum, command);
+    CL_ForwardCommandToServer(client, command);
 }
 
-static void CG_PaintGameplayMenus(int localClientNum)
+static void CG_PaintGameplayMenus(int client)
 {
-    UiContext *dc = &cgDC[localClientNum];
-    if (!CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm || !s_t5TeamMenuOpen[localClientNum])
+    UiContext *dc = &cgDC[client];
+    if (CG_GetLocalClientStaticGlobals(client)->jsgT5Tdm && s_t5TeamMenuOpen[client])
     {
-        Menu_PaintAll(dc);
-        return;
-    }
-    std::vector<std::pair<itemDef_s *, const char *>> labels;
-    if (dc->openMenuCount > 0)
-    {
-        auto *menu = dc->menuStack[dc->openMenuCount - 1];
-        if (menu->window.name && !strcmp(menu->window.name, "team_marinesopfor"))
-            for (int i = 0; i < menu->itemCount; ++i)
+        auto &request = s_t5Selection[client];
+        const cg_s *cg = CG_GetLocalClientGlobals(client);
+        if (request.pending && cg->nextSnap)
+        {
+            const auto &ps = cg->nextSnap->ps;
+            if (ps.jsgT5SelectionAck != request.ack)
             {
-                auto *item = menu->items[i];
-                if (!item || !item->action || !strstr(item->action, "scriptMenuResponse")) continue;
-                const char *label = strstr(item->action, "allies") ? "CIA" :
-                    strstr(item->action, "axis") ? "Spetsnaz" : nullptr;
-                if (label) { labels.emplace_back(item, item->text); item->text = label; }
+                const bool accepted = (ps.jsgT5SelectionAck & 1) != 0;
+                const bool classChoice = request.classChoice;
+                request.pending = false;
+                if (accepted && classChoice && (ps.jsgT5Selection == JSG_T5_AXIS_PLAYING ||
+                    ps.jsgT5Selection == JSG_T5_ALLIES_PLAYING))
+                    CG_T5CloseSelection(client);
+                else if (accepted && !classChoice && (ps.jsgT5Selection == JSG_T5_AXIS_SELECTED ||
+                    ps.jsgT5Selection == JSG_T5_ALLIES_SELECTED))
+                    CG_T5OpenSelection(client, "changeclass");
+                else if (accepted && !classChoice && ps.jsgT5Selection == JSG_T5_SPECTATING)
+                    CG_T5CloseSelection(client);
+                else
+                {
+                    Com_PrintWarning(CON_CHANNEL_UI, "T5 selection rejected or unchanged.\n");
+                    if (dc->openMenuCount == 0 && request.menu) CG_T5OpenSelection(client, request.menu);
+                }
             }
+            else if (cg->time - request.sentTime > 3000)
+            {
+                request.pending = false;
+                Com_PrintWarning(CON_CHANNEL_UI, "T5 selection response timed out.\n");
+                if (dc->openMenuCount == 0 && request.menu) CG_T5OpenSelection(client, request.menu);
+            }
+        }
+        // Authored scripts may close their menu after sending a response.
+        if (s_t5TeamMenuOpen[client] && dc->openMenuCount == 0 && request.menu)
+            CG_T5OpenSelection(client, request.menu);
     }
     Menu_PaintAll(dc);
-    for (const auto &label : labels) label.first->text = label.second;
 }
 
 #else

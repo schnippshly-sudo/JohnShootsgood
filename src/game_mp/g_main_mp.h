@@ -153,6 +153,8 @@ bool G_T5NativeSelectSpawn(int clientNum, team_t team, float *origin, float *ang
 bool G_T5NativeSpawnClient(int clientNum);
 bool G_T5NativeSetTeam(int clientNum, team_t team);
 bool G_T5NativeSetClass(int clientNum, int classIndex);
+void G_T5NativeResetClient(int clientNum);
+void G_T5NativeSelectionReply(int clientNum, bool accepted);
 int G_T5NativeGetClass(int clientNum);
 void G_T5NativeRecordDeath(gentity_s *victim, gentity_s *attacker);
 void G_T5NativeRunFrame();

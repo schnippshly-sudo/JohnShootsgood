@@ -2620,7 +2620,7 @@ void __cdecl MSG_WriteDeltaPlayerstate(
     // playerstate fields to playerStateFields; the client decoder uses the
     // same campaign-specific count.
 #ifdef KISAK_UNIFIED_RUNTIME
-    numFields = 154;
+    numFields = 156;
 #else
     numFields = DB_IsIW3CampaignSession() ? 147 : 141;
 #endif

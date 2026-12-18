@@ -11,6 +11,7 @@
 #include <ui_mp/ui_mp.h>
 #include <stringed/stringed_hooks.h>
 #include <client/client.h>
+#include <database/db_t5_frontend_ui.h>
 
 
 const dvar_t *cg_scoreboardMyColor;
@@ -540,8 +541,8 @@ double __cdecl CG_DrawScoreboard_ListBanner(
     int32_t team,
     int32_t *piDrawLine)
 {
-    char *v8; // eax
-    char *v9; // eax
+    const char *v8; // eax
+    const char *v9; // eax
     char *v10; // eax
     float v12; // [esp+28h] [ebp-40h]
     float v13; // [esp+30h] [ebp-38h]
@@ -579,14 +580,16 @@ double __cdecl CG_DrawScoreboard_ListBanner(
         {
             shaderName = (char *)Dvar_GetString("g_TeamIcon_Axis");
             teamName = Dvar_GetString("g_TeamName_Axis");
-            v8 = SEH_LocalizeTextMessage(teamName, "scoreboard team name", LOCMSG_SAFE);
+            v8 = CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm
+                ? DB_T5UiLocalize(teamName) : SEH_LocalizeTextMessage(teamName, "scoreboard team name", LOCMSG_SAFE);
             displayString = va("%s", v8);
         }
         else if (team == TEAM_ALLIES)
         {
             shaderName = (char *)Dvar_GetString("g_TeamIcon_Allies");
             teamNamea = Dvar_GetString("g_TeamName_Allies");
-            v9 = SEH_LocalizeTextMessage(teamNamea, "scoreboard team name", LOCMSG_SAFE);
+            v9 = CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm
+                ? DB_T5UiLocalize(teamNamea) : SEH_LocalizeTextMessage(teamNamea, "scoreboard team name", LOCMSG_SAFE);
             displayString = va("%s", v9);
         }
         else
@@ -610,8 +613,9 @@ double __cdecl CG_DrawScoreboard_ListBanner(
         displayString = (char *)"";
     }
     x = CG_BackdropLeft(localClientNum) + 3.0 + 2.0 + 4.0;
-    material = Material_RegisterHandle(shaderName, IMAGE_TRACK_HUD);
-    if (!Material_IsDefault(material))
+    const bool nativeT5 = CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm;
+    material = nativeT5 ? DB_T5UiMaterialByName(shaderName) : Material_RegisterHandle(shaderName, IMAGE_TRACK_HUD);
+    if (material && !Material_IsDefault(material))
     {
         v16 = CG_BackdropLeft(localClientNum) + 3.0 + 2.0 + 4.0;
         UI_DrawHandlePic(scrPlace, v16, y, h, h, 1, 0, color, material);

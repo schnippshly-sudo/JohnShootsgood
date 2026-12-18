@@ -7,6 +7,7 @@ extern int g_campaignCancelSpawnerTestHandle;
 #include <universal/q_shared.h>
 #include <qcommon/t5_gameplay_profile.h>
 #include <qcommon/jsg_t5_appearance.h>
+#include <qcommon/jsg_t5_factions.h>
 #include <qcommon/t5_world_dispatch.h>
 #include <server_mp/t5_snapshot_probe.h>
 #include <server_mp/t5_local_visibility.h>
@@ -14,6 +15,7 @@ extern int g_campaignCancelSpawnerTestHandle;
 #include <cmath>
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
 #include <gfx_d3d/t5_gameplay_session.h>
+#include <gfx_d3d/t5_gameplay_world.h>
 #endif
 #include <qcommon/jsg_world_trace_scope.h>
 #ifdef KISAK_UNIFIED_RUNTIME
@@ -167,6 +169,7 @@ namespace
     int s_t5NativeMatchDeadline = 0;
     int s_t5NativeRespawnAt[MAX_CLIENTS]{};
     int s_t5NativeClass[MAX_CLIENTS]{};
+    JsgT5Factions s_t5Factions;
     unsigned int s_t5NativeSpawnCursor[2]{};
 
     bool G_T5NativeTDMRequested()
@@ -205,6 +208,87 @@ namespace
 bool G_T5NativeTDMActive()
 {
     return s_t5NativeTDMActive;
+}
+
+static std::string G_T5ReadQuotedValue(const std::string &source, const std::string &marker)
+{
+    const auto pos = source.find(marker);
+    if (pos == std::string::npos) return {};
+    const auto begin = source.find('"', pos + marker.size());
+    if (begin == std::string::npos || source.find('\n', pos + marker.size()) < begin) return {};
+    const auto end = source.find('"', begin + 1);
+    return end == std::string::npos ? std::string{} : source.substr(begin + 1, end - begin - 1);
+}
+
+static void G_T5NativeConfigureFactions()
+{
+    s_t5Factions = {};
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+    const char *map = Dvar_GetString("mapname");
+    if (const auto world = T5GameplaySession::Snapshot())
+    {
+        std::string mapSource, teamSource, error;
+        if (world->ReadScript(std::string("maps/mp/") + map + ".gsc", mapSource, error))
+        {
+            const std::string marker = "_teamset_";
+            const auto start = mapSource.find(marker);
+            if (start != std::string::npos)
+            {
+                const auto first = start + marker.size();
+                auto last = first;
+                while (last < mapSource.size() && (isalnum(static_cast<unsigned char>(mapSource[last])) || mapSource[last] == '_')) ++last;
+                const std::string path = "maps/mp/gametypes/" + marker + mapSource.substr(first, last - first) + ".gsc";
+                if (world->ReadScript(path, teamSource, error))
+                {
+                    for (int side = 0; side < 2; ++side)
+                    {
+                        auto &f = s_t5Factions.sides[side];
+                        const std::string suffix = side ? "Axis" : "Allies";
+                        const std::string slot = side ? "axis" : "allies";
+                        f.nameKey = G_T5ReadQuotedValue(teamSource, "\"g_TeamName_" + suffix + "\"");
+                        f.faction = G_T5ReadQuotedValue(teamSource, "\"g_FactionName_" + suffix + "\"");
+                        f.icon = G_T5ReadQuotedValue(teamSource, "game[\"icons\"][\"" + slot + "\"]");
+                        f.voice = G_T5ReadQuotedValue(teamSource, "game[\"voice\"][\"" + slot + "\"]");
+                        f.color = G_T5ReadQuotedValue(teamSource, "\"g_TeamColor_" + suffix + "\"");
+                        f.scoreColor = G_T5ReadQuotedValue(teamSource, "\"g_ScoresColor_" + suffix + "\"");
+                    }
+                    Com_Printf(CON_CHANNEL_SERVER, "T5 faction source map=%s teamset=%s.\n", map, path.c_str());
+                }
+            }
+        }
+    }
+    // The gameplay title can be selected independently of the world provider.
+    // This verified map profile also covers Nuketown on a compatible world.
+    if (s_t5Factions.sides[0].faction.empty() && !I_stricmp(map, "mp_nuked"))
+    {
+        s_t5Factions.sides[0] = {"MPUI_SPECOPS_SHORT", "usa_cia", "faction_128_specops", "vox_ops_", "0.6 0.64 0.69", "0.6 0.64 0.69"};
+        s_t5Factions.sides[1] = {"MPUI_RUSSIAN_SHORT", "rus_spet", "faction_128_spetsnaz", "vox_rus_", "0.65 0.57 0.41", "0.65 0.57 0.41"};
+    }
+    const auto encoded = s_t5Factions.Encode();
+    SV_SetConfigstring(CS_JSG_T5_FACTIONS, encoded.c_str());
+    Com_Printf(CON_CHANNEL_SERVER, "T5 factions: map=%s allies=%s axis=%s.\n", map,
+        s_t5Factions.sides[0].faction.c_str(), s_t5Factions.sides[1].faction.c_str());
+#endif
+}
+
+void G_T5NativeResetClient(int clientNum)
+{
+    if (clientNum < 0 || clientNum >= MAX_CLIENTS) return;
+    s_t5NativeClass[clientNum] = -1;
+    s_t5NativeRespawnAt[clientNum] = 0;
+}
+
+void G_T5NativeSelectionReply(int clientNum, bool accepted)
+{
+    if (clientNum < 0 || clientNum >= level.maxclients) return;
+    auto &ps = level.clients[clientNum].ps;
+    ps.jsgT5SelectionAck = ((ps.jsgT5SelectionAck + 2) & 254) | (accepted ? 1 : 0);
+    Com_Printf(CON_CHANNEL_SERVER,
+        "T5 selection response: slot=%d accepted=%d ack=%d selection=%d team=%d class=%d session=%d pm=%d weapon=%d health=%d linked=%d damageable=%d spawns=%d.\n",
+        clientNum, accepted, ps.jsgT5SelectionAck, ps.jsgT5Selection, level.clients[clientNum].sess.cs.team,
+        s_t5NativeClass[clientNum], level.clients[clientNum].sess.sessionState, ps.pm_type, ps.weapon,
+        g_entities[clientNum].health, g_entities[clientNum].r.linked, g_entities[clientNum].takedamage,
+        ps.stats[STAT_SPAWN_COUNT]);
 }
 
 team_t G_T5NativeChooseTeam(int clientNum)
@@ -302,13 +386,15 @@ bool G_T5NativeSpawnClient(int clientNum)
     gentity_s *ent = &g_entities[clientNum];
     gclient_s *client = ent->client;
     team_t team = client->sess.cs.team;
-    if (team != TEAM_AXIS && team != TEAM_ALLIES)
-        team = G_T5NativeChooseTeam(clientNum);
+    const int selection = client->ps.jsgT5Selection;
+    if ((team != TEAM_AXIS && team != TEAM_ALLIES) || s_t5NativeClass[clientNum] < 0
+        || s_t5NativeClass[clientNum] > 1
+        || (team == TEAM_AXIS && selection != JSG_T5_AXIS_SELECTED && selection != JSG_T5_AXIS_PLAYING)
+        || (team == TEAM_ALLIES && selection != JSG_T5_ALLIES_SELECTED && selection != JSG_T5_ALLIES_PLAYING))
+        return false;
 
     // Supported primary choices follow the native Assault and SMG classes.
     // Keep the generation in every registered equipment identity.
-    if(svs.clients && svs.clients[clientNum].bIsTestClient)
-        s_t5NativeClass[clientNum]=clientNum&1;
     const char *loadout=s_t5NativeClass[clientNum]==1?"t5:mp5k_mp":"t5:m16_mp";
     const uint32_t weapon=BG_GetWeaponIndexForName(loadout,G_RegisterWeapon);
     const char *equipment[]={"t5:asp_mp","t5:frag_grenade_mp","t5:flash_grenade_mp"};
@@ -322,28 +408,28 @@ bool G_T5NativeSpawnClient(int clientNum)
     }
 
     float origin[3], angles[3];
-    client->sess.cs.team = team;
-    client->sess.sessionState = SESS_STATE_PLAYING;
-    client->sess.maxHealth = 100;
-    client->ps.pm_type = PM_NORMAL;
-    client->ps.jsgController = JSG_CONTROLLER_T5;
-    client->ps.jsgCharacter = team==TEAM_AXIS?JSG_T5_APPEARANCE_SPETSNAZ:JSG_T5_APPEARANCE_CIA;
-    if (ent->sentient)
-        ent->sentient->eTeam = team;
     if (!G_T5NativeSelectSpawn(clientNum, team, origin, angles))
     {
-        client->sess.sessionState = SESS_STATE_SPECTATOR;
-        client->ps.pm_type = PM_SPECTATOR;
         Com_PrintWarning(CON_CHANNEL_SERVER,
             "Native T5 TDM cannot spawn client %d: no clear authored %s spawn is available.\n",
             clientNum, team == TEAM_AXIS ? "Axis" : "Allies");
         return false;
     }
 
+    client->sess.sessionState = SESS_STATE_PLAYING;
+    client->sess.maxHealth = 100;
+    client->ps.pm_type = PM_NORMAL;
+    client->ps.jsgController = JSG_CONTROLLER_T5;
+    client->ps.jsgCharacter = s_t5Factions.sides[team == TEAM_AXIS ? 1 : 0].Appearance();
+    if (ent->sentient) ent->sentient->eTeam = team;
+
+    const int selectionAck = client->ps.jsgT5SelectionAck;
     const int wasInitializing = level.initializing;
     level.initializing = 1;
     ClientSpawn(ent, origin, angles);
     level.initializing = wasInitializing;
+    client->ps.jsgT5Selection = team == TEAM_AXIS ? JSG_T5_AXIS_PLAYING : JSG_T5_ALLIES_PLAYING;
+    client->ps.jsgT5SelectionAck = selectionAck;
     G_GivePlayerWeapon(&client->ps,weapon,0);
     G_InitializeAmmo(ent,weapon,0,0);
     for(const uint32_t index:equipmentIndices)
@@ -373,27 +459,52 @@ bool G_T5NativeSetTeam(int clientNum, team_t team)
     if (!s_t5NativeTDMActive || s_t5NativeMatchEnded || clientNum < 0 || clientNum >= level.maxclients
         || (team != TEAM_AXIS && team != TEAM_ALLIES && team != TEAM_SPECTATOR) || !g_entities[clientNum].client)
         return false;
-    if (team == TEAM_SPECTATOR)
-    {
-        gentity_s &ent = g_entities[clientNum];
-        ent.client->sess.cs.team = TEAM_SPECTATOR;
-        ent.client->sess.sessionState = SESS_STATE_SPECTATOR;
-        ent.client->ps.pm_type = PM_SPECTATOR;
-        ent.takedamage = 0;
-        s_t5NativeRespawnAt[clientNum] = 0;
-        if (ent.sentient) ent.sentient->eTeam = TEAM_SPECTATOR;
-        if (ent.r.linked) SV_UnlinkEntity(&ent);
-        CalculateRanks();
+    gentity_s &ent = g_entities[clientNum];
+    auto &client = *ent.client;
+    if (client.sess.cs.team == team && team != TEAM_SPECTATOR && client.ps.jsgT5Selection != JSG_T5_UNASSIGNED)
         return true;
-    }
-    if (g_entities[clientNum].client->sess.cs.team == team
-        && g_entities[clientNum].client->sess.sessionState == SESS_STATE_PLAYING)
-        return true;
-    g_entities[clientNum].client->sess.cs.team = team;
-    if (g_entities[clientNum].sentient)
-        g_entities[clientNum].sentient->eTeam = team;
-    if (g_entities[clientNum].client->sess.connected == CON_CONNECTED)
-        return G_T5NativeSpawnClient(clientNum);
+
+    // A team choice leaves the old body immediately. The selected team is
+    // retained while the client remains a non-solid spectator until class choice.
+    float origin[3], angles[3];
+    Vec3Copy(client.ps.origin, origin);
+    Vec3Copy(client.ps.viewangles, angles);
+    const int spawnCount = client.ps.stats[STAT_SPAWN_COUNT];
+    const int ack = client.ps.jsgT5SelectionAck;
+    if (!spawnCount && client.ps.jsgT5Selection == JSG_T5_UNASSIGNED)
+        G_T5NativeSelectSpawn(clientNum, TEAM_ALLIES, origin, angles);
+    if (ent.r.linked) SV_UnlinkEntity(&ent);
+    memset(&client.ps, 0, sizeof(client.ps));
+    client.ps.clientNum = clientNum;
+    client.ps.jsgController = JSG_CONTROLLER_T5;
+    client.ps.jsgCharacter = JSG_CHARACTER_T5;
+    client.ps.jsgT5Selection = team == TEAM_AXIS ? JSG_T5_AXIS_SELECTED :
+        team == TEAM_ALLIES ? JSG_T5_ALLIES_SELECTED : JSG_T5_SPECTATING;
+    client.ps.jsgT5SelectionAck = ack;
+    client.ps.pm_type = PM_SPECTATOR;
+    client.ps.stats[STAT_SPAWN_COUNT] = spawnCount;
+    client.ps.stats[STAT_MAX_HEALTH] = 100;
+    client.ps.viewlocked_entNum = ENTITYNUM_NONE;
+    client.ps.throwBackGrenadeOwner = ENTITYNUM_NONE;
+    client.ps.moveSpeedScaleMultiplier = 1.0f;
+    client.ps.viewHeightTarget = 60;
+    client.ps.viewHeightCurrent = 60.0f;
+    client.ps.commandTime = level.time - 100;
+    Vec3Copy(origin, client.ps.origin);
+    Vec3Copy(origin, ent.r.currentOrigin);
+    client.sess.cs.team = team;
+    client.sess.sessionState = SESS_STATE_SPECTATOR;
+    client.spectatorClient = -1;
+    client.buttons = client.oldbuttons = client.latched_buttons = client.buttonsSinceLastFrame = 0;
+    ent.health = 0;
+    ent.takedamage = 0;
+    ent.r.contents = 0;
+    ent.s.eType = ET_INVISIBLE;
+    ent.handler = ENT_HANDLER_CLIENT_SPECTATOR;
+    if (ent.sentient) ent.sentient->eTeam = TEAM_SPECTATOR;
+    SetClientViewAngle(&ent, angles);
+    G_T5NativeResetClient(clientNum);
+    CalculateRanks();
     return true;
 }
 
@@ -402,16 +513,22 @@ bool G_T5NativeSetClass(int clientNum, int classIndex)
     if (!s_t5NativeTDMActive || s_t5NativeMatchEnded || clientNum < 0 || clientNum >= level.maxclients
         || classIndex < 0 || classIndex > 1 || !g_entities[clientNum].client)
         return false;
-    const bool changed=s_t5NativeClass[clientNum]!=classIndex;
+    auto &client = *g_entities[clientNum].client;
+    const int selection = client.ps.jsgT5Selection;
+    if ((client.sess.cs.team == TEAM_AXIS && selection != JSG_T5_AXIS_SELECTED && selection != JSG_T5_AXIS_PLAYING)
+        || (client.sess.cs.team == TEAM_ALLIES && selection != JSG_T5_ALLIES_SELECTED && selection != JSG_T5_ALLIES_PLAYING)
+        || (client.sess.cs.team != TEAM_AXIS && client.sess.cs.team != TEAM_ALLIES)) return false;
+    const int previous = s_t5NativeClass[clientNum];
     s_t5NativeClass[clientNum] = classIndex;
-    if(changed && g_entities[clientNum].client->sess.sessionState==SESS_STATE_PLAYING)
-        return G_T5NativeSpawnClient(clientNum);
-    return true;
+    if (previous == classIndex && client.sess.sessionState == SESS_STATE_PLAYING) return true;
+    if (G_T5NativeSpawnClient(clientNum)) return true;
+    s_t5NativeClass[clientNum] = previous;
+    return false;
 }
 
 int G_T5NativeGetClass(int clientNum)
 {
-    return clientNum >= 0 && clientNum < MAX_CLIENTS ? s_t5NativeClass[clientNum] : 0;
+    return clientNum >= 0 && clientNum < MAX_CLIENTS ? s_t5NativeClass[clientNum] : -1;
 }
 
 void G_T5NativeRecordDeath(gentity_s *victim, gentity_s *attacker)
@@ -810,11 +927,15 @@ namespace
     {
         // Spawn after server loading has finished. SV_SpawnServer reconnects
         // all clients after its initial frames, which would strand early bots.
-        if (!SV_Loaded() || !SV_T5LocalVisibilityActive() || !svs.clients || level.maxclients < 2 ||
-            svs.clients[0].header.state != CS_ACTIVE || svs.clients[0].bIsTestClient) return;
+        if (!SV_Loaded() || !SV_T5LocalVisibilityActive() || !svs.clients || level.maxclients < 2) return;
+        bool humanActive = false;
+        for (int i = 0; i < level.maxclients; ++i)
+            if (svs.clients[i].header.state == CS_ACTIVE && !svs.clients[i].bIsTestClient)
+                humanActive = true;
+        if (!humanActive) return;
         const int desired = (std::min)(Dvar_GetInt("jsg_t5_bots"), level.maxclients - 1);
         int count = 0;
-        for (int i = 1; i < level.maxclients; ++i)
+        for (int i = 0; i < level.maxclients; ++i)
         {
             auto &bot = s_t5Bots[i];
             const auto &client = svs.clients[i];
@@ -858,14 +979,14 @@ namespace
         // A restart retires the old roster into zombie slots. Wait for their
         // normal timeout so the replacement clients can reuse those slots.
         if (count < desired)
-            for (int i = 1; i < level.maxclients; ++i)
+            for (int i = 0; i < level.maxclients; ++i)
                 if (svs.clients[i].bIsTestClient && svs.clients[i].header.state == CS_ZOMBIE) return;
         while (count < desired)
         {
             gentity_s *ent = SV_AddTestClient();
             if (!ent) break;
             const int slot = ent->s.number;
-            if (slot <= 0 || slot >= level.maxclients) break;
+            if (slot < 0 || slot >= level.maxclients) break;
             auto &bot = s_t5Bots[slot];
             bot = {};
             bot.owned = true;
@@ -2541,7 +2662,7 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
     EntHandle::Init();
     memset((uint8_t *)&level, 0, sizeof(level));
     memset(s_t5NativeRespawnAt, 0, sizeof(s_t5NativeRespawnAt));
-    memset(s_t5NativeClass, 0, sizeof(s_t5NativeClass));
+    for (int &selectedClass : s_t5NativeClass) selectedClass = -1;
     memset(s_t5NativeSpawnCursor, 0, sizeof(s_t5NativeSpawnCursor));
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
     for (auto &bot : s_t5Bots) bot = {};
@@ -2555,6 +2676,7 @@ void __cdecl G_InitGame(int32_t levelTime, int32_t randomSeed, int32_t restart, 
         Com_Error(ERR_DROP, "Native T5 multiplayer currently supports Team Deathmatch (g_gametype tdm) only");
     if (s_t5NativeTDMActive)
     {
+        G_T5NativeConfigureFactions();
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
         if(UnifiedRuntime_IsBackgroundAutomation() && !s_t5StageBotRegistered)
         {

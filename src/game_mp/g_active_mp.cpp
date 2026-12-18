@@ -6,6 +6,7 @@
 #include <qcommon/t5_gameplay_profile.h>
 #include <qcommon/t5_prediction_probe.h>
 #include "g_public_mp.h"
+#include "g_main_mp.h"
 
 #include <game_mp/g_utils_mp.h>
 #include "iw3_campaign_coop.h"
@@ -244,16 +245,16 @@ void __cdecl SpectatorThink(gentity_s *ent, usercmd_s *ucmd)
     client->oldbuttons = client->buttons;
     client->buttons = client->sess.cmd.buttons;
     client->buttonsSinceLastFrame |= client->buttons & ~client->oldbuttons;
-    if (client->sess.forceSpectatorClient < 0
+    if (!G_T5NativeTDMActive() && client->sess.forceSpectatorClient < 0
         && G_ClientCanSpectateTeam(client, TEAM_NUM_TEAMS)
         && client->spectatorClient >= 0
         && (client->buttons & BUTTON_MELEE) != (client->oldbuttons & BUTTON_MELEE))
     {
         StopFollowing(ent);
     }
-    if ((client->buttons & BUTTON_ATTACK) == 0 || (client->oldbuttons & BUTTON_ATTACK) != 0)
+    if (!G_T5NativeTDMActive() && ((client->buttons & BUTTON_ATTACK) == 0 || (client->oldbuttons & BUTTON_ATTACK) != 0))
     {
-        if ((client->buttons & BUTTON_ADS) != 0 && (client->oldbuttons & BUTTON_ADS) == 0)
+        if (!G_T5NativeTDMActive() && (client->buttons & BUTTON_ADS) != 0 && (client->oldbuttons & BUTTON_ADS) == 0)
             Cmd_FollowCycle_f(ent, -1);
     }
     else
@@ -1221,6 +1222,14 @@ void __cdecl SpectatorClientEndFrame(gentity_s *ent)
     client->ps.viewmodelIndex = 0;
     client->fGunPitch = 0.0;
     client->fGunYaw = 0.0;
+    if (G_T5NativeTDMActive())
+    {
+        // Selection spectators use free movement. Following a player copies
+        // their entire playerstate, including inventory and selection state.
+        client->spectatorClient = -1;
+        client->ps.pm_type = PM_SPECTATOR;
+        return;
+    }
     if (client->sess.forceSpectatorClient >= 0)
     {
         clientNum = client->sess.forceSpectatorClient;

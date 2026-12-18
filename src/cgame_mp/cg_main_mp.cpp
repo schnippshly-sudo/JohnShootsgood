@@ -6,6 +6,7 @@
 #include <qcommon/t5_world_dispatch.h>
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
 #include <database/db_t5_frontend_ui.h>
+void CG_ApplyT5FactionPresentation(int client);
 #endif
 #include <win32/win_local.h>
 #include "cg_local_mp.h"
@@ -2114,6 +2115,8 @@ void __cdecl CG_Init(int32_t localClientNum, int32_t serverMessageNum, int32_t s
     // the render thread.
     if (t5NativeMenus)
     {
+        // Apply after the game and UI have registered their presentation dvars.
+        CG_ApplyT5FactionPresentation(localClientNum);
         CG_LoadHudMenu(localClientNum);
         CG_T5ResetTeamMenu(localClientNum, true);
     }

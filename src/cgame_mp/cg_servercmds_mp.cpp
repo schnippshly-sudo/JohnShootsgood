@@ -29,6 +29,7 @@
 #include <gfx_d3d/r_model.h>
 #include <gfx_d3d/r_primarylights.h>
 #include <qcommon/com_bsp.h>
+#include <qcommon/jsg_t5_factions.h>
 #include <cmath>
 #include <cstring>
 #include <sound/snd_local.h>
@@ -149,6 +150,31 @@ struct $59835072FC2CD3936CE4A4C9F556010B // sizeof=0x48
 };
 $59835072FC2CD3936CE4A4C9F556010B cg_waitingScriptMenu[MAX_LOCAL_CLIENTS]{};
 
+void CG_ApplyT5FactionPresentation(int client)
+{
+    JsgT5Factions factions;
+    if (!factions.Decode(CL_GetConfigString(client, CS_JSG_T5_FACTIONS))) return;
+    for (int side = 0; side < 2; ++side)
+    {
+        const auto &f = factions.sides[side];
+        const char *suffix = side ? "Axis" : "Allies";
+        for (const auto &entry : {std::pair{"g_TeamName_", &f.nameKey},
+                std::pair{"g_FactionName_", &f.faction}, std::pair{"g_TeamIcon_", &f.icon},
+                std::pair{"g_TeamColor_", &f.color}, std::pair{"g_ScoresColor_", &f.scoreColor}})
+        {
+            if (entry.second->empty()) continue;
+            const std::string name = std::string(entry.first) + suffix;
+            std::string value = *entry.second;
+            if (entry.first == std::string("g_TeamColor_") || entry.first == std::string("g_ScoresColor_"))
+                value += " 1";
+            Dvar_SetFromStringByName(name.c_str(), value.c_str());
+        }
+    }
+    Com_Printf(CON_CHANNEL_CLIENT, "T5 client factions: allies=%s axis=%s names=%s/%s.\n",
+        factions.sides[0].faction.c_str(), factions.sides[1].faction.c_str(),
+        Dvar_GetString("g_TeamName_Allies"), Dvar_GetString("g_TeamName_Axis"));
+}
+
 void __cdecl CG_ParseServerInfo(int32_t localClientNum)
 {
     const char *info; // [esp+0h] [ebp-Ch]
@@ -161,6 +187,7 @@ void __cdecl CG_ParseServerInfo(int32_t localClientNum)
     I_strncpyz(cgs->gametype, Info_ValueForKey(info, "g_gametype"), sizeof(cgs->gametype));
     cgs->jsgT5Tdm = !I_stricmp(Info_ValueForKey(info, "jsg_game_title"), "t5")
         && !I_stricmp(cgs->gametype, "tdm");
+    if (cgs->jsgT5Tdm) CG_ApplyT5FactionPresentation(localClientNum);
     if (!cgs->localServer)
         Dvar_SetStringByName("g_gametype", cgs->gametype);
     cgs->maxclients = atoi(Info_ValueForKey(info, "sv_maxclients"));
@@ -1264,6 +1291,11 @@ void __cdecl CG_ConfigStringModified(int32_t localClientNum)
     v1 = Cmd_Argv(1);
     num = atoi(v1);
     str = CL_GetConfigString(localClientNum, num);
+    if (num == CS_JSG_T5_FACTIONS && CG_GetLocalClientStaticGlobals(localClientNum)->jsgT5Tdm)
+    {
+        CG_ApplyT5FactionPresentation(localClientNum);
+        return;
+    }
     switch (num)
     {
     case CS_CULLDIST:

@@ -1075,8 +1075,21 @@ struct playerState_s // sizeof=0x2F64
     int32_t jsgController;
     // Model and animation provenance is independent of movement ownership.
     int32_t jsgCharacter;
+    // Authoritative T5 selection state and reliable selection response sequence.
+    int32_t jsgT5Selection;
+    int32_t jsgT5SelectionAck;
 };
-static_assert(sizeof(playerState_s) == 0x2F9C);
+static_assert(sizeof(playerState_s) == 0x2FA4);
+
+enum JsgT5Selection : int32_t
+{
+    JSG_T5_UNASSIGNED = 0,
+    JSG_T5_AXIS_SELECTED = 1,
+    JSG_T5_ALLIES_SELECTED = 2,
+    JSG_T5_AXIS_PLAYING = 3,
+    JSG_T5_ALLIES_PLAYING = 4,
+    JSG_T5_SPECTATING = 5
+};
 
 enum JsgPlayerController : int32_t
 {

@@ -266,7 +266,32 @@ namespace
         const auto cached = localized.find(text);
         if (cached != localized.end()) return cached->second;
         DBT5AssetView view;
-        if (!Resolve(T5::ASSET_TYPE_LOCALIZE_ENTRY, text + 1, view)) return text;
+        std::string key = text + 1;
+        std::transform(key.begin(), key.end(), key.begin(),
+            [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+        if (!Resolve(T5::ASSET_TYPE_LOCALIZE_ENTRY, key.c_str(), view))
+        {
+            // Some authored headings append _CAPS to a faction's short key.
+            // Use the localized short name when the language has no caps entry.
+            if (key.size() > 5 && key.compare(key.size() - 5, 5, "_CAPS") == 0)
+            {
+                const std::string base = key.substr(0, key.size() - 5);
+                if (Resolve(T5::ASSET_TYPE_LOCALIZE_ENTRY, base.c_str(), view))
+                {
+                    const char *value = view.As<T5::LocalizeEntry>()->value;
+                    if (value)
+                    {
+                        std::string upper(value);
+                        std::transform(upper.begin(), upper.end(), upper.begin(),
+                            [](unsigned char c) { return static_cast<char>(std::toupper(c)); });
+                        const char *stored = Store(std::move(upper));
+                        localized.emplace(text, stored);
+                        return stored;
+                    }
+                }
+            }
+            return text;
+        }
         const char *value = view.As<T5::LocalizeEntry>()->value;
         localized.emplace(text, value);
         return value;
@@ -283,17 +308,56 @@ namespace
         for (const auto &entry : {
             std::pair{"dvarint", 30}, std::pair{"dvarbool", 31}, std::pair{"dvarfloat", 32},
             std::pair{"dvarstring", 33}, std::pair{"team", 43}, std::pair{"locstring", 64},
-            std::pair{"localvarint", 65}, std::pair{"localvarstring", 68}})
+            std::pair{"localvarint", 65}, std::pair{"localvarstring", 68},
+            std::pair{"menuhasfocus", 70}, std::pair{"getitemindex", 71},
+            std::pair{"isitemlocked", 72}, std::pair{"select", 73}, std::pair{"getfeedercount", 74}})
             if (!_stricmp(name, entry.first)) return entry.second;
         return -1;
     }
 
-    // T5 stores expressions in postfix form. Evaluate the string and dvar
-    // operations used by the in-game selection menus against current dvars.
-    bool EvaluateString(const T5::ExpressionStatement &expression, std::string &result)
+    std::string DescribeExpression(const T5::ExpressionStatement *expression)
+    {
+        if (!expression || !expression->rpn || expression->numRpn > 256) return "";
+        std::string result;
+        for (int i = 0; i < expression->numRpn; ++i)
+        {
+            const auto &r = expression->rpn[i];
+            if (r.type == T5::RPN_END) break;
+            if (!result.empty()) result += " ";
+            if (r.type == T5::RPN_CONSTANT)
+            {
+                const auto &v = r.data.constant;
+                if (v.dataType == T5::VAL_STRING) result += std::string("\"") + (v.internals.string ? v.internals.string : "") + "\"";
+                else if (v.dataType == T5::VAL_INT) result += std::to_string(v.internals.intVal);
+                else result += "<value>";
+            }
+            else if (r.type == T5::RPN_CMD_IDX)
+            {
+                const int op = r.data.cmdIdx;
+                result += op >= 24 && size_t(op - 24) < expressionFunctions.size()
+                    ? expressionFunctions[op - 24] : ("op" + std::to_string(op));
+            }
+            else result += "<command>";
+        }
+        return result;
+    }
+
+    struct ExpressionValue
+    {
+        std::string text;
+        double number = 0;
+        bool isString = false;
+        std::vector<std::string> args;
+        bool Truth() const { return isString ? !text.empty() : number != 0; }
+        std::string String() const { return isString ? text : std::to_string(static_cast<int>(number)); }
+    };
+
+    bool EvaluateExpression(const T5::ExpressionStatement &expression, int client, ExpressionValue &result)
     {
         if (!expression.rpn || expression.numRpn <= 0 || expression.numRpn > 256) return false;
-        std::vector<std::string> stack;
+        std::vector<ExpressionValue> stack;
+        auto number = [](double value) { return ExpressionValue{{}, value, false}; };
+        auto string = [](std::string value) { return ExpressionValue{std::move(value), 0, true}; };
         for (int i = 0; i < expression.numRpn; ++i)
         {
             const auto &r = expression.rpn[i];
@@ -301,45 +365,143 @@ namespace
             if (r.type == T5::RPN_CONSTANT)
             {
                 const auto &v = r.data.constant;
-                if (v.dataType == T5::VAL_STRING) stack.emplace_back(v.internals.string ? v.internals.string : "");
-                else if (v.dataType == T5::VAL_INT) stack.emplace_back(std::to_string(v.internals.intVal));
-                else if (v.dataType == T5::VAL_FLOAT) stack.emplace_back(std::to_string(v.internals.floatVal));
+                if (v.dataType == T5::VAL_STRING) stack.push_back(string(v.internals.string ? v.internals.string : ""));
+                else if (v.dataType == T5::VAL_INT) stack.push_back(number(v.internals.intVal));
+                else if (v.dataType == T5::VAL_FLOAT) stack.push_back(number(v.internals.floatVal));
                 else return false;
+                continue;
             }
-            else if (r.type == T5::RPN_CMD_IDX)
+            if (r.type != T5::RPN_CMD_IDX) return false;
+            const int op = UiOperator(r.data.cmdIdx);
+            if (op == 70)
             {
-                const int op = UiOperator(r.data.cmdIdx);
-                if (op == 33 || op == 68)
+                stack.push_back(number(cgDC[client].openMenuCount > 0));
+                continue;
+            }
+            if (op == 73)
+            {
+                if (stack.size() < 3) return false;
+                auto no = std::move(stack.back()); stack.pop_back();
+                auto yes = std::move(stack.back()); stack.pop_back();
+                const bool condition = stack.back().Truth();
+                stack.back() = condition ? std::move(yes) : std::move(no);
+                continue;
+            }
+            if ((op >= 30 && op <= 33) || op == 43 || op == 64 || op == 65 || op == 68 ||
+                op == 71 || op == 72 || op == 74)
+            {
+                if (stack.empty()) return false;
+                const std::string name = stack.back().String();
+                if (op == 33)
+                    stack.back() = string(Dvar_FindVar(name.c_str()) ? Dvar_GetVariantString(name.c_str()) : "");
+                else if (op >= 30 && op <= 32)
                 {
-                    if (stack.empty()) return false;
-                    const char *name = stack.back().c_str();
-                    std::string value;
-                    if (op == 33) value = Dvar_FindVar(name) ? Dvar_GetVariantString(name) : "";
-                    else if (auto *var = UILocalVar_Find(&cgDC[0].localVars, name))
+                    const bool enabled = !_stricmp(name.c_str(), "ui_allow_teamchange") ||
+                        !_stricmp(name.c_str(), "scr_game_spectatetype");
+                    stack.back() = number(enabled ? 1 : Dvar_FindVar(name.c_str()) ? atof(Dvar_GetVariantString(name.c_str())) : 0);
+                }
+                else if (op == 43)
+                {
+                    const cg_s *cg = CG_GetLocalClientGlobals(client);
+                    const int selection = cg->nextSnap ? cg->nextSnap->ps.jsgT5Selection : JSG_T5_UNASSIGNED;
+                    stack.back() = string(selection == JSG_T5_AXIS_SELECTED || selection == JSG_T5_AXIS_PLAYING ? "TEAM_AXIS" :
+                        selection == JSG_T5_ALLIES_SELECTED || selection == JSG_T5_ALLIES_PLAYING ? "TEAM_ALLIES" :
+                        selection == JSG_T5_SPECTATING ? "TEAM_SPECTATOR" : "TEAM_FREE");
+                }
+                else if (op == 64)
+                {
+                    const std::string key = name.empty() || name[0] == '@' ? name : "@" + name;
+                    std::string localizedText = Text(key.c_str());
+                    for (size_t n = 1; n < stack.back().args.size(); ++n)
+                    {
+                        const std::string token = "&&" + std::to_string(n);
+                        const auto pos = localizedText.find(token);
+                        if (pos != std::string::npos) localizedText.replace(pos, token.size(), stack.back().args[n]);
+                    }
+                    stack.back() = string(std::move(localizedText));
+                }
+                else if (op == 65 || op == 68)
+                {
+                    const auto *var = UILocalVar_Find(&cgDC[client].localVars, name.c_str());
+                    if (op == 65) stack.back() = number(var ? UILocalVar_GetInt(var->table).integer : 0);
+                    else
                     {
                         char buffer[256]{};
-                        value = UILocalVar_GetString(var->table, buffer, sizeof(buffer));
+                        stack.back() = string(var ? UILocalVar_GetString(var->table, buffer, sizeof(buffer)) : "");
                     }
-                    stack.back() = std::move(value);
                 }
-                else if (op == T5::OP_PLUS)
+                else if (op == 71) stack.back() = string(name);
+                else if (op == 72)
                 {
-                    if (stack.size() < 2) return false;
-                    std::string right = std::move(stack.back());
-                    stack.pop_back();
-                    stack.back() += right;
+                    // Local TDM offers the two authored default classes. Custom
+                    // classes and prestige unlocks remain unavailable.
+                    const bool locked = name.rfind("FEATURE_", 0) == 0;
+                    stack.back() = number(locked);
                 }
-                else if (op == 64 && stack.size() == 1 && !stack.back().empty() && stack.back()[0] == '@')
+                else if (op == 74)
                 {
-                    // Some authored label expressions wrap a localized key
-                    // in a presentation operator. The key remains usable.
+                    const cg_s *cg = CG_GetLocalClientGlobals(client);
+                    int count = 0;
+                    for (int n = 0; n < MAX_CLIENTS; ++n)
+                    {
+                        const auto &info = cg->bgs.clientinfo[n];
+                        if (info.infoValid && ((name == "ingameplayerlist_allies" && info.team == TEAM_ALLIES) ||
+                            (name == "ingameplayerlist_axis" && info.team == TEAM_AXIS) ||
+                            (name == "ingameplayerlist_ffa" && info.team == TEAM_FREE))) ++count;
+                    }
+                    stack.back() = number(count);
                 }
-                else return false;
+                continue;
             }
-            else return false;
+            if (op == T5::OP_NEG)
+            {
+                if (stack.empty()) return false;
+                stack.back() = number(!stack.back().Truth());
+                continue;
+            }
+            if (stack.size() < 2) return false;
+            auto b = std::move(stack.back()); stack.pop_back();
+            auto a = std::move(stack.back());
+            if (op == T5::OP_PLUS)
+                stack.back() = a.isString || b.isString ? string(a.String() + b.String()) : number(a.number + b.number);
+            else if (op == T5::OP_COMMA)
+            {
+                if (a.args.empty()) a.args.push_back(a.String());
+                a.args.push_back(b.String());
+                a.text = a.args.front();
+                a.isString = true;
+                stack.back() = std::move(a);
+            }
+            else
+            {
+                const int cmp = a.isString && b.isString ? _stricmp(a.text.c_str(), b.text.c_str()) :
+                    (a.number > b.number) - (a.number < b.number);
+                bool value;
+                switch (op)
+                {
+                case T5::OP_EQ: value = cmp == 0; break;
+                case T5::OP_NOTEQ: value = cmp != 0; break;
+                case T5::OP_LOGAND: value = a.Truth() && b.Truth(); break;
+                case T5::OP_LOGOR: value = a.Truth() || b.Truth(); break;
+                case T5::OP_SMALLER: value = cmp < 0; break;
+                case T5::OP_SMALLEREQ: value = cmp <= 0; break;
+                case T5::OP_GREATER: value = cmp > 0; break;
+                case T5::OP_GREATEREQ: value = cmp >= 0; break;
+                default: return false;
+                }
+                stack.back() = number(value);
+            }
         }
         if (stack.size() != 1) return false;
         result = std::move(stack.back());
+        return true;
+    }
+
+    bool EvaluateString(const T5::ExpressionStatement &expression, std::string &result)
+    {
+        ExpressionValue value;
+        if (!EvaluateExpression(expression, 0, value)) return false;
+        result = value.String();
         return true;
     }
 
@@ -371,6 +533,17 @@ namespace
         d.dataType = s->dataType;
         d.enableDvar = s->enableDvar; d.dvarFlags = s->dvarFlags; d.imageTrack = s->imageTrack;
         d.action = Event(s->onEvent, "action"); d.onFocus = Event(s->onEvent, "onFocus");
+        // Keep the authored rows visible and use the shared disabled-item
+        // behavior for classes whose loadouts are not implemented yet.
+        if (d.action && (strstr(d.action, "scriptMenuResponse \"cqb_mp,0\"") ||
+            strstr(d.action, "scriptMenuResponse \"lmg_mp,0\"") ||
+            strstr(d.action, "scriptMenuResponse \"sniper_mp,0\"")))
+        {
+            Dvar_RegisterBool("jsg_t5_unavailable_class", false, DVAR_ROM, "Unavailable T5 class");
+            d.dvarTest = "jsg_t5_unavailable_class";
+            d.enableDvar = "1";
+            d.dvarFlags |= 1;
+        }
         d.leaveFocus = Event(s->onEvent, "leaveFocus"); d.mouseEnter = Event(s->onEvent, "mouseEnter");
         d.mouseExit = Event(s->onEvent, "mouseExit"); d.mouseEnterText = Event(s->onEvent, "mouseEnterText");
         d.mouseExitText = Event(s->onEvent, "mouseExitText");
@@ -468,43 +641,15 @@ namespace
         d.onESC = Event(s->onEvent, "onESC"); d.onKey = Keys(s->onKey);
         d.allowedBinding = s->allowedBinding; d.soundName = s->soundName; d.imageTrack = s->imageTrack;
         std::copy_n(s->focusColor, 4, d.focusColor); std::copy_n(s->disableColor, 4, d.disableColor);
+        if (s->window.name && !_stricmp(s->window.name, "changeclass") && d.disableColor[3] <= 0)
+        {
+            const float disabled[] = {0.45f, 0.45f, 0.45f, 1.0f};
+            std::copy_n(disabled, 4, d.disableColor);
+        }
         d.itemCount = s->itemCount;
         d.items = d.itemCount ? new itemDef_s *[d.itemCount]{} : nullptr;
-        std::unordered_set<std::string> teamChoices;
         for (int i = 0; i < d.itemCount; ++i)
-        {
-            auto *item=d.items[i]=Item(s->items[i], &d, d.fontIndex);
-            if (item && s->window.name && !strcmp(s->window.name, "team_marinesopfor") && item->action)
-            {
-                for (const char *choice : {"axis", "allies", "autoassign", "spectator"})
-                {
-                    const std::string response = std::string("scriptMenuResponse \"") + choice + "\"";
-                    if (!strstr(item->action, response.c_str())) continue;
-                    if (teamChoices.insert(choice).second)
-                    {
-                        visibility.erase(item);
-                        item->dvarFlags &= ~0xF;
-                        item->window.dynamicFlags[0] |= 4;
-                    }
-                    else item->window.dynamicFlags[0] &= ~4;
-                    break;
-                }
-            }
-            if(!item || !s->window.name || strcmp(s->window.name,"changeclass") || !item->action) continue;
-            const char *action=item->action;
-            const bool supported=strstr(action,"scriptMenuResponse \"smg_mp,0\"") ||
-                strstr(action,"scriptMenuResponse \"assault_mp,0\"") || strstr(action,"scriptMenuResponse \"back\"");
-            if(supported)
-            {
-                // The native online menu gates these defaults on rank and
-                // player data. Both are available in the local TDM ruleset.
-                visibility.erase(item);
-                item->dvarFlags &= ~0xF;
-                item->window.dynamicFlags[0] |= 4;
-            }
-            else if(strstr(action,"scriptMenuResponse"))
-                item->window.dynamicFlags[0] &= ~4;
-        }
+            d.items[i] = Item(s->items[i], &d, d.fontIndex);
         auto *result = menu.get();
         menus.emplace_back(std::move(menu));
         return result;
@@ -556,6 +701,16 @@ MenuList *DB_T5BuildIngameMenus()
         uiProvider = standaloneProvider.get();
     }
     leases = uiProvider->RetainNamespace(uiNamespace);
+    if (std::getenv("JSG_T5_MENU_INVENTORY"))
+    {
+        for (const char *key : {"MP_SPECOPS_NAME", "MP_RUSSIAN_NAME", "MPUI_SPECOPS_SHORT",
+                 "MPUI_RUSSIAN_SHORT", "MPUI_CIA", "MPUI_SPETSNAZ"})
+        {
+            const std::string prefixed = std::string("@") + key;
+            const char *value = Text(prefixed.c_str());
+            Com_Printf(CON_CHANNEL_UI, "T5 faction localization %s=%s\n", key, value ? value : "");
+        }
+    }
     // Serialized function indices are defined by the title's raw function
     // list and can differ from the shared engine's operator numbers.
     {
@@ -631,6 +786,15 @@ MenuList *DB_T5BuildIngameMenus()
                 for (int i=0;i<menu->itemCount;++i)
                 {
                     const auto *item=menu->items[i];
+                    if (item && (!strcmp(name, "team_marinesopfor") || !strcmp(name, "changeclass") || !strcmp(name, "changeclass_offline")))
+                    {
+                        const auto t = textExpressions.find(item);
+                        const auto v = visibility.find(item);
+                        const auto text = DescribeExpression(t == textExpressions.end() ? nullptr : t->second);
+                        const auto visible = DescribeExpression(v == visibility.end() ? nullptr : v->second);
+                        if (!text.empty() || !visible.empty())
+                            Com_Printf(CON_CHANNEL_UI, "T5 menu expression %s[%d] text={%s} visible={%s}\n", name, i, text.c_str(), visible.c_str());
+                    }
                     if (item && item->action && *item->action)
                         Com_Printf(CON_CHANNEL_UI,"T5 menu action %s[%d] %s text=%s flags=%x dvarFlags=%x\n",
                             name,i,item->action,item->text?item->text:"<expression>",item->window.dynamicFlags[0],item->dvarFlags);
@@ -695,6 +859,21 @@ bool DB_T5IsUiMenu(const menuDef_t *menu)
     return std::any_of(menus.begin(), menus.end(), [menu](const auto &entry) { return entry.get() == menu; });
 }
 
+const char *DB_T5UiLocalize(const char *key)
+{
+    if (!key || !*key) return "";
+    const std::string prefixed = key[0] == '@' ? key : std::string("@") + key;
+    const char *value = Text(prefixed.c_str());
+    return value && value[0] != '@' ? value : key;
+}
+
+Material *DB_T5UiMaterialByName(const char *name)
+{
+    DBT5AssetView view;
+    return name && *name && Resolve(T5::ASSET_TYPE_MATERIAL, name, view)
+        ? ConvertMaterial(view.As<T5::Material>()) : nullptr;
+}
+
 const char *DB_T5UiItemText(int localClientNum, itemDef_s *item)
 {
     const auto found = textExpressions.find(item);
@@ -734,92 +913,8 @@ bool DB_T5UiItemVisible(int localClientNum, const itemDef_s *item)
 {
     const auto found = visibility.find(item);
     if (found == visibility.end()) return true;
-    const auto &exp = *found->second;
-    if (!exp.rpn || exp.numRpn <= 0 || exp.numRpn > 256) return false;
-    struct Value
-    {
-        std::string text;
-        double number = 0;
-        bool string = false;
-        bool truth() const { return string ? !text.empty() : number != 0; }
-    };
-    std::vector<Value> stack;
-    auto numeric = [](double n) { return Value{{}, n, false}; };
-    auto string = [](const char *s) { return Value{s ? s : "", 0, true}; };
-    for (int i = 0; i < exp.numRpn; ++i)
-    {
-        const auto &r = exp.rpn[i];
-        if (r.type == T5::RPN_END) break;
-        if (r.type == T5::RPN_CONSTANT)
-        {
-            const auto &v = r.data.constant;
-            if (v.dataType == T5::VAL_STRING) stack.push_back(string(v.internals.string));
-            else if (v.dataType == T5::VAL_INT) stack.push_back(numeric(v.internals.intVal));
-            else if (v.dataType == T5::VAL_FLOAT) stack.push_back(numeric(v.internals.floatVal));
-            else return false;
-            continue;
-        }
-        if (r.type != T5::RPN_CMD_IDX) return false;
-        const int op = UiOperator(r.data.cmdIdx);
-        if (op == 30 || op == 31 || op == 32 || op == 33 || op == 43 || op == 65 || op == 68)
-        {
-            if (stack.empty() || !stack.back().string) return false;
-            const std::string name = stack.back().text;
-            if (op >= 30 && op <= 33)
-            {
-                if (op == 33) stack.back() = string(Dvar_FindVar(name.c_str()) ? Dvar_GetVariantString(name.c_str()) : "");
-                else if (op == 31 && !_stricmp(name.c_str(), "ui_allow_teamchange")) stack.back() = numeric(1);
-                else stack.back() = numeric(Dvar_FindVar(name.c_str()) ? atof(Dvar_GetVariantString(name.c_str())) : 0);
-            }
-            else if (op == 43)
-            {
-                const cg_s *cg = CG_GetLocalClientGlobals(localClientNum);
-                const auto &info = cg->bgs.clientinfo[cg->clientNum];
-                const team_t team = info.infoValid ? info.team : TEAM_FREE;
-                stack.back() = string(team == TEAM_AXIS ? "TEAM_AXIS" : team == TEAM_ALLIES ? "TEAM_ALLIES" :
-                    team == TEAM_SPECTATOR ? "TEAM_SPECTATOR" : "TEAM_FREE");
-            }
-            else
-            {
-                const auto *var = UILocalVar_Find(&cgDC[localClientNum].localVars, name.c_str());
-                if (op == 65) stack.back() = numeric(var ? UILocalVar_GetInt(var->table).integer : 0);
-                else
-                {
-                    char buffer[256]{};
-                    stack.back() = string(var ? UILocalVar_GetString(var->table, buffer, sizeof(buffer)) : "");
-                }
-            }
-        }
-        else if (op == T5::OP_NEG)
-        {
-            if (stack.empty()) return false;
-            stack.back() = numeric(!stack.back().truth());
-        }
-        else if (op == T5::OP_EQ || op == T5::OP_NOTEQ || op == T5::OP_LOGAND || op == T5::OP_LOGOR ||
-            op == T5::OP_SMALLER || op == T5::OP_SMALLEREQ || op == T5::OP_GREATER || op == T5::OP_GREATEREQ)
-        {
-            if (stack.size() < 2) return false;
-            Value b = std::move(stack.back()); stack.pop_back();
-            Value a = std::move(stack.back());
-            const int cmp = a.string && b.string ? _stricmp(a.text.c_str(), b.text.c_str()) :
-                (a.number > b.number) - (a.number < b.number);
-            bool result = false;
-            switch (op)
-            {
-            case T5::OP_EQ: result = cmp == 0; break;
-            case T5::OP_NOTEQ: result = cmp != 0; break;
-            case T5::OP_LOGAND: result = a.truth() && b.truth(); break;
-            case T5::OP_LOGOR: result = a.truth() || b.truth(); break;
-            case T5::OP_SMALLER: result = cmp < 0; break;
-            case T5::OP_SMALLEREQ: result = cmp <= 0; break;
-            case T5::OP_GREATER: result = cmp > 0; break;
-            case T5::OP_GREATEREQ: result = cmp >= 0; break;
-            }
-            stack.back() = numeric(result);
-        }
-        else return false;
-    }
-    return stack.size() == 1 && stack.back().truth();
+    ExpressionValue value;
+    return EvaluateExpression(*found->second, localClientNum, value) && value.Truth();
 }
 
 void DB_T5ResetUi()

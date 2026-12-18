@@ -357,7 +357,7 @@ const NetField clientStateFields[24] = // LWSS: edit SV_GetAnalyzeEntityFields()
 }; // idb
 
 #define NETF_PL(x) NETF_BASE(playerState_s, x)
-const NetField playerStateFields[154] = // LWSS: edit SV_GetAnalyzeEntityFields() if you change this
+const NetField playerStateFields[156] = // LWSS: edit SV_GetAnalyzeEntityFields() if you change this
 {
   { NETF_PL(commandTime), -97, 0u },
   { NETF_PL(viewangles[1]), -87, 0u },
@@ -515,7 +515,9 @@ const NetField playerStateFields[154] = // LWSS: edit SV_GetAnalyzeEntityFields(
   { NETF_PL(campaignLinkAngles[1]), 0, 0u },
   { NETF_PL(campaignLinkAngles[2]), 0, 0u },
   { NETF_PL(jsgController), 1, 0u },
-  { NETF_PL(jsgCharacter), 2, 0u }
+  { NETF_PL(jsgCharacter), 2, 0u },
+  { NETF_PL(jsgT5Selection), 3, 0u },
+  { NETF_PL(jsgT5SelectionAck), 8, 0u }
 };
 
 #define NETF_ARC(x) NETF_BASE(archivedEntity_s, s.x)

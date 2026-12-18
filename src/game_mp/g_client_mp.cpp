@@ -577,6 +577,7 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     s_iw3CampaignSpawnPending[clientNum] = false;
     s_iw3CampaignSpawnPendingInitial[clientNum] = false;
     client = &level.clients[clientNum];
+    if (t5NativeTDM) G_T5NativeResetClient(clientNum);
     ClientClearFields(client);
     memset((uint8_t *)client, 0, sizeof(gclient_s));
     client->groundTiltEntNum = ENTITYNUM_NONE;
@@ -613,7 +614,7 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
         sentient->ent = ent;
         // SP player sentients start on the allied side before the connecting
         // callback runs. The MP session team is a separate network/UI field.
-        sentient->eTeam = t5NativeTDM ? G_T5NativeChooseTeam(clientNum) : TEAM_ALLIES;
+        sentient->eTeam = t5NativeTDM ? TEAM_SPECTATOR : TEAM_ALLIES;
         sentient->maxVisibleDist = 8192.0f;
         sentient->attackerAccuracy = 1.0f;
     }
@@ -630,7 +631,10 @@ char *__cdecl ClientConnect(uint32_t clientNum, uint16_t scriptPersId)
     }
     if (t5NativeTDM)
     {
-        client->sess.cs.team = G_T5NativeChooseTeam(clientNum);
+        client->sess.cs.team = TEAM_SPECTATOR;
+        client->ps.pm_type = PM_SPECTATOR;
+        ent->health = 0;
+        ent->takedamage = 0;
         client->ps.jsgController = JSG_CONTROLLER_T5;
         client->ps.jsgCharacter = JSG_CHARACTER_T5;
     }
@@ -895,23 +899,25 @@ void __cdecl ClientBegin(int32_t clientNum)
     if (G_T5NativeTDMActive())
     {
         client->sess.connected = CON_CONNECTED;
-        if (client->sess.cs.team != TEAM_AXIS && client->sess.cs.team != TEAM_ALLIES)
-            client->sess.cs.team = G_T5NativeChooseTeam(clientNum);
         client->sess.maxHealth = 100;
-        if (!G_T5NativeSpawnClient(clientNum))
+        G_T5NativeSetTeam(clientNum, TEAM_SPECTATOR);
+        client->ps.jsgT5Selection = JSG_T5_UNASSIGNED;
+        const bool bot = svs.clients && svs.clients[clientNum].bIsTestClient
+            && svs.clients[clientNum].header.netchan.remoteAddress.type == NA_BOT;
+        if (bot)
         {
-            client->sess.sessionState = SESS_STATE_SPECTATOR;
-            client->ps.pm_type = PM_SPECTATOR;
-            CalculateRanks();
-            return;
+            if (G_T5NativeSetTeam(clientNum, G_T5NativeChooseTeam(clientNum)))
+                G_T5NativeSetClass(clientNum, clientNum & 1);
         }
         if (Scr_IsSystemActive())
             Scr_Notify(&g_entities[clientNum], scr_const.begin, 0);
         CalculateRanks();
         Com_Printf(CON_CHANNEL_SERVER,
-            "Native T5 TDM ClientBegin completed: slot=%d team=%d class=%d health=%d pm_type=%d.\n",
-            clientNum, client->sess.cs.team, G_T5NativeGetClass(clientNum),
-            g_entities[clientNum].health, client->ps.pm_type);
+            "T5 startup: slot=%d bot=%d team=%d class=%d selection=%d session=%d pm=%d weapon=%d ammo=%d health=%d linked=%d damageable=%d spawns=%d.\n",
+            clientNum, bot, client->sess.cs.team, G_T5NativeGetClass(clientNum), client->ps.jsgT5Selection,
+            client->sess.sessionState, client->ps.pm_type, client->ps.weapon, client->ps.ammo[0],
+            g_entities[clientNum].health, g_entities[clientNum].r.linked, g_entities[clientNum].takedamage,
+            client->ps.stats[STAT_SPAWN_COUNT]);
         return;
     }
     client->sess.connected = CON_CONNECTED;
@@ -948,6 +954,22 @@ void __cdecl ClientSpawn(gentity_s *ent, const float *spawn_origin, const float 
     const bool iw3CampaignCoop = Com_IsIW3CampaignCoopMap(Dvar_GetString("mapname"));
     const bool campaignPlayer = iw3CampaignCoop || DB_IsIW4CampaignSession();
     const bool t5NativeTDM = G_T5NativeTDMActive();
+
+    if (t5NativeTDM)
+    {
+        const int slot = static_cast<int>(ent - g_entities);
+        bool localActor = false;
+#if defined(KISAK_UNIFIED_T5_PROVIDER) && defined(KISAK_UNIFIED_RUNTIME)
+        if (slot >= 0 && slot < MAX_CLIENTS) localActor = g_jsgLocalActorSlots[slot];
+#endif
+        const int selection = ent->client ? ent->client->ps.jsgT5Selection : JSG_T5_UNASSIGNED;
+        if (!localActor && (slot < 0 || slot >= level.maxclients || G_T5NativeGetClass(slot) < 0 ||
+            selection == JSG_T5_UNASSIGNED))
+        {
+            Com_PrintWarning(CON_CHANNEL_SERVER, "Rejected unselected T5 ClientSpawn for slot %d.\n", slot);
+            return;
+        }
+    }
 
     if (JSG_T5IsGameplayWorld())
     {

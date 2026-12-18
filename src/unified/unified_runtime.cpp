@@ -191,6 +191,8 @@ bool IsRemoteCommandAllowed(const std::string &command)
 {
 	const size_t separator = command.find_first_of(" \t");
 	const std::string name = command.substr(0, separator);
+	if (!_stricmp(name.c_str(), "team") && (command == "team" || command.find("team ui ") == 0))
+		return g_localDevelopmentSession || g_backgroundAutomation;
 	if (name.size() >= 7 && !_strnicmp(name.c_str(), "jsg_t5_", 7))
 		return g_backgroundAutomation || g_localDevelopmentSession;
 	// This command is registered later with the client input handlers, after the

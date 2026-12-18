@@ -300,7 +300,8 @@ bool T5GameplayWorld::Load(const std::string &mapName,std::string &error)
                     "maps/createfx/"+config->mapName+"_fx.gsc","maps/mp/gametypes/war.gsc",
                     "maps/mp/gametypes/_globallogic.gsc","maps/mp/_utility.gsc","maps/_utility.gsc",
                     "maps/mp/createfx/"+config->mapName+"_fx.gsc","common_scripts/utility.gsc",
-                    "maps/mp/_createfx.gsc"};
+                    "maps/mp/_createfx.gsc", "maps/mp/gametypes/_teamset_urbanspecops.gsc",
+                    "maps/mp/gametypes/_teams.gsc", "character/standard_mp.gsc"};
                 for(size_t i=0;i<std::size(names);++i)
                 {
                     DBT5AssetView script; std::string bytes,reason;
