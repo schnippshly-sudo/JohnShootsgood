@@ -7,6 +7,9 @@
 #include <qcommon/cmd.h>
 #include <database/database.h>
 #include "q_parse.h"
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <sound/snd_t5_native.h>
+#endif
 
 SoundAliasGlobals g_sa;
 
@@ -257,6 +260,9 @@ snd_alias_list_t *__cdecl Com_TryFindSoundAlias_FastFile(const char *name)
 
 snd_alias_list_t *__cdecl Com_FindSoundAlias(const char *name)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (SND_T5Active()) return SND_T5GetAliasList(name, false);
+#endif
     if (IsFastFileLoad())
         return Com_FindSoundAlias_FastFile(name);
     else
@@ -292,6 +298,9 @@ snd_alias_list_t *__cdecl Com_FindSoundAlias_FastFile(const char *name)
 
 snd_alias_list_t *__cdecl Com_FindSoundAliasNoErrors(const char *name)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (SND_T5Active()) return SND_T5GetAliasList(name, false);
+#endif
     if (IsFastFileLoad())
         return Com_FindSoundAliasNoErrors_FastFile(name);
     else

@@ -28,6 +28,7 @@
 #include <game_mp/iw3_campaign_coop.h>
 #if defined(KISAK_UNIFIED_T5_PROVIDER)
 #include <gfx_d3d/t5_character_scene.h>
+#include <sound/snd_t5_native.h>
 #endif
 #elif KISAK_SP
 #include "cg_servercmds.h"
@@ -137,6 +138,9 @@ int32_t __cdecl CG_WeaponDObjHandle(int32_t weaponNum)
 #ifdef KISAK_MP
 void CG_ResolveT4WeaponSoundAliases(WeaponDef *weapDef)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    SND_T5BindWeaponAliases(weapDef);
+#endif
     if (!weapDef || !DB_IsT4CoopSession())
         return;
     if (weapDef->fireSound || weapDef->fireSoundPlayer || weapDef->reloadSound
@@ -1094,7 +1098,11 @@ void __cdecl CG_UpdateViewWeaponAnim(int32_t localClientNum)
             weapInfo = CG_GetWeaponInfoForLocalClient(localClientNum, weaponIndex);
 #if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
             const auto *nativeDef=BG_GetWeaponDef(weaponIndex);
-            if(nativeDef && nativeDef->szInternalName && !strncmp(nativeDef->szInternalName,"t5:",3)) return;
+            if(nativeDef && nativeDef->szInternalName && !strncmp(nativeDef->szInternalName,"t5:",3))
+            {
+                SND_T5UpdateWeaponNotifies(nativeDef, ps->weapAnim, cgameGlob->time, localClientNum);
+                return;
+            }
 #endif
             if (localClientNum == 1 && CL_IsCampaignSplitScreenEnabled()
                 && CG_CampaignSplitScreenDiagnosticsEnabled())

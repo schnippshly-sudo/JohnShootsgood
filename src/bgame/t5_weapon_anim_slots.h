@@ -1,0 +1,19 @@
+#pragma once
+
+// Include after Game/T5/T5.h. Shared player animation numbers differ from
+// native T5 weapon animation slots.
+inline unsigned T5_WeaponAnimSlot(int anim)
+{
+    static constexpr unsigned slots[] = {
+        T5::WEAP_ANIM_IDLE,T5::WEAP_ANIM_IDLE,T5::WEAP_ANIM_FIRE,T5::WEAP_ANIM_LASTSHOT,
+        T5::WEAP_ANIM_RECHAMBER,T5::WEAP_ANIM_ADS_FIRE,T5::WEAP_ANIM_ADS_LASTSHOT,T5::WEAP_ANIM_ADS_RECHAMBER,
+        T5::WEAP_ANIM_MELEE,T5::WEAP_ANIM_MELEE_CHARGE,T5::WEAP_ANIM_DROP,T5::WEAP_ANIM_RAISE,
+        T5::WEAP_ANIM_FIRST_RAISE,T5::WEAP_ANIM_RELOAD,T5::WEAP_ANIM_RELOAD_EMPTY,T5::WEAP_ANIM_RELOAD_START,
+        T5::WEAP_ANIM_RELOAD_END,T5::WEAP_ANIM_ALT_DROP,T5::WEAP_ANIM_ALT_RAISE,T5::WEAP_ANIM_QUICK_DROP,
+        T5::WEAP_ANIM_QUICK_RAISE,T5::WEAP_ANIM_EMPTY_DROP,T5::WEAP_ANIM_EMPTY_RAISE,
+        T5::WEAP_ANIM_SPRINT_IN,T5::WEAP_ANIM_SPRINT_LOOP,T5::WEAP_ANIM_SPRINT_OUT,
+        T5::WEAP_ANIM_CONT_FIRE_LOOP,T5::WEAP_ANIM_DETONATE,T5::WEAP_ANIM_NIGHTVISION_WEAR,T5::WEAP_ANIM_NIGHTVISION_REMOVE
+    };
+    const unsigned index = static_cast<unsigned>(anim) & ~0x200u;
+    return index < sizeof(slots) / sizeof(slots[0]) ? slots[index] : T5::WEAP_ANIM_IDLE;
+}

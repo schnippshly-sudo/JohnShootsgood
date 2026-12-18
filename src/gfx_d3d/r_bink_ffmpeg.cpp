@@ -29,6 +29,7 @@ extern "C" {
 #include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 #include <new>
 #include <vector>
 
@@ -79,6 +80,7 @@ struct Movie
     AVFormatContext *format = nullptr;
     AVIOContext *io = nullptr;
     MemoryInput memory;
+    std::unique_ptr<uint8_t[]> memoryOwner;
     AVCodecContext *codec = nullptr;
     AVPacket *packet = nullptr;
     AVFrame *frame = nullptr;
@@ -450,7 +452,16 @@ bool OpenDecoder(Movie *movie, const char *name, const void *memory, size_t memo
             SetError("invalid memory-backed Bink file size");
             return false;
         }
-        movie->memory.data = static_cast<const uint8_t *>(memory);
+        // Frontend raw files can belong to a zone released during a map
+        // transition. The demuxer reads asynchronously across that transition.
+        movie->memoryOwner.reset(new (std::nothrow) uint8_t[memorySize]);
+        if (!movie->memoryOwner)
+        {
+            SetError("out of memory retaining the Bink movie");
+            return false;
+        }
+        std::memcpy(movie->memoryOwner.get(), memory, memorySize);
+        movie->memory.data = movie->memoryOwner.get();
         movie->memory.size = memorySize;
         constexpr int ioBufferSize = 64 * 1024;
         uint8_t *ioBuffer = static_cast<uint8_t *>(av_malloc(ioBufferSize));

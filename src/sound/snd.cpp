@@ -9,6 +9,9 @@
 #include <universal/q_parse.h>
 #include <client/client.h>
 #include <universal/profile.h>
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <sound/snd_t5_native.h>
+#endif
 
 #ifdef KISAK_MP
 #include <cgame_mp/cg_local_mp.h>
@@ -2459,6 +2462,14 @@ int __cdecl SND_PlayLocalSoundAliasByName(
     const char *aliasname,
     snd_alias_system_t system)
 {
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (aliasname && SND_T5Active())
+    {
+        auto *list = SND_T5GetAliasList(aliasname);
+        auto *alias = Com_PickSoundAliasFromList(list);
+        return alias ? SND_PlayLocalSoundAlias(localClientNum, alias, system) : SND_PLAYBACKID_NOTPLAYED;
+    }
+#endif
     snd_alias_t *alias; // [esp+0h] [ebp-4h]
 
     if (aliasname && (alias = Com_PickSoundAlias(aliasname)) != 0)
@@ -3734,6 +3745,14 @@ void __cdecl SND_PlayLocal_f()
     switch (Cmd_Argc())
     {
     case 2:
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        if (SND_T5Active() && !strncmp(Cmd_Argv(1), "uin_", 4))
+        {
+            const int id = SND_PlayLocalSoundAliasByName(0, Cmd_Argv(1), SASYS_UI);
+            Com_Printf(CON_CHANNEL_SOUND, "T5 UI sound '%s' playback=%d.\n", Cmd_Argv(1), id);
+            return;
+        }
+#endif
         goto $LN3_85;
     case 3:
         goto $LN4_100;
@@ -3955,6 +3974,9 @@ void __cdecl SND_Shutdown()
     if (g_snd.Initialized2d)
     {
         SND_StopSounds(SND_STOP_ALL);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+        SND_T5ClearAliases();
+#endif
 #if defined(KISAK_MP) && !defined(KISAK_DEDICATED)
         R_T4Preview_ClearSoundAliases();
 #endif

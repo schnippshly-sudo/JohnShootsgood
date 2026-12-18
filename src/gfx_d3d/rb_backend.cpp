@@ -2814,6 +2814,7 @@ GfxIndexBufferState *RB_SwapBuffers()
 #endif
 
 #ifdef KISAK_UNIFIED_RUNTIME
+    R_SaveRequestedComposedFrame();
     // Capture the fully composed game backbuffer on the render thread. The
     // legacy screenshot command reads the desktop frontbuffer and is unsuitable
     // for background automation.

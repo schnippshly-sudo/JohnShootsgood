@@ -452,6 +452,26 @@ namespace
         out->fAdsZoomFov=variant->fAdsZoomFov1;
         out->fAdsZoomInFrac=variant->fAdsZoomInFrac;
         out->fAdsZoomOutFrac=variant->fAdsZoomOutFrac;
+        // The shared view-position calculation consumes these authored
+        // channels. Leaving them zero makes the native model remain at the
+        // camera origin during stance and movement transitions.
+        std::copy_n(source->vStandMove,3,out->vStandMove);
+        std::copy_n(source->vStandRot,3,out->vStandRot);
+        std::copy_n(source->vDuckedOfs,3,out->vDuckedOfs);
+        std::copy_n(source->vDuckedMove,3,out->vDuckedMove);
+        std::copy_n(source->vDuckedRot,3,out->vDuckedRot);
+        std::copy_n(source->vProneOfs,3,out->vProneOfs);
+        std::copy_n(source->vProneMove,3,out->vProneMove);
+        out->fPosMoveRate=source->fPosMoveRate;
+        out->fPosProneMoveRate=source->fPosProneMoveRate;
+        out->fStandMoveMinSpeed=source->fStandMoveMinSpeed;
+        out->fDuckedMoveMinSpeed=source->fDuckedMoveMinSpeed;
+        out->fProneMoveMinSpeed=source->fProneMoveMinSpeed;
+        out->fPosRotRate=source->fPosRotRate;
+        out->fPosProneRotRate=source->fPosProneRotRate;
+        out->fStandRotMinSpeed=source->fStandRotMinSpeed;
+        out->fDuckedRotMinSpeed=source->fDuckedRotMinSpeed;
+        out->fProneRotMinSpeed=source->fProneRotMinSpeed;
         out->fOOPosAnimLength[0]=variant->fOOPosAnimLength[0];
         out->fOOPosAnimLength[1]=variant->fOOPosAnimLength[1];
         out->autoAimRange=source->autoAimRange;

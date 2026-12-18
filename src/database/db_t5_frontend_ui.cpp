@@ -56,6 +56,7 @@ namespace
     std::unordered_map<itemDef_s *, std::string> lastImages;
     std::unordered_map<const itemDef_s *, std::string> lastText;
     std::unordered_map<std::string, const char *> localized;
+    std::unordered_set<const WeaponDef *> weaponHudResolved;
     std::unique_ptr<T5NativeImages> images;
     std::vector<std::unique_ptr<UiFont>> fonts;
     std::vector<std::unique_ptr<menuDef_t>> menus;
@@ -652,6 +653,43 @@ Font_s *DB_T5UiFontForIndex(int index)
     return index >= 100 && static_cast<size_t>(index - 100) < fonts.size() ? &fonts[index - 100]->font : nullptr;
 }
 
+void DB_T5UiApplyWeaponHud(WeaponDef *weapon)
+{
+    if (!weapon || !weapon->szInternalName || strncmp(weapon->szInternalName, "t5:", 3) ||
+        !uiProvider || weaponHudResolved.count(weapon))
+        return;
+    DBT5AssetView view;
+    if (!Resolve(T5::ASSET_TYPE_WEAPON, weapon->szInternalName + 3, view))
+    {
+        weaponHudResolved.insert(weapon);
+        Com_PrintWarning(CON_CHANNEL_UI, "T5 HUD weapon asset %s could not be resolved in %s.\n",
+            weapon->szInternalName, uiNamespace.c_str());
+        return;
+    }
+    const auto *variant = view.As<T5::WeaponVariantDef>();
+    const auto *source = variant ? variant->weapDef : nullptr;
+    if (!source)
+    {
+        weaponHudResolved.insert(weapon);
+        Com_PrintWarning(CON_CHANNEL_UI, "T5 HUD weapon %s has no definition.\n", weapon->szInternalName);
+        return;
+    }
+    // Keep the converted materials in the same title-scoped cache as the
+    // native menus. The shared reticle renderer consumes their authored sizes.
+    weapon->reticleCenter = ConvertMaterial(source->reticleCenter);
+    weapon->reticleSide = ConvertMaterial(source->reticleSide);
+    weapon->iReticleCenterSize = source->iReticleCenterSize;
+    weapon->iReticleSideSize = source->iReticleSideSize;
+    weapon->iReticleMinOfs = source->iReticleMinOfs;
+    weapon->hudIcon = ConvertMaterial(source->hudIcon);
+    weapon->ammoCounterIcon = ConvertMaterial(source->ammoCounterIcon);
+    weaponHudResolved.insert(weapon);
+    if ((source->reticleCenter && !weapon->reticleCenter) || (source->reticleSide && !weapon->reticleSide) ||
+        (source->hudIcon && !weapon->hudIcon) || (source->ammoCounterIcon && !weapon->ammoCounterIcon))
+        Com_PrintWarning(CON_CHANNEL_UI, "T5 HUD materials incomplete for %s in zone %llu.\n",
+            weapon->szInternalName, static_cast<unsigned long long>(view.handle.zoneId));
+}
+
 bool DB_T5IsUiMenu(const menuDef_t *menu)
 {
     return std::any_of(menus.begin(), menus.end(), [menu](const auto &entry) { return entry.get() == menu; });
@@ -792,6 +830,7 @@ void DB_T5ResetUi()
     for (auto &menu : menus) delete[] menu->items;
     visibility.clear(); textExpressions.clear(); imageExpressions.clear(); lastImages.clear(); lastText.clear(); localized.clear();
     menus.clear(); items.clear(); lists.clear(); keys.clear(); strings.clear();
+    weaponHudResolved.clear();
     fonts.clear(); materials.clear(); failedMaterials.clear(); images.reset(); leases.clear();
     expressionFunctions.clear(); uiProvider = nullptr; uiNamespace.clear(); standaloneProvider.reset(); uiWorld.reset();
 }

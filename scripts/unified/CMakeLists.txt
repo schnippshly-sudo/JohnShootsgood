@@ -136,6 +136,7 @@ function(add_kisak_unified_runtime mode)
     if (mode STREQUAL "MP" AND KISAK_UNIFIED_ARCH STREQUAL "x64")
         list(APPEND _sources "${SRC_DIR}/database/db_t5_oat_provider.cpp"
             "${SRC_DIR}/database/db_t5_frontend_ui.cpp"
+            "${SRC_DIR}/sound/snd_t5_native.cpp"
             "${SRC_DIR}/gfx_d3d/t5_frame_state.cpp"
             "${SRC_DIR}/gfx_d3d/t5_native_postfx.cpp"
             "${SRC_DIR}/gfx_d3d/t5_native_images.cpp"
@@ -258,6 +259,7 @@ function(add_kisak_unified_runtime mode)
         set_source_files_properties(
             "${SRC_DIR}/database/db_t5_oat_provider.cpp"
             "${SRC_DIR}/database/db_t5_frontend_ui.cpp"
+            "${SRC_DIR}/sound/snd_t5_native.cpp"
             "${SRC_DIR}/gfx_d3d/t5_frame_state.cpp"
             "${SRC_DIR}/gfx_d3d/t5_native_postfx.cpp"
             "${SRC_DIR}/gfx_d3d/t5_native_images.cpp"

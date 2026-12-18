@@ -28,6 +28,13 @@ void __cdecl R_Cmd_Screenshot()
 {
 	R_ScreenshotCommand(R_SCREENSHOT_TGA);
 }
+#ifdef KISAK_UNIFIED_RUNTIME
+static void __cdecl R_Cmd_CaptureComposedFrame()
+{
+    R_RequestComposedFrameCapture();
+}
+static cmd_function_s captureComposedFrameCommand;
+#endif
 
 void __cdecl R_Cmd_ApplyPicmip()
 {
@@ -49,6 +56,9 @@ cmd_function_s R_StaticModelCacheFlush_f_VAR;
 
 void __cdecl R_RegisterCmds()
 {
+#ifdef KISAK_UNIFIED_RUNTIME
+    Cmd_AddCommandInternal("jsg_capture_frame", R_Cmd_CaptureComposedFrame, &captureComposedFrameCommand);
+#endif
 	Cmd_AddCommandInternal("screenshot", R_Cmd_Screenshot, &R_Cmd_Screenshot_VAR);
 	Cmd_AddCommandInternal("screenshotJpeg", R_Cmd_ScreenshotJpeg, &R_Cmd_ScreenshotJpeg_VAR);
 	Cmd_AddCommandInternal("imagelist", R_ImageList_f, &R_ImageList_f_VAR);
@@ -65,6 +75,9 @@ void __cdecl R_RegisterCmds()
 
 void __cdecl R_UnregisterCmds()
 {
+#ifdef KISAK_UNIFIED_RUNTIME
+    Cmd_RemoveCommand("jsg_capture_frame");
+#endif
 	Cmd_RemoveCommand("r_applyPicmip");
 	Cmd_RemoveCommand("screenshot");
 	Cmd_RemoveCommand("screenshotJpeg");

@@ -10,6 +10,52 @@
 #include "rb_state.h"
 #include <qcommon/cmd.h>
 #include "r_reflection_probe.h"
+#ifdef KISAK_UNIFIED_RUNTIME
+#include <atomic>
+#include <vector>
+#endif
+
+#ifdef KISAK_UNIFIED_RUNTIME
+namespace
+{
+    std::atomic<bool> composedFrameRequested{false};
+}
+
+void R_RequestComposedFrameCapture()
+{
+    composedFrameRequested.store(true);
+}
+
+// Called immediately before Present, after world, viewmodel and UI composition.
+void R_SaveRequestedComposedFrame()
+{
+    if (!composedFrameRequested.exchange(false)) return;
+    const int width = vidConfig.displayWidth, height = vidConfig.displayHeight;
+    if (width <= 0 || height <= 0 || width > 8192 || height > 8192) return;
+    std::vector<uint8_t> image(18 + size_t(width) * height * 3);
+    image[2] = 2;
+    image[12] = width & 255; image[13] = (width >> 8) & 255;
+    image[14] = height & 255; image[15] = (height >> 8) & 255;
+    image[16] = 24; image[17] = 32;
+    if (!R_GetBackBufferData(0, 0, width, height, 3, image.data() + 18))
+    {
+        Com_PrintWarning(CON_CHANNEL_GFX, "Composed frame readback failed.\n");
+        return;
+    }
+    char filename[128];
+    for (unsigned i = 0; i < 10000; ++i)
+    {
+        Com_sprintf(filename, sizeof(filename), "screenshots/jsg_frame_%04u.tga", i);
+        if (FS_FileExists(filename)) continue;
+        if (FS_WriteFile(filename, reinterpret_cast<char *>(image.data()), static_cast<uint32_t>(image.size())))
+            Com_Printf(CON_CHANNEL_GFX, "Wrote composed framebuffer %s.\n", filename);
+        else
+            Com_PrintWarning(CON_CHANNEL_GFX, "Could not write composed framebuffer %s.\n", filename);
+        return;
+    }
+    Com_PrintWarning(CON_CHANNEL_GFX, "No free composed framebuffer filename.\n");
+}
+#endif
 
 #ifdef _WIN32
 #include <objidl.h>

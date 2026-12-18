@@ -6,6 +6,7 @@
 #define XBlock T5OatZoneBlock
 #include <Game/T5/T5.h>
 #undef XBlock
+#include <bgame/t5_weapon_anim_slots.h>
 #include <d3dx9.h>
 #include <qcommon/com_pack.h>
 #include <qcommon/jsg_t5_appearance.h>
@@ -533,17 +534,7 @@ struct Renderer
         auto *weapon=LoadViewWeapon(frame.weaponName,frame.appearance); if(!weapon) return;
         // Shared player animation numbers index a different sequence from
         // T5's weapon asset slots, particularly for reload and ADS.
-        static const unsigned clips[]={
-            T5::WEAP_ANIM_IDLE,T5::WEAP_ANIM_IDLE,T5::WEAP_ANIM_FIRE,T5::WEAP_ANIM_LASTSHOT,
-            T5::WEAP_ANIM_RECHAMBER,T5::WEAP_ANIM_ADS_FIRE,T5::WEAP_ANIM_ADS_LASTSHOT,T5::WEAP_ANIM_ADS_RECHAMBER,
-            T5::WEAP_ANIM_MELEE,T5::WEAP_ANIM_MELEE_CHARGE,T5::WEAP_ANIM_DROP,T5::WEAP_ANIM_RAISE,
-            T5::WEAP_ANIM_FIRST_RAISE,T5::WEAP_ANIM_RELOAD,T5::WEAP_ANIM_RELOAD_EMPTY,T5::WEAP_ANIM_RELOAD_START,
-            T5::WEAP_ANIM_RELOAD_END,T5::WEAP_ANIM_ALT_DROP,T5::WEAP_ANIM_ALT_RAISE,T5::WEAP_ANIM_QUICK_DROP,
-            T5::WEAP_ANIM_QUICK_RAISE,T5::WEAP_ANIM_EMPTY_DROP,T5::WEAP_ANIM_EMPTY_RAISE,
-            T5::WEAP_ANIM_SPRINT_IN,T5::WEAP_ANIM_SPRINT_LOOP,T5::WEAP_ANIM_SPRINT_OUT,
-            T5::WEAP_ANIM_CONT_FIRE_LOOP,T5::WEAP_ANIM_DETONATE,T5::WEAP_ANIM_NIGHTVISION_WEAR,T5::WEAP_ANIM_NIGHTVISION_REMOVE};
-        const unsigned anim=unsigned(frame.weaponAnim)&~0x200u;
-        unsigned index=anim<sizeof(clips)/sizeof(clips[0])?clips[anim]:T5::WEAP_ANIM_IDLE;
+        unsigned index=T5_WeaponAnimSlot(frame.weaponAnim);
         if(!index) index=T5::WEAP_ANIM_IDLE;
         auto *clip=LoadViewClip(*weapon,index);
         if(!clip && index!=T5::WEAP_ANIM_IDLE) clip=LoadViewClip(*weapon,T5::WEAP_ANIM_IDLE);
@@ -589,8 +580,10 @@ struct Renderer
         D3DXQUATERNION q(frame.rotation[0],frame.rotation[1],frame.rotation[2],frame.rotation[3]);
         D3DXMatrixRotationQuaternion(&world,&q);
         world._41=frame.origin[0]; world._42=frame.origin[1]; world._43=frame.origin[2];
-        D3DXMatrixPerspectiveLH(&proj,2*camera.nearClip*camera.tanHalfFovX,
-            2*camera.nearClip*camera.tanHalfFovY,camera.nearClip,camera.farClip);
+        const float nearClip=camera.viewModelNearClip;
+        if(!std::isfinite(nearClip) || nearClip<=0 || nearClip>=camera.farClip) return;
+        D3DXMatrixPerspectiveLH(&proj,2*nearClip*camera.tanHalfFovX,
+            2*nearClip*camera.tanHalfFovY,nearClip,camera.farClip);
         D3DXMatrixMultiply(&mvp,&world,&view); D3DXMatrixMultiply(&mvp,&mvp,&proj);
         device->SetVertexShader(vertexShader.Get()); device->SetPixelShader(pixelShader.Get());
         device->SetVertexShaderConstantF(0,&mvp._11,4); device->SetVertexShaderConstantF(4,&world._11,4);
@@ -604,10 +597,9 @@ struct Renderer
         device->SetTextureStageState(0,D3DTSS_COLORARG1,D3DTA_TEXTURE);
         device->SetTextureStageState(0,D3DTSS_COLORARG2,D3DTA_DIFFUSE);
         D3DVIEWPORT9 viewport{};
-        if(SUCCEEDED(device->GetViewport(&viewport)))
-        {
-            auto view=viewport; view.MinZ=0; view.MaxZ=0.1f; device->SetViewport(&view);
-        }
+        if(FAILED(device->GetViewport(&viewport))) return;
+        auto viewViewport=viewport; viewViewport.MinZ=0; viewViewport.MaxZ=0.1f;
+        if(FAILED(device->SetViewport(&viewViewport))) return;
         weapon->handVertices.resize(weapon->hands.size()); weapon->gunVertices.resize(weapon->gun.size());
         const auto handDraws=DrawSurfaces(weapon->hands,hands,weapon->handVertices);
         const auto gunDraws=DrawSurfaces(weapon->gun,gun,weapon->gunVertices);

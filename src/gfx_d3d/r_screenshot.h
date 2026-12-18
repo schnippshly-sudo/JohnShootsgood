@@ -56,5 +56,9 @@ void __cdecl R_CubemapShotExtractLinearLight(
 void __cdecl R_ScreenshotCommand(GfxScreenshotType type);
 char __cdecl R_GetBackBufferData(int x, int y, int width, int height, int bytesPerPixel, uint8_t *buffer);
 char __cdecl R_GetFrontBufferData(int x, int y, int width, int height, int bytesPerPixel, uint8_t *buffer);
+#ifdef KISAK_UNIFIED_RUNTIME
+void R_RequestComposedFrameCapture();
+void R_SaveRequestedComposedFrame();
+#endif
 
 void __cdecl R_CreateReflectionRawDataFromCubemapShot(struct DiskGfxReflectionProbe *probeRawData, int downSampleRes);

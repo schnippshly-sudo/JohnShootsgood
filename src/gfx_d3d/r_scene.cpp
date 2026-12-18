@@ -2761,7 +2761,12 @@ void __cdecl R_RenderScene(const refdef_s *refdef)
             auto &view=frontEndDataOut->viewInfo[t5ViewIndex];
             view.t5CharacterCount=R_CopyT5Characters(scene.dpvs.localClientNum,view.t5Characters);
             if(view.t5CharacterCount)
+            {
                 T5GameplayCameraFromRefdef(*refdef,viewParmsDraw->zNear,view.t5GameplayCamera);
+                // Viewmodel geometry uses the depth-hack near plane. The
+                // world near plane can clip authored first-person surfaces.
+                view.t5GameplayCamera.viewModelNearClip=r_znear_depthhack->current.value;
+            }
         }
 #endif
 #ifdef KISAK_MP

@@ -4,7 +4,7 @@
 struct T5WorldCamera
 {
     float position[3]{};
-    float yaw = 0, pitch = 0, fov = 75, nearClip = 1, farClip = 16000, speed = 300;
+    float yaw = 0, pitch = 0, fov = 75, nearClip = 1, viewModelNearClip = 0.1f, farClip = 16000, speed = 300;
     bool nativeFov = false;
     bool gameplayView = false;
     float viewAxis[3][3]{};

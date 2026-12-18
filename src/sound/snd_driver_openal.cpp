@@ -26,6 +26,10 @@
 #include <fstream>
 #include <iterator>
 #include <vector>
+#include <cstdlib>
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <sound/snd_t5_native.h>
+#endif
 
 AlLocal alGlob;
 
@@ -44,6 +48,57 @@ const dvar_t *snd_khz;
 const dvar_t *snd_outputConfiguration;
 
 static cmd_function_s s_sndInspectVoiceCommand;
+
+// Opt-in diagnostics for native T5 playback. Track the allocated voice until
+// OpenAL reports an advancing offset, including short UI sounds.
+static int s_t5TracePlayback[SND_MAX_CHANNELS] = {};
+static void SND_TraceT5Start(int channel, int playbackId, const snd_alias_t *alias, bool spatial)
+{
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+    if (!std::getenv("JSG_T5_AUDIO_TRACE") || !SND_T5Active() || playbackId <= 0 || !alias || !alias->aliasName)
+        return;
+    const char *name = alias->aliasName;
+    if (strncmp(name, "wpn_m16_fire_", 13) && strncmp(name, "wpn_mp5_fire_", 13) && strncmp(name, "uin_navigation_", 15))
+        return;
+    ALint state = AL_INITIAL;
+    ALfloat gain = 0;
+    alGetSourcei(alGlob.source[channel], AL_SOURCE_STATE, &state);
+    alGetSourcef(alGlob.source[channel], AL_GAIN, &gain);
+    s_t5TracePlayback[channel] = playbackId;
+    Com_Printf(CON_CHANNEL_SOUND, "T5 voice start '%s' id=%d channel=%d spatial=%d state=%x gain=%.4f.\n",
+        name, playbackId, channel, spatial ? 1 : 0, state, gain);
+#endif
+}
+
+static void SND_TraceT5Advance(int channel, ALint state)
+{
+    const int id = s_t5TracePlayback[channel];
+    if (!id) return;
+    const auto &voice = g_snd.chaninfo[channel];
+    if (id != voice.playbackId || state == AL_STOPPED) { s_t5TracePlayback[channel] = 0; return; }
+    ALfloat offset = 0, gain = 0;
+    alGetSourcef(alGlob.source[channel], AL_SEC_OFFSET, &offset);
+    if (state == AL_PLAYING && offset > 0)
+    {
+        alGetSourcef(alGlob.source[channel], AL_GAIN, &gain);
+        ALfloat x = 0, y = 0, z = 0;
+        ALint relative = 0;
+        alGetSource3f(alGlob.source[channel], AL_POSITION, &x, &y, &z);
+        alGetSourcei(alGlob.source[channel], AL_SOURCE_RELATIVE, &relative);
+        static bool deviceReported = false;
+        if (!deviceReported && alGlob.device)
+        {
+            const ALCchar *device = alcGetString(alGlob.device, ALC_DEVICE_SPECIFIER);
+            Com_Printf(CON_CHANNEL_SOUND, "T5 OpenAL output device: %s.\n", device ? device : "<unknown>");
+            deviceReported = true;
+        }
+        Com_Printf(CON_CHANNEL_SOUND, "T5 voice advance '%s' id=%d channel=%d state=playing offset=%.3fs gain=%.4f.\n",
+            voice.alias0 ? voice.alias0->aliasName : "<unknown>", id, channel, offset, gain);
+        if (channel >= g_snd.max_2D_channels)
+            Com_Printf(CON_CHANNEL_SOUND, "T5 voice spatial id=%d position=(%.2f %.2f %.2f) relative=%d.\n", id, x, y, z, relative);
+        s_t5TracePlayback[channel] = 0;
+    }
+}
 
 static void SND_InspectVoice_f()
 {
@@ -611,6 +666,7 @@ int __cdecl SND_StartAlias2DSample(SndStartAliasInfo *startAliasInfo, int *pChan
     SND_SetChannelStartInfo(index, startAliasInfo);
     SND_SetSoundFileChannelInfo(index, sound->info.channels, sound->info.rate, total_msec, start_msec, SFLS_LOADED);
     int playbackId = SND_AcquirePlaybackId(index, total_msec);
+    SND_TraceT5Start(index, playbackId, startAliasInfo->alias0, false);
 
     if (playbackId != -1 && !(startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS))
         SND_AddVoice(entchannel);
@@ -733,6 +789,7 @@ int __cdecl SND_StartAlias3DSample(SndStartAliasInfo *startAliasInfo, int *pChan
     SND_SetChannelStartInfo(index, startAliasInfo);
     SND_SetSoundFileChannelInfo(index, sound->info.channels, sound->info.rate, totalMsecForChan, start_msec, SFLS_LOADED);
     int playbackId = SND_AcquirePlaybackId(index, totalMsecForChan);
+    SND_TraceT5Start(index, playbackId, startAliasInfo->alias0, true);
     if (playbackId != -1 && !(startAliasInfo->alias0->flags & SND_ALIAS_T4_BUS))
         SND_AddVoice(entchannel);
     if (!I_stricmp(snd_debugAlias->current.string, startAliasInfo->alias0->aliasName))
@@ -1504,6 +1561,7 @@ void __cdecl SND_Update2DChannel(int i, int frametime)
 
         ALint state;
         alGetSourcei(alGlob.source[i], AL_SOURCE_STATE, &state);
+        SND_TraceT5Advance(i, state);
         bool finishedOrChaining = (!chaninfo->startDelay && state == AL_STOPPED)
             || (!(alias0->flags & SND_ALIAS_T4_BUS) && alias0->chainAliasName
                 && chaninfo->totalMsec + chaninfo->startTime - g_snd.time <= 0);
@@ -1555,6 +1613,7 @@ void __cdecl SND_Update3DChannel(int i, int frametime)
         timeleft = chaninfo->totalMsec + chaninfo->startTime - g_snd.time;
         ALint state;
         alGetSourcei(alGlob.source[i], AL_SOURCE_STATE, &state);
+        SND_TraceT5Advance(i, state);
         bool finishedOrChaining = (!chaninfo->startDelay && state == AL_STOPPED)
             || (!(alias0->flags & SND_ALIAS_T4_BUS) && alias0->chainAliasName && timeleft <= 0);
         if (finishedOrChaining)

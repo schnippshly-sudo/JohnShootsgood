@@ -11,6 +11,9 @@
 #include <cgame_mp/cg_local_mp.h>
 #include <client_mp/client_mp.h>
 #include <database/db_t4_oat_adapter.h>
+#if defined(KISAK_UNIFIED_T5_PROVIDER)
+#include <database/db_t5_frontend_ui.h>
+#endif
 #elif KISAK_SP
 #include <cgame/cg_main.h>
 #endif
@@ -208,6 +211,9 @@ void __cdecl CG_DrawCrosshair(int32_t localClientNum)
             if (weapIndex)
             {
                 weapDef = BG_GetWeaponDef(weapIndex);
+#if defined(KISAK_MP) && defined(KISAK_UNIFIED_T5_PROVIDER)
+                DB_T5UiApplyWeaponHud(weapDef);
+#endif
                 reticleAlpha = CG_DrawWeapReticle(localClientNum);
 #ifdef KISAK_MP
                 // Keep the normal native reticle available as a provisional aiming aid
