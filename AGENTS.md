@@ -34,6 +34,12 @@
 - Report the actual source commit, working-tree state, build configuration, executable/DLL paths and hashes for verified results. Distinguish build success from runtime validation.
 - Do not push to GitHub or configure a remote without authorization. Publication of this derivative source remains subject to rights review because the original KisakCOD repository was removed following a DMCA complaint.
 
+## Phase handoff
+
+- End each substantial development phase with both a commit published to the authorized development branch and a verified, self-contained phase ZIP. Prepare the ZIP without waiting for a request.
+- Include the executive review, complete changed files and unified patch, runtime captures and relevant logs, test results, architecture, open issues, and reproduction instructions with build hashes. Identify unavailable evidence and distinguish runtime observations from source inspection.
+- Keep archives outside the repository. Exclude proprietary game data, binaries, credentials and unrelated personal files. Verify the ZIP contents and report its path, size and SHA-256.
+
 ## Campaign diagnostic positioning
 
 - The existing local diagnostic command is `jsg_campaign_teleport x y z yaw pitch`; coordinates are player feet in world units, followed by yaw and pitch. The Makin shoreline bookmark is `jsg_campaign_teleport -10689 -19178 90 162 9`.
